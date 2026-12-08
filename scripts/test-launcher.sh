@@ -1529,15 +1529,18 @@ runs_are "0.1.0"
 services_once webreader kfxreader todo archive scanner statusbar stored
 logged "stopped Amazon's services: webreader kfxreader todo archive scanner stored"
 absent "${W}/tmp/verso-services-stopped"
-# A store started under 10 s ago is left running: its respawn count must stay at zero.
-fresh
-mkdir -p "${R}/verso/data"
-printf '{\n  "stop_kindle_store": true\n}\n' >"${R}/verso/data/settings.json"
-: >"${W}/tmp/stored_begin_time"
-: >"${W}/wait-services"
-launch
-not_called '^stop -n stored$'
-logged "left Amazon's stored running: it started less than 10 s ago"
+# A store started under 10 s ago, or with no begin time, is left running:
+# its respawn count must stay at zero.
+for began in now none; do
+    fresh
+    mkdir -p "${R}/verso/data"
+    printf '{\n  "stop_kindle_store": true\n}\n' >"${R}/verso/data/settings.json"
+    [ "${began}" = none ] || : >"${W}/tmp/stored_begin_time"
+    : >"${W}/wait-services"
+    launch
+    not_called '^stop -n stored$'
+    logged "left Amazon's stored running: it started less than 10 s ago"
+done
 # With the setting off, or not in the file, it's never touched.
 for s in '{"stop_kindle_store":false}' '{"font_size":20}'; do
     fresh
