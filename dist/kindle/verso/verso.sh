@@ -269,12 +269,17 @@ restore() {
     release_lock
 }
 
+# job_state JOB: upstart's status line for JOB; nothing where the job
+# doesn't exist here.
+job_state() {
+    [ -f "${UPSTART_DIR}/$1.conf" ] && status "$1" 2>/dev/null
+}
+
 # job_running JOB: the job exists here and upstart says it runs ("JOB
 # start/running, process N"). A job starting or stopping doesn't count;
 # one starting is logged.
 job_running() {
-    [ -f "${UPSTART_DIR}/$1.conf" ] || return 1
-    state="$(status "$1" 2>/dev/null)"
+    state="$(job_state "$1")"
     case "${state}" in
         *" start/running"*) return 0 ;;
         *" start/"*) log "left Amazon's $1 alone: ${state}" ;;
@@ -296,7 +301,7 @@ stop_job() {
 # The stopper, in the background: once Verso has started (or after 30 s), so
 # it doesn't compete with its start and this launch's settings are saved,
 # stops each running job of SERVICES, and STORE_JOB when the setting is on
-# and the store has run 10 s or more. No rm, mv, cp, mkdir or sync: a power
+# and the store has run 10 s or more; nothing if Verso has quit by then. No rm, mv, cp, mkdir or sync: a power
 # loss here must not count as a launcher step.
 stop_services() {
     trap - EXIT INT TERM HUP USR1 USR2
@@ -305,6 +310,11 @@ stop_services() {
         sleep 1
         i=$((i + 1))
     done
+    # Verso quit already: restore is starting what this would stop.
+    if ! pidof verso >/dev/null 2>&1; then
+        log "not stopping Amazon's services: Verso has exited"
+        return 0
+    fi
     stopped=""
     for job in ${SERVICES}; do
         job_running "${job}" && stop_job "${job}"
@@ -313,12 +323,18 @@ stop_services() {
         job_running "${STORE_JOB}"; then
         # No begin time counts as a start just now.
         began="$(stat -c %Y "${STORED_BEGIN}" 2>/dev/null)"
-        case "${began}" in '' | *[!0-9]*) began="$(date +%s)" ;; esac
-        if [ $(($(date +%s) - began)) -ge 10 ]; then
-            stop_job "${STORE_JOB}"
-        else
-            log "left Amazon's ${STORE_JOB} running: it started less than 10 s ago"
-        fi
+        case "${began}" in
+            '' | *[!0-9]*)
+                log "left Amazon's ${STORE_JOB} running: it started at an unknown time"
+                ;;
+            *)
+                if [ $(($(date +%s) - began)) -ge 10 ]; then
+                    stop_job "${STORE_JOB}"
+                else
+                    log "left Amazon's ${STORE_JOB} running: it started less than 10 s ago"
+                fi
+                ;;
+        esac
     fi
     log "stopped Amazon's services:${stopped:- none}"
 }
@@ -353,14 +369,21 @@ stop_drawing() {
     killall -STOP awesome 2>/dev/null || true  # window manager: stops the UI drawing over us
     # Amazon's status bar draws over Verso. Where its job doesn't exist, its
     # process (the clock, on PW6) is paused instead. Once stopped, a passcode
-    # unlock leaves it stopped: restore starts it.
-    if job_running statusbar; then
-        : >"${STATUSBAR_MARKER}"
-        stop -n statusbar >/dev/null 2>>"${LOG}" || log "couldn't stop Amazon's statusbar"
-    elif [ ! -f "${STATUSBAR_MARKER}" ]; then
-        STATUS_STOPPED=yes
-        killall -STOP JunoStatusBarDriver 2>/dev/null || true
-    fi
+    # unlock leaves it stopped: restore starts it. Unlike the other jobs, it's
+    # stopped while still starting too (just after boot), or it would draw
+    # over Verso all session.
+    case "$(job_state statusbar)" in
+        *" start/"*)
+            : >"${STATUSBAR_MARKER}"
+            stop -n statusbar >/dev/null 2>>"${LOG}" || log "couldn't stop Amazon's statusbar"
+            ;;
+        *)
+            if [ ! -f "${STATUSBAR_MARKER}" ]; then
+                STATUS_STOPPED=yes
+                killall -STOP JunoStatusBarDriver 2>/dev/null || true
+            fi
+            ;;
+    esac
     # Amazon's screensaver lives in blanket, not awesome, and repaints its
     # sleep screen (a book cover with Display cover on) over Verso's when the
     # Kindle hibernates, about an hour into sleep. Kindles with Special
