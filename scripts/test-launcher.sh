@@ -106,17 +106,21 @@ fi
 [ -n "${b}" ] || b="$(cat "${T}/default-${V}" 2>/dev/null)"
 [ "${b}" = "silent_crash" ] || echo "fake Verso ${V} running"
 # Once, with wait-services: started, wait (up to 5 s) for the launcher's
-# stopper to stop Amazon's services, or to hang in a stop.
+# stopper to stop Amazon's services, or to hang in a stop. pidof finds it
+# meanwhile, unless verso-gone says it has quit already.
 if [ -f "${T}/wait-services" ]; then
     rm -f "${T}/wait-services"
+    [ -f "${T}/verso-gone" ] || : >"${T}/verso-running"
     l="${VERSO_STORAGE_ROOT}/verso/verso.log"
-    n0="$(grep -c 'launcher: stopped Amazon' "${l}")"
+    p='launcher: (stopped|not stopping) Amazon'
+    n0="$(grep -Ec "${p}" "${l}")"
     : >"${VERSO_STARTED_MARKER}"
     i=0
-    while [ "${i}" -lt 50 ] && [ ! -f "${T}/stop-hung" ] && [ "$(grep -c 'launcher: stopped Amazon' "${l}")" = "${n0}" ]; do
+    while [ "${i}" -lt 50 ] && [ ! -f "${T}/stop-hung" ] && [ "$(grep -Ec "${p}" "${l}")" = "${n0}" ]; do
         usleep 100000 2>/dev/null || sleep 0.1 2>/dev/null || sleep 1
         i=$((i + 1))
     done
+    rm -f "${T}/verso-running"
 fi
 case "${b:-ok}" in
     ok) : >"${VERSO_STARTED_MARKER}"; exit 0 ;;
@@ -484,7 +488,7 @@ no_status_bar() {
 fresh() {
     rm -rf "${R}" "${W}/tmp" "${W}/runs" "${W}/calls" "${W}/protocol" "${W}/steps" "${W}/rules" "${W}/rules.new" "${W}/sh-active" "${W}/ssh-running" "${W}/verso-running" "${W}/wifi-launch-state" "${W}"/prop-* "${W}/fake-dmesg" "${W}/deny-docs-rename" "${W}"/queue-* \
         "${W}"/default-* "${W}/tmp-free" "${W}/sysfs" "${W}/prettyversion" "${W}/no-unlock" "${W}/no-status-bar" "${W}/block-unlock" "${W}/waiting" \
-        "${W}/upstart" "${W}/jobs" "${W}"/hang-stop-* "${W}"/fail-start-* "${W}/stop-hung" "${W}/wait-services"
+        "${W}/upstart" "${W}/jobs" "${W}"/hang-stop-* "${W}"/fail-start-* "${W}/stop-hung" "${W}/wait-services" "${W}/verso-gone"
     mkdir -p "${R}" "${W}/tmp" "${W}/sysfs" "${W}/upstart"
     for job in ${UPSTART_JOBS}; do
         : >"${W}/upstart/${job}.conf"
@@ -1500,6 +1504,28 @@ volumd_line="$(grep -n 'killall -CONT volumd' "${W}/calls" | cut -d: -f1)"
 [ "${bar_line}" -gt "${awesome_line}" ] || fail "the status bar started before awesome resumed"
 [ "${last_start}" -lt "${volumd_line}" ] || fail "a job started after volumd resumed"
 
+begin "Amazon's services: the status bar still starting is stopped all the same"
+for state in start/pre-start start/post-start; do
+    fresh
+    set_job statusbar "${state}"
+    launch
+    runs_are "0.1.0"
+    services_once statusbar
+    not_called 'JunoStatusBarDriver'
+    absent "${W}/tmp/verso-statusbar-stopped"
+done
+
+begin "Amazon's services: none stopped once Verso has quit"
+fresh
+: >"${W}/wait-services"
+: >"${W}/verso-gone"
+launch
+runs_are "0.1.0"
+ui_restored_once
+[ "$(grep '^stop ' "${W}/calls")" = "stop -n statusbar" ] || fail "stopped a job after Verso quit: $(grep '^stop ' "${W}/calls" | tr '\n' ';')"
+logged "not stopping Amazon's services: Verso has exited"
+absent "${W}/tmp/verso-services-stopped"
+
 begin "Amazon's services: a killed launcher's marker"
 fresh
 printf 'todo
@@ -1539,7 +1565,11 @@ for began in now none; do
     : >"${W}/wait-services"
     launch
     not_called '^stop -n stored$'
-    logged "left Amazon's stored running: it started less than 10 s ago"
+    if [ "${began}" = none ]; then
+        logged "left Amazon's stored running: it started at an unknown time"
+    else
+        logged "left Amazon's stored running: it started less than 10 s ago"
+    fi
 done
 # With the setting off, or not in the file, it's never touched.
 for s in '{"stop_kindle_store":false}' '{"font_size":20}'; do
