@@ -215,7 +215,8 @@ restore() {
     trap '' INT TERM HUP USR1 USR2
     trap - EXIT
     [ -n "${WATCHER}" ] && kill "${WATCHER}" 2>/dev/null
-    [ -n "${STOPPER}" ] && kill "${STOPPER}" 2>/dev/null
+    # The stopper may have ended long ago and its PID gone to another process.
+    launcher_alive "${STOPPER}" && kill "${STOPPER}" 2>/dev/null
     log "restoring the Kindle UI"
     resume_drawing
     # Put back what was on screen before, so there's no flash of our UI
