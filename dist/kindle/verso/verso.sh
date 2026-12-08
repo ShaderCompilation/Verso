@@ -81,6 +81,13 @@ UPSTART_DIR="${VERSO_UPSTART_DIR:-/etc/upstart}"
 # under /tmp, as a reboot starts every job anyway. A killed launcher's is
 # picked up by the next launch.
 SERVICES_MARKER="${TMP}/verso-services-stopped"
+# The Kindle Store, stopped too with Stop the Kindle Store on (Settings →
+# Advanced). Its respawn script reboots the Kindle on the 6th start in a row
+# after a run under 10 s, timed from STORED_BEGIN, so only a store that has
+# run 10 s or more is stopped. Restore starts it again whatever the setting
+# says now, so a marker from a launch with the setting on still does.
+STORE_JOB=stored
+STORED_BEGIN="${TMP}/stored_begin_time"
 STATUSBAR_MARKER="${TMP}/verso-statusbar-stopped"
 
 # /mnt/us is a FUSE filesystem: run from a copy in /tmp.
@@ -274,11 +281,22 @@ job_running() {
     return 1
 }
 
+# stop_job JOB: notes the job in the marker, then stops it without waiting
+# (a hung job mustn't hold restore).
+stop_job() {
+    echo "$1" >>"${SERVICES_MARKER}"
+    if stop -n "$1" >/dev/null 2>>"${LOG}"; then
+        stopped="${stopped} $1"
+    else
+        log "couldn't stop Amazon's $1"
+    fi
+}
+
 # The stopper, in the background: once Verso has started (or after 30 s), so
-# it doesn't compete with its start, stops each running job of SERVICES
-# without waiting for it (a hung job mustn't hold restore). Each name goes in
-# the marker before its stop. No rm, mv, cp, mkdir or sync: a power loss
-# here must not count as a launcher step.
+# it doesn't compete with its start and this launch's settings are saved,
+# stops each running job of SERVICES, and STORE_JOB when the setting is on
+# and the store has run 10 s or more. No rm, mv, cp, mkdir or sync: a power
+# loss here must not count as a launcher step.
 stop_services() {
     trap - EXIT INT TERM HUP USR1 USR2
     i=0
@@ -288,24 +306,29 @@ stop_services() {
     done
     stopped=""
     for job in ${SERVICES}; do
-        job_running "${job}" || continue
-        echo "${job}" >>"${SERVICES_MARKER}"
-        if stop -n "${job}" >/dev/null 2>>"${LOG}"; then
-            stopped="${stopped} ${job}"
-        else
-            log "couldn't stop Amazon's ${job}"
-        fi
+        job_running "${job}" && stop_job "${job}"
     done
+    if grep -q '"stop_kindle_store"[[:space:]]*:[[:space:]]*true' "${APP_DIR}/data/settings.json" 2>/dev/null &&
+        job_running "${STORE_JOB}"; then
+        # No begin time counts as a start just now.
+        began="$(stat -c %Y "${STORED_BEGIN}" 2>/dev/null)"
+        case "${began}" in '' | *[!0-9]*) began="$(date +%s)" ;; esac
+        if [ $(($(date +%s) - began)) -ge 10 ]; then
+            stop_job "${STORE_JOB}"
+        else
+            log "left Amazon's ${STORE_JOB} running: it started less than 10 s ago"
+        fi
+    fi
     log "stopped Amazon's services:${stopped:- none}"
 }
 
-# Starts again, without waiting, each job of SERVICES that a launcher
-# stopped (this one, or one that was killed).
+# Starts again, without waiting, each job of SERVICES or STORE_JOB that a
+# launcher stopped (this one, or one that was killed).
 restore_services() {
     [ -f "${SERVICES_MARKER}" ] || return 0
     started=""
     for job in $(sort -u "${SERVICES_MARKER}"); do
-        case " ${SERVICES} " in
+        case " ${SERVICES} ${STORE_JOB} " in
             *" ${job} "*) ;;
             *)
                 log "not starting ${job}: not one of the services Verso stops"
