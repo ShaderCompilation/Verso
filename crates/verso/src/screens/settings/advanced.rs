@@ -1,5 +1,6 @@
 //! Settings → Advanced: text shaping, hanging punctuation, confirming exit,
-//! and in developer mode the Developer screen.
+//! stopping the Kindle Store (on Kindles; the launcher reads it), and in
+//! developer mode the Developer screen.
 use std::borrow::Cow;
 
 use crate::document::TextShaping;
@@ -35,8 +36,14 @@ pub(super) fn summary(s: &Settings, l10n: L10n) -> String {
         Some(shaping_s),
         s.hanging_punctuation.then(|| l10n.t("advanced-summary-hanging").into_owned()),
         s.confirm_exit.then(|| l10n.t("advanced-summary-confirm-exit").into_owned()),
+        (on_kindle() && s.stop_kindle_store).then(|| l10n.t("advanced-summary-kindle-store").into_owned()),
         s.developer.then(|| l10n.t("advanced-summary-developer").into_owned()),
     ])
+}
+
+/// The Kindle Store setting only means something to the Kindle launcher.
+fn on_kindle() -> bool {
+    crate::platform::device_name() == "Kindle"
 }
 
 pub(super) struct AdvancedPage {
@@ -77,6 +84,13 @@ impl Page for AdvancedPage {
                 .note(l10n.t("advanced-confirm-exit-note"))
                 .keywords(l10n.keywords("advanced-kw-confirm-exit")),
         ]));
+        if on_kindle() {
+            sections.push(Section::new(vec![
+                Row::switch("stop_kindle_store", l10n.t("advanced-kindle-store"), s.stop_kindle_store)
+                    .note(l10n.t("advanced-kindle-store-note"))
+                    .keywords(l10n.keywords("advanced-kw-kindle-store")),
+            ]));
+        }
         if s.developer {
             sections.push(Section::new(vec![
                 Row::link("developer", l10n.t("advanced-developer")).keywords(l10n.keywords("advanced-kw-developer")),
@@ -96,6 +110,9 @@ impl Page for AdvancedPage {
             }
             ("confirm_exit", RowEvent::Switch(on)) => {
                 save(store, cx, "settings-what-exit-confirm", |s| s.confirm_exit = on);
+            }
+            ("stop_kindle_store", RowEvent::Switch(on)) => {
+                save(store, cx, "settings-what-kindle-store", |s| s.stop_kindle_store = on);
             }
             ("developer", RowEvent::Tap) => {
                 return Action::Push(Box::new(DeveloperScreen::new(cx.theme, cx.screen, cx.l10n)));
