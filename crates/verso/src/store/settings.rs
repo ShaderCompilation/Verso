@@ -165,6 +165,11 @@ pub struct Settings {
     /// Ask before exiting (about a running SSH server when there is one);
     /// off, exits never ask and SSH keeps running. Settings → Advanced.
     pub confirm_exit: bool,
+    /// The launcher stops Amazon's Kindle Store service (`stored`) while
+    /// Verso runs. Read by `verso.sh` from this file when Verso has started,
+    /// so it applies from the next launch; keep the key's name. Settings →
+    /// Advanced, on Kindles.
+    pub stop_kindle_store: bool,
     /// The on-screen keyboard's layouts, which Globe cycles; English alone
     /// for everyone until chosen. Settings → Display → Interface → Keyboard layouts.
     /// Read forgivingly (`read_keyboard_layouts`).
@@ -254,6 +259,7 @@ impl Default for Settings {
             daily_reading_goal_mins: 0,
             stats_group_by_book: false,
             confirm_exit: false,
+            stop_kindle_store: false,
             keyboard_layouts: vec![KeyboardLayout::En],
             highlight: Default::default(),
             ui_font: None,
@@ -615,6 +621,10 @@ mod tests {
         assert!(settings.koreader_progress, "KOReader progress is on by default, in existing files too");
         assert!(!settings.progress_sync.on, "progress sync is off");
         assert_eq!(settings.ui_font, None, "the interface font is Inter");
+        assert!(!settings.stop_kindle_store, "the Kindle Store keeps running");
+        // The launcher greps for this exact key.
+        let on = serde_json::to_string(&Settings { stop_kindle_store: true, ..Settings::default() })?;
+        assert!(on.contains(r#""stop_kindle_store":true"#), "{on}");
         assert_eq!(settings.text_files(), TextFiles { show: true, min_kb: 50 }, "text files too");
         // A minimum over the limit reads as the default; the limit itself stays.
         for (saved, read) in [(100_001, 50), (100_000, 100_000), (0, 0)] {

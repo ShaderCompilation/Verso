@@ -1,5 +1,6 @@
 //! Settings → Advanced: text shaping, hanging punctuation, confirming exit,
-//! and in developer mode the Developer screen.
+//! stopping the Kindle Store (on Kindles; the launcher reads it), and in
+//! developer mode the Developer screen.
 use crate::document::TextShaping;
 use crate::screens::developer::DeveloperScreen;
 use crate::screens::{Action, EventCx};
@@ -33,8 +34,14 @@ pub(super) fn summary(s: &Settings) -> String {
         Some(format!("{} text shaping", SHAPING_NAMES[shaping_index(s.text_shaping)])),
         s.hanging_punctuation.then(|| "hanging punctuation".into()),
         s.confirm_exit.then(|| "exit confirmation".into()),
+        (on_kindle() && s.stop_kindle_store).then(|| "Kindle Store stopped".into()),
         s.developer.then(|| "developer mode".into()),
     ])
+}
+
+/// The Kindle Store setting only means something to the Kindle launcher.
+fn on_kindle() -> bool {
+    crate::platform::device_name() == "Kindle"
 }
 
 pub(super) struct AdvancedPage {
@@ -69,6 +76,13 @@ impl Page for AdvancedPage {
                 .note("Ask before closing Verso, and whether to stop SSH if it’s running.")
                 .keywords(&["quit", "close", "ssh"]),
         ]));
+        if on_kindle() {
+            sections.push(Section::new(vec![
+                Row::switch("stop_kindle_store", "Stop the Kindle Store", s.stop_kindle_store)
+                    .note("Frees about 10 MB while Verso runs. Takes effect the next time you start Verso.")
+                    .keywords(&["memory", "ram", "amazon", "stored", "services"]),
+            ]));
+        }
         if s.developer {
             sections.push(Section::new(vec![Row::link("developer", "Developer").keywords(&["debug"])]));
         }
@@ -86,6 +100,9 @@ impl Page for AdvancedPage {
             }
             ("confirm_exit", RowEvent::Switch(on)) => {
                 save(store, cx, "exit confirmation", |s| s.confirm_exit = on);
+            }
+            ("stop_kindle_store", RowEvent::Switch(on)) => {
+                save(store, cx, "Kindle Store setting", |s| s.stop_kindle_store = on);
             }
             ("developer", RowEvent::Tap) => return Action::Push(Box::new(DeveloperScreen::new(cx.theme, cx.screen))),
             _ => {}
