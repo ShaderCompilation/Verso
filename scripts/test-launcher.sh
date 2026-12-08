@@ -2,7 +2,7 @@
 # Tests the launcher's update switch-over, journal and rollback
 # (dist/kindle/verso/verso.sh with dist/launcher/shared.sh) on a pretend Kindle: a
 # storage root in a work folder, fake Kindle commands (nothing on this
-# machine is paused or restarted) and fake Verso versions that do what each
+# machine is paused or restarted), fake upstart jobs and fake Verso versions that do what each
 # case needs: start, ask for the update, crash, panic, hang, lose power.
 #
 #   scripts/test-launcher.sh                 all cases, with /bin/sh
@@ -105,6 +105,19 @@ if [ -s "${T}/queue-${V}" ]; then
 fi
 [ -n "${b}" ] || b="$(cat "${T}/default-${V}" 2>/dev/null)"
 [ "${b}" = "silent_crash" ] || echo "fake Verso ${V} running"
+# Once, with wait-services: started, wait (up to 5 s) for the launcher's
+# stopper to stop Amazon's services, or to hang in a stop.
+if [ -f "${T}/wait-services" ]; then
+    rm -f "${T}/wait-services"
+    l="${VERSO_STORAGE_ROOT}/verso/verso.log"
+    n0="$(grep -c 'launcher: stopped Amazon' "${l}")"
+    : >"${VERSO_STARTED_MARKER}"
+    i=0
+    while [ "${i}" -lt 50 ] && [ ! -f "${T}/stop-hung" ] && [ "$(grep -c 'launcher: stopped Amazon' "${l}")" = "${n0}" ]; do
+        usleep 100000 2>/dev/null || sleep 0.1 2>/dev/null || sleep 1
+        i=$((i + 1))
+    done
+fi
 case "${b:-ok}" in
     ok) : >"${VERSO_STARTED_MARKER}"; exit 0 ;;
     stage) VERSO_TEST_STAGE=1 ${VERSO_TEST_SHELL} "${VERSO_TEST_SCRIPT}"; : >"${VERSO_STARTED_MARKER}"; exit 85 ;;
@@ -186,6 +199,49 @@ if [ -f "${VERSO_TEST_DIR}/no-status-bar" ]; then
 fi
 EOF
     chmod +x "${B}/killall"
+    # Upstart's status, start -n and stop -n, with the job states in jobs
+    # (see jobs_running). hang-stop-<job> makes its stop hang until the file
+    # goes; fail-start-<job> makes its start fail, as a pre-start that refuses.
+    cat >"${B}/status" <<'EOF'
+#!/bin/sh
+echo "status $*" >>"${VERSO_TEST_DIR}/calls"
+s="$(sed -n "s|^$1 ||p" "${VERSO_TEST_DIR}/jobs" 2>/dev/null)"
+case "${s}" in
+    '') echo "status: Unknown job: $1" >&2; exit 1 ;;
+    start/*) echo "$1 ${s}, process 1234" ;;
+    *) echo "$1 ${s}" ;;
+esac
+EOF
+    cat >"${B}/stop" <<'EOF'
+#!/bin/sh
+echo "stop $*" >>"${VERSO_TEST_DIR}/calls"
+T="${VERSO_TEST_DIR}"
+[ "$1" = -n ] && shift
+if [ -f "${T}/hang-stop-$1" ]; then
+    : >"${T}/stop-hung"
+    n=0
+    while [ -f "${T}/hang-stop-$1" ] && [ "${n}" -lt 300 ]; do
+        usleep 100000 2>/dev/null || sleep 0.1 2>/dev/null || sleep 1
+        n=$((n + 1))
+    done
+    rm -f "${T}/stop-hung"
+    exit 1
+fi
+grep -q "^$1 start/" "${T}/jobs" || { echo "stop: Unknown instance: " >&2; exit 1; }
+sed -i "s|^$1 .*|$1 stop/waiting|" "${T}/jobs"
+echo "$1 stop/waiting"
+EOF
+    cat >"${B}/start" <<'EOF'
+#!/bin/sh
+echo "start $*" >>"${VERSO_TEST_DIR}/calls"
+T="${VERSO_TEST_DIR}"
+[ "$1" = -n ] && shift
+[ -f "${T}/fail-start-$1" ] && { echo "start: Job failed to start" >&2; exit 1; }
+grep -q "^$1 stop/" "${T}/jobs" || { echo "start: Job is already running: $1" >&2; exit 1; }
+sed -i "s|^$1 .*|$1 start/running|" "${T}/jobs"
+echo "$1 start/running, process 1234"
+EOF
+    chmod +x "${B}/status" "${B}/stop" "${B}/start"
     for c in lipc-set-prop eips eips_v2; do
         printf '#!/bin/sh\necho "%s $*" >>"${VERSO_TEST_DIR}/calls"\n' "${c}" >"${B}/${c}"
     done
@@ -398,12 +454,39 @@ snapshot() {
     )
 }
 
+# Amazon's upstart jobs on the pretend Kindle: five on the launcher's list,
+# statusbar, and otav3, which isn't on it.
+UPSTART_JOBS="webreader kfxreader todo archive scanner statusbar otav3"
+
+# Every job running, as after a boot.
+jobs_running() {
+    for job in ${UPSTART_JOBS}; do
+        echo "${job} start/running"
+    done >"${W}/jobs"
+}
+
+# set_job JOB STATE: e.g. stop/waiting or start/pre-start.
+set_job() {
+    sed -i "s|^$1 .*|$1 $2|" "${W}/jobs"
+}
+
+# A Kindle without the statusbar job or JunoStatusBarDriver.
+no_status_bar() {
+    : >"${W}/no-status-bar"
+    rm -f "${W}/upstart/statusbar.conf"
+}
+
 # A fresh pretend Kindle with version 1 installed; $1 = 2 for version 2
 # installed by an update (previous/ holding version 1's files).
 fresh() {
     rm -rf "${R}" "${W}/tmp" "${W}/runs" "${W}/calls" "${W}/protocol" "${W}/steps" "${W}/rules" "${W}/rules.new" "${W}/sh-active" "${W}/ssh-running" "${W}/verso-running" "${W}/wifi-launch-state" "${W}"/prop-* "${W}/fake-dmesg" "${W}/deny-docs-rename" "${W}"/queue-* \
-        "${W}"/default-* "${W}/tmp-free" "${W}/sysfs" "${W}/prettyversion" "${W}/no-unlock" "${W}/no-status-bar" "${W}/block-unlock" "${W}/waiting"
-    mkdir -p "${R}" "${W}/tmp" "${W}/sysfs"
+        "${W}"/default-* "${W}/tmp-free" "${W}/sysfs" "${W}/prettyversion" "${W}/no-unlock" "${W}/no-status-bar" "${W}/block-unlock" "${W}/waiting" \
+        "${W}/upstart" "${W}/jobs" "${W}"/hang-stop-* "${W}"/fail-start-* "${W}/stop-hung" "${W}/wait-services"
+    mkdir -p "${R}" "${W}/tmp" "${W}/sysfs" "${W}/upstart"
+    for job in ${UPSTART_JOBS}; do
+        : >"${W}/upstart/${job}.conf"
+    done
+    jobs_running
     : >"${W}/runs"
     : >"${W}/calls"
     install_files "${R}" 1
@@ -423,7 +506,7 @@ launch() {
     (
         COUNT_STEPS="${COUNT_STEPS:-}" CRASH_AT="${1:-}" VERSO_TEST_DIR="${W}" VERSO_TEST_SCRIPT="${SELF}" VERSO_TEST_SHELL="${SH}" \
             VERSO_STORAGE_ROOT="${R}" VERSO_TMP="${W}/tmp" VERSO_FB="${W}/fb" VERSO_FB_SYSFS="${W}/sysfs" VERSO_LAUNCHER_BIN="${W}/bin" \
-            VERSO_LAUNCHER_SHELL="${SH}" VERSO_START_TIMEOUT=2 VERSO_REFUSAL_WAIT=0 \
+            VERSO_UPSTART_DIR="${W}/upstart" VERSO_LAUNCHER_SHELL="${SH}" VERSO_START_TIMEOUT=2 VERSO_REFUSAL_WAIT=0 \
             VERSO_BOOT_ID="${W}/boot-id" VERSO_PRETTYVERSION="${W}/prettyversion" \
             setsid ${SH} "${R}/verso/verso.sh" </dev/null >/dev/null 2>&1 &
         wait $!
@@ -439,7 +522,7 @@ launch_scriptlet() {
     (
         VERSO_TEST_DIR="${W}" VERSO_TEST_SCRIPT="${SELF}" VERSO_TEST_SHELL="${SH}" \
             VERSO_STORAGE_ROOT="${R}" VERSO_TMP="${W}/tmp" VERSO_FB="${W}/fb" VERSO_FB_SYSFS="${W}/sysfs" VERSO_LAUNCHER_BIN="${W}/bin" \
-            VERSO_LAUNCHER_SHELL="${SH}" VERSO_START_TIMEOUT=2 VERSO_REFUSAL_WAIT=0 \
+            VERSO_UPSTART_DIR="${W}/upstart" VERSO_LAUNCHER_SHELL="${SH}" VERSO_START_TIMEOUT=2 VERSO_REFUSAL_WAIT=0 \
             ${SH} "${R}/documents/Verso.sh" </dev/null >/dev/null 2>&1
     )
 }
@@ -467,6 +550,7 @@ reboot() {
     echo boot-2 >"${W}/boot-id"
     rm -rf "${W}/tmp"
     mkdir -p "${W}/tmp"
+    jobs_running
 }
 
 # --- Checks --------------------------------------------------------------------
@@ -542,6 +626,28 @@ ui_restored_once() {
     n="$(grep -c 'killall -STOP awesome' "${W}/calls")"
     [ "${n}" = 1 ] || fail "the Kindle UI was paused ${n} times"
     grep -q 'killall -CONT volumd' "${W}/calls" || fail "volumd wasn't resumed"
+}
+
+called() {
+    grep -q -- "$1" "${W}/calls" || fail "no call matching '$1' in: $(tr '\n' ';' <"${W}/calls")"
+}
+
+not_called() {
+    ! grep -q -- "$1" "${W}/calls" || fail "unexpected call matching '$1'"
+}
+
+logged() {
+    grep -qF -- "$1" "${R}/verso/verso.log" || fail "the log lacks '$1'"
+}
+
+# Each job given was stopped once and started once.
+services_once() {
+    for job in "$@"; do
+        n="$(grep -c "^stop -n ${job}$" "${W}/calls")"
+        [ "${n}" = 1 ] || fail "${job} was stopped ${n} times"
+        n="$(grep -c "^start -n ${job}$" "${W}/calls")"
+        [ "${n}" = 1 ] || fail "${job} was started ${n} times"
+    done
 }
 
 # --- Setup ---------------------------------------------------------------------
@@ -869,7 +975,7 @@ if [ -d "${KPM_DIR}" ]; then
         cd "${W}/kpm-v1" || exit 1
         VERSO_TEST_DIR="${W}" VERSO_TEST_SCRIPT="${SELF}" VERSO_TEST_SHELL="${SH}" \
             VERSO_STORAGE_ROOT="${R}" VERSO_TMP="${W}/tmp" VERSO_FB="${W}/fb" VERSO_FB_SYSFS="${W}/sysfs" VERSO_LAUNCHER_BIN="${W}/bin" \
-            VERSO_LAUNCHER_SHELL="${SH}" VERSO_START_TIMEOUT=2 VERSO_REFUSAL_WAIT=0 \
+            VERSO_UPSTART_DIR="${W}/upstart" VERSO_LAUNCHER_SHELL="${SH}" VERSO_START_TIMEOUT=2 VERSO_REFUSAL_WAIT=0 \
             ${SH} ./launch.sh </dev/null >/dev/null 2>&1
     ) || fail "launch.sh exited non-zero"
     wait_scriptlet 1 || fail "launch.sh did not finish running verso.sh"
@@ -883,7 +989,7 @@ if [ -d "${KPM_DIR}" ]; then
         cd "${W}/kpm-v1" || exit 1
         VERSO_TEST_DIR="${W}" VERSO_TEST_SCRIPT="${SELF}" VERSO_TEST_SHELL="${SH}" \
             VERSO_STORAGE_ROOT="${R}" VERSO_TMP="${W}/tmp" VERSO_FB="${W}/fb" VERSO_FB_SYSFS="${W}/sysfs" VERSO_LAUNCHER_BIN="${W}/bin" \
-            VERSO_LAUNCHER_SHELL="${SH}" VERSO_START_TIMEOUT=2 VERSO_REFUSAL_WAIT=0 \
+            VERSO_UPSTART_DIR="${W}/upstart" VERSO_LAUNCHER_SHELL="${SH}" VERSO_START_TIMEOUT=2 VERSO_REFUSAL_WAIT=0 \
             ${SH} ./launch.sh </dev/null >/dev/null 2>&1
     ) || fail "launch.sh (sh-active) exited non-zero"
     usleep 250000 2>/dev/null || sleep 0.25 2>/dev/null || sleep 1
@@ -1272,7 +1378,13 @@ begin "passcode: the Kindle's PIN dialog, then Verso again"
 fresh
 for _ in 1 2 3 4 5 6 7 8; do echo passcode; done >"${W}/queue-0.1.0"
 echo 1 >"${W}/tmp/verso-fb-rotate"
+: >"${W}/wait-services"
 launch
+# The PIN dialogs start no job: each is stopped once and started at the end.
+services_once kfxreader todo archive scanner statusbar
+home_line="$(grep -n 'appmgrd start' "${W}/calls" | head -n 1 | cut -d: -f1)"
+start_line="$(grep -n '^start ' "${W}/calls" | head -n 1 | cut -d: -f1)"
+[ "${start_line}" -gt "${home_line}" ] || fail "a job started before the final restore"
 # Not counted as restarts: an unlock each.
 runs_are "0.1.0 0.1.0 0.1.0 0.1.0 0.1.0 0.1.0 0.1.0 0.1.0 0.1.0"
 [ "$(grep -c 'appmgrd start' "${W}/calls")" = 1 ] || fail "Home started on a passcode handover"
@@ -1298,11 +1410,13 @@ ui_restored_once
 grep -q "lost track of the unlock (code 255)" "${R}/verso/verso.log" || fail "no line about the missing unlock"
 absent "${W}/tmp/verso-reopen"
 
-begin "passcode: unlock on a Kindle without JunoStatusBarDriver"
+begin "passcode: unlock on a Kindle without the statusbar job or JunoStatusBarDriver"
 fresh
 echo passcode >"${W}/queue-0.1.0"
-: >"${W}/no-status-bar"
+no_status_bar
 launch
+[ "$(grep -c 'killall -STOP JunoStatusBarDriver' "${W}/calls")" = 2 ] || fail "the status bar process wasn't paused for each start"
+! grep -q ' statusbar$' "${W}/calls" || fail "a statusbar job that doesn't exist was asked about"
 runs_are "0.1.0 0.1.0"
 [ "$(grep -c 'appmgrd start' "${W}/calls")" = 1 ] || fail "Home started on a passcode handover"
 [ "$(grep -c 'killall -STOP awesome' "${W}/calls")" = 2 ] || fail "the Kindle UI wasn't paused again after unlock"
@@ -1329,6 +1443,96 @@ kill -TERM "${term_pid}"
 wait "${launch_pid}" 2>/dev/null || true
 absent "${W}/tmp/verso-reopen" "${W}/tmp/verso-launcher.pid" "${W}/tmp/verso-launcher.lock"
 ui_restored_once
+
+begin "Amazon's services stopped while Verso runs"
+fresh
+set_job webreader stop/waiting
+set_job archive start/pre-start
+: >"${W}/wait-services"
+launch
+runs_are "0.1.0"
+ui_restored_once
+services_once kfxreader todo scanner statusbar
+# A job that was off, one starting, and one off the list are never touched.
+! grep -qE '^(stop|start) .*(webreader|archive)$' "${W}/calls" || fail "touched a job that wasn't running"
+! grep -q 'otav3' "${W}/calls" || fail "asked about a job off the list"
+! grep -q 'JunoStatusBarDriver' "${W}/calls" || fail "paused the status bar's process as well as its job"
+cp "${W}/jobs" "${W}/jobs.got"
+jobs_running
+set_job webreader stop/waiting
+set_job archive start/pre-start
+cmp -s "${W}/jobs" "${W}/jobs.got" || fail "jobs not as they were: $(tr '\n' ';' <"${W}/jobs.got")"
+logged "stopped Amazon's services: kfxreader todo scanner"
+logged "started Amazon's services again: kfxreader scanner todo"
+logged "left Amazon's archive alone: archive start/pre-start, process 1234"
+absent "${W}/tmp/verso-services-stopped" "${W}/tmp/verso-statusbar-stopped"
+# The status bar after awesome resumes; the others before volumd resumes.
+awesome_line="$(grep -n 'killall -CONT awesome' "${W}/calls" | cut -d: -f1)"
+bar_line="$(grep -n '^start -n statusbar$' "${W}/calls" | cut -d: -f1)"
+last_start="$(grep -n '^start ' "${W}/calls" | tail -n 1 | cut -d: -f1)"
+volumd_line="$(grep -n 'killall -CONT volumd' "${W}/calls" | cut -d: -f1)"
+[ "${bar_line}" -gt "${awesome_line}" ] || fail "the status bar started before awesome resumed"
+[ "${last_start}" -lt "${volumd_line}" ] || fail "a job started after volumd resumed"
+
+begin "Amazon's services: a killed launcher's marker"
+fresh
+printf 'todo
+notajob
+todo
+' >"${W}/tmp/verso-services-stopped"
+: >"${W}/tmp/verso-statusbar-stopped"
+set_job todo stop/waiting
+set_job statusbar stop/waiting
+launch
+runs_are "0.1.0"
+[ "$(grep -c '^start -n todo$' "${W}/calls")" = 1 ] || fail "todo wasn't started once"
+[ "$(grep -c '^start -n statusbar$' "${W}/calls")" = 1 ] || fail "statusbar wasn't started once"
+! grep -q 'notajob' "${W}/calls" || fail "started a job off the list"
+! grep -q 'JunoStatusBarDriver' "${W}/calls" || fail "paused the status bar's process while its job was stopped"
+logged "not starting notajob"
+absent "${W}/tmp/verso-services-stopped" "${W}/tmp/verso-statusbar-stopped"
+
+begin "Amazon's services: a stop that never returns"
+fresh
+: >"${W}/hang-stop-kfxreader"
+: >"${W}/wait-services"
+launch
+runs_are "0.1.0"
+ui_restored_once
+present "${W}/stop-hung"
+called '^stop -n kfxreader$'
+absent "${W}/tmp/verso-services-stopped"
+rm -f "${W}/hang-stop-kfxreader"
+
+begin "Amazon's services: a start that fails"
+fresh
+: >"${W}/fail-start-kfxreader"
+: >"${W}/wait-services"
+launch
+runs_are "0.1.0"
+ui_restored_once
+logged "couldn't start Amazon's kfxreader again"
+called '^start -n scanner$'
+called '^start -n todo$'
+absent "${W}/tmp/verso-services-stopped"
+
+begin "Amazon's services: once per launch through an install, a go back and a restart"
+fresh
+: >"${W}/wait-services"
+echo stage >"${W}/queue-0.1.0"
+printf 'restart\ngoback\n' >"${W}/queue-0.2.0"
+launch
+runs_are "0.1.0 0.2.0 0.2.0 0.1.0"
+installed_is 1
+services_once kfxreader todo archive scanner statusbar
+
+begin "a refused second launch"
+fresh
+: >"${W}/verso-running"
+launch
+runs_are ""
+[ ! -s "${W}/calls" ] || fail "a refused launch called: $(tr '\n' ';' <"${W}/calls")"
+grep -q "Verso is already running" "${R}/verso/verso.log" || fail "the refusal isn't logged"
 
 begin "restart doesn't loop"
 fresh
@@ -1740,18 +1944,6 @@ wait_call() {
         sleep 0.1
         n=$((n + 1))
     done
-}
-
-called() {
-    grep -q -- "$1" "${W}/calls" || fail "no call matching '$1' in: $(tr '\n' ';' <"${W}/calls")"
-}
-
-not_called() {
-    ! grep -q -- "$1" "${W}/calls" || fail "unexpected call matching '$1'"
-}
-
-logged() {
-    grep -qF -- "$1" "${R}/verso/verso.log" || fail "the log lacks '$1'"
 }
 
 # Nickel was stopped (Bluetooth first), Verso got Nickel's environment, and
