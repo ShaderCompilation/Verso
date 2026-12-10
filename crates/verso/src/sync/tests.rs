@@ -17,8 +17,11 @@ fn seen(timestamp: u64, position: Option<&str>) -> Seen {
 }
 
 #[test]
-fn partial_md5_matches_koreader() -> anyhow::Result<()> {
+fn book_keys_match_koreader() -> anyhow::Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // KOReader's Filename key for this name, as a kosync server stored it.
+    let named = Path::new("/mnt/us/documents/Heart in Winter, The - Kevin Barry (269).epub");
+    assert_eq!(kosync::filename_md5(named)?.0, "f4f9f043531f8d9ce4964c10e20be969");
     // `partial_md5_checksum` from KOReader's sidecar for this book. The
     // file is in the private testbooks/, so other checkouts skip it.
     let real = root.join("../../testbooks/kun-myths-ru.epub");
@@ -53,8 +56,9 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty_but_an_unreadable_on
     assert_eq!(state.device_id.len(), 32, "a new device id");
     let stamp = Stamp { size: 10, modified_secs: 1, modified_nanos: 0 };
     let key = |k: &str| Ok(Key(k.into()));
-    assert_eq!(state.key("b1", &stamp, || key("first"))?.0, "first");
-    assert_eq!(state.key("b1", &stamp, || panic!("cached"))?.0, "first");
+    let (contents, filename) = (Matching::Contents, Matching::Filename);
+    assert_eq!(state.key("b1", &stamp, contents, || key("first"))?.0, "first");
+    assert_eq!(state.key("b1", &stamp, contents, || panic!("cached"))?.0, "first");
     state.pushed.insert("b1".into(), 77);
     state.pending.insert("b1".into(), Local { position: Position("/p".into()), progress: 5000, at: 9 });
     state.refuse("b1", remote(300, "PHONE", Some("/a"), Some(0.5)), "login");
@@ -64,9 +68,26 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty_but_an_unreadable_on
     assert_eq!(loaded, state, "round trip, device id included");
     // A changed file gets a new key; a failed one leaves the cache alone.
     let changed = Stamp { modified_secs: 2, ..stamp.clone() };
-    assert!(loaded.key("b1", &changed, || Err(std::io::ErrorKind::NotFound.into())).is_err());
-    assert_eq!(loaded.key("b1", &changed, || key("second"))?.0, "second");
-    assert_eq!(loaded.key("b1", &changed, || panic!("cached"))?.0, "second");
+    assert!(loaded.key("b1", &changed, contents, || Err(std::io::ErrorKind::NotFound.into())).is_err());
+    assert_eq!(loaded.key("b1", &changed, contents, || key("second"))?.0, "second");
+    assert_eq!(loaded.key("b1", &changed, contents, || panic!("cached"))?.0, "second");
+    // Keys follow the matching; a file name one is computed every time (a
+    // renamed file keeps its stamp).
+    assert_eq!(loaded.known_key("b1", filename), None);
+    assert_eq!(loaded.key("b1", &changed, filename, || key("name"))?.0, "name");
+    assert_eq!(loaded.key("b1", &changed, filename, || key("renamed"))?.0, "renamed");
+    assert_eq!(
+        (loaded.known_key("b1", contents), loaded.known_key("b1", filename)),
+        (None, Some(Key("renamed".into())))
+    );
+    // A key saved before the matching was a choice is a file contents one.
+    let stamp_json = serde_json::to_value(&stamp)?;
+    std::fs::write(
+        &path,
+        serde_json::json!({"device_id": "ABC", "keys": {"b1": {"stamp": stamp_json, "key": "k"}}}).to_string(),
+    )?;
+    let mut old = State::load(&path)?;
+    assert_eq!(old.key("b1", &stamp, contents, || panic!("cached"))?.0, "k");
 
     // A file from before `refused` loads.
     std::fs::write(&path, r#"{"device_id":"ABC","pushed":{"b1":5}}"#)?;
@@ -116,7 +137,7 @@ fn for_login_scopes_pushed_refused_and_backfilled_while_keeping_keys_and_pending
     assert_eq!(state.login, "login-a");
     // Same login never clears or reports a change.
     let stamp = Stamp { size: 10, modified_secs: 1, modified_nanos: 0 };
-    state.key("b1", &stamp, || Ok(Key("k1".into())))?;
+    state.key("b1", &stamp, Matching::Contents, || Ok(Key("k1".into())))?;
     state.pending.insert("b1".into(), Local { position: Position("/p".into()), progress: 100, at: 1 });
     state.pushed.insert("b1".into(), 50);
     state.refuse("b2", remote(200, "PHONE", Some("/a"), None), "login-a");
@@ -132,7 +153,7 @@ fn for_login_scopes_pushed_refused_and_backfilled_while_keeping_keys_and_pending
     assert!(state.pushed.is_empty());
     assert!(state.refused.is_empty());
     assert!(!state.backfilled);
-    assert_eq!(state.known_key("b1"), Some(Key("k1".into())));
+    assert_eq!(state.known_key("b1", Matching::Contents), Some(Key("k1".into())));
     assert!(state.pending.contains_key("b1"));
 
     // Returns true even when only `backfilled` was set.
@@ -214,7 +235,8 @@ fn push_never_overwrites_a_newer_position_from_another_device() {
 fn config_reads_field_by_field() -> anyhow::Result<()> {
     let read = |json: &str| serde_json::from_str::<Config>(json);
     let full = r#"{"on":true,"check":"manual","send":"automatic","check_on_open":false,"check_on_wake":true,
-        "send_every":15,"wifi":"battery_30","preset":"other","address":"http://pc:3000","username":"me","key":"k"}"#;
+        "send_every":15,"wifi":"battery_30","preset":"other","address":"http://pc:3000","username":"me","key":"k",
+        "matching":"filename"}"#;
     let config = read(full)?;
     assert_eq!(
         (config.on, config.check, config.check_on_open, config.send_every, config.wifi, config.username.as_str()),
@@ -234,5 +256,9 @@ fn config_reads_field_by_field() -> anyhow::Result<()> {
         (false, Direction::Automatic, 5, WifiRule::Battery20)
     );
     assert_eq!(read(r#""on""#)?, Config::default());
+    // File contents keeps the fingerprint saved before matching existed.
+    let login = Config { username: "me".into(), key: "k".into(), ..Config::default() }.login();
+    assert_eq!(login.fingerprint(), "328811e6792308e236e6fc2c07c04d25");
+    assert_ne!(Login { matching: Matching::Filename, ..login.clone() }.fingerprint(), login.fingerprint());
     Ok(())
 }

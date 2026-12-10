@@ -1,13 +1,13 @@
 //! Settings → Reading → Progress sync → Sync options: when Automatic
 //! checking runs (at book open, on wake), how often Automatic sending pushes
-//! while reading, and when opening, waking and closing may turn Wi-Fi on
-//! under Automatic Wi-Fi.
+//! while reading, when opening, waking and closing may turn Wi-Fi on
+//! under Automatic Wi-Fi, and how books are matched across devices.
 use std::borrow::Cow;
 
 use crate::i18n::L10n;
 use crate::screens::{Action, EventCx};
 use crate::store::{Settings, Store};
-use crate::sync::{Direction, SEND_EVERY, WifiRule};
+use crate::sync::{Direction, Matching, SEND_EVERY, WifiRule};
 
 use super::super::model::{Page, Row, RowEvent, RowId, Section};
 use super::super::{PageId, join, save};
@@ -26,6 +26,11 @@ const WIFI_RULES: [WifiRule; 5] =
     [WifiRule::Never, WifiRule::Battery10, WifiRule::Battery20, WifiRule::Battery30, WifiRule::Always];
 fn wifi_rule_names(l10n: L10n) -> [Cow<'static, str>; 5] {
     [l10n.t("sync-opt-never"), "10%+".into(), "20%+".into(), "30%+".into(), l10n.t("sync-opt-always")]
+}
+
+const MATCHINGS: [Matching; 2] = [Matching::Contents, Matching::Filename];
+fn matching_names(l10n: L10n) -> [Cow<'static, str>; 2] {
+    [l10n.t("sync-opt-match-contents"), l10n.t("sync-opt-match-filename")]
 }
 
 /// The Sync options row's value: "Default" when every option has its default,
@@ -50,7 +55,8 @@ pub(in crate::screens::settings) fn options_summary(s: &Settings, l10n: L10n) ->
         WifiRule::Battery30 => Some("Wi-Fi 30%+".into()),
         WifiRule::Always => Some(l10n.t("sync-opt-wifi-always").into_owned()),
     };
-    let line = join(&[checks, interval, wifi]);
+    let matching = (sync.matching == Matching::Filename).then(|| l10n.t("sync-opt-by-filename").into_owned());
+    let line = join(&[checks, interval, wifi, matching]);
     if line.is_empty() { l10n.t("sync-opt-default").into_owned() } else { line }
 }
 
@@ -110,7 +116,20 @@ impl Page for SyncOptionsPage {
         .note(l10n.t(if wifi_auto { "sync-opt-wifi-auto-note" } else { "sync-opt-wifi-manual-note" }))
         .keywords(l10n.keywords("sync-opt-kw-wifi"));
 
-        vec![Section::new(vec![open_row, wake_row]), Section::new(vec![send_row]), Section::new(vec![wifi_row])]
+        let matching_row = Row::choice(
+            "matching",
+            l10n.t("sync-opt-match"),
+            matching_names(l10n),
+            Some(index(&MATCHINGS, &sync.matching)),
+        )
+        .note(l10n.t("sync-opt-match-note"))
+        .keywords(l10n.keywords("sync-opt-kw-match"));
+
+        vec![
+            Section::new(vec![open_row, wake_row]),
+            Section::new(vec![send_row]),
+            Section::new(vec![wifi_row, matching_row]),
+        ]
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
@@ -126,6 +145,9 @@ impl Page for SyncOptionsPage {
             }
             ("wifi", RowEvent::Choose(i)) => {
                 save(&self.store, cx, "settings-what-sync-options", |s| s.progress_sync.wifi = WIFI_RULES[i]);
+            }
+            ("matching", RowEvent::Choose(i)) => {
+                save(&self.store, cx, "settings-what-sync-options", |s| s.progress_sync.matching = MATCHINGS[i]);
             }
             _ => {}
         }

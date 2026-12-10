@@ -785,7 +785,7 @@ impl Worker {
         self.server(config);
         let server = &self.server.as_ref().expect("just built").2;
         let mut computed = false;
-        let key = self.state.key(id, &stamp, || {
+        let key = self.state.key(id, &stamp, config.matching, || {
             computed = true;
             server.book_key(path)
         });
@@ -818,13 +818,18 @@ impl Worker {
         };
         let mut queued = 0usize;
         for book in books {
-            if self.state.pending.contains_key(&book.id) || self.state.pushed.contains_key(&book.id) {
+            // A position queued under the other matching stays, named again.
+            let pending = self.state.pending.contains_key(&book.id);
+            let named = pending && self.state.known_key(&book.id, config.matching).is_some();
+            if named || self.state.pushed.contains_key(&book.id) {
                 continue;
             }
             if self.ensure_key(config, &book.id, &book.path).is_none() {
                 continue;
             }
-            self.state.pending.insert(book.id, book.local);
+            if !pending {
+                self.state.pending.insert(book.id, book.local);
+            }
             queued += 1;
         }
         self.state.backfilled = true;
@@ -867,7 +872,9 @@ impl Worker {
         let mut succeeded = 0usize;
         let mut last_rejected: Option<SyncError> = None;
         for id in ids {
-            let Some(key) = self.state.known_key(&id) else {
+            let Some(key) = self.state.known_key(&id, config.matching) else {
+                // Also after the matching changed: the next open, close or
+                // first Sync now (backfill) queues it again.
                 log::warn!("sync: book {id} has no key; dropping its position");
                 self.state.pending.remove(&id);
                 unsaved += 1;

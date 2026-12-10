@@ -1,12 +1,14 @@
 //! The KOReader sync protocol (kosync), which BookOrbit serves under
-//! `/api/v1/koreader`. A book is named by KOReader's partial MD5 of its
-//! file, so only byte-identical copies match across devices. Requests carry
+//! `/api/v1/koreader`. A book is named as KOReader's *Document matching
+//! method* says ([`Matching`]): by the partial MD5 of its file, so only
+//! byte-identical copies match across devices, or by the MD5 of its file
+//! name. Requests carry
 //! the username and the password's MD5 in `x-auth-user` and `x-auth-key`.
 //! A record's `progress` is an XPointer, or for paged formats KOReader's
 //! 1-based page number as text, which maps to Verso's 0-based `pdf:<page>`.
 //! Only an `http://` address gets a client that allows plain HTTP; any
 //! other refuses it, redirects included.
-use super::{Config, Key, Local, Preset, Remote, Server, SyncError};
+use super::{Config, Key, Local, Matching, Preset, Remote, Server, SyncError};
 use crate::document::{Position, pdf};
 use crate::net::{Answer, Client, FetchError};
 use md5::{Digest, Md5};
@@ -52,6 +54,7 @@ pub struct Kosync {
     key: String,
     /// This device's id (`State::device_id`), sent with every push.
     device_id: String,
+    matching: Matching,
 }
 
 impl Kosync {
@@ -69,6 +72,7 @@ impl Kosync {
             username: config.username.clone(),
             key: config.key.clone(),
             device_id: device_id.to_owned(),
+            matching: config.matching,
         }
     }
 
@@ -84,7 +88,10 @@ impl Kosync {
 
 impl Server for Kosync {
     fn book_key(&self, path: &Path) -> io::Result<Key> {
-        partial_md5(path)
+        match self.matching {
+            Matching::Contents => partial_md5(path),
+            Matching::Filename => filename_md5(path),
+        }
     }
 
     /// An empty record (`{}`) or a 404 is no progress.
@@ -218,6 +225,13 @@ pub fn partial_md5(path: &Path) -> io::Result<Key> {
         hash.update(&sample);
     }
     Ok(Key(hash.finalize().iter().map(|b| format!("{b:02x}")).collect()))
+}
+
+/// KOReader's Filename matching: the MD5 of the file's name with its
+/// extension, as the file system stores it.
+pub fn filename_md5(path: &Path) -> io::Result<Key> {
+    let name = path.file_name().ok_or_else(|| io::Error::other("no file name"))?;
+    Ok(Key(Md5::digest(name.as_encoded_bytes()).iter().map(|b| format!("{b:02x}")).collect()))
 }
 
 #[cfg(test)]

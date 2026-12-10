@@ -1,6 +1,6 @@
 use super::*;
 use crate::document::Position;
-use crate::sync::{Direction, Preset};
+use crate::sync::{Direction, Matching, Preset};
 use std::path::Path;
 
 /// A server in memory: one record per key, and every request it saw.
@@ -25,10 +25,15 @@ impl Fake {
         lock(&self.error).clone().map_or(Ok(()), Err)
     }
 }
-struct Handle(Arc<Fake>, String);
+/// The fake, this device's id and the matching: file name keys get `name:`.
+struct Handle(Arc<Fake>, String, Matching);
 impl Server for Handle {
     fn book_key(&self, path: &Path) -> std::io::Result<Key> {
-        Ok(Key(path.file_name().unwrap().to_string_lossy().into_owned()))
+        let name = path.file_name().unwrap().to_string_lossy();
+        Ok(Key(match self.2 {
+            Matching::Contents => name.into_owned(),
+            Matching::Filename => format!("name:{name}"),
+        }))
     }
     fn pull(&self, key: &Key) -> Result<Option<Remote>, SyncError> {
         self.0.answer(format!("GET {}", key.0))?;
@@ -110,9 +115,9 @@ fn setup_then(direction: Option<Direction>, reach: Box<Reach>, before: impl FnOn
     let (server, settings, read, library) = (fake.clone(), config.clone(), stored.clone(), opened.clone());
     let hooks = Hooks {
         config: Box::new(move || lock(&settings).clone()),
-        server: Box::new(move |_, device_id, bound| {
+        server: Box::new(move |config, device_id, bound| {
             lock(&server.bounds).push(bound);
-            Box::new(Handle(server.clone(), device_id.into()))
+            Box::new(Handle(server.clone(), device_id.into(), config.matching))
         }),
         reach,
         seen: Box::new(move |_| lock(&read).clone()),
@@ -789,9 +794,10 @@ fn mid_backfill_error_persists_completed_books_and_resumes_cleanly() {
     assert!(t.state().pending.is_empty());
 }
 
-/// Switching login (server or username) clears `pushed`/`refused`/`backfilled`
-/// and backfills again on the new login's first Sync now; an incomplete login
-/// does not clear state.
+/// Switching login (server, username or matching) clears
+/// `pushed`/`refused`/`backfilled` and backfills again on the new login's
+/// first Sync now, sending a position queued under the old matching under
+/// the new key; an incomplete login does not clear state.
 #[test]
 fn switching_login_clears_state_and_backfills_again_while_incomplete_login_keeps_it() {
     let t = setup(Some(Direction::Manual));
@@ -821,6 +827,22 @@ fn switching_login_clears_state_and_backfills_again_while_incomplete_login_keeps
     let state = t.state();
     assert!(state.backfilled && state.pushed.contains_key("a") && state.pushed.contains_key("b"));
     assert!(state.refused.is_empty());
+
+    // A position queued under file contents goes out under the file name.
+    t.service.send(Job::Push {
+        book: t.book.clone(),
+        local: Local { position: Position("/body/p[pending]".into()), progress: 4000, at: 50 },
+        trigger: Trigger::Close,
+        battery: None,
+    });
+    t.service.wait_idle();
+    lock(&t.config).matching = Matching::Filename;
+    let before_matching = t.fake.requests().len();
+    assert_eq!(t.sync_now(), Ok(()));
+    assert_eq!(
+        t.fake.requests()[before_matching..],
+        ["GET name:a.epub", "PUT name:a.epub /body/p[pending]", "GET name:b.epub", "PUT name:b.epub /body/p[2]"]
+    );
 }
 
 /// `flush()` sends the open book first (even over a newer `local.at`), then

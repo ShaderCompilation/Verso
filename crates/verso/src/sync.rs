@@ -227,6 +227,19 @@ pub enum Preset {
     Other,
 }
 
+/// How books are named on the server, as KOReader's *Document matching
+/// method*. Every device reading a book must use the same one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Matching {
+    /// KOReader's partial MD5 of the file: only byte-identical copies match.
+    #[default]
+    Contents,
+    /// The MD5 of the file's name: copies with the same name match, whatever
+    /// their bytes (Calibre sends each device its own conversion).
+    Filename,
+}
+
 /// The kosync key for a password: its MD5 in lowercase hex. The password
 /// itself is never stored.
 pub fn password_key(password: &str) -> String {
@@ -280,6 +293,7 @@ pub struct Config {
     pub username: String,
     /// The MD5 of the password, in hex.
     pub key: String,
+    pub matching: Matching,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -295,6 +309,7 @@ impl Default for Config {
             address: String::new(),
             username: String::new(),
             key: String::new(),
+            matching: Matching::default(),
         }
     }
 }
@@ -307,13 +322,15 @@ impl Config {
     pub fn sends_automatically(&self) -> bool {
         self.on && self.send == Direction::Automatic
     }
-    /// The server and account, without the directions and options.
+    /// The server, account and book naming, without the directions and
+    /// options.
     pub fn login(&self) -> Login {
         Login {
             preset: self.preset,
             address: self.address.clone(),
             username: self.username.clone(),
             key: self.key.clone(),
+            matching: self.matching,
         }
     }
     /// The address (KOReader's server has its own), username and password
@@ -324,15 +341,17 @@ impl Config {
             && !self.key.is_empty()
     }
 }
-/// The server and account of a [`Config`]: what a 401 stop, the last
-/// result and the remembered refusals belong to. Changing a direction or
-/// an option keeps them.
+/// The server, account and book naming of a [`Config`]: what a 401 stop,
+/// the last result and the remembered refusals belong to. Changing a
+/// direction or an option keeps them; changing the naming points every
+/// book at another server record, so it doesn't.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Login {
     pub preset: Preset,
     pub address: String,
     pub username: String,
     pub key: String,
+    pub matching: Matching,
 }
 impl Login {
     /// A hash of the login, for `sync-state.json`, which keeps no address,
@@ -343,6 +362,11 @@ impl Login {
         for part in [format!("{:?}", self.preset).as_str(), &self.address, &self.username, &self.key] {
             hash.update(part.as_bytes());
             hash.update([0]);
+        }
+        // Only the non-default naming: fingerprints saved before it existed
+        // stay valid.
+        if self.matching != Matching::Contents {
+            hash.update(format!("{:?}", self.matching).as_bytes());
         }
         hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
     }
@@ -370,6 +394,7 @@ impl<'de> Deserialize<'de> for Config {
             address: field(&v, "address").unwrap_or(d.address),
             username: field(&v, "username").unwrap_or(d.username),
             key: field(&v, "key").unwrap_or(d.key),
+            matching: field(&v, "matching").unwrap_or(d.matching),
         })
     }
 }

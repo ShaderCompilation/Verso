@@ -1,5 +1,5 @@
 //! `<data>/sync-state.json`, owned by the sync thread alone: this device's
-//! id, each book's key by library stamp, the server's timestamp of our last
+//! id, each book's key by library stamp and [`Matching`], the server's timestamp of our last
 //! push per book, the positions still to send, and the server records that
 //! stopped one of our sends (`refused`, answered from memory when an open or
 //! wake doesn't reach the server; `service` drops them). `pushed`, `refused`
@@ -9,7 +9,7 @@
 //! rebuilt, so a missing or broken file loads empty (a broken one set aside
 //! as `.bad`) with a new device id; load it once and keep it. One that can't
 //! be read isn't replaced: the worker reads it again before each job.
-use super::{Key, Local, Remote};
+use super::{Key, Local, Matching, Remote};
 use crate::library::Stamp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -53,6 +53,9 @@ pub struct State {
 struct CachedKey {
     stamp: Stamp,
     key: Key,
+    /// Keys saved before matching was a choice are file contents ones.
+    #[serde(default)]
+    matching: Matching,
 }
 
 impl State {
@@ -72,10 +75,10 @@ impl State {
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         crate::store::atomic(path, self)
     }
-    /// The book's cached key, whatever its stamp: a pending position was
-    /// read from the file the key was computed for.
-    pub fn known_key(&self, id: &str) -> Option<Key> {
-        self.keys.get(id).map(|c| c.key.clone())
+    /// The book's cached key under `matching`, whatever its stamp: a
+    /// pending position was read from the file the key was computed for.
+    pub fn known_key(&self, id: &str, matching: Matching) -> Option<Key> {
+        self.keys.get(id).filter(|c| c.matching == matching).map(|c| c.key.clone())
     }
     /// Remembers the record that stopped a send of book `id`, unless a newer
     /// one is remembered or it is over [`MAX_REFUSED_BYTES`], dropping the
@@ -111,15 +114,24 @@ impl State {
         self.backfilled = false;
         cleared
     }
-    /// The book's key, computed when the file's stamp isn't the cached
-    /// one's (a changed file gets a new key). `compute` is
+    /// The book's key, computed when the file's stamp or `matching` isn't
+    /// the cached one's (a changed file gets a new key). A file name key is
+    /// always computed: a renamed file keeps its stamp. `compute` is
     /// `Server::book_key`.
-    pub fn key(&mut self, id: &str, stamp: &Stamp, compute: impl FnOnce() -> io::Result<Key>) -> io::Result<Key> {
-        if let Some(cached) = self.keys.get(id).filter(|c| c.stamp == *stamp) {
+    pub fn key(
+        &mut self,
+        id: &str,
+        stamp: &Stamp,
+        matching: Matching,
+        compute: impl FnOnce() -> io::Result<Key>,
+    ) -> io::Result<Key> {
+        if let Some(cached) =
+            self.keys.get(id).filter(|c| c.stamp == *stamp && c.matching == matching && matching == Matching::Contents)
+        {
             return Ok(cached.key.clone());
         }
         let key = compute()?;
-        self.keys.insert(id.to_owned(), CachedKey { stamp: stamp.clone(), key: key.clone() });
+        self.keys.insert(id.to_owned(), CachedKey { stamp: stamp.clone(), key: key.clone(), matching });
         Ok(key)
     }
 }
