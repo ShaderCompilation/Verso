@@ -911,7 +911,8 @@ mod tests {
         writer.save_language(DetectedLanguage { code: "fr".into(), reliable: true, version: 1 });
         let seen = crate::koreader::Seen { modified: 7, position: Position("/k".into()) };
         writer.save_seen(seen.clone());
-        let sync_seen = crate::sync::Seen { timestamp: 9, device_id: "PHONE".into(), position: None };
+        let sync_seen =
+            crate::sync::Seen { timestamp: 9, device_id: "PHONE".into(), position: None, ..Default::default() };
         writer.save_sync_seen(sync_seen.clone());
         let view = PdfView { view: crate::document::pdf::View::Columns, crop: false, ..PdfView::default() };
         writer.save_pdf_view(view.clone());

@@ -183,6 +183,7 @@ fn remote(body: &[u8]) -> Result<Option<Remote>, SyncError> {
         device: text("device_name").or_else(|| text("device")).unwrap_or_default().to_owned(),
         device_id: text("device_id").unwrap_or_default().to_owned(),
         timestamp,
+        ..Default::default()
     }))
 }
 

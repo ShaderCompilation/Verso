@@ -10,10 +10,19 @@ fn remote(timestamp: u64, device_id: &str, position: Option<&str>, percent: Opti
         device: "Phone".into(),
         device_id: device_id.into(),
         timestamp,
+        ..Default::default()
     }
 }
 fn seen(timestamp: u64, position: Option<&str>) -> Seen {
-    Seen { timestamp, device_id: "PHONE".into(), position: position.map(|p| Position(p.into())) }
+    Seen { timestamp, device_id: "PHONE".into(), position: position.map(|p| Position(p.into())), ..Default::default() }
+}
+
+/// Read under a file name key.
+fn named(remote: Remote, key: &str) -> Remote {
+    remote.read_under(Matching::Filename, &Key(key.into()))
+}
+fn named_seen(timestamp: u64, key: &str) -> Seen {
+    Seen::of(&named(remote(timestamp, "PHONE", None, None), key))
 }
 
 #[test]
@@ -52,13 +61,15 @@ fn book_keys_match_koreader() -> anyhow::Result<()> {
 fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty_but_an_unreadable_one_fails() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = State::path(dir.path());
+    let book = dir.path().join("b1.epub");
+    std::fs::write(&book, "a book")?;
     let mut state = State::load(&path)?;
     assert_eq!(state.device_id.len(), 32, "a new device id");
     let stamp = Stamp { size: 10, modified_secs: 1, modified_nanos: 0 };
     let key = |k: &str| Ok(Key(k.into()));
     let (contents, filename) = (Matching::Contents, Matching::Filename);
-    assert_eq!(state.key("b1", &stamp, contents, || key("first"))?.0, "first");
-    assert_eq!(state.key("b1", &stamp, contents, || panic!("cached"))?.0, "first");
+    assert_eq!(state.key("b1", &book, &stamp, contents, || key("first"))?.0, "first");
+    assert_eq!(state.key("b1", &book, &stamp, contents, || panic!("cached"))?.0, "first");
     state.pushed.insert("b1".into(), 77);
     state.pending.insert("b1".into(), Local { position: Position("/p".into()), progress: 5000, at: 9 });
     state.refuse("b1", remote(300, "PHONE", Some("/a"), Some(0.5)), "login");
@@ -68,18 +79,28 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty_but_an_unreadable_on
     assert_eq!(loaded, state, "round trip, device id included");
     // A changed file gets a new key; a failed one leaves the cache alone.
     let changed = Stamp { modified_secs: 2, ..stamp.clone() };
-    assert!(loaded.key("b1", &changed, contents, || Err(std::io::ErrorKind::NotFound.into())).is_err());
-    assert_eq!(loaded.key("b1", &changed, contents, || key("second"))?.0, "second");
-    assert_eq!(loaded.key("b1", &changed, contents, || panic!("cached"))?.0, "second");
+    assert!(loaded.key("b1", &book, &changed, contents, || Err(std::io::ErrorKind::NotFound.into())).is_err());
+    assert_eq!(loaded.key("b1", &book, &changed, contents, || key("second"))?.0, "second");
+    assert_eq!(loaded.key("b1", &book, &changed, contents, || panic!("cached"))?.0, "second");
     // Keys follow the matching; a file name one is computed every time (a
     // renamed file keeps its stamp).
     assert_eq!(loaded.known_key("b1", filename), None);
-    assert_eq!(loaded.key("b1", &changed, filename, || key("name"))?.0, "name");
-    assert_eq!(loaded.key("b1", &changed, filename, || key("renamed"))?.0, "renamed");
+    assert_eq!(loaded.key("b1", &book, &changed, filename, || key("name"))?.0, "name");
+    assert_eq!(loaded.key("b1", &book, &changed, filename, || key("renamed"))?.0, "renamed");
     assert_eq!(
         (loaded.known_key("b1", contents), loaded.known_key("b1", filename)),
         (None, Some(Key("renamed".into())))
     );
+    // A file name key holds while its file is there.
+    std::fs::rename(&book, dir.path().join("moved.epub"))?;
+    assert_eq!(loaded.known_key("b1", filename), None);
+    // A new key forgets what was sent and refused under the old one.
+    loaded.pushed.insert("b1".into(), 77);
+    loaded.refuse("b1", remote(400, "PHONE", Some("/a"), Some(0.5)), "login");
+    assert_eq!(loaded.key("b1", &book, &changed, filename, || key("renamed"))?.0, "renamed");
+    assert!(loaded.pushed.contains_key("b1") && loaded.refused.contains_key("b1"), "same key");
+    loaded.key("b1", &book, &changed, filename, || key("moved"))?;
+    assert!(loaded.pushed.is_empty() && loaded.refused.is_empty());
     // A key saved before the matching was a choice is a file contents one.
     let stamp_json = serde_json::to_value(&stamp)?;
     std::fs::write(
@@ -87,7 +108,7 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty_but_an_unreadable_on
         serde_json::json!({"device_id": "ABC", "keys": {"b1": {"stamp": stamp_json, "key": "k"}}}).to_string(),
     )?;
     let mut old = State::load(&path)?;
-    assert_eq!(old.key("b1", &stamp, contents, || panic!("cached"))?.0, "k");
+    assert_eq!(old.key("b1", &book, &stamp, contents, || panic!("cached"))?.0, "k");
 
     // A file from before `refused` loads.
     std::fs::write(&path, r#"{"device_id":"ABC","pushed":{"b1":5}}"#)?;
@@ -137,7 +158,7 @@ fn for_login_scopes_pushed_refused_and_backfilled_while_keeping_keys_and_pending
     assert_eq!(state.login, "login-a");
     // Same login never clears or reports a change.
     let stamp = Stamp { size: 10, modified_secs: 1, modified_nanos: 0 };
-    state.key("b1", &stamp, Matching::Contents, || Ok(Key("k1".into())))?;
+    state.key("b1", Path::new("b1.epub"), &stamp, Matching::Contents, || Ok(Key("k1".into())))?;
     state.pending.insert("b1".into(), Local { position: Position("/p".into()), progress: 100, at: 1 });
     state.pushed.insert("b1".into(), 50);
     state.refuse("b2", remote(200, "PHONE", Some("/a"), None), "login-a");
@@ -208,6 +229,31 @@ fn offer_follows_koreaders_rules() {
         ("same page", remote(100, "PHONE", at("/a"), None), None, 0, Some(3), Record),
         ("not in the book", remote(100, "PHONE", at("/a"), None), None, 0, None, Record),
         ("ours, same page", remote(100, "KINDLE", at("/a"), None), None, 0, Some(3), Nothing),
+        // Seen under another key (a renamed file, the other matching): not this record.
+        (
+            "seen under another name",
+            named(remote(100, "PHONE", at("/a"), None), "x"),
+            Some(named_seen(200, "y")),
+            0,
+            Some(9),
+            Show,
+        ),
+        (
+            "seen under this name",
+            named(remote(100, "PHONE", at("/a"), None), "x"),
+            Some(named_seen(200, "x")),
+            0,
+            Some(9),
+            Nothing,
+        ),
+        (
+            "seen before names",
+            named(remote(100, "PHONE", at("/a"), None), "x"),
+            Some(seen(200, None)),
+            0,
+            Some(9),
+            Show,
+        ),
     ];
     for (name, remote, seen, pushed, page, want) in cases {
         assert_eq!(offer(&remote, "KINDLE", seen.as_ref(), pushed, 3, page), want, "{name}");
@@ -225,6 +271,13 @@ fn push_never_overwrites_a_newer_position_from_another_device() {
         ("as old as our push", Some(remote(450, "PHONE", at, None)), None, 450, true),
         ("seen (Stay here)", Some(remote(500, "PHONE", at, None)), Some(seen(500, at)), 450, true),
         ("percentage only, newer", Some(remote(500, "PHONE", None, Some(0.4))), None, 0, false),
+        (
+            "seen under another name",
+            Some(named(remote(500, "PHONE", at, None), "x")),
+            Some(named_seen(500, "y")),
+            0,
+            false,
+        ),
     ];
     for (name, remote, seen, pushed, want) in cases {
         assert_eq!(may_push(remote.as_ref(), "KINDLE", seen.as_ref(), pushed), want, "{name}");

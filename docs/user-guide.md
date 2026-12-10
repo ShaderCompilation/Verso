@@ -949,7 +949,9 @@ The **Sync options** page sets when the Automatic directions run:
 - **Match books by** sets how the server tells which book is which: *File
   contents* (the default) or *File name*. Pick the same as your other devices.
   In KOReader this is the **Document matching method**, and its *Binary*
-  setting is *File contents*.
+  setting is *File contents*. With *File name*, renaming a book's file makes
+  it a different book on the server: its position goes out under the new
+  name.
 
 When another device read further, Verso shows the same card KOReader's own
 progress check uses: *"Phone: p. 214 · 62% · 2 hours ago"*, with **Stay here**

@@ -55,6 +55,7 @@ impl Server for Handle {
             device: "Verso".into(),
             device_id: self.1.clone(),
             timestamp,
+            ..Default::default()
         };
         lock(&self.0.records).insert(key.0.clone(), remote);
         Ok(timestamp)
@@ -113,6 +114,7 @@ fn setup_then(direction: Option<Direction>, reach: Box<Reach>, before: impl FnOn
     let stored = Arc::new(Mutex::new(None));
     let opened = Arc::new(Mutex::new(None));
     let (server, settings, read, library) = (fake.clone(), config.clone(), stored.clone(), opened.clone());
+    let paths = opened.clone();
     let hooks = Hooks {
         config: Box::new(move || lock(&settings).clone()),
         server: Box::new(move |config, device_id, bound| {
@@ -122,6 +124,10 @@ fn setup_then(direction: Option<Direction>, reach: Box<Reach>, before: impl FnOn
         reach,
         seen: Box::new(move |_| lock(&read).clone()),
         opened_books: Box::new(move || lock(&library).clone()),
+        book_paths: Box::new(move || {
+            let books = lock(&paths).clone().unwrap_or_default();
+            books.into_iter().map(|b| (b.id, b.path)).collect()
+        }),
     };
     before(&data);
     let service = Arc::new(Service::with(State::path(&data), hooks));
@@ -153,6 +159,7 @@ impl Setup {
             device: "Phone".into(),
             device_id: device_id.into(),
             timestamp,
+            ..Default::default()
         };
         lock(&self.fake.records).insert(key.into(), remote);
     }
@@ -334,8 +341,10 @@ fn a_refused_push_is_answered_from_memory_until_dealt_with() {
     t.record("PHONE", 600);
     t.push("/body/p[2]");
     assert!(t.state().refused.contains_key("a"));
-    let seen =
-        Book { seen: Some(Seen { timestamp: 600, device_id: "PHONE".into(), position: None }), ..t.book.clone() };
+    let seen = Book {
+        seen: Some(Seen { timestamp: 600, device_id: "PHONE".into(), position: None, ..Default::default() }),
+        ..t.book.clone()
+    };
     t.service.send(Job::Push {
         book: seen,
         local: Local { position: Position("/body/p[3]".into()), progress: 1, at: 2 },
@@ -843,6 +852,57 @@ fn switching_login_clears_state_and_backfills_again_while_incomplete_login_keeps
         t.fake.requests()[before_matching..],
         ["GET name:a.epub", "PUT name:a.epub /body/p[pending]", "GET name:b.epub", "PUT name:b.epub /body/p[2]"]
     );
+}
+
+/// A pending position whose key no longer holds (the matching changed, or a
+/// file name key's file was renamed) is named again from the library's file
+/// before it goes out, not dropped.
+#[test]
+fn a_pending_book_is_named_again_from_its_file_now() {
+    let t = setup(Some(Direction::Manual));
+    let queue = |position: &str| {
+        t.service.send(Job::Push {
+            book: t.book.clone(),
+            local: Local { position: Position(position.into()), progress: 4000, at: 50 },
+            trigger: Trigger::Close,
+            battery: None,
+        });
+        t.service.wait_idle();
+    };
+    let flush = || {
+        lock(&t.config).send = Direction::Automatic;
+        t.service.send(Job::Flush { trigger: Trigger::Joined, battery: None });
+        t.service.wait_idle();
+        lock(&t.config).send = Direction::Manual;
+    };
+    *lock(&t.opened) = Some(vec![opened("a", t.book.path.clone(), "/body/p[1]", 20)]);
+    queue("/body/p[1]");
+    lock(&t.config).matching = Matching::Filename;
+    flush();
+    assert_eq!(t.fake.requests(), ["GET name:a.epub", "PUT name:a.epub /body/p[1]"], "the other matching");
+
+    queue("/body/p[2]");
+    let renamed = t.data.join("renamed.epub");
+    std::fs::rename(&t.book.path, &renamed).unwrap();
+    *lock(&t.opened) = Some(vec![opened("a", renamed, "/body/p[2]", 30)]);
+    let before = t.fake.requests().len();
+    flush();
+    assert_eq!(t.fake.requests()[before..], ["GET name:renamed.epub", "PUT name:renamed.epub /body/p[2]"]);
+
+    // A book deleted since keeps the name it was read with.
+    let renamed = t.data.join("renamed.epub");
+    t.service.send(Job::Push {
+        book: Book { path: renamed.clone(), ..t.book.clone() },
+        local: Local { position: Position("/body/p[3]".into()), progress: 4000, at: 60 },
+        trigger: Trigger::Close,
+        battery: None,
+    });
+    t.service.wait_idle();
+    std::fs::remove_file(&renamed).unwrap();
+    *lock(&t.opened) = Some(Vec::new());
+    let before = t.fake.requests().len();
+    flush();
+    assert_eq!(t.fake.requests()[before..], ["GET name:renamed.epub", "PUT name:renamed.epub /body/p[3]"]);
 }
 
 /// `flush()` sends the open book first (even over a newer `local.at`), then

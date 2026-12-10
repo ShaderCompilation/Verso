@@ -5,7 +5,8 @@
 //! wake doesn't reach the server; `service` drops them). `pushed`, `refused`
 //! and `backfilled` (the first *Sync now*'s backfill ran) belong to `login`
 //! and are cleared when it changes ([`State::for_login`]); the keys and
-//! `pending` stay, as they don't depend on the account. Everything here can be
+//! `pending` stay, as they don't depend on the account. A book's `pushed` and
+//! `refused` are also cleared when its key changes: they were the old key's. Everything here can be
 //! rebuilt, so a missing or broken file loads empty (a broken one set aside
 //! as `.bad`) with a new device id; load it once and keep it. One that can't
 //! be read isn't replaced: the worker reads it again before each job.
@@ -56,6 +57,9 @@ struct CachedKey {
     /// Keys saved before matching was a choice are file contents ones.
     #[serde(default)]
     matching: Matching,
+    /// The file it was computed for: a file name key holds while it's there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path: Option<PathBuf>,
 }
 
 impl State {
@@ -75,9 +79,22 @@ impl State {
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         crate::store::atomic(path, self)
     }
-    /// The book's cached key under `matching`, whatever its stamp: a
-    /// pending position was read from the file the key was computed for.
+    /// The book's cached key under `matching` for sending a pending
+    /// position. A file contents key holds whatever the stamp: the position
+    /// was read from the file it was computed for. A file name key holds
+    /// while its file is still there; after a rename the book needs naming
+    /// again.
     pub fn known_key(&self, id: &str, matching: Matching) -> Option<Key> {
+        self.keys
+            .get(id)
+            .filter(|c| c.matching == matching)
+            .filter(|c| matching == Matching::Contents || c.path.as_deref().is_some_and(Path::is_file))
+            .map(|c| c.key.clone())
+    }
+    /// The book's last key under `matching`, held or not: a pending position
+    /// whose book can't be named again (its file is gone) still goes out
+    /// under the name it was read with.
+    pub fn last_key(&self, id: &str, matching: Matching) -> Option<Key> {
         self.keys.get(id).filter(|c| c.matching == matching).map(|c| c.key.clone())
     }
     /// Remembers the record that stopped a send of book `id`, unless a newer
@@ -114,13 +131,15 @@ impl State {
         self.backfilled = false;
         cleared
     }
-    /// The book's key, computed when the file's stamp or `matching` isn't
-    /// the cached one's (a changed file gets a new key). A file name key is
-    /// always computed: a renamed file keeps its stamp. `compute` is
+    /// The book's key for the file at `path`, computed when the file's stamp
+    /// or `matching` isn't the cached one's (a changed file gets a new key).
+    /// A file name key is always computed: a renamed file keeps its stamp.
+    /// A new key forgets the book's `pushed` and `refused`. `compute` is
     /// `Server::book_key`.
     pub fn key(
         &mut self,
         id: &str,
+        path: &Path,
         stamp: &Stamp,
         matching: Matching,
         compute: impl FnOnce() -> io::Result<Key>,
@@ -131,7 +150,12 @@ impl State {
             return Ok(cached.key.clone());
         }
         let key = compute()?;
-        self.keys.insert(id.to_owned(), CachedKey { stamp: stamp.clone(), key: key.clone(), matching });
+        if self.keys.get(id).is_some_and(|c| c.key != key || c.matching != matching) {
+            self.pushed.remove(id);
+            self.refused.remove(id);
+        }
+        let cached = CachedKey { stamp: stamp.clone(), key: key.clone(), matching, path: Some(path.to_owned()) };
+        self.keys.insert(id.to_owned(), cached);
         Ok(key)
     }
 }
