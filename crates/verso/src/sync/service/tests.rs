@@ -511,6 +511,32 @@ fn a_failed_wake_check_is_retried_while_the_book_is_open() {
     assert_eq!(t.fake.requests().len(), before, "nothing to check or send");
 }
 
+/// A due check outlives a wake that doesn't check, and runs at once when a
+/// successful Test connection ends the back-off early.
+#[test]
+fn a_due_check_survives_a_wake_without_checks_and_an_early_end_of_the_back_off() {
+    let t = setup(Some(Direction::Automatic));
+    lock(&t.config).check_on_wake = false;
+    t.service.set_open(t.book.clone(), 1);
+    *lock(&t.fake.error) = Some(SyncError::Network("network unreachable".into()));
+    t.pull(Trigger::Open);
+    t.pull(Trigger::Wake);
+    *lock(&t.fake.error) = None;
+    let before = t.fake.requests().len();
+    t.service.end_backoff();
+    t.service.wait_idle();
+    assert_eq!(t.fake.requests()[before..], ["GET a.epub"], "the open's check, after the wake");
+
+    *lock(&t.fake.error) = Some(SyncError::Network("network unreachable".into()));
+    t.pull(Trigger::Open);
+    *lock(&t.fake.error) = None;
+    let check = t.service.ask(Asker::Settings, Ask::Check);
+    t.service.wait_idle();
+    let before = before + 2;
+    assert_eq!(t.fake.requests()[before..], ["check", "GET a.epub"], "checked without waiting");
+    assert_eq!(t.service.answer(check), Some(Ok(())));
+}
+
 /// Each asker takes only its own answer, a rebuilt page finds its question
 /// again, Off answers too, and answers nobody takes don't pile up.
 #[test]

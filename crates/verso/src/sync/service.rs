@@ -597,9 +597,14 @@ impl Worker {
     fn run(mut self, rx: mpsc::Receiver<Message>) {
         loop {
             // A back-off with positions still to send or a check due
-            // retries by itself.
-            let retry = self.backoff.until.filter(|_| !self.state.pending.is_empty() || self.check_due.is_some());
+            // retries by itself. A check still due after the back-off
+            // ended early (a successful Test connection) runs now.
+            let retry = match self.backoff.until {
+                Some(until) => (!self.state.pending.is_empty() || self.check_due.is_some()).then_some(until),
+                None => self.check_due.map(|_| Instant::now()),
+            };
             let message = match retry {
+                Some(until) if until <= Instant::now() => Message::Job(self.retry()),
                 Some(until) => match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
                     Ok(message) => message,
                     Err(mpsc::RecvTimeoutError::Timeout) => Message::Job(self.retry()),
@@ -682,8 +687,11 @@ impl Worker {
                     && self.sends(&config)
                     && !self.state.pending.is_empty();
                 let blocked = self.backoff.blocked(Instant::now());
-                // A check the back-off stops waits for its end.
-                self.check_due = (checks && blocked).then_some(generation);
+                // A check the back-off stops waits for its end. A trigger
+                // that doesn't check keeps one already due.
+                if checks {
+                    self.check_due = blocked.then_some(generation);
+                }
                 // Reach only for a request: a pull answered from memory
                 // holds no Wi-Fi.
                 let wants = (checks || sends) && !blocked;
@@ -1023,6 +1031,9 @@ impl Worker {
         let result = self.in_time().and_then(|()| self.server(config).pull(&key));
         self.outcome(config, result.as_ref().map(|_| ()).map_err(Clone::clone));
         let remote = result?;
+        if self.check_due == Some(generation) {
+            self.check_due = None;
+        }
         // The server is authoritative: what it has now, even nothing,
         // supersedes the record it had when it stopped our send.
         if self.state.refused.get(&book.id).is_some_and(|old| remote.as_ref() != Some(old)) {
