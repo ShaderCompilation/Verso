@@ -93,10 +93,11 @@ impl Api {
         self.auth.lock_unpoisoned()
     }
 
-    /// The code the Kindle shows, and how often it has changed.
-    pub fn code(&self) -> (String, u64) {
+    /// The code the Kindle shows (`None` when none is required), and how
+    /// often it has changed.
+    pub fn code(&self) -> (Option<String>, u64) {
         let auth = self.auth();
-        (auth.code().to_owned(), auth.revision())
+        ((!auth.is_open()).then(|| auth.code().to_owned()), auth.revision())
     }
 
     /// Removes any uncommitted loose-file dictionary staging batches.
@@ -244,6 +245,8 @@ impl Api {
         };
         let result = self.auth().login(request.client, &attempt.code, Instant::now());
         match result {
+            // An empty token is open mode: no cookie to set.
+            Login::Ok(token) if token.is_empty() => Response::json(200, &json!({ "ok": true })),
             Login::Ok(token) => Response::json(200, &json!({ "ok": true }))
                 .header("Set-Cookie", format!("{}={token}; Path=/; HttpOnly; SameSite=Strict", auth::COOKIE)),
             Login::Wrong => Response::json(401, &json!({ "error": "wrong" })),
@@ -396,11 +399,19 @@ mod tests {
         client_with_l10n(L10n::default)
     }
 
+    fn open_client() -> Client {
+        client_with_auth(Auth::open(), L10n::default)
+    }
+
     fn client_with_l10n(l10n: impl Fn() -> L10n + Send + Sync + 'static) -> Client {
+        client_with_auth(Auth::with_code("4827".into()), l10n)
+    }
+
+    fn client_with_auth(auth: Auth, l10n: impl Fn() -> L10n + Send + Sync + 'static) -> Client {
         let changes = Arc::new(AtomicUsize::new(0));
         let api = Arc::new(
             Api::new(
-                Auth::with_code("4827".into()),
+                auth,
                 Context {
                     port: 80,
                     names: Box::new(|| vec!["192.168.1.42".into(), "verso.local".into()]),
@@ -519,6 +530,33 @@ mod tests {
     }
 
     #[test]
+    fn open_mode_needs_no_sign_in_but_keeps_the_other_gates() {
+        let c = open_client();
+        let status = "GET /api/status HTTP/1.1\r\nHost: verso.local\r\n";
+        // No cookie: signed in at once.
+        assert_eq!(send(&c, status, "").0, 200);
+        // A stale cookie doesn't matter either.
+        let stale = format!("{status}Cookie: {}=00\r\n", auth::COOKIE);
+        assert_eq!(send(&c, &stale, "").0, 200);
+        // Login accepts anything and sets no cookie.
+        let (code, head, _) = login(&c, "anything");
+        assert_eq!(code, 200);
+        assert!(!head.contains("Set-Cookie"), "{head}");
+        assert_eq!(login(&c, "4827").0, 200, "a stale #code= fragment still signs in");
+        // The Host check still refuses other names and rebinding logins.
+        let evil = "GET /api/status HTTP/1.1\r\nHost: evil.example\r\n";
+        assert_eq!(send(&c, evil, "").0, 403);
+        let rebound = LOGIN.replace("verso.local", "evil.example");
+        assert_eq!(send(&c, &rebound, "{\"code\":\"4827\"}").0, 403);
+        // Writes still need X-Verso-Request.
+        let write = "DELETE /api/status HTTP/1.1\r\nHost: verso.local\r\n";
+        assert_eq!(send(&c, write, "").0, 403);
+        let write = format!("{write}X-Verso-Request: 1\r\n");
+        assert_eq!(send(&c, &write, "").0, 404);
+        assert_eq!(c.api.code(), (None, 0));
+    }
+
+    #[test]
     fn a_refusal_doesnt_wait_for_the_body() {
         let c = client();
         let mut stream = TcpStream::connect(c.server.addr()).unwrap();
@@ -550,9 +588,10 @@ mod tests {
         assert_eq!((status, body.as_str()), (401, "{\"error\":\"new-code\"}"));
         assert_eq!(c.changes.load(Ordering::SeqCst), 1, "the Kindle is told to show the new code");
         let (code, revision) = c.api.code();
-        assert_ne!(code, "4827");
+        assert_ne!(code.as_deref(), Some("4827"));
         assert_eq!(revision, 1);
         // This address now waits twice as long between attempts.
+        let code = code.unwrap();
         let (status, head, _) = login(&c, &code);
         assert_eq!(status, 429);
         assert!(head.contains("Retry-After: 2"), "{head}");

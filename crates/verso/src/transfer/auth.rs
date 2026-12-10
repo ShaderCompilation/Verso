@@ -1,5 +1,6 @@
-//! Who may use the web app a 4-digit code shown on the Kindle, a session cookie for a
-//! browser that entered it, and the Host check against DNS rebinding.
+//! Who may use the web app: a 4-digit code shown on the Kindle (or, when
+//! the user turned it off, anyone on the same Wi-Fi), a session cookie for
+//! a browser that entered it, and the Host check against DNS rebinding.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -49,11 +50,23 @@ pub struct Auth {
     sessions: Vec<String>,
     /// Counts code changes, so the screen knows to redraw it.
     revision: u64,
+    /// No code required: anyone on the same Wi-Fi is signed in. The Host
+    /// check and the `X-Verso-Request` header still apply (in `api.rs`).
+    open: bool,
 }
 
 impl Auth {
     pub fn with_code(code: String) -> Self {
-        Self { code, attempts: HashMap::new(), sessions: Vec::new(), revision: 0 }
+        Self { code, attempts: HashMap::new(), sessions: Vec::new(), revision: 0, open: false }
+    }
+
+    /// No code required (the user turned it off for this session).
+    pub fn open() -> Self {
+        Self { code: String::new(), attempts: HashMap::new(), sessions: Vec::new(), revision: 0, open: true }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
     }
 
     pub fn code(&self) -> &str {
@@ -65,6 +78,12 @@ impl Auth {
     }
 
     pub fn login(&mut self, client: IpAddr, attempt: &str, now: Instant) -> Login {
+        // Open mode: anything is accepted, with no token to hand out — a
+        // stale `#code=` fragment from an old QR still lands in the app.
+        if self.open {
+            let _ = (client, attempt, now);
+            return Login::Ok(String::new());
+        }
         if let Some(seen) = self.attempts.get(&client)
             && let left = seen.wait.saturating_sub(now.saturating_duration_since(seen.last))
             && !left.is_zero()
@@ -108,7 +127,7 @@ impl Auth {
     }
 
     pub fn signed_in(&self, token: Option<&str>) -> bool {
-        token.is_some_and(|token| self.sessions.iter().any(|s| same(s.as_bytes(), token.as_bytes())))
+        self.open || token.is_some_and(|token| self.sessions.iter().any(|s| same(s.as_bytes(), token.as_bytes())))
     }
 }
 
@@ -219,6 +238,21 @@ mod tests {
         assert_eq!(auth.login(OTHER, "4827", at(7)), Login::Wrong, "the old code no longer works");
         let code = auth.code().to_owned();
         assert!(matches!(auth.login(OWNER, &code, at(6)), Login::Ok(_)));
+    }
+
+    #[test]
+    fn open_mode_signs_everyone_in_without_a_code() {
+        let start = Instant::now();
+        let mut auth = Auth::open();
+        assert!(auth.is_open());
+        assert!(auth.signed_in(None));
+        assert!(auth.signed_in(Some("anything")));
+        // No throttling or rotation, and no token to hand out.
+        for attempt in ["", "0000", "4827", "longer than a code"] {
+            assert_eq!(auth.login(OWNER, attempt, start), Login::Ok(String::new()), "{attempt:?}");
+            assert_eq!(auth.login(OTHER, attempt, start), Login::Ok(String::new()), "{attempt:?}");
+        }
+        assert_eq!(auth.revision(), 0);
     }
 
     #[test]

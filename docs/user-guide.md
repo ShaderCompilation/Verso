@@ -822,7 +822,11 @@ transfer**.
 
 On a phone or computer on the same Wi-Fi network, scan the **QR code** on the
 Kindle's screen to sign straight in, or open **`http://verso.local`** (or the
-IP address shown) in a browser and enter the **4-digit pairing code**.
+IP address shown) in a browser and enter the **4-digit pairing code**. If you
+don't want to type the code each time, turn **Require code** off in
+**Settings → Wi-Fi & transfer**. Then anyone on the same Wi-Fi network can
+open the page without a code, so only do that on a network you trust. The
+change applies the next time you open Wi-Fi transfer.
 
 The page uses the same language as Verso's interface.
 
@@ -1094,8 +1098,9 @@ Two pages are worth a note:
 - **Language** (in Display → Interface) sets the language of Verso's menus,
   buttons and messages: English or Russian. The change applies at once, with
   one full refresh. Text that isn't translated yet shows in English.
-- **Wi-Fi & transfer** has Wi-Fi, Automatic Wi-Fi, Wi-Fi transfer and the **SSH
-  server**. The SSH server is Dropbear with `sftp-server`, on port 2222. It
+- **Wi-Fi & transfer** has Wi-Fi, Automatic Wi-Fi, Wi-Fi transfer, **Require
+  code** for the web app, and the **SSH server**. The SSH server is Dropbear
+  with `sftp-server`, on port 2222. It
   accepts only key logins, with the keys in
   `/mnt/us/verso/ssh/authorized_keys`, and announces itself as `verso.local`.
   Turning Wi-Fi off here also stops SSH, and turning Wi-Fi back on doesn't
@@ -1200,5 +1205,6 @@ read through the text file before sharing it publicly.
 - **Right-to-left text files:** an Arabic or Hebrew `.txt` book must be saved
   as UTF-8 or UTF-16. Older Arabic and Hebrew encodings aren't recognised in
   text files.
-- **Wi-Fi transfer** uses plain HTTP on your local network and is protected
-  only by the pairing code, so use it only on networks you trust.
+- **Wi-Fi transfer** uses plain HTTP on your local network. By default it is
+  protected only by the pairing code, and with **Require code** off it isn't
+  protected at all, so use it only on networks you trust.

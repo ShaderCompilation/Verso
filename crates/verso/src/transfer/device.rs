@@ -59,6 +59,9 @@ pub struct Device {
     /// code, and a phase shown without starting anything.
     pub display_port: Option<u16>,
     pub code: Option<String>,
+    /// Simulator captures: `code=none` turns the code off for the session,
+    /// whatever the saved setting says.
+    pub require_code: Option<bool>,
     pub forced: Option<Phase>,
     /// The activity list to start with.
     pub activity: Vec<Activity>,
@@ -108,6 +111,7 @@ fn device(data: PathBuf, wifi: Arc<wifi::Keeper>) -> Device {
         idle: IDLE,
         display_port: None,
         code: None,
+        require_code: None,
         forced: None,
         activity: Vec::new(),
         edited: false,
@@ -117,7 +121,8 @@ fn device(data: PathBuf, wifi: Arc<wifi::Keeper>) -> Device {
 /// The simulator serves on 127.0.0.1:8080 (VERSO_TRANSFER_PORT), with no
 /// firewall and Wi-Fi of its own, with Automatic mode off. VERSO_SIM_TRANSFER, a comma-separated list, sets it
 /// up for captures: `kindle` shows a Kindle's address and name, `code=NNNN`
-/// fixes the code, `activity` fills the list, `wifi-off` starts with Wi-Fi
+/// fixes the code, `code=none` turns the code off for the session,
+/// `activity` fills the list, `wifi-off` starts with Wi-Fi
 /// off, `edited` counts Verso's data as edited (the Restart sheet), and
 /// `phase=starting|waiting|no-network|idle|slept|no-wifi|port` shows that
 /// state without starting anything.
@@ -159,7 +164,8 @@ pub fn simulator(storage: PathBuf, options: &str) -> Device {
         network_wait: NETWORK_WAIT,
         idle: IDLE,
         display_port: kindle_like.then_some(80),
-        code: value("code").map(str::to_owned),
+        code: value("code").filter(|c| *c != "none").map(str::to_owned),
+        require_code: (value("code") == Some("none")).then_some(false),
         forced,
         activity: if has("activity") { sample_activity() } else { Vec::new() },
         edited: has("edited"),
@@ -336,6 +342,7 @@ pub mod fake {
             idle: Duration::from_millis(400),
             display_port: None,
             code: None,
+            require_code: None,
             forced: None,
             activity: Vec::new(),
             edited: false,

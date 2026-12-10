@@ -124,7 +124,8 @@ pub struct Snapshot {
     pub hostname: Option<String>,
     /// The port in the addresses shown (80 on the Kindle).
     pub port: u16,
-    pub code: String,
+    /// The code to show, or `None` when none is required this session.
+    pub code: Option<String>,
     pub activity: Vec<Activity>,
 }
 
@@ -144,9 +145,13 @@ impl Snapshot {
     }
 
     /// What the QR code holds: the IP, and the code in the fragment, which
-    /// browsers don't send to the server.
+    /// browsers don't send to the server (omitted when no code is required).
     pub fn qr_url(&self) -> Option<String> {
-        Some(format!("{}/#code={}", self.ip_url()?, self.code))
+        let base = self.ip_url()?;
+        Some(match &self.code {
+            Some(code) => format!("{base}/#code={code}"),
+            None => format!("{base}/"),
+        })
     }
 }
 
@@ -160,6 +165,9 @@ pub struct Session {
     /// The name to advertise (`Settings::hostname`).
     label: String,
     developer: bool,
+    /// Whether this session asks for the code (`Settings::transfer_code`),
+    /// captured at start like `developer`.
+    require_code: bool,
     /// The last code shown: a new start never shows the same one.
     last_code: String,
     /// Set when any dictionary is installed or deleted during this session, so
@@ -266,6 +274,7 @@ impl Session {
         waker: Waker,
         label: String,
         developer: bool,
+        require_code: bool,
     ) -> Self {
         let initial_activity: Vec<(u64, Activity)> =
             device.activity.iter().cloned().enumerate().map(|(i, a)| (i as u64 + 1, a)).collect();
@@ -297,6 +306,7 @@ impl Session {
             waker,
             label,
             developer,
+            require_code,
             last_code: String::new(),
             dictionaries_changed: Arc::new(AtomicBool::new(false)),
             library_changed: Arc::new(AtomicBool::new(false)),
@@ -306,19 +316,24 @@ impl Session {
     }
 
     fn spawn(&mut self) {
-        let code = match &self.device.code {
-            Some(code) => code.clone(),
-            None => loop {
-                let code = auth::random_code();
-                if code != self.last_code {
-                    break code;
-                }
-            },
+        let auth = if self.require_code {
+            let code = match &self.device.code {
+                Some(code) => code.clone(),
+                None => loop {
+                    let code = auth::random_code();
+                    if code != self.last_code {
+                        break code;
+                    }
+                },
+            };
+            self.last_code = code.clone();
+            Auth::with_code(code)
+        } else {
+            Auth::open()
         };
-        self.last_code = code.clone();
         // Made before locking: it reads the names, which takes the lock.
         let store = self.store.clone();
-        let api = Arc::new(Api::new(Auth::with_code(code), self.context()).with_l10n(move || store.l10n()));
+        let api = Arc::new(Api::new(auth, self.context()).with_l10n(move || store.l10n()));
         {
             let mut state = self.shared.lock();
             state.stop = false;
@@ -423,7 +438,7 @@ impl Session {
 
     pub fn snapshot(&self) -> Snapshot {
         let state = self.shared.lock();
-        let code = state.api.as_ref().map(|api| api.code().0).unwrap_or_default();
+        let code = state.api.as_ref().and_then(|api| api.code().0);
         Snapshot {
             phase: state.phase,
             address: state.address,

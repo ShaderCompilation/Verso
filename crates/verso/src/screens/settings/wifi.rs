@@ -151,6 +151,13 @@ impl Page for WifiPage {
                 Row::link("transfer", l10n.t("wifi-transfer"))
                     .enabled(!self.switching())
                     .keywords(l10n.keywords("wifi-kw-transfer")),
+                Row::switch(
+                    "transfer_code",
+                    l10n.t("wifi-transfer-code-label"),
+                    self.env.store.settings().transfer_code,
+                )
+                .keywords(l10n.keywords("wifi-kw-code"))
+                .note(l10n.t("wifi-transfer-code-note")),
             ]),
             Section::labelled(
                 l10n.t("wifi-section-developers"),
@@ -183,6 +190,9 @@ impl Page for WifiPage {
             ("transfer", RowEvent::Tap) if !self.switching() => {
                 let (store, waker) = (self.env.store.clone(), self.env.waker.clone());
                 return Action::Push(Box::new(TransferScreen::new(cx.theme, cx.screen, store, waker)));
+            }
+            ("transfer_code", RowEvent::Switch(on)) => {
+                save(&self.env.store, cx, "settings-what-transfer-code", |s| s.transfer_code = on);
             }
             ("ssh", RowEvent::Switch(on)) if !self.switching() => {
                 let hostname = self.env.store.settings().hostname;
@@ -301,6 +311,24 @@ mod tests {
         assert!(page.can_auto_turn());
         page.page.net.wifi_pending = Some(true);
         assert!(!page.can_auto_turn() && page.busy());
+    }
+
+    /// The code switch just saves the setting; it applies from the next
+    /// Wi-Fi transfer start (the session captures it like the hostname).
+    #[test]
+    fn require_code_switch_saves_the_setting() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+        let mut page = SettingsPage::new(&t, screen, store.clone(), WifiPage::new(env(&store)).opened());
+        draw(&mut page, &t, screen);
+        assert!(store.settings().transfer_code, "on by default");
+        for on in [false, true] {
+            let switch = page.control("transfer_code");
+            tap(&mut page, &t, screen, switch);
+            assert_eq!(store.settings().transfer_code, on);
+            draw(&mut page, &t, screen);
+        }
     }
 
     #[test]
