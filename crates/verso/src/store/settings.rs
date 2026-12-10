@@ -147,6 +147,11 @@ pub struct Settings {
     /// Automatic Wi-Fi: off until something needs it (`wifi::Keeper`).
     /// On for existing users too.
     pub wifi_auto: bool,
+    /// Whether Wi-Fi transfer asks for the 4-digit code: anyone on the
+    /// same Wi-Fi can open the web app without it. On by default, in
+    /// existing files too. Settings → Wi-Fi & transfer.
+    #[serde(default = "default_true")]
+    pub transfer_code: bool,
     /// What the sleep screen shows. Settings → Display → Sleep screen, like
     /// the two below. The removed `sleep_screen` key is ignored.
     pub sleep_show: SleepShow,
@@ -194,6 +199,10 @@ pub struct Settings {
 
 fn default_language() -> String {
     crate::i18n::DEFAULT_CODE.to_owned()
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// [`Settings::light`]: the platform's `Frontlight`, in its own scale.
@@ -265,6 +274,7 @@ impl Default for Settings {
             dark_pictures: DarkPictures::default(),
             dark_full_updates: false,
             wifi_auto: true,
+            transfer_code: true,
             sleep_show: SleepShow::default(),
             sleep_order: SleepOrder::default(),
             sleep_fit: SleepFit::default(),
@@ -623,6 +633,12 @@ mod tests {
         assert!(settings.koreader_progress, "KOReader progress is on by default, in existing files too");
         assert!(!settings.progress_sync.on, "progress sync is off");
         assert_eq!(settings.ui_font, None, "the interface font is Inter");
+        assert!(settings.transfer_code, "Wi-Fi transfer asks for the code by default, in existing files too");
+        let no_code: Settings = serde_json::from_str(r#"{"transfer_code":false}"#)?;
+        assert!(!no_code.transfer_code);
+        let json = serde_json::to_string(&no_code)?;
+        assert!(json.contains(r#""transfer_code":false"#), "{json}");
+        assert!(!serde_json::from_str::<Settings>(&json)?.transfer_code);
         assert_eq!(settings.text_files(), TextFiles { show: true, min_kb: 50 }, "text files too");
         // A minimum over the limit reads as the default; the limit itself stays.
         for (saved, read) in [(100_001, 50), (100_000, 100_000), (0, 0)] {

@@ -219,6 +219,8 @@ impl TransferScreen {
         }
         let library = store.library_worker(waker.clone());
         let cover_pause = Some(library.pause_covers());
+        // A simulator capture can turn the code off whatever the setting says.
+        let require_code = device.require_code.unwrap_or(settings.transfer_code);
         let session = Session::start(
             Arc::new(device),
             store.clone(),
@@ -226,6 +228,7 @@ impl TransferScreen {
             waker,
             settings.hostname.clone(),
             settings.developer,
+            require_code,
         );
         let snapshot = session.snapshot();
         let revision = session.revision();
@@ -413,15 +416,29 @@ impl TransferScreen {
             draw_qr(cx, Rect::new(x, y, side, side), qr);
         }
         let c = Rect::new(x + side + gap, y, code_w, side);
-        cx.section_label(&l10n.t("transfer-code-label"), Rect::new(c.x, c.y + t.mm(2.0), c.w, t.mm(8.0)));
-        let digits = TextStyle::new(t.pt(28.0), Weight::SemiBold, Family::Sans).tracking(0.25);
-        cx.line(&self.snapshot.code, digits, Rect::new(c.x, c.y + t.mm(10.0), c.w, t.mm(14.0)), HAlign::Left);
-        cx.paragraph(
-            &l10n.t("transfer-code-note"),
-            t.small.gray(INK2),
-            Rect::new(c.x, c.y + t.mm(25.0), c.w, t.mm(12.0)),
-            HAlign::Left,
-        );
+        match &self.snapshot.code {
+            Some(code) => {
+                cx.section_label(&l10n.t("transfer-code-label"), Rect::new(c.x, c.y + t.mm(2.0), c.w, t.mm(8.0)));
+                let digits = TextStyle::new(t.pt(28.0), Weight::SemiBold, Family::Sans).tracking(0.25);
+                cx.line(code, digits, Rect::new(c.x, c.y + t.mm(10.0), c.w, t.mm(14.0)), HAlign::Left);
+                cx.paragraph(
+                    &l10n.t("transfer-code-note"),
+                    t.small.gray(INK2),
+                    Rect::new(c.x, c.y + t.mm(25.0), c.w, t.mm(12.0)),
+                    HAlign::Left,
+                );
+            }
+            None => {
+                // No code required: same block, so nothing jumps.
+                cx.section_label(&l10n.t("transfer-no-code-label"), Rect::new(c.x, c.y + t.mm(2.0), c.w, t.mm(8.0)));
+                cx.paragraph(
+                    &l10n.t("transfer-no-code-note"),
+                    t.body.gray(INK2),
+                    Rect::new(c.x, c.y + t.mm(10.0), c.w, t.mm(24.0)),
+                    HAlign::Left,
+                );
+            }
+        }
     }
 
     fn draw_message(&self, cx: &mut DrawCx, heading: &str, note: &str) {
@@ -747,7 +764,7 @@ mod tests {
             assert!(started.elapsed() < Duration::from_secs(5));
             std::thread::sleep(Duration::from_millis(10));
         }
-        let code = screen.session.snapshot().code;
+        let code = screen.session.snapshot().code.expect("a code this session");
 
         // Sign in and start an upload that stalls mid-body.
         let mut login = TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -1019,7 +1036,7 @@ mod tests {
             stream.read_to_string(&mut response).unwrap();
             response
         };
-        let code = screen.session.snapshot().code;
+        let code = screen.session.snapshot().code.expect("a code this session");
         let login = send("POST /api/login HTTP/1.1\r\n".into(), format!("{{\"code\":\"{code}\"}}").as_bytes());
         let cookie = login.lines().find_map(|l| l.strip_prefix("Set-Cookie: ")).unwrap().split(';').next().unwrap();
         let book = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/library3.epub"))

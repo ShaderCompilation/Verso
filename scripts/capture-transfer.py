@@ -4,7 +4,8 @@ the two ways in: Settings → Wi-Fi & transfer and the library's top bar.
 
 Run cargo build first. Outputs live in gitignored screenshots/transfer/.
 VERSO_SIM_TRANSFER sets each state up (see transfer/device.rs): `kindle`
-shows a Kindle's name and address, `code=` fixes the code, `activity`
+shows a Kindle's name and address, `code=` fixes the code (`code=none`
+shows the screen with the code turned off), `activity`
 fills the list and `phase=` shows a state without starting anything. The
 ready states really serve on 127.0.0.1 (VERSO_TRANSFER_PORT, default 8080).
 """
@@ -15,6 +16,7 @@ OUT = sim.out_dir('transfer')
 TRANSFER = {
     'ready': 'kindle,code=4827,activity',
     'ready-empty': 'kindle,code=4827',
+    'ready-no-code': 'kindle,code=none',
     'ready-simulator': 'code=4827',
     'starting': 'phase=starting',
     'waiting': 'phase=waiting',
