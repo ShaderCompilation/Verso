@@ -304,6 +304,7 @@ pub fn is_safe_path(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tear_pbt::prelude::*;
 
     fn file(path: &str, content: &[u8], mode: u32) -> FileEntry {
         FileEntry { path: path.into(), size: content.len() as u64, sha256: sha256_hex(content), mode }
@@ -466,5 +467,115 @@ mod tests {
         let mut m = manifest();
         m.components[1] = component("launcher", "verso", vec![file("versos", b"x", MODE_FILE)]);
         m.validate().unwrap();
+    }
+
+    // --- Tear PBT: global case-insensitive path ownership ---
+    //
+    // `validate` folds case only within one component (the `folded` set at
+    // the top of the file loop) and the global owned-set / ancestor walk are
+    // case-sensitive. On FAT storage, letter case is ignored, so ownership
+    // must be decided case-insensitively across the whole manifest: two
+    // components must never claim paths that differ only by case, and a file
+    // must never sit where a case-variant folder of another file is needed.
+
+    /// The full installed paths a manifest claims, as `install/path`.
+    fn owned_paths(m: &Manifest) -> Vec<String> {
+        m.components.iter().flat_map(|c| c.files.iter().map(move |f| format!("{}/{}", c.install, f.path))).collect()
+    }
+
+    /// True when two distinct owned paths case-fold to the same string.
+    fn has_case_collision(paths: &[String]) -> bool {
+        let mut seen = HashSet::new();
+        for p in paths {
+            if !seen.insert(p.to_lowercase()) {
+                // Exact duplicates also land here; both must be rejected.
+                return true;
+            }
+        }
+        false
+    }
+
+    /// True when one owned path is a proper, case-folded ancestor of another:
+    /// e.g. owned "x/A" and owned "x/a/b" collide on FAT.
+    fn has_case_ancestor(paths: &[String]) -> bool {
+        let folded: HashSet<String> = paths.iter().map(|p| p.to_lowercase()).collect();
+        for p in paths {
+            let lower = p.to_lowercase();
+            let mut folder = lower.as_str();
+            while let Some((parent, _)) = folder.rsplit_once('/') {
+                if folded.contains(parent) {
+                    return true;
+                }
+                folder = parent;
+            }
+        }
+        false
+    }
+
+    fn manifest_case_gen() -> Gen<Manifest> {
+        // Tiny pool so case collisions and case-variant ancestors are common.
+        let path = r#gen::constant_from(["a", "A", "a/b", "A/b", "b", "B"]);
+        let one_component = |id: &'static str| {
+            let install = r#gen::constant_from(["verso", "Verso", "verso/fonts", "VERSO"]);
+            r#gen::tuple((install, r#gen::vec(path.clone(), 1..=2))).map(move |(install, paths)| {
+                let mut files: Vec<FileEntry> =
+                    paths.iter().map(|p| file(p, format!("{id}:{p}").as_bytes(), MODE_FILE)).collect();
+                files.sort_by(|a, b| a.path.cmp(&b.path));
+                files.dedup_by(|a, b| a.path == b.path);
+                component(id, install, files)
+            })
+        };
+        r#gen::tuple((one_component("app"), one_component("fonts"))).map(|(c1, c2)| Manifest {
+            format: FORMAT,
+            version: "0.3.0".parse().unwrap(),
+            released: "2026-12-01".into(),
+            notes: "Faster page turns.".into(),
+            details: String::new(),
+            components: vec![c1, c2],
+        })
+    }
+
+    // KNOWN BUG (real, on unmodified code): `validate` only case-folds within
+    // a single component. The global owned-set and ancestor walk are
+    // case-sensitive, so cross-component case collisions (comp1 `verso/A.ttf`
+    // vs comp2 `verso/a.ttf`) and case-variant file/folder ancestors pass
+    // validation while colliding on FAT. Minimal counterexample (replay: see
+    // the test report): owned `verso/a` (app) and `verso/A/b` (fonts) are
+    // accepted. Remove `#[should_panic]` once ownership is case-folded
+    // globally (manifest.rs `validate`, the `folded` set / `owned` set).
+    // Reproduce: PBT_REPLAY=tpbt1_VFBCVAEAwvbMsF3s8mUIAAQAAAEAAAYAAAIAAAQAAAEAAwYAAAIADAAACAQACAQABAMAAQEBAwIBAgMCAQQEBAMEAQEFAwIFAgMGAWJUnns cargo test -p verso-update validate_rejects_global_case_collisions
+    #[tear_pbt::test]
+    #[should_panic(expected = "Minimal counterexample")]
+    fn validate_rejects_global_case_collisions() {
+        property(manifest_case_gen(), |cx, m| {
+            let paths = owned_paths(&m);
+            let collide = has_case_collision(&paths);
+            let ancestor = has_case_ancestor(&paths);
+            if collide {
+                cx.collect("case-collision");
+            }
+            if ancestor {
+                cx.collect("case-ancestor");
+            }
+            if collide || ancestor {
+                // On FAT every owned path differing only by case is the same
+                // file, and a case-fold ancestor is both file and folder.
+                prop_assert!(m.validate().is_err(), "case collision/ancestor must be rejected: {paths:?}");
+            }
+        })
+        // Pinned so the known bug fails deterministically on every seed.
+        .xfail_example(Manifest {
+            format: FORMAT,
+            version: "0.3.0".parse().unwrap(),
+            released: "2026-12-01".into(),
+            notes: String::new(),
+            details: String::new(),
+            components: vec![
+                component("app", "verso", vec![file("a", b"a", MODE_FILE)]),
+                component("fonts", "verso", vec![file("A/b", b"b", MODE_FILE)]),
+            ],
+        })
+        .failure_dir("none")
+        .check();
     }
 }

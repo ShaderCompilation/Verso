@@ -11,3 +11,6 @@ repository.workspace = true
 
 [dependencies]
 libc = { workspace = true }
+
+[dev-dependencies]
+tear-pbt = { git = "https://github.com/anomalyco/tear" }

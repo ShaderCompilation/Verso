@@ -217,6 +217,55 @@ fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
     }
 }
 
+/// KNOWN BUG (property hunt): `clean_label` is documented idempotent, but a
+/// control char dropped after `strip_label_prefix` can reassemble a "Page "/"p. "
+/// prefix: "Pa\x00ge 12" cleans to "Page 12", which cleans again to "12".
+/// Fix (not done here): strip the prefix again after dropping control chars, or
+/// treat control chars as whitespace when checking the prefix boundary.
+/// `runs` is raised and the token pool weighted toward prefix fragments +
+/// control chars so the bug shape is found on essentially every seed (at the
+/// default 100 runs detection was unreliable: 1 hit in a measured batch of 6).
+#[tear_pbt::test(runs = 500)]
+#[should_panic(expected = "Minimal counterexample")]
+fn clean_label_is_idempotent_and_well_formed() {
+    use tear_pbt::prelude::*;
+
+    // Tokens chosen so prefix words, separators and control chars abut:
+    // prefix stripping, whitespace collapsing and truncation all interact.
+    // The pool is weighted toward the bug's ingredients — prefix fragments
+    // ("Pa", "ge", "P", "AGE", "p") and control chars — because a control
+    // char dropped after prefix stripping can reassemble a strippable prefix.
+    let token = r#gen::frequency([
+        (3, r#gen::constant_from(["Pa", "ge", "P", "AGE", "page", "Page"])),
+        (3, r#gen::constant_from(["\x00", "\x01"])),
+        (2, r#gen::constant_from([" ", "\t", "\n"])),
+        (2, r#gen::constant_from(["p.", "p. ", "Page ", "12", "340", "iv"])),
+        (1, r#gen::constant_from(["é", "🙂", "Introduction", "", "…", "a", ".", "aa"])),
+    ]);
+    let joined = r#gen::vec(token, 0..=6).map(|parts| parts.concat());
+    // Occasionally a label longer than the 256-byte inspection bound.
+    let huge =
+        r#gen::vec(r#gen::constant_from(["é", "🙂", "Page ", "12", "\x00", " "]), 0..=160).map(|parts| parts.concat());
+    let labels = r#gen::frequency([(9, joined), (1, huge)]);
+
+    tear_pbt::property(labels, |cx, raw| {
+        let _ = cx;
+        let once = clean_label(&raw);
+        // The documented contract.
+        prop_assert_eq!(clean_label(&once), once, "clean_label not idempotent for {raw:?}");
+        prop_assert!(once.chars().count() <= MAX_PAGE_LABEL_CHARS, "too long: {once:?} from {raw:?}");
+        prop_assert!(!once.chars().any(char::is_control), "control char in {once:?} from {raw:?}");
+        let trimmed = once.trim();
+        prop_assert_eq!(trimmed, once.as_str(), "edge whitespace in {once:?} from {raw:?}");
+        prop_assert!(!once.contains("  "), "multi-space run in {once:?} from {raw:?}");
+    })
+    // Pinned so the known bug fails deterministically on every seed; random
+    // detection at 500 runs was still unreliable.
+    .xfail_example("page\0 Pa".to_string())
+    .failure_dir("none")
+    .check();
+}
+
 #[test]
 fn font_packs_are_scanned_only_in_their_folder() {
     let tmp = tempfile::tempdir().unwrap();

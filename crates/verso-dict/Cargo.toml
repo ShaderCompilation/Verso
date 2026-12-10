@@ -41,3 +41,4 @@ required-features = ["build"]
 
 [dev-dependencies]
 tempfile = { workspace = true }
+tear-pbt = { git = "https://github.com/anomalyco/tear" }

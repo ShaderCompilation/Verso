@@ -84,3 +84,4 @@ verso-dict = { path = "../verso-dict", features = ["build"] }
 verso-update = { path = "../verso-update", features = ["release"] }
 # Tests compress .tar.bz2 dictionary archives; the app only decodes them.
 bzip2 = "0.6.1"
+tear-pbt = { git = "https://github.com/anomalyco/tear" }

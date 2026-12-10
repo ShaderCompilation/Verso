@@ -179,6 +179,133 @@ mod tests {
         assert_eq!(cells[4], Rect::new(0, 25, 25, 25));
     }
 
+    /// KNOWN BUG (property hunt): when `gap * (n - 1) > len` the free space is
+    /// clamped to 0 but positions still advance by the full gap, so cells
+    /// escape the parent: Rect(0,0,10,10).columns(4,5) puts a cell at x=15,
+    /// right edge 15 > 10. Fix (not done here): shrink the effective gap to
+    /// `len / (n - 1)` (or clamp positions) when the gaps don't fit.
+    #[tear_pbt::test]
+    #[should_panic(expected = "Minimal counterexample")]
+    fn columns_rows_and_grid_exactly_fill_parent() {
+        use tear_pbt::prelude::*;
+
+        // One input drives columns, rows and a grid over the same parent.
+        let inputs = r#gen::tuple((
+            r#gen::i32_range(-50..=50),
+            r#gen::i32_range(-50..=50),
+            r#gen::i32_range(0..=400),
+            r#gen::i32_range(0..=400),
+            r#gen::usize_range(0..=9),
+            r#gen::usize_range(0..=9),
+            r#gen::i32_range(0..=80),
+            r#gen::i32_range(0..=80),
+        ));
+
+        tear_pbt::property(inputs, |cx, (x, y, w, h, n, m, gap_x, gap_y)| {
+            let _ = cx;
+            let parent = Rect::new(x, y, w, h);
+
+            fn check_span(
+                parent_start: i32,
+                parent_len: i32,
+                cells: &[(i32, i32)], // (start, size) along the span axis
+                gap: i32,
+                what: &str,
+            ) {
+                // Exact fill at both ends.
+                prop_assert!(!cells.is_empty(), "{what}: no cells");
+                prop_assert_eq!(cells[0].0, parent_start, "{what}: first cell not at parent start");
+                prop_assert_eq!(
+                    cells.last().unwrap().0 + cells.last().unwrap().1,
+                    parent_start + parent_len,
+                    "{what}: last cell does not end at parent end"
+                );
+                // Contained, with non-negative sizes.
+                for &(start, size) in cells {
+                    prop_assert!(size >= 0, "{what}: negative size");
+                    prop_assert!(
+                        start >= parent_start && start + size <= parent_start + parent_len,
+                        "{what}: cell ({start},{size}) escapes [{parent_start},{}]",
+                        parent_start + parent_len
+                    );
+                }
+                // Successive separation is exactly the gap.
+                for pair in cells.windows(2) {
+                    prop_assert_eq!(pair[1].0 - (pair[0].0 + pair[0].1), gap, "{what}: wrong gap");
+                }
+                // Ordered and pairwise interior-disjoint.
+                for pair in cells.windows(2) {
+                    prop_assert!(pair[0].0 <= pair[1].0, "{what}: not ordered");
+                }
+                for i in 0..cells.len() {
+                    for j in (i + 1)..cells.len() {
+                        let overlap =
+                            (cells[i].0 + cells[i].1).min(cells[j].0 + cells[j].1) - cells[i].0.max(cells[j].0);
+                        prop_assert!(overlap <= 0, "{what}: cells {i} and {j} overlap");
+                    }
+                }
+                // Sizes differ by at most one, larger first.
+                for pair in cells.windows(2) {
+                    prop_assert!(
+                        pair[0].1 >= pair[1].1 && pair[0].1 - pair[1].1 <= 1,
+                        "{what}: sizes {:?} then {:?}",
+                        pair[0].1,
+                        pair[1].1
+                    );
+                }
+            }
+
+            // Columns (feasible and infeasible gaps alike).
+            if n == 0 {
+                prop_assert!(parent.columns(0, gap_x).is_empty(), "columns(0) must be empty");
+            } else {
+                let cols = parent.columns(n, gap_x);
+                prop_assert_eq!(cols.len(), n);
+                for (i, c) in cols.iter().enumerate() {
+                    prop_assert_eq!(parent.column(n, gap_x, i), *c, "column(i) != columns()[i]");
+                    prop_assert_eq!((c.y, c.h), (parent.y, parent.h), "column spans full height");
+                }
+                let spans: Vec<(i32, i32)> = cols.iter().map(|c| (c.x, c.w)).collect();
+                check_span(parent.x, parent.w, &spans, gap_x, "columns");
+            }
+
+            // Rows, symmetrically.
+            if m == 0 {
+                prop_assert!(parent.rows(0, gap_y).is_empty(), "rows(0) must be empty");
+            } else {
+                let rows = parent.rows(m, gap_y);
+                prop_assert_eq!(rows.len(), m);
+                for r in &rows {
+                    prop_assert_eq!((r.x, r.w), (parent.x, parent.w), "row spans full width");
+                }
+                let spans: Vec<(i32, i32)> = rows.iter().map(|r| (r.y, r.h)).collect();
+                check_span(parent.y, parent.h, &spans, gap_y, "rows");
+            }
+
+            // Grid: row-major cells agree with `column`/`rows` spans.
+            if n > 0 && m > 0 {
+                let colspans: Vec<(i32, i32)> = parent.columns(n, gap_x).iter().map(|c| (c.x, c.w)).collect();
+                let rowspans: Vec<(i32, i32)> = parent.rows(m, gap_y).iter().map(|r| (r.y, r.h)).collect();
+                for idx in 0..n * m {
+                    let cell = parent.grid_cell(n, m, gap_x, gap_y, idx);
+                    let (cx, cw) = colspans[idx % n];
+                    let (ry, rh) = rowspans[idx / n];
+                    prop_assert_eq!(cell, Rect::new(cx, ry, cw, rh), "grid_cell({idx}) not row-major");
+                    prop_assert!(parent.contains_rect(&cell), "grid cell escapes parent");
+                }
+                let grid = parent.grid(n, m, gap_x, gap_y);
+                prop_assert_eq!(grid.len(), n * m);
+                for (idx, cell) in grid.iter().enumerate() {
+                    prop_assert_eq!(*cell, parent.grid_cell(n, m, gap_x, gap_y, idx));
+                }
+            }
+        })
+        // Pinned so the known bug fails deterministically on every seed.
+        .xfail_example((0, 0, 0, 0, 0usize, 2usize, 0, 1))
+        .failure_dir("none")
+        .check();
+    }
+
     #[test]
     fn centring_and_touch_targets() {
         let r = Rect::new(0, 0, 100, 60);
