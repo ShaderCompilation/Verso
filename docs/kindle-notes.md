@@ -106,6 +106,10 @@ behaviour on other models is **(to verify)**.
   upside down and counter-clockwise reverse portrait and landscape, all but
   portrait **(to verify)**. A device that also exposes `KEY_POWER` (116) is
   **never grabbed**, so `powerd` keeps the power button.
+- **Voyage page-press buttons (report, #42):** they send keys only while
+  `com.lab126.deviced`'s `fsrkeypadEnable`, `fsrkeypadPrevEnable` and
+  `fsrkeypadNextEnable` are 1; outside Amazon's reader the back ones are off.
+  The launcher turns them on and restores them at exit, as KOReader does.
 - **Motion sensor (Oasis 3 report):** `bma2x2` is silent (sysfs `enable` 0; wrong
   evdev range), but its sysfs `value` reads live x y z (1 g ≈ 1024).
   `bma_interrupt` sends `ABS_PRESSURE` 15–22 (15 + orientation, bit 2 face down),

@@ -174,6 +174,8 @@ if [ -s "${q}" ]; then
     fi
     exit 0
 fi
+# deviced's settings exist only on a Voyage, given by queued replies.
+[ "$1" = com.lab126.deviced ] && exit 1
 echo active
 EOF
     cat >"${B}/killall" <<'EOF'
@@ -624,6 +626,29 @@ absent "${W}/tmp/verso-screensaver-unloaded"
 : >"${W}/calls"
 launch
 ! grep -q blanket "${W}/calls" || fail "touched a screensaver Verso didn't unload"
+
+begin "Voyage page-press buttons turned on, then put back"
+fresh
+echo 1 >"${W}/prop-fsrkeypadEnable"
+echo 0 >"${W}/prop-fsrkeypadPrevEnable"
+echo 1 >"${W}/prop-fsrkeypadNextEnable"
+launch
+got="$(grep -E 'deviced|awesome' "${W}/calls" | sed 's/lipc-set-prop -i com.lab126.deviced fsrkeypad//' | tr '\n' '|')"
+[ "${got}" = "killall -STOP awesome|Enable 1|PrevEnable 1|NextEnable 1|killall -CONT awesome|Enable 1|PrevEnable 0|NextEnable 1|" ] ||
+    fail "page-press calls: ${got}"
+absent "${W}/tmp/verso-page-keys"
+# A killed launcher left them on: the next one puts back what it noted.
+: >"${W}/calls"
+echo 0 0 0 >"${W}/tmp/verso-page-keys"
+launch
+got="$(grep deviced "${W}/calls" | tail -n 3 | sed 's/.* fsrkeypad//' | tr '\n' '|')"
+[ "${got}" = "Enable 0|PrevEnable 0|NextEnable 0|" ] || fail "a killed launch's page-press state wasn't put back: ${got}"
+absent "${W}/tmp/verso-page-keys"
+# Other models have no such settings: left alone.
+rm -f "${W}"/prop-fsrkeypad*
+: >"${W}/calls"
+launch
+! grep -q deviced "${W}/calls" || fail "touched deviced on a model without page-press buttons"
 
 begin "title bar shrunk below firmware 5.12.4"
 fresh

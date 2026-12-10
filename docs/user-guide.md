@@ -357,7 +357,9 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   the button that ends up on top or on the right still turns forward. To
   reverse them, turn on **Settings → Reading → Swap page buttons**; this
   doesn't affect remotes. The buttons also turn pages in the library, and in
-  any list or sheet with pages, such as **Contents**.
+  any list or sheet with pages, such as **Contents**. On a Voyage, Verso turns
+  on all four page-press buttons while it runs. When you leave Verso, they go
+  back to how the Kindle had them.
 - **Remotes:** Verso doesn't pair remotes itself, but it reads the ones paired
   with the Kindle. Amazon's **Kindle Click** works without any setup. With the
   **HID Passthrough** Kindle extension, a paired remote's page, arrow, volume,
