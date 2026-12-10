@@ -38,8 +38,9 @@ use std::time::{Duration, Instant};
 
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, Weight};
-use crate::platform::{Edge, Frontlight, LightRange, Orientation, RefreshMode, Waker, bluetooth, ssh, wifi};
-use crate::screens::TopDrawerBook;
+use crate::i18n::L10n;
+use crate::platform::{Edge, Frontlight, LightRange, NetError, Orientation, RefreshMode, Waker, bluetooth, ssh, wifi};
+use crate::screens::{TopDrawerBook, format};
 use crate::store::{AutoRotate, MAX_DRAWER_TILES};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
@@ -255,7 +256,7 @@ enum Job {
 struct Shared {
     state: NetState,
     /// Failures to show as toasts.
-    errors: Vec<&'static str>,
+    errors: Vec<NetError>,
 }
 
 struct WorkerThread {
@@ -314,6 +315,8 @@ pub struct TopDrawer {
     clock_due: Instant,
     /// The current touch started below the drawer.
     outside: bool,
+    /// Active UI locale.
+    l10n: L10n,
     /// The network state when the current touch went down: a tile acts on
     /// what the finger saw, even if a switch finished while it was held.
     press_net: Option<NetState>,

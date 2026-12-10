@@ -33,7 +33,74 @@ fn main() {
     println!("cargo:rustc-env=VERSO_GIT_COMMIT={commit}");
 
     embed_release_notes();
-    embed_translations();
+    embed_locales();
+}
+
+/// `locales/<code>.ftl` as `(code, source)` pairs in `$OUT_DIR/locales.rs`,
+/// English first and remaining locales in code order. Adding a new `.ftl` file
+/// registers that locale automatically with no Rust changes. Each file is
+/// checked here (`check_locale`), because `i18n::registry` panics on what
+/// would otherwise only show up on the device at startup.
+fn embed_locales() {
+    let dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("locales");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let mut locales: Vec<(String, PathBuf)> = std::fs::read_dir(&dir)
+        .expect("reading crates/verso/locales")
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .filter_map(|p| Some((p.file_name()?.to_str()?.strip_suffix(".ftl")?.to_owned(), p.clone())))
+        // macOS copies leave `._en.ftl` resource forks beside the real files.
+        .filter(|(code, _)| !code.starts_with("._"))
+        .collect();
+    assert!(locales.iter().any(|(code, _)| code == "en"), "crates/verso/locales/en.ftl is missing");
+    for (code, path) in &locales {
+        check_locale(code, path);
+    }
+    locales.sort_by(|(a, _), (b, _)| (a != "en", a.as_str()).cmp(&(b != "en", b.as_str())));
+    let mut out = String::from("&[\n");
+    for (code, path) in locales {
+        let path = path.canonicalize().expect("a locale file");
+        println!("cargo:rerun-if-changed={}", path.display());
+        out.push_str(&format!("    ({code:?}, include_str!({:?})),\n", path.display().to_string()));
+    }
+    out.push_str("]\n");
+    let target = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("locales.rs");
+    std::fs::write(target, out).expect("writing locales.rs");
+}
+
+/// Fails the build on what `i18n::registry` would panic on: a file name that
+/// isn't a language tag (`pt-BR.ftl`, not `pt_BR.ftl`), Fluent syntax errors,
+/// and a message or term defined twice.
+fn check_locale(code: &str, path: &Path) {
+    use fluent_syntax::ast::Entry;
+    let file = path.display();
+    // The tag must already be in canonical form: settings and `i18n::locale`
+    // match on the file name, and `unic_langid` also accepts `pt_BR`.
+    match code.parse::<unic_langid::LanguageIdentifier>() {
+        Ok(tag) if tag == code => {}
+        Ok(tag) => panic!("{file}: write the language tag as {tag}.ftl"),
+        Err(e) => panic!("{file}: {code:?} isn't a language tag ({e}); name the file like pt-BR.ftl"),
+    }
+    let src = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{file}: {e}"));
+    let line = |offset: usize| src[..offset].matches('\n').count() + 1;
+    let resource = match fluent_syntax::parser::parse(src.as_str()) {
+        Ok(resource) => resource,
+        Err((_, errors)) => {
+            let errors: Vec<String> =
+                errors.iter().map(|e| format!("line {}: {}", line(e.pos.start), e.kind)).collect();
+            panic!("{file} has Fluent syntax errors:\n  {}", errors.join("\n  "));
+        }
+    };
+    let mut seen = std::collections::HashSet::new();
+    for entry in &resource.body {
+        let id = match entry {
+            Entry::Message(m) => m.id.name.to_owned(),
+            Entry::Term(t) => format!("-{}", t.id.name),
+            _ => continue,
+        };
+        assert!(seen.insert(id.clone()), "{file}: {id} is defined twice");
+    }
 }
 
 /// `dist/release-notes/<version>.txt` as `(version, text)` pairs in
@@ -59,38 +126,4 @@ fn embed_release_notes() {
     out.push_str("]\n");
     let target = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("release_notes.rs");
     std::fs::write(target, out).expect("writing release_notes.rs");
-}
-
-/// `translations/<code>.ftl` as `(code, text)` pairs in
-/// `$OUT_DIR/translations.rs`, the interface's built-in languages, and
-/// English's other parts, `translations/en-parts/<area>.ftl`, as `(area, text)`
-/// in `$OUT_DIR/en_parts.rs` (`i18n.rs`).
-fn embed_translations() {
-    let dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../translations");
-    println!("cargo:rerun-if-changed={}", dir.display());
-    embed_ftl(&dir, "translations.rs");
-    let parts = dir.join("en-parts");
-    println!("cargo:rerun-if-changed={}", parts.display());
-    embed_ftl(&parts, "en_parts.rs");
-}
-
-/// The `.ftl` files in `dir` as `(stem, text)` pairs in `$OUT_DIR/<target>`.
-fn embed_ftl(dir: &Path, target: &str) {
-    let mut files: Vec<(String, PathBuf)> = std::fs::read_dir(dir)
-        .expect("a translations folder")
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.is_file())
-        .filter_map(|p| Some((p.file_name()?.to_str()?.strip_suffix(".ftl")?.to_owned(), p.clone())))
-        .filter(|(code, _)| !code.starts_with('.'))
-        .collect();
-    files.sort();
-    let mut out = String::from("&[\n");
-    for (code, path) in files {
-        let path = path.canonicalize().expect("a translation file");
-        out.push_str(&format!("    ({code:?}, include_str!({:?})),\n", path.display().to_string()));
-    }
-    out.push_str("]\n");
-    let target = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join(target);
-    std::fs::write(target, out).expect("writing the embedded translations");
 }

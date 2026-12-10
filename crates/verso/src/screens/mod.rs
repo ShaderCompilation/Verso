@@ -14,6 +14,7 @@ mod fit_tests;
 pub mod folder_choice;
 pub mod folders;
 pub mod footnote;
+pub mod format;
 pub mod gallery;
 pub mod get_dictionaries;
 pub mod koreader_import;
@@ -80,6 +81,8 @@ pub enum Action {
     /// Inter). The app saves like on exit and rebuilds its screens as they
     /// were, keeping the open book's reader.
     UiFont(Option<crate::store::UiFont>),
+    /// The interface language changed: rebuild the screens in the new language.
+    Language,
 }
 
 /// What the screens were showing before the display turned, so the screens
@@ -123,9 +126,8 @@ pub enum TopDrawerBookAction {
 }
 
 pub trait Screen {
-    /// The screen's name in the log: the type's, or a fixed English word,
-    /// never a translated title (logs stay English). Never anything about a
-    /// book or folder.
+    /// The screen's name in the log: the type's, or a fixed word. Never
+    /// anything about a book or folder.
     fn name(&self) -> &'static str {
         let path = std::any::type_name::<Self>();
         path.rsplit("::").next().unwrap_or(path)
@@ -311,6 +313,7 @@ pub struct EventCx<'a> {
     /// only for cadence (whether a cleanup flash is worth it); the waveform
     /// is `plan_refresh`'s choice.
     pub dark: bool,
+    pub l10n: crate::i18n::L10n,
     pub(crate) toast: &'a mut Option<Toast>,
     pub(crate) forced: &'a mut Vec<Update>,
     pub(crate) needs_redraw: &'a mut bool,

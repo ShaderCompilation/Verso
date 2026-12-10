@@ -25,9 +25,10 @@ use crate::{
     },
     geom::Rect,
     gfx::{HAlign, Icon},
+    i18n::L10n,
     page_layout::PageNumbers,
     platform::TextInput,
-    screens::{EventCx, dictionary::style_icon},
+    screens::{EventCx, dictionary::style_icon, format::color_name},
     ui::{
         gesture::Gesture,
         theme::{INK2, PAPER, Theme},
@@ -38,9 +39,11 @@ use crate::{
         },
     },
 };
+use std::borrow::Cow;
 use std::path::PathBuf;
 #[derive(Default)]
 pub(super) struct State {
+    pub l10n: L10n,
     pub service: Option<worker::Worker>,
     pub collection: Collection,
     pub revision: u64,
@@ -83,6 +86,11 @@ pub(super) struct State {
     /// (`Reader::koreader_checked`).
     pub koreader: Option<Result<Option<(crate::koreader::OnOpen, crate::koreader::Progress)>, String>>,
 }
+impl State {
+    pub fn new(l10n: L10n) -> Self {
+        Self { l10n, ..Default::default() }
+    }
+}
 /// What a KOReader import preview found (`State::preview_counts`).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct ImportCounts {
@@ -107,7 +115,9 @@ pub(super) enum Toggle {
     Requested,
 }
 /// Why a highlight or note can't be saved right now.
-pub(super) const NOT_READY: &str = "Highlights aren't ready to save yet. Try again in a moment.";
+pub(super) fn not_ready(l10n: L10n) -> Cow<'static, str> {
+    l10n.t("notes-not-ready")
+}
 pub(super) enum Event {
     Close,
     Jump(usize),
@@ -138,8 +148,11 @@ enum Mode {
     Note(NoteTarget),
 }
 /// The Notes list's filter segments, in order.
-const FILTERS: [&str; 3] = ["All", "Highlights", "Bookmarks"];
+fn filters(l10n: L10n) -> [Cow<'static, str>; 3] {
+    [l10n.t("notes-filter-all"), l10n.t("notes-filter-highlights"), l10n.t("notes-filter-bookmarks")]
+}
 pub(super) struct View {
+    l10n: L10n,
     top: TopBar,
     list: List,
     pager: Pager,

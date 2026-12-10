@@ -158,25 +158,33 @@ impl State {
 
 /// The import preview's status: what is new by kind, what was found
 /// before, and what won't show on a page or isn't imported.
-pub(super) fn import_summary(c: &ImportCounts) -> String {
-    let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    let mut text = format!(
-        "New: {}, {} · {} already imported · {} unresolved · {} unsupported",
-        count(c.highlights, "highlight", "highlights"),
-        count(c.bookmarks, "bookmark", "bookmarks"),
-        c.duplicates,
-        c.unresolved_highlights + c.unresolved_bookmarks,
-        c.unsupported,
+pub(super) fn import_summary(c: &ImportCounts, l10n: L10n) -> String {
+    let mut text = l10n.fmt(
+        "notes-import-summary",
+        &[
+            ("highlights", c.highlights.into()),
+            ("bookmarks", c.bookmarks.into()),
+            ("duplicates", c.duplicates.into()),
+            ("unresolved", (c.unresolved_highlights + c.unresolved_bookmarks).into()),
+            ("unsupported", c.unsupported.into()),
+        ],
     );
     // One paragraph after the counts, so the text stays clear of the
     // Confirm button on 6" screens in landscape.
     text.push_str("\n\n");
+    let mut notes = Vec::new();
     if c.unresolved_highlights > 0 {
-        text.push_str("Unresolved highlights are imported without a page. ");
+        notes.push(l10n.t("notes-import-unresolved-highlights"));
     }
     if c.unresolved_bookmarks > 0 {
-        text.push_str("Unresolved bookmarks are left out. ");
+        notes.push(l10n.t("notes-import-unresolved-bookmarks"));
     }
-    text.push_str("One-way import. KOReader files stay untouched.");
+    notes.push(l10n.t("notes-import-one-way"));
+    for (i, part) in notes.iter().enumerate() {
+        if i > 0 {
+            text.push(' ');
+        }
+        text.push_str(part);
+    }
     text
 }

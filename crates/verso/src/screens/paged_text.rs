@@ -20,7 +20,7 @@ pub struct PagedText {
     /// Where the text is drawn: `area` for one page, else `paged`.
     body: Rect,
     pub pager: Pager,
-    /// Names the text in a layout error, e.g. "note".
+    /// Names the text in log lines, e.g. "note".
     what: &'static str,
 }
 
@@ -106,7 +106,8 @@ impl PagedText {
             }
             Err(e) => {
                 self.body = area;
-                self.error = Some(format!("Couldn't lay out this {}: {e}", self.what));
+                log::error!("{} layout: {e:#}", self.what);
+                self.error = Some(e.to_string());
             }
         }
         log::debug!("{} laid out in {:?}", self.what, started.elapsed());
@@ -143,7 +144,8 @@ impl PagedText {
             }
         }
         if let Some(error) = &self.error {
-            cx.text.draw(cx.canvas, error, t.body, self.body, HAlign::Left);
+            let message = cx.l10n.fmt("paged-text-error", &[("error", error.as_str().into())]);
+            cx.text.draw(cx.canvas, &message, t.body, self.body, HAlign::Left);
         }
         self.pager.draw(cx);
     }
@@ -159,7 +161,12 @@ mod tests {
         let t = Theme::for_dpi(300);
         let mut renderer = TextRenderer::new();
         let text = |words: usize| {
-            let blocks = styled_blocks(&crate::dictionary::html_blocks(&"word ".repeat(words)), &t).collect();
+            let blocks = styled_blocks(
+                &crate::dictionary::html_blocks(&"word ".repeat(words)),
+                &t,
+                crate::i18n::L10n::english(),
+            )
+            .collect();
             PagedText::new(blocks, "note")
         };
         let area = Rect::new(0, 0, 900, 1200);

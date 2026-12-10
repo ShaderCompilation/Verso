@@ -1,6 +1,8 @@
 //! How settings pages are laid out: a page's sections, measured and placed
 //! in one column, or two in landscape (`page`); and the switch row and the
 //! tap-zone picture, also drawn by setup and the Developer screen.
+use std::borrow::Cow;
+
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, TextRenderer};
 use crate::reader::Zone;
@@ -53,7 +55,7 @@ pub(super) struct Placed {
 
 #[derive(Debug, PartialEq)]
 pub(super) struct PageLayout {
-    pub(super) labels: Vec<(String, Rect)>,
+    pub(super) labels: Vec<(Cow<'static, str>, Rect)>,
     /// Every row of every section, in order.
     pub(super) rows: Vec<Placed>,
 }
@@ -304,10 +306,20 @@ pub(in crate::screens) fn draw_zones(
     // Labels sit below the menu box so they never overlap it.
     let band = Rect::new(page.x, menu.bottom(), page.w, page.bottom() - menu.bottom());
     let forward = if back.x == inner.x { inner.split_left(back.w).1 } else { inner.split_right(back.w).1 };
-    cx.line("Back", t.caption.gray(ink(Zone::Back)), Rect { x: back.x, w: back.w, ..band }, HAlign::Center);
-    cx.line("Next", t.caption.gray(ink(Zone::Forward)), Rect { x: forward.x, w: forward.w, ..band }, HAlign::Center);
+    cx.line(
+        &cx.l10n.t("tap-zone-back"),
+        t.caption.gray(ink(Zone::Back)),
+        Rect { x: back.x, w: back.w, ..band },
+        HAlign::Center,
+    );
+    cx.line(
+        &cx.l10n.t("tap-zone-next"),
+        t.caption.gray(ink(Zone::Forward)),
+        Rect { x: forward.x, w: forward.w, ..band },
+        HAlign::Center,
+    );
     let menu_ink = if tried == Some(Zone::Menu) { PAPER } else { INK2 };
-    cx.line("Menu", t.caption.gray(menu_ink), menu, HAlign::Center);
+    cx.line(&cx.l10n.t("tap-zone-menu"), t.caption.gray(menu_ink), menu, HAlign::Center);
 }
 /// The shaded back zone in the tap-zone preview (an exact panel gray).
 const FILL_ZONE: u8 = 0xdd;
@@ -344,7 +356,7 @@ mod tests {
         ];
         let area = Rect::new(33, 118, 534, 649);
         let layout = lay(&t, &mut text, &sections, area, false);
-        assert_eq!(layout.labels, [("Section".to_owned(), Rect::new(33, 118, 534, t.mm(LABEL_MM)))]);
+        assert_eq!(layout.labels, [("Section".into(), Rect::new(33, 118, 534, t.mm(LABEL_MM)))]);
         assert!(layout.rows[0].rect.y >= layout.labels[0].1.bottom());
         for pair in layout.rows.windows(2) {
             assert!(pair[0].rect.bottom() + t.mm(ROW_GAP_MM) <= pair[1].rect.y, "{pair:?}");

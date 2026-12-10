@@ -536,6 +536,15 @@ impl Store {
         let before = self.settings_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         Ok((before, before + 1))
     }
+    /// Active UI localization bundle resolved from `Settings::language`.
+    /// Called per row and per request, so it reads the cached language
+    /// instead of cloning all the settings.
+    pub fn l10n(&self) -> crate::i18n::L10n {
+        if let Some(cached) = self.settings_cache.lock_unpoisoned().as_ref() {
+            return crate::i18n::locale(&cached.language);
+        }
+        crate::i18n::locale(&self.settings().language)
+    }
     /// Changes whenever settings were saved; compare to notice edits.
     pub fn settings_saves(&self) -> u64 {
         self.settings_saves.load(std::sync::atomic::Ordering::Acquire)
@@ -1090,6 +1099,7 @@ fn normalized(mut index: LibraryIndex) -> LibraryIndex {
 fn log_cached_index(index: &LibraryIndex, started: std::time::Instant) {
     log::info!("startup stage: cached index books={} elapsed_us={}", index.books.len(), started.elapsed().as_micros());
 }
+#[cfg(any(test, feature = "desktop"))]
 pub fn book_id(path: &Path) -> Result<String> {
     book_id_with_size(path, std::fs::metadata(path)?.len())
 }

@@ -77,7 +77,7 @@ fn number_badges_follow_the_setting_and_multiselect_and_search_header_expands() 
     let draw_px = |books: &mut Books| {
         let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
         canvas.fill(PAPER);
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
         canvas.gray_data()[sample.1 as usize * 1272 + sample.0 as usize]
     };
 
@@ -98,6 +98,7 @@ fn number_badges_follow_the_setting_and_multiselect_and_search_header_expands() 
     books.apply_folder_changes(&mut EventCx {
         theme: &t,
         screen,
+        l10n: L10n::default(),
         now: std::time::Instant::now(),
         toast: &mut None,
         forced: &mut forced,
@@ -181,7 +182,7 @@ fn list_view_keeps_the_first_item_sizes_rows_by_content_and_loads_no_covers() ->
     let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
     for folder in [None, Some("/books/F00")] {
         with_cx(&t, screen, |cx| books.navigate(folder.map(PathBuf::from), cx));
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
         assert!(books.previews.get(std::path::Path::new("/books/F00")).is_none(), "{folder:?}");
         assert!(books.thumbnails.images.is_empty() && books.thumbnails.requests.is_empty(), "{folder:?}");
         assert!(books.neighbour_covers(&t).is_empty(), "{folder:?}");
@@ -249,6 +250,13 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
         assert!(books.settings_action.rect().right() < books.exit.rect().x, "{w}x{h}: gap before Exit");
         assert!(books.home_action.rect().right() <= books.battery_rect.x, "{w}x{h}");
         assert!(books.exit.rect().right() <= screen.right(), "{w}x{h}");
+        // The titles there fit left of the battery in every language.
+        for &l10n in crate::i18n::locales() {
+            for title in [l10n.t("home-title"), l10n.t("library-search-title")] {
+                let style = books.top_title_fit(&mut text, &title, &t);
+                assert!(text.width(&title, style) <= books.title_rect.w as f32, "{w}x{h}: {title}");
+            }
+        }
 
         // Home: Continue, Recent books, the notice and the two bottom cards in bounds.
         assert!(books.home_view.continue_rect.y >= t.top_bar, "{w}x{h}");
@@ -272,7 +280,7 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
             assert_eq!(books.books.len(), 4, "{w}x{h}: 4 recent books in portrait");
         }
         let mut canvas = crate::gfx::Canvas::new(w as u32, h as u32);
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
 
         // The shelf instead: two rows alone in portrait, one otherwise.
         let history = std::mem::take(&mut books.home);
@@ -291,7 +299,7 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
                 let cover = books.cover_rect(cell, &t);
                 assert!(cover.h * 100 >= cell.w * 3 / 2 * 80, "{w}x{h}: covers fill the cell: {cover:?} {cell:?}");
             }
-            books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+            books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
         }
         books.home = history;
 
@@ -323,7 +331,7 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
             let titles: Vec<_> = books.books.iter().map(|b| sort::Natural::new(&b.metadata.title)).collect();
             assert!(titles.is_sorted(), "{w}x{h}: fixed Title order");
         });
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
         drop(books);
 
         // Library tiles: folder previews inside their tile, selection badges inside
@@ -360,10 +368,18 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
         assert!(cover.contains_rect(&selection::badge_rect(cover, &t)), "{w}x{h} Book");
 
         // The selection bar's buttons fit their full labels.
-        let sel = Selection::new_for_test(&t, screen);
-        for btn in [&sel.all, &sel.move_items, &sel.delete, &sel.paste, &sel.cancel] {
-            let label_w = text.width(&btn.label, t.button).ceil() as i32;
-            assert!(label_w <= btn.rect().w - 2 * t.mm(2.0), "{w}x{h}: {:?} ({label_w} px) clips", btn.label);
+        for &l10n in crate::i18n::locales() {
+            let sel = Selection::new_for_test(&t, screen, l10n);
+            for btn in [&sel.all, &sel.move_items, &sel.delete, &sel.paste, &sel.cancel] {
+                let label_w = text.width(&btn.label, t.button).ceil() as i32;
+                assert!(
+                    label_w <= btn.rect().w - 2 * t.mm(2.0),
+                    "{w}x{h} ({}): {:?} ({label_w} px) clips (avail {} px)",
+                    l10n.code(),
+                    btn.label,
+                    btn.rect().w - 2 * t.mm(2.0)
+                );
+            }
         }
     }
     std::fs::remove_dir_all(root)?;
@@ -470,7 +486,7 @@ fn library_book_tiles_dimensions_outlines_and_progress_bars() -> anyhow::Result<
     }
     let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
     canvas.fill(PAPER);
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     let px = |x: i32, y: i32| canvas.gray_data()[y as usize * 1272 + x as usize];
     // Book 0 (in progress, 50%): 2 px INK outline + 6 px bar (left INK, right LINE).
     let c0 = books.cover_rect(cells[0].1, &t);
@@ -510,7 +526,7 @@ fn library_book_tiles_dimensions_outlines_and_progress_bars() -> anyhow::Result<
     // unread book (length unknown) shows its full-width track.
     books.progress = progress::Look { style: ProgressStyle::Dotted, by_length: true };
     canvas.fill(PAPER);
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     let px = |x: i32, y: i32| canvas.gray_data()[y as usize * 1272 + x as usize];
     let outline = cover_outline(&t);
     assert_eq!(px(c0.x + 1, c0.bottom() + outline - 1), PAPER, "a gap below the cover outline");

@@ -34,7 +34,7 @@ fn picker_pages_only_matches_switches_sets_and_preserves_pages_on_final_counts()
         let mut text = TextRenderer::new();
         let mut canvas = Canvas::new(w as u32, h as u32);
         let mut icons = IconRenderer::default();
-        lookup.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+        lookup.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
         while lookup.paginating() {
             lookup.on_idle(&mut text);
         }
@@ -155,11 +155,11 @@ fn a_gone_choice_falls_back_and_a_late_first_result_cannot_replace_a_new_one_or_
     cx(&t, screen, |cx| lookup.receive(cx));
     assert_eq!(lookup.selected.as_deref(), Some("01.ifo"));
     assert!(lookup.pending);
-    let blocks = content(&lookup.state, false, false, &["Broken dictionary".into()], false, &t);
+    let blocks = content(&lookup.state, false, false, &["Broken dictionary".into()], false, &t, L10n::default());
     assert!(blocks.iter().all(
         |b| !matches!(b, StyledBlock::Paragraph(p) if p.text.contains("Broken") || p.text.contains("incomplete"))
     ));
-    let blocks = content(&State::NoResult, false, false, &["Broken dictionary".into()], false, &t);
+    let blocks = content(&State::NoResult, false, false, &["Broken dictionary".into()], false, &t, L10n::default());
     assert!(blocks.iter().any(|b| matches!(b, StyledBlock::Paragraph(p) if p.text.contains("Search incomplete"))));
     worker.flush().unwrap();
     drop(lookup);

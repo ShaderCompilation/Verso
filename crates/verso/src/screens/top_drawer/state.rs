@@ -16,6 +16,7 @@ impl TopDrawer {
         tiles: Vec<Tile>,
         book: Option<TopDrawerBook>,
         now: Instant,
+        l10n: L10n,
     ) -> Self {
         let mut drawer = Self {
             range,
@@ -31,7 +32,7 @@ impl TopDrawer {
             light: None,
             warmth: None,
             tiles: Vec::new(),
-            rotation: RotationPanel::new(t, Rect::default(), orientation, None),
+            rotation: RotationPanel::new(t, Rect::default(), orientation, None, l10n),
             rotation_open: false,
             auto_rotate: None,
             page_animation: None,
@@ -41,6 +42,7 @@ impl TopDrawer {
             clock: None,
             clock_due: now,
             outside: false,
+            l10n,
             press_net: None,
             ssh_recheck: SshRecheck::new(now),
         };
@@ -129,7 +131,7 @@ impl TopDrawer {
         let search = self.search.as_ref().is_some_and(IconButton::is_pressed);
         let mut tiles = 0u32;
         for (i, (tile, press)) in self.tiles.iter().enumerate() {
-            if press.is_down() && self.tile_view(*tile).0 != TileState::Pending {
+            if press.is_down() && self.tile_view(*tile, self.l10n).0 != TileState::Pending {
                 tiles |= 1 << i;
             }
         }
@@ -190,7 +192,7 @@ impl TopDrawer {
         let kinds = self.tile_kinds();
         let sliders = usize::from(self.light.is_some()) + usize::from(self.warmth.is_some());
         let in_book = self.book.is_some();
-        let ssh_note = in_book && self.net_note().is_some();
+        let ssh_note = in_book && self.net.ssh.running;
         self.layout = DrawerLayout::new(t, self.screen, sliders, kinds.len(), in_book, ssh_note);
         if in_book {
             let s = self.layout.status;
@@ -215,7 +217,7 @@ impl TopDrawer {
         let need = RotationPanel::height(t, self.auto_rotate.is_some());
         self.layout.rotation.h = self.layout.rotation.h.max(need);
         self.layout.show_rotation(self.rotation_open, self.screen);
-        self.rotation = RotationPanel::new(t, self.layout.rotation, self.orientation, self.auto_rotate);
+        self.rotation = RotationPanel::new(t, self.layout.rotation, self.orientation, self.auto_rotate, self.l10n);
         let wide = self.screen.w > self.screen.h;
         let rows = self.layout.sliders.clone();
         for (slider, row) in [&mut self.light, &mut self.warmth].into_iter().zip(rows) {
@@ -242,7 +244,7 @@ impl TopDrawer {
         let before = self.tile_kinds();
         let had_note = self.layout.ssh_note.is_some();
         self.net = net;
-        let wants_note = self.book.is_some() && self.net_note().is_some();
+        let wants_note = self.book.is_some() && self.net.ssh.running;
         if self.tile_kinds() != before || wants_note != had_note {
             self.place(t);
         }

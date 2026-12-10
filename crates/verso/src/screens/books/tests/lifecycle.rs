@@ -133,8 +133,9 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     assert_eq!(after, RelayoutState { book_generation: state.book_generation + 1, ..state });
     drop(stack);
 
-    // An interface font change rebuilds onto the same Settings page and
-    // keeps the open book's reader: nothing is opened or laid out again.
+    // An interface font or language change rebuilds onto the same Settings
+    // page and keeps the open book's reader: nothing is opened or laid out
+    // again, and what the reader keeps up takes the new language.
     let (recording, commands) = Worker::recording_stub();
     let recording = Rc::new(recording);
     let mut books = browsing_books(&t, portrait, recording.clone(), store.clone());
@@ -142,17 +143,21 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     let list = crate::screens::settings::open_list(&t, portrait, &env);
     let (display, font) = (PageId::Display.open(&t, portrait, &env), PageId::InterfaceFont.open(&t, portrait, &env));
     let state = snapshot(&[&books, list.as_ref(), display.as_ref(), font.as_ref()]);
+    books.reader.as_mut().unwrap().show_search_bar(&t);
     books.on_quit()?;
     let kept = books.take_reader();
     assert!(kept.is_some() && books.reader.is_none());
     drop((books, list, display, font));
     let _ = commands.try_iter().count();
     let books = Books::with_library(&t, portrait, recording.clone(), store.clone(), Some(LibraryWorker::stub()));
-    let stack = relayout_stack_from(books, &state, &t, store.clone(), recording.waker(), net, kept);
+    store.update_settings(|s| s.language = "ru".into())?;
+    let mut stack = relayout_stack_from(books, &state, &t, store.clone(), recording.waker(), net, kept);
     let after = snapshot(&stack.iter().map(|s| s.as_ref()).collect::<Vec<_>>());
     assert_eq!(after, state, "the same pages and book, in the same generation");
     assert_eq!(after.settings.last(), Some(&SettingsScreen::Page(PageId::InterfaceFont)));
     assert!(!commands.try_iter().any(|c| matches!(c, Command::Open { .. } | Command::Layout { .. })));
+    let reader = stack[0].take_reader().expect("the kept reader").reader;
+    assert_eq!(reader.kept_text(), (crate::i18n::locale("ru"), Some("Все".to_owned())));
     drop(stack);
     std::fs::remove_dir_all(root)?;
     Ok(())
@@ -318,6 +323,7 @@ fn opened_changed_reorders_recently_read_with_grid_flash_and_defers_for_touch_an
         let mut cx = EventCx {
             theme: &t,
             screen,
+            l10n: L10n::default(),
             now: std::time::Instant::now(),
             toast: &mut toast,
             forced: &mut forced,
@@ -790,7 +796,7 @@ fn a_missing_library_folder_offers_choose_folders_until_it_returns() -> anyhow::
     with_cx(&t, screen, |cx| books.open_library(cx));
     assert!(books.missing_shown() && !books.new_folder.enabled);
     let (mut canvas, mut text, mut icons) = renderers(screen.w, screen.h);
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     let choose = books.home_view.folders.rect();
     assert!(choose.y > books.grid.rect().y, "Choose folders sits under the message");
     with_cx(&t, screen, |cx| {
@@ -880,6 +886,7 @@ fn finding_notices_animate_dots_after_five_seconds_and_stop_when_done() -> anyho
         books.on_tick(&mut EventCx {
             theme: &t,
             screen,
+            l10n: L10n::default(),
             now,
             toast: &mut None,
             forced: &mut vec![],
@@ -903,7 +910,7 @@ fn finding_notices_animate_dots_after_five_seconds_and_stop_when_done() -> anyho
     // Drawing Home's Finding notice hints RefreshMode::Fast on the dot slot.
     let (mut canvas, mut text, mut icons) = renderers(screen.w, screen.h);
     let mut hints = Vec::new();
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
     assert!(hints.iter().any(|h| h.mode == RefreshMode::Fast));
 
     // Switching to empty Library while still scanning keeps animating dots and draws Fast hint.
@@ -912,7 +919,7 @@ fn finding_notices_animate_dots_after_five_seconds_and_stop_when_done() -> anyho
     assert!(tick(&mut books, anim_start + std::time::Duration::from_secs(1)));
     assert_eq!(books.scanning_dots.dots(), "..");
     hints.clear();
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
     assert!(hints.iter().any(|h| h.mode == RefreshMode::Fast));
 
     // Once scanning finishes, the finding notice and its timer stop.

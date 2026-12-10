@@ -2,8 +2,11 @@
 //! Covers, Progress bars and the KOReader import; the Home, Covers and
 //! Progress bars pages; and the Library folders screen, the one settings page
 //! that pages, since it's a list rather than settings.
+use std::borrow::Cow;
+
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
+use crate::i18n::L10n;
 use crate::platform::Waker;
 use crate::screens::folder_choice::{FolderChoice, chosen_folders};
 use crate::screens::folders::FolderPicker;
@@ -19,57 +22,56 @@ use super::layout::CONTROL_MM;
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, SettingsScreen, join, save};
 
-const PREVIEW_NAMES: [&str; 3] = ["Stack", "Latest", "Icon"];
-
-fn preview_note(preview: FolderPreview) -> &'static str {
-    match preview {
-        FolderPreview::Covers => "Four covers in a grid, most recently read first.",
-        FolderPreview::Stack => "Three stacked covers, most recently read in front.",
-        FolderPreview::Latest => "Cover of the most recently read book.",
-        FolderPreview::Icon => "Folder icon and book count.",
-    }
+fn preview_names(l10n: L10n) -> [Cow<'static, str>; 3] {
+    [l10n.t("library-preview-stack"), l10n.t("library-preview-latest"), l10n.t("library-preview-icon")]
 }
 
-fn folders_note() -> String {
-    format!(
-        "Verso shows EPUB, PDF, FB2, comic, Markdown and text books from the folders switched on here, and their subfolders. Switching one off keeps its books and reading progress on the {}.",
-        crate::platform::device_name()
-    )
+fn preview_note(preview: FolderPreview, l10n: L10n) -> Cow<'static, str> {
+    let key = match preview {
+        FolderPreview::Covers => "library-preview-covers-note",
+        FolderPreview::Stack => "library-preview-stack-note",
+        FolderPreview::Latest => "library-preview-latest-note",
+        FolderPreview::Icon => "library-preview-icon-note",
+    };
+    l10n.t(key)
 }
 
-pub(super) fn folders_summary(count: usize) -> String {
-    match count {
-        1 => "1 folder".into(),
-        n => format!("{n} folders"),
-    }
+fn folders_note(l10n: L10n) -> String {
+    let dev = crate::platform::device_name();
+    l10n.fmt("library-folders-note", &[("device", dev.into())])
 }
 
-pub(super) fn covers_summary(s: &Settings) -> String {
+pub(super) fn folders_summary(count: usize, l10n: L10n) -> String {
+    l10n.count("library-folders-count", count)
+}
+
+pub(super) fn covers_summary(s: &Settings, l10n: L10n) -> String {
     let previews = match s.folder_preview {
-        FolderPreview::Covers => "Cover grids",
-        FolderPreview::Stack => "Stacked covers",
-        FolderPreview::Latest => "Latest covers",
-        FolderPreview::Icon => "Folder icons",
+        FolderPreview::Covers => l10n.t("library-covers-grids"),
+        FolderPreview::Stack => l10n.t("library-covers-stacked"),
+        FolderPreview::Latest => l10n.t("library-covers-latest"),
+        FolderPreview::Icon => l10n.t("library-covers-icons"),
     };
     join(&[
-        Some(previews.into()),
-        s.stretch_covers.then(|| "stretched".into()),
-        s.series_badges.then(|| "series numbers".into()),
+        Some(previews.into_owned()),
+        s.stretch_covers.then(|| l10n.t("library-covers-stretched").into_owned()),
+        s.series_badges.then(|| l10n.t("library-covers-series").into_owned()),
     ])
 }
 
 pub(super) fn summary(s: &Settings, store: &Store) -> String {
+    let l10n = store.l10n();
     let previews = match s.folder_preview {
-        FolderPreview::Covers => "cover grids",
-        FolderPreview::Stack => "stacked covers",
-        FolderPreview::Latest => "latest covers",
-        FolderPreview::Icon => "folder icons",
+        FolderPreview::Covers => l10n.t("library-summary-grids"),
+        FolderPreview::Stack => l10n.t("library-summary-stacked"),
+        FolderPreview::Latest => l10n.t("library-summary-latest"),
+        FolderPreview::Icon => l10n.t("library-summary-icons"),
     };
     join(&[
-        Some(folders_summary(store.library_folders().len())),
-        Some(previews.into()),
-        s.stretch_covers.then(|| "stretched".into()),
-        s.series_badges.then(|| "series numbers".into()),
+        Some(folders_summary(store.library_folders().len(), l10n)),
+        Some(previews.into_owned()),
+        s.stretch_covers.then(|| l10n.t("library-covers-stretched").into_owned()),
+        s.series_badges.then(|| l10n.t("library-covers-series").into_owned()),
     ])
 }
 
@@ -99,30 +101,31 @@ impl Page for LibraryPage {
 
     fn sections(&self) -> Vec<Section> {
         let store = &self.env.store;
+        let l10n = store.l10n();
         vec![
             Section::new(vec![
-                Row::link("folders", PageId::LibraryFolders.title())
+                Row::link("folders", PageId::LibraryFolders.title(l10n))
                     .value(PageId::LibraryFolders.summary(store))
-                    .keywords(["books", "location", "add folder"])
+                    .keywords(l10n.keywords("library-kw-folders"))
                     .opens(PageId::LibraryFolders),
-                Row::link("text_files", PageId::TextFiles.title())
+                Row::link("text_files", PageId::TextFiles.title(l10n))
                     .value(PageId::TextFiles.summary(store))
-                    .keywords(["txt", "plain text"])
+                    .keywords(l10n.keywords("library-kw-text-files"))
                     .opens(PageId::TextFiles),
-                Row::link("home", PageId::Home.title())
+                Row::link("home", PageId::Home.title(l10n))
                     .value(PageId::Home.summary(store))
-                    .keywords(["recent", "stats", "reading stats"])
+                    .keywords(l10n.keywords("library-kw-home"))
                     .opens(PageId::Home),
             ]),
             Section::new(vec![
-                Row::link("covers", PageId::Covers.title())
+                Row::link("covers", PageId::Covers.title(l10n))
                     .value(PageId::Covers.summary(store))
-                    .keywords(["thumbnails", "badges", "stretch", "aspect ratio", "margins"])
+                    .keywords(l10n.keywords("library-kw-covers"))
                     .opens(PageId::Covers),
-                Row::link("progress_bars", PageId::ProgressBars.title())
+                Row::link("progress_bars", PageId::ProgressBars.title(l10n))
                     .value(PageId::ProgressBars.summary(store))
                     .opens(PageId::ProgressBars),
-                Row::link("koreader", "KOReader import").keywords(["progress", "positions"]),
+                Row::link("koreader", l10n.t("library-koreader-import")).keywords(l10n.keywords("library-kw-koreader")),
             ]),
         ]
     }
@@ -147,7 +150,7 @@ impl Page for LibraryPage {
             }
             ("koreader", RowEvent::Tap) => {
                 let (store, waker, open) = (store.clone(), self.env.waker.clone(), self.env.open_book.clone());
-                self.import = Some(ImportSheet::open(cx.theme, cx.screen, store, waker, open));
+                self.import = Some(ImportSheet::open(cx.theme, cx.screen, store, waker, open, cx.l10n));
             }
             _ => {}
         }
@@ -190,11 +193,13 @@ impl Page for LibraryPage {
 }
 
 /// "Recent books · reading stats", one of them, or "Continue reading only".
-pub(super) fn home_summary(s: &Settings) -> String {
-    let parts =
-        [s.home_recent_books.then(|| "recent books".into()), s.home_reading_stats.then(|| "reading stats".into())];
+pub(super) fn home_summary(s: &Settings, l10n: L10n) -> String {
+    let parts = [
+        s.home_recent_books.then(|| l10n.t("home-recent-books-summary").into_owned()),
+        s.home_reading_stats.then(|| l10n.t("home-reading-stats-summary").into_owned()),
+    ];
     let joined = join(&parts);
-    if joined.is_empty() { "Continue reading only".into() } else { joined }
+    if joined.is_empty() { l10n.t("home-continue-only").into_owned() } else { joined }
 }
 
 /// Settings → Library → Home: what Home shows alongside Continue reading and
@@ -216,23 +221,24 @@ impl Page for HomePage {
 
     fn sections(&self) -> Vec<Section> {
         let s = self.store.settings();
+        let l10n = self.store.l10n();
         vec![Section::new(vec![
-            Row::switch("home_recent_books", "Recent books", s.home_recent_books)
-                .note("Shows recently opened books, or unopened books when nothing is in progress.")
-                .keywords(["start reading", "shelf", "covers"]),
-            Row::switch("home_reading_stats", "Reading stats", s.home_reading_stats)
-                .note("Shows the Reading stats card at the bottom of Home. Reading time is still recorded.")
-                .keywords(["statistics", "time", "streak", "card"]),
+            Row::switch("home_recent_books", l10n.t("home-recent-books"), s.home_recent_books)
+                .note(l10n.t("home-recent-books-note"))
+                .keywords(l10n.keywords("home-kw-recent")),
+            Row::switch("home_reading_stats", l10n.t("home-reading-stats"), s.home_reading_stats)
+                .note(l10n.t("home-reading-stats-note"))
+                .keywords(l10n.keywords("home-kw-stats")),
         ])]
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         match (id, event) {
             ("home_recent_books", RowEvent::Switch(on)) => {
-                save(&self.store, cx, "Home", |s| s.home_recent_books = on);
+                save(&self.store, cx, "settings-what-home", |s| s.home_recent_books = on);
             }
             ("home_reading_stats", RowEvent::Switch(on)) => {
-                save(&self.store, cx, "Home", |s| s.home_reading_stats = on);
+                save(&self.store, cx, "settings-what-home", |s| s.home_reading_stats = on);
             }
             _ => {}
         }
@@ -260,19 +266,20 @@ impl Page for CoversPage {
 
     fn sections(&self) -> Vec<Section> {
         let s = self.store.settings();
+        let l10n = self.store.l10n();
         let preview = FolderPreview::OFFERED.iter().position(|&p| p == s.folder_preview);
         vec![Section::new(vec![
             // Covers is disabled for now; see FolderPreview::OFFERED.
-            Row::choice("previews", "Folder previews", PREVIEW_NAMES.to_vec(), preview)
-                .note(preview_note(s.folder_preview))
-                .variants(FolderPreview::OFFERED.map(preview_note))
-                .keywords(["thumbnails"]),
-            Row::switch("stretch_covers", "Stretch covers to fill", s.stretch_covers)
-                .note("Fills the cover frame without margins.")
-                .keywords(["aspect ratio", "margins", "borders", "fit"]),
-            Row::switch("series", "Series numbers on covers", s.series_badges)
-                .note("From each book’s series metadata.")
-                .keywords(["badges"]),
+            Row::choice("previews", l10n.t("covers-folder-previews"), preview_names(l10n), preview)
+                .note(preview_note(s.folder_preview, l10n))
+                .variants(FolderPreview::OFFERED.map(|p| preview_note(p, l10n)))
+                .keywords(l10n.keywords("covers-kw-previews")),
+            Row::switch("stretch_covers", l10n.t("covers-stretch"), s.stretch_covers)
+                .note(l10n.t("covers-stretch-note"))
+                .keywords(l10n.keywords("covers-kw-stretch")),
+            Row::switch("series", l10n.t("covers-series-badges"), s.series_badges)
+                .note(l10n.t("covers-series-badges-note"))
+                .keywords(l10n.keywords("covers-kw-series")),
         ])]
     }
 
@@ -280,13 +287,15 @@ impl Page for CoversPage {
         match (id, event) {
             // Collections shows the new previews when Settings closes.
             ("previews", RowEvent::Choose(i)) => {
-                save(&self.store, cx, "folder previews", |s| s.folder_preview = FolderPreview::OFFERED[i]);
+                save(&self.store, cx, "settings-what-folder-previews", |s| {
+                    s.folder_preview = FolderPreview::OFFERED[i]
+                });
             }
             ("stretch_covers", RowEvent::Switch(on)) => {
-                save(&self.store, cx, "stretch covers", |s| s.stretch_covers = on);
+                save(&self.store, cx, "settings-what-stretch-covers", |s| s.stretch_covers = on);
             }
             ("series", RowEvent::Switch(on)) => {
-                save(&self.store, cx, "series numbers", |s| s.series_badges = on);
+                save(&self.store, cx, "settings-what-series-numbers", |s| s.series_badges = on);
             }
             _ => {}
         }
@@ -295,12 +304,17 @@ impl Page for CoversPage {
 }
 
 const PROGRESS_STYLES: [ProgressStyle; 2] = [ProgressStyle::Solid, ProgressStyle::Dotted];
-const PROGRESS_STYLE_NAMES: [&str; 2] = ["Solid", "Dotted"];
+fn progress_style_names(l10n: L10n) -> [Cow<'static, str>; 2] {
+    [l10n.t("progress-style-solid"), l10n.t("progress-style-dotted")]
+}
 
 /// "Solid", "Dotted", "Solid · by length" or "Dotted · by length".
-pub(super) fn progress_summary(s: &Settings) -> String {
+pub(super) fn progress_summary(s: &Settings, l10n: L10n) -> String {
     let i = PROGRESS_STYLES.iter().position(|&p| p == s.library_progress_style).unwrap_or(0);
-    join(&[Some(PROGRESS_STYLE_NAMES[i].into()), s.library_progress_by_length.then(|| "by length".into())])
+    join(&[
+        Some(progress_style_names(l10n)[i].clone().into_owned()),
+        s.library_progress_by_length.then(|| l10n.t("progress-by-length").into_owned()),
+    ])
 }
 
 /// Settings → Library → Progress bars: how the bars under library books
@@ -322,24 +336,25 @@ impl Page for ProgressBarsPage {
 
     fn sections(&self) -> Vec<Section> {
         let s = self.store.settings();
+        let l10n = self.store.l10n();
         let style = PROGRESS_STYLES.iter().position(|&p| p == s.library_progress_style);
         vec![Section::new(vec![
-            Row::choice("progress_style", "Style", PROGRESS_STYLE_NAMES.to_vec(), style)
-                .search("Progress bar style")
-                .keywords(["reading", "percent", "dots"]),
-            Row::switch("progress_length", "Bar length follows book length", s.library_progress_by_length)
-                .note("Longer books get longer bars.")
-                .keywords(["size", "pages"]),
+            Row::choice("progress_style", l10n.t("progress-style"), progress_style_names(l10n), style)
+                .search(l10n.t("progress-style-search"))
+                .keywords(l10n.keywords("progress-kw-style")),
+            Row::switch("progress_length", l10n.t("progress-length"), s.library_progress_by_length)
+                .note(l10n.t("progress-length-note"))
+                .keywords(l10n.keywords("progress-kw-length")),
         ])]
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         match (id, event) {
             ("progress_style", RowEvent::Choose(i)) => {
-                save(&self.store, cx, "progress bars", |s| s.library_progress_style = PROGRESS_STYLES[i]);
+                save(&self.store, cx, "settings-what-progress-bars", |s| s.library_progress_style = PROGRESS_STYLES[i]);
             }
             ("progress_length", RowEvent::Switch(on)) => {
-                save(&self.store, cx, "progress bars", |s| s.library_progress_by_length = on);
+                save(&self.store, cx, "settings-what-progress-bars", |s| s.library_progress_by_length = on);
             }
             _ => {}
         }
@@ -362,7 +377,8 @@ pub(super) struct FoldersScreen {
 
 impl FoldersScreen {
     pub(super) fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
-        let mut top = TopBar::new(PageId::LibraryFolders.title(), true);
+        let l10n = store.l10n();
+        let mut top = TopBar::new(PageId::LibraryFolders.title(l10n), true);
         top.show_battery = true;
         top.place(screen, t);
         let content = screen.split_top(t.top_bar).1.inset(t.margin);
@@ -370,7 +386,7 @@ impl FoldersScreen {
         // Add folder and the note go under the rows.
         let below = t.mm(3.0) + t.mm(CONTROL_MM) + t.mm(2.0) + t.mm(14.0);
         let rows = Rect::new(content.x, content.y, content.w, pager.y - below - content.y);
-        let mut choice = FolderChoice::new(t, store.clone(), waker, false);
+        let mut choice = FolderChoice::new(t, store.clone(), waker, false, l10n);
         choice.place(rows, pager, 0, t);
         Self {
             top,
@@ -378,7 +394,7 @@ impl FoldersScreen {
             store,
             content,
             choice,
-            add: Button::new("Add folder", ButtonKind::Secondary).with_icon(Icon::Folder),
+            add: Button::new(l10n.t("folders-add"), ButtonKind::Secondary).with_icon(Icon::Folder),
         }
     }
 }
@@ -413,7 +429,7 @@ impl Screen for FoldersScreen {
         self.add.enabled = !Store::library_folders_overridden();
         self.add.draw(cx);
         let y = self.add.rect().bottom() + t.mm(2.0);
-        cx.paragraph(&folders_note(), t.small.gray(INK2), Rect::new(c.x, y, c.w, t.mm(14.0)), HAlign::Left);
+        cx.paragraph(&folders_note(cx.l10n), t.small.gray(INK2), Rect::new(c.x, y, c.w, t.mm(14.0)), HAlign::Left);
     }
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
@@ -426,7 +442,13 @@ impl Screen for FoldersScreen {
         }
         if self.add.on_gesture(&g) {
             let folders = self.choice.folders().to_vec();
-            return Action::Push(Box::new(FolderPicker::new(cx.theme, cx.screen, self.store.clone(), folders)));
+            return Action::Push(Box::new(FolderPicker::new(
+                cx.theme,
+                cx.screen,
+                self.store.clone(),
+                folders,
+                cx.l10n,
+            )));
         }
         Action::None
     }

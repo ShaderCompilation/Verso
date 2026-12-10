@@ -23,21 +23,15 @@ impl Page for LookupPage {
     }
 
     fn sections(&self) -> Vec<Section> {
+        let l10n = self.env.store.l10n();
         vec![Section::new(vec![
-            Row::link("dictionaries", "Dictionaries").sub("StarDict sets, order and folders").keywords([
-                "stardict",
-                "lookup",
-                "definitions",
-                "words",
-                "languages",
-            ]),
-            Row::link("get_dictionaries", "Get dictionaries").sub("Free dictionaries to download").keywords([
-                "download",
-                "install",
-                "wiktionary",
-                "thesaurus",
-            ]),
-            Row::link("translate", PageId::Translate.title())
+            Row::link("dictionaries", l10n.t("lookup-dictionaries"))
+                .sub(l10n.t("lookup-dictionaries-sub"))
+                .keywords(l10n.keywords("lookup-kw-dictionaries")),
+            Row::link("get_dictionaries", l10n.t("lookup-get-dictionaries"))
+                .sub(l10n.t("lookup-get-dictionaries-sub"))
+                .keywords(l10n.keywords("lookup-kw-get-dictionaries")),
+            Row::link("translate", PageId::Translate.title(l10n))
                 .value(PageId::Translate.summary(&self.env.store))
                 .opens(PageId::Translate),
         ])]

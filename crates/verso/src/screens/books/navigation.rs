@@ -323,20 +323,20 @@ impl Books {
             } else {
                 self.navigation.folder.clone().map(Scope::Collection)
             };
-            let label = match self.navigation.browse {
-                _ if here.is_none() => "This folder",
-                Browse::Folders => "This folder",
-                _ if self.in_series() => "This series",
-                Browse::Authors => "This author",
-                Browse::Genres => "This genre",
-                _ => "This group",
+            let key = match self.navigation.browse {
+                _ if here.is_none() => "library-scope-folder",
+                Browse::Folders => "library-scope-folder",
+                _ if self.in_series() => "library-scope-series",
+                Browse::Authors => "library-scope-author",
+                Browse::Genres => "library-scope-genre",
+                _ => "library-scope-group",
             };
-            let mut current = Button::new(label, ButtonKind::Secondary);
+            let mut current = Button::new(cx.l10n.t(key), ButtonKind::Secondary);
             current.enabled = here.is_some();
             let mut keyboard = Keyboard::new(&self.store.settings().keyboard_layouts);
             keyboard.visible = true;
             keyboard.place(self.screen, cx.theme);
-            let mut field = TextField::new("Title, author, series or genre");
+            let mut field = TextField::new(cx.l10n.t("library-search-placeholder"));
             field.focused = true;
             self.search = Some(SearchSession {
                 field,
@@ -346,7 +346,7 @@ impl Books {
                 here,
                 page: 0,
                 cache,
-                all: Button::new("All books", ButtonKind::Primary),
+                all: Button::new(cx.l10n.t("browse-all-books"), ButtonKind::Primary),
                 current,
                 keyboard,
             });

@@ -1,5 +1,7 @@
 //! An on/off switch: a 9 × 5 mm pill. Tap flips it.
 
+use std::borrow::Cow;
+
 use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::ui::gesture::Gesture;
@@ -72,14 +74,14 @@ pub fn draw_pill(cx: &mut DrawCx, rect: Rect, on: bool, enabled: bool) {
 
 /// A labelled toggle cell where tapping anywhere in `cell` flips the toggle.
 pub struct ToggleCell {
-    pub label: String,
+    pub label: Cow<'static, str>,
     pub cell: Rect,
     pub toggle: Toggle,
     pub press: Press,
 }
 
 impl ToggleCell {
-    pub fn new(label: impl Into<String>, on: bool, cell: Rect, t: &Theme) -> Self {
+    pub fn new(label: impl Into<Cow<'static, str>>, on: bool, cell: Rect, t: &Theme) -> Self {
         let mut toggle = Toggle::new(on);
         toggle.place(cell.right(), cell.center().y, t);
         Self { label: label.into(), cell, toggle, press: Press::default() }

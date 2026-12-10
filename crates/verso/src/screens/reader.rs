@@ -34,6 +34,8 @@ use crate::document::{
 };
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
+#[cfg(test)]
+use crate::i18n::L10n;
 use crate::page_layout::PageLayout;
 use crate::platform::{KeyAction, RefreshMode, TurnDirection};
 use crate::reader::hidden::Hidden;
@@ -430,6 +432,7 @@ impl Reader {
         let mut refresh = Refresh::new(settings.page_flash);
         refresh.set_dark(settings.dark_page_flash, settings.dark_chapter_flash);
         let now = Instant::now();
+        let l10n = store.l10n();
         Self {
             settings_seen: store.settings_saves(),
             screen,
@@ -488,7 +491,7 @@ impl Reader {
             next_jump: 0,
             jump_destination: None,
             pending_position: None,
-            annotations: annotations::State::default(),
+            annotations: annotations::State::new(l10n),
             extension: None,
             bars: BarState { opened: generation, live_due: true, ..BarState::default() },
             back: None,
@@ -676,14 +679,37 @@ impl Reader {
             None => crate::gfx::script_for_language(&self.book_language()).is_some_and(crate::gfx::is_rtl_script),
         }
     }
-    /// The interface font changed and this reader was kept through the
-    /// rebuild: its sheets and menus were placed in the old font, so they
-    /// close. The page and its layout stay.
-    pub fn interface_changed(&mut self) {
+    /// The interface font or language changed and this reader was kept
+    /// through the rebuild: its sheets and menus were placed in the old font,
+    /// so they close. The page and its layout stay. The bars still up are
+    /// built again, and the notes' messages take the new language.
+    pub fn interface_changed(&mut self, t: &Theme) {
         if self.trying_text() {
             self.close_text();
         }
         self.overlay = Overlay::None;
+        let l10n = self.store.l10n();
+        self.annotations.l10n = l10n;
+        if let Some(bar) = &mut self.search_bar {
+            let folded = bar.folded();
+            *bar = SearchBar::new(t, self.screen, l10n);
+            bar.set_folded(folded);
+        }
+        if let Some(bar) = &mut self.extension {
+            *bar = annotations::ExtendBar::new(t, self.screen, l10n);
+        }
+    }
+    /// For the rebuild test in `books/tests`: shows the search bar, as a
+    /// hit opened from search does.
+    #[cfg(test)]
+    pub(crate) fn show_search_bar(&mut self, t: &Theme) {
+        self.search_bar = Some(SearchBar::new(t, self.screen, self.store.l10n()));
+    }
+    /// The language of the notes' messages, and the search bar's Results
+    /// label when the bar is up.
+    #[cfg(test)]
+    pub(crate) fn kept_text(&self) -> (L10n, Option<String>) {
+        (self.annotations.l10n, self.search_bar.as_ref().map(|b| b.results_label().to_owned()))
     }
     /// What to show after this reader closed: Home, the Library or the next
     /// book. Asked once, by the screen that opened the book.
@@ -701,9 +727,16 @@ fn file_title(path: &std::path::Path) -> String {
 
 /// The reader's own sheets, for `screens/fit_tests.rs`.
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
-    let mut samples = end::fit_samples(t, screen);
-    samples.extend(offer::fit_samples(t, screen));
+pub(super) fn fit_samples(
+    t: &Theme,
+    screen: Rect,
+    text: &mut crate::gfx::TextRenderer,
+    l10n: L10n,
+) -> Vec<crate::ui::fit::Parts> {
+    let mut samples = end::fit_samples(t, screen, l10n);
+    samples.extend(offer::fit_samples(t, screen, l10n));
+    samples.extend(SearchBar::new(t, screen, l10n).fit_samples(t, text));
+    samples.extend(layout::fit_samples(t, screen, text, l10n));
     samples
 }
 

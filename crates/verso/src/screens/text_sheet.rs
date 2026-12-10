@@ -20,10 +20,12 @@ mod sheet;
 
 use menu::{listing_folders, menu_fonts};
 
-use crate::document::{Alignment, FontFace, PUBLISHER_FONT, Paragraphs, Steps, Typography};
+use crate::document::{Alignment, FontFace, Paragraphs, Steps, Typography};
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon};
+use crate::i18n::L10n;
 use crate::platform::RefreshMode;
+use crate::screens::format::file_size;
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
@@ -31,7 +33,6 @@ use crate::ui::widgets::list::two_lines;
 use crate::ui::widgets::{
     IconButton, List, ListEvent, Pager, Row, Segmented, Sheet, SideLabel, Step, Stepper, ToggleCell,
 };
-use crate::update::file_size;
 use std::borrow::Cow;
 use std::path::Path;
 use std::time::Instant;
@@ -47,6 +48,14 @@ pub enum TextEvent {
 const TAB_TEXT: usize = 0;
 const TAB_FORMAT: usize = 1;
 /// The paragraph choices: label, `paragraphs` and `spaced_indent`.
+fn paragraph_labels(l10n: L10n) -> [Cow<'static, str>; 4] {
+    [
+        l10n.t("text-sheet-para-book"),
+        l10n.t("text-sheet-para-indent"),
+        l10n.t("text-sheet-para-spaced"),
+        l10n.t("text-sheet-para-both"),
+    ]
+}
 const PARAGRAPHS: [(&str, Paragraphs, bool); 4] = [
     ("Book", Paragraphs::Book, false),
     ("Indent", Paragraphs::Indented, false),
@@ -62,10 +71,11 @@ struct Number {
     steps: Steps,
     get: fn(&Typography) -> i32,
     set: fn(&mut Typography, i32),
-    show: fn(i32) -> String,
+    show: fn(i32, L10n) -> String,
 }
 
 pub struct TextSheet {
+    l10n: L10n,
     tab: usize,
     wide: bool,
     /// Embedded in Settings → Reading → Text: no `×` button and tapping above
@@ -78,9 +88,9 @@ pub struct TextSheet {
     tabs: Segmented,
     close: IconButton,
     /// Uppercase `t.section` captions: `(tab, rect, text)`.
-    captions: Vec<(usize, Rect, String)>,
+    captions: Vec<(usize, Rect, Cow<'static, str>)>,
     /// Inline row labels: `(tab, rect, text)`.
-    inline_labels: Vec<(usize, Rect, String)>,
+    inline_labels: Vec<(usize, Rect, Cow<'static, str>)>,
     font_rect: Rect,
     font_press: Press,
     /// `(tab, stepper)`.
@@ -109,12 +119,6 @@ pub enum FirstFont {
     Publisher,
     /// "Inter (default)", for the interface font; chosen as [`INTER`].
     Inter,
-}
-
-/// `font` (a saved `Typography::font`) as the reader sees it: the
-/// Publisher font row's label for `PUBLISHER_FONT`, else the font's name.
-pub fn font_label(font: &str) -> Cow<'_, str> {
-    if font == PUBLISHER_FONT { "Publisher font".into() } else { font.into() }
 }
 
 /// The name `FontEvent::Chosen` gives `FirstFont::Inter`'s row.

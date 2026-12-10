@@ -3,22 +3,24 @@
 //! The arrows are relative to the screen as seen, so they stay right however
 //! the device is held; ▲ is the current orientation and shows selected.
 
+use std::borrow::Cow;
+
 use crate::geom::{Point, Rect};
 use crate::gfx::Icon;
-use crate::i18n::t;
+use crate::i18n::L10n;
 use crate::platform::{Edge, Orientation, RefreshMode};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 
 /// The note beside the picker.
-pub fn hint() -> String {
-    t!("ui-rotation-hint")
+pub fn hint(l10n: L10n) -> Cow<'static, str> {
+    l10n.t("rotation-tap-top")
 }
 /// The auto-rotate choice on devices with a motion sensor; an arrow tapped
 /// while it's on turns it off.
-pub fn auto() -> String {
-    t!("ui-rotation-auto")
+pub fn auto(l10n: L10n) -> Cow<'static, str> {
+    l10n.t("rotation-auto-rotate")
 }
 
 pub struct RotationPicker {

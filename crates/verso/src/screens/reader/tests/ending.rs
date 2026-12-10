@@ -31,7 +31,16 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
     }
     assert_eq!(r.bars.speed.value(), None, "four samples aren't enough");
     let shown = |r: &Reader| {
-        let d = bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars);
+        let d = bar_data(
+            &r.toc,
+            &r.metadata,
+            &r.page_map,
+            r.shown.as_deref(),
+            r.target,
+            r.pages,
+            &r.bars,
+            crate::i18n::L10n::english(),
+        );
         (d.speed, d.speed_estimated)
     };
     assert_eq!(shown(&r), (Some(crate::reader::speed::TYPICAL_CHARS_PER_SEC), true), "a typical speed meanwhile");
@@ -176,6 +185,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     };
     r.receive(Reply::Error { generation: 1, message: "failed open".into() }, &mut cx);
     assert!(cx.toast.is_none(), "without a page, the error is shown once, by the screen itself");
@@ -643,7 +653,7 @@ fn opening_notice_is_deferred_and_uses_one_full_ui_refresh_when_slow() {
     canvas.fill(119);
     let (mut text, mut icons, mut hints) =
         (crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default(), Vec::new());
-    r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+    r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
     assert!(canvas.gray_data().iter().all(|&p| p == 119), "canvas left untouched during grace period");
     // When the 150 ms timer fires before page 0 arrives, it requests one full Ui refresh.
     let due = r.opening_notice_at.unwrap();
@@ -660,6 +670,7 @@ fn opening_notice_is_deferred_and_uses_one_full_ui_refresh_when_slow() {
         needs_redraw: &mut needs_redraw,
         swipe: &mut None,
         dark: false,
+        l10n: L10n::default(),
     };
     r.on_tick(&mut cx);
     assert!(!r.waiting_for_open());
@@ -668,7 +679,7 @@ fn opening_notice_is_deferred_and_uses_one_full_ui_refresh_when_slow() {
     assert_eq!(forced, vec![crate::platform::Update { rect: r.screen, mode: RefreshMode::Ui }]);
     // The notice appears once, in the middle: no status line above it.
     canvas.fill(crate::ui::theme::PAPER);
-    r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+    r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
     let status = (theme.mm(16.0) * r.screen.w) as usize..(theme.mm(26.0) * r.screen.w) as usize;
     assert!(canvas.gray_data()[status].iter().all(|&p| p == crate::ui::theme::PAPER));
     // If page 0 arrives before the deadline, the timer is cleared cleanly.

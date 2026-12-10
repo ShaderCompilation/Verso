@@ -337,7 +337,7 @@ impl SelectionState {
             Ok(None) => {} // Blank space leaves the last valid selection intact.
             Err(message) => {
                 log::warn!("selection: {message}");
-                cx.toast("Couldn't select text", None);
+                cx.toast(cx.l10n.t("reader-select-text-error"), None);
             }
         }
         if let Some(focus) = self.queued.take()
@@ -371,6 +371,7 @@ mod tests {
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: crate::i18n::L10n::default(),
         };
         test(&mut state, &worker, &commands, &mut cx);
     }
@@ -576,11 +577,11 @@ mod tests {
             let (word, _) = next(commands);
             state.receive(word, Ok(Some(selected("word"))), Some(CONTEXT), worker, cx);
             let mut hints = Vec::new();
-            state.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, cx.theme, &mut hints), None);
+            state.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, cx.theme, &mut hints), None);
             assert!(hints.iter().any(|h| h.mode == RefreshMode::Fast), "dragging should hint Fast refresh");
             state.on_gesture(Gesture::End(Point::new(120, 110)), CONTEXT, worker, cx);
             hints.clear();
-            state.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, cx.theme, &mut hints), None);
+            state.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, cx.theme, &mut hints), None);
             assert!(hints.is_empty(), "releasing should stop hinting Fast refresh");
         });
     }

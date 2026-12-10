@@ -19,7 +19,7 @@ mod selecting;
 impl Books {
     pub(super) fn menu(&self) -> Option<&PopupMenu> {
         match &self.overlay {
-            Some(Overlay::Menu(_, _, menu)) => Some(menu),
+            Some(Overlay::Menu(_, menu)) => Some(menu),
             _ => None,
         }
     }
@@ -95,6 +95,7 @@ pub(super) fn with_cx(t: &Theme, screen: Rect, f: impl FnOnce(&mut EventCx)) {
     f(&mut EventCx {
         theme: t,
         screen,
+        l10n: L10n::default(),
         now: std::time::Instant::now(),
         toast: &mut None,
         forced: &mut Vec::new(),

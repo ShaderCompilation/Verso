@@ -86,6 +86,7 @@ fn cx<R>(t: &Theme, screen: Rect, f: impl FnOnce(&mut EventCx) -> R) -> R {
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     })
 }
 fn wait(lookup: &mut Lookup, t: &Theme, screen: Rect) {
@@ -211,7 +212,7 @@ fn online_card(
         })
     };
     let service = Service::for_test(&server.base, timeout, Box::new(link));
-    let tabs = Tabs::new(tab, &service, Waker::new(|| {}), languages);
+    let tabs = Tabs::new(tab, &service, Waker::new(|| {}), languages, L10n::default());
     let store = Store::at(std::env::temp_dir().join(format!("verso-online-card-{}", std::process::id())));
     Lookup::new(query, Rc::new(Worker::new(store, Waker::new(|| {}))), t, screen, None, Default::default(), tabs)
 }
@@ -242,7 +243,7 @@ fn online_text(lookup: &Lookup, t: &Theme) -> String {
     if let Some(hits) = lookup.tabs.wikipedia().listing().filter(|_| lookup.on_wikipedia()) {
         return hits.iter().map(|h| h.title.as_str()).collect::<Vec<_>>().join("\n");
     }
-    let blocks = lookup.tabs.content(t);
+    let blocks = lookup.tabs.content(t, L10n::default());
     let texts =
         blocks.iter().filter_map(|b| if let StyledBlock::Paragraph(p) = b { Some(p.text.as_str()) } else { None });
     texts.collect::<Vec<_>>().join("\n")
@@ -288,7 +289,13 @@ fn capture(lookup: &mut Lookup, t: &Theme, screen: Rect, name: &str) {
     fs::create_dir_all(&folder).unwrap();
     let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
     canvas.fill(crate::ui::theme::PAPER);
-    lookup.draw(&mut DrawCx::new(&mut canvas, &mut TextRenderer::new(), &mut IconRenderer::default(), t, &mut vec![]));
+    lookup.draw(&mut DrawCx::english(
+        &mut canvas,
+        &mut TextRenderer::new(),
+        &mut IconRenderer::default(),
+        t,
+        &mut vec![],
+    ));
     image::save_buffer(
         folder.join(format!("{}x{}-{name}.png", screen.w, screen.h)),
         canvas.gray_data(),
@@ -304,6 +311,6 @@ fn draw_hints(lookup: &mut Lookup, t: &Theme, screen: Rect, text: &mut TextRende
     let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
     canvas.fill(crate::ui::theme::PAPER);
     let mut hints = vec![];
-    lookup.draw(&mut DrawCx::new(&mut canvas, text, &mut IconRenderer::default(), t, &mut hints));
+    lookup.draw(&mut DrawCx::english(&mut canvas, text, &mut IconRenderer::default(), t, &mut hints));
     hints
 }

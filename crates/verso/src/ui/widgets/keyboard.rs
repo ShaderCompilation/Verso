@@ -8,12 +8,13 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::geom::Rect;
-use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
-use crate::i18n::t;
+use crate::gfx::{Family, HAlign, Icon, TextRenderer, TextStyle, Weight};
+use crate::i18n::L10n;
 use crate::platform::{RefreshMode, TextInput};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
+use crate::ui::widgets::button::shrink_to_fit;
 
 /// A layout the keyboard can type in, saved by its language code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -35,8 +36,7 @@ impl KeyboardLayout {
     pub const ALL: [KeyboardLayout; 9] =
         [Self::En, Self::De, Self::Da, Self::No, Self::Sv, Self::Ru, Self::Uk, Self::Ar, Self::He];
 
-    /// Its name on the Space key and in Settings, in its own language:
-    /// never translated.
+    /// Its name on the Space key and in Settings.
     pub fn name(self) -> &'static str {
         match self {
             Self::En => "English",
@@ -116,13 +116,14 @@ enum KeyStyle {
     Primary,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 enum KeyFace {
-    Text(Cow<'static, str>),
+    Text(&'static str),
     /// A character key's character (`Key::char`); a letter shows its
     /// capital while Shift is on.
     Char,
     Icon(Icon),
+    Submit,
 }
 
 /// The character Shift gives `ch`: a one-character capital (so ß stays ß
@@ -173,7 +174,8 @@ impl Key {
         }
     }
 
-    fn draw(&self, cx: &mut DrawCx, shift: Shift) {
+    /// Draws the key; the submit key shows `submit` (`Keyboard::submit_label`).
+    fn draw(&self, cx: &mut DrawCx, shift: Shift, submit: &str) {
         let t = cx.theme;
         let (r, radius, border) = (self.rect, t.radius, t.border as f32);
         let pressed = self.press.is_down();
@@ -215,19 +217,21 @@ impl Key {
             }
         };
         let mut buf = [0; 4];
-        let label = match &self.face {
+        let label: Cow<'_, str> = match self.face {
             KeyFace::Icon(icon) => {
                 let size = t.pt(10.5) as i32;
-                cx.icon(*icon, r, size, fg);
+                cx.icon(icon, r, size, fg);
                 return;
             }
-            KeyFace::Text(label) => label.as_ref(),
-            KeyFace::Char => self.char(shift).unwrap_or_default().encode_utf8(&mut buf),
+            KeyFace::Text(label) => Cow::Borrowed(label),
+            KeyFace::Char => Cow::Borrowed(self.char(shift).unwrap_or_default().encode_utf8(&mut buf)),
+            KeyFace::Submit => Cow::Borrowed(submit),
         };
+        let label = label.as_ref();
         let text = match style {
             KeyStyle::Letter => TextStyle::new(t.pt(10.5), Weight::Regular, Family::Sans).gray(fg),
             KeyStyle::Function | KeyStyle::Active => TextStyle::new(t.pt(9.5), Weight::Regular, Family::Sans).gray(fg),
-            KeyStyle::Primary => t.button.gray(fg),
+            KeyStyle::Primary => shrink_to_fit(cx.text, label, t.button, label_room(r, t)).gray(fg),
             KeyStyle::Space => t.small.gray(fg),
         };
         if caps_bar {
@@ -241,6 +245,11 @@ impl Key {
             cx.line(label, text, r.inset_xy(t.mm(0.8), 0), HAlign::Center);
         }
     }
+}
+
+/// The width a label has on key `r`.
+fn label_room(r: Rect, t: &Theme) -> i32 {
+    r.w - 2 * t.mm(0.8)
 }
 
 #[derive(Default)]
@@ -257,8 +266,8 @@ pub struct Keyboard {
     screen: Rect,
     keys: Vec<Key>,
     outside: bool,
-    /// The submit key's label; empty means "Search".
-    submit: String,
+    /// The submit key's label; empty uses localized "Search".
+    submit: Cow<'static, str>,
 }
 
 impl Keyboard {
@@ -291,7 +300,7 @@ impl Keyboard {
     }
 
     /// Names the submit key (for example "Save"); call before `place`.
-    pub fn set_submit(&mut self, label: impl Into<String>) {
+    pub fn set_submit(&mut self, label: impl Into<Cow<'static, str>>) {
         self.submit = label.into();
     }
 
@@ -322,7 +331,7 @@ impl Keyboard {
                 w_span,
                 key_h,
                 gap,
-                KeyFace::Text("⌫".into()),
+                KeyFace::Text("⌫"),
                 KeyStyle::Function,
                 KeyAction::Backspace,
             );
@@ -343,7 +352,7 @@ impl Keyboard {
                 w_span,
                 key_h,
                 gap,
-                KeyFace::Text("⇧".into()),
+                KeyFace::Text("⇧"),
                 KeyStyle::Function,
                 KeyAction::Shift,
             );
@@ -357,7 +366,7 @@ impl Keyboard {
                 w_span,
                 key_h,
                 gap,
-                KeyFace::Text("⌫".into()),
+                KeyFace::Text("⌫"),
                 KeyStyle::Function,
                 KeyAction::Backspace,
             );
@@ -367,19 +376,18 @@ impl Keyboard {
         // Shared bottom row, always 10 units (20 half-units) wide:
         // 123/ABC (1.5) · Globe (1) · Space (4) · ← (1) · → (1) · Search/Save (1.5)
         // Without Globe, Space takes its slot (5).
-        let sym_label: Cow<'static, str> = if self.symbols { t!("ui-keyboard-letters").into() } else { "123".into() };
+        let sym_label = if self.symbols { "ABC" } else { "123" };
         let lang_label = self.layout().name();
-        let submit_label = if self.submit.is_empty() { t!("common-search") } else { self.submit.clone() };
         let mut bottom = vec![(0, 3, KeyFace::Text(sym_label), KeyStyle::Function, KeyAction::Symbols)];
         if self.has_globe() {
             bottom.push((3, 5, KeyFace::Icon(Icon::Globe), KeyStyle::Function, KeyAction::Language));
         }
         let space_start = if self.has_globe() { 5 } else { 3 };
         bottom.extend([
-            (space_start, 13, KeyFace::Text(lang_label.into()), KeyStyle::Space, KeyAction::Char(' ')),
-            (13, 15, KeyFace::Text("←".into()), KeyStyle::Function, KeyAction::Input(TextInput::Left)),
-            (15, 17, KeyFace::Text("→".into()), KeyStyle::Function, KeyAction::Input(TextInput::Right)),
-            (17, 20, KeyFace::Text(submit_label.into()), KeyStyle::Primary, KeyAction::Input(TextInput::Submit)),
+            (space_start, 13, KeyFace::Text(lang_label), KeyStyle::Space, KeyAction::Char(' ')),
+            (13, 15, KeyFace::Text("←"), KeyStyle::Function, KeyAction::Input(TextInput::Left)),
+            (15, 17, KeyFace::Text("→"), KeyStyle::Function, KeyAction::Input(TextInput::Right)),
+            (17, 20, KeyFace::Submit, KeyStyle::Primary, KeyAction::Input(TextInput::Submit)),
         ]);
         for (u0, u1, face, style, action) in bottom {
             self.add_key(u0, u1, 20, y, x0, w_span, key_h, gap, face, style, action);
@@ -550,9 +558,38 @@ impl Keyboard {
         }
         cx.fill(self.rect, PAPER);
         cx.hline(self.rect.y, self.rect.x, self.rect.right(), cx.theme.hairline, LINE);
+        let submit = self.submit_label(cx.text, cx.l10n, cx.theme);
         for key in &self.keys {
-            key.draw(cx, self.shift);
+            key.draw(cx, self.shift, &submit);
         }
+    }
+
+    /// The submit key's label: its own (or "Search"), shrunk as button labels
+    /// are; one that doesn't fit even then, as a long translation of "Save"
+    /// on a 6" screen, says "Done" instead.
+    fn submit_label(&self, text: &mut TextRenderer, l10n: L10n, t: &Theme) -> Cow<'_, str> {
+        let own = if self.submit.is_empty() { l10n.t("keyboard-search") } else { Cow::Borrowed(self.submit.as_ref()) };
+        let Some(room) = self.keys.iter().find(|k| matches!(k.face, KeyFace::Submit)).map(|k| label_room(k.rect, t))
+        else {
+            return own;
+        };
+        let fits = |text: &mut TextRenderer, s: &str| {
+            let style = shrink_to_fit(text, s, t.button, room);
+            text.width(s, style) <= room as f32
+        };
+        if fits(text, &own) { own } else { l10n.t("action-done") }
+    }
+
+    /// The submit key's label area and the width its label takes there, for
+    /// `screens/fit_tests.rs`.
+    #[cfg(test)]
+    pub fn submit_fit(&self, text: &mut TextRenderer, l10n: L10n, t: &Theme) -> (Rect, i32) {
+        let key = self.keys.iter().find(|k| matches!(k.face, KeyFace::Submit)).expect("placed with a submit key");
+        let room = label_room(key.rect, t);
+        let label = self.submit_label(text, l10n, t);
+        let style = shrink_to_fit(text, &label, t.button, room);
+        let needed = text.width(&label, style).ceil() as i32;
+        (Rect { w: room, ..key.rect.inset_xy(t.mm(0.8), 0) }, needed)
     }
 }
 
@@ -574,10 +611,15 @@ mod tests {
 
     /// The label a key shows now.
     fn shown(k: &Keyboard, key: &Key) -> Option<String> {
-        match &key.face {
-            KeyFace::Text(s) => Some(s.to_string()),
+        match key.face {
+            KeyFace::Text(s) => Some(s.into()),
             KeyFace::Char => key.char(k.shift).map(String::from),
             KeyFace::Icon(_) => None,
+            KeyFace::Submit => Some(if k.submit.is_empty() {
+                crate::i18n::L10n::default().t("keyboard-search").into_owned()
+            } else {
+                k.submit.to_string()
+            }),
         }
     }
 
@@ -760,10 +802,7 @@ mod tests {
                 for (i, key) in k.keys.iter().enumerate() {
                     assert_eq!(key.rect.h, t.target, "{w}x{h}: 9 mm key height");
                     assert!(key.rect.w >= t.mm(6.5), "{w}x{h} {language:?}: width {} < 6.5 mm", key.rect.w);
-                    assert!(
-                        !matches!(&key.face, KeyFace::Text(s) if s == "Clear" || s == "Hide"),
-                        "Clear and Hide are removed"
-                    );
+                    assert!(!matches!(key.face, KeyFace::Text("Clear" | "Hide")), "Clear and Hide are removed");
                     for other in &k.keys[i + 1..] {
                         assert!(key.rect.intersect(&other.rect).is_none());
                         assert!(key.hit.intersect(&other.hit).is_none());

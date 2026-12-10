@@ -6,6 +6,7 @@ use super::{content::plain, translate::Translate, wikipedia::Wikipedia};
 use crate::{
     geom::Rect,
     gfx::StyledBlock,
+    i18n::L10n,
     online::{Error, QUERY_LIMIT, Service, Worker, translate::Provider, wikipedia::Edition},
     platform::{Waker, wifi::Hold},
     ui::{
@@ -121,10 +122,17 @@ pub struct Tabs {
 }
 
 impl Tabs {
-    pub fn new(current: Tab, service: &Arc<Service>, waker: Waker, languages: Languages) -> Self {
+    fn make_bar(current: Tab, l10n: L10n) -> Segmented {
+        let dict = l10n.t("lookup-tab-dictionary");
+        let wiki = l10n.t("lookup-tab-wikipedia");
+        let trans = l10n.t("lookup-tab-translate");
+        Segmented::texts(&[&dict, &wiki, &trans], current.index())
+    }
+
+    pub fn new(current: Tab, service: &Arc<Service>, waker: Waker, languages: Languages, l10n: L10n) -> Self {
         let mut tabs = Self {
             current,
-            bar: Segmented::texts(&["Dictionary", "Wikipedia", "Translate"], current.index()),
+            bar: Self::make_bar(current, l10n),
             languages,
             service: service.clone(),
             wikipedia: Worker::new(service.clone(), waker.clone()),
@@ -343,14 +351,14 @@ impl Tabs {
 
     /// What an online tab shows, apart from its lists. Its words can't be
     /// looked up.
-    pub fn content(&self, t: &Theme) -> Vec<StyledBlock> {
+    pub fn content(&self, t: &Theme, l10n: L10n) -> Vec<StyledBlock> {
         if self.connecting && self.waiting() {
-            return vec![plain("Connecting to Wi-Fi…".into(), t.body, true)];
+            return vec![plain(l10n.t("lookup-connecting-wifi").into_owned(), t.body, true)];
         }
         match self.current {
             Tab::Dictionary => Vec::new(),
-            Tab::Wikipedia => self.replies.wikipedia.content(self.languages.wikipedia, t),
-            Tab::Translate => self.replies.translate.content(&self.languages, t),
+            Tab::Wikipedia => self.replies.wikipedia.content(self.languages.wikipedia, t, l10n),
+            Tab::Translate => self.replies.translate.content(&self.languages, t, l10n),
         }
     }
 }
@@ -378,15 +386,26 @@ impl Tabs {
         self.languages = languages;
     }
 
-    /// Tabs with Wi-Fi off.
+    /// Tabs with Wi-Fi off, in English.
     pub fn offline(current: Tab) -> Self {
+        Self::offline_in(current, L10n::default())
+    }
+
+    /// Tabs with Wi-Fi off, in `l10n`.
+    pub fn offline_in(current: Tab, l10n: L10n) -> Self {
         use crate::platform::wifi::Link;
         let service =
             Service::for_test("http://127.0.0.1:9", std::time::Duration::from_secs(1), Box::new(|| Ok(Link::Off)));
-        Self::new(current, &service, Waker::new(|| {}), Languages::for_test(None, None))
+        Self::new(current, &service, Waker::new(|| {}), Languages::for_test(None, None), l10n)
     }
 }
 
 pub fn message(title: &str, text: &str, t: &Theme) -> Vec<StyledBlock> {
     vec![plain(title.into(), t.button, true), plain(text.into(), t.body.gray(INK2), true)]
+}
+
+pub(super) fn error_message(error: &Error, service: &str, t: &Theme, l10n: L10n) -> Vec<StyledBlock> {
+    let title = crate::screens::format::online_error_title(error, service, l10n);
+    let plain = crate::screens::format::online_error_plain(error, l10n);
+    message(&title, &plain, t)
 }

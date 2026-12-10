@@ -50,7 +50,7 @@ fn margin_long_press_places_drags_draws_and_toggles_dot() {
     let center = dot_center(&placed, r.screen, &geometry, &theme);
     let (mut canvas, mut text, mut icons) = (Canvas::new(600, 800), TextRenderer::new(), IconRenderer::default());
     let mut hints = vec![];
-    r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+    r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, crate::i18n::L10n::english(), &mut hints));
     assert_eq!(canvas.gray_data()[(center.y * 600 + center.x) as usize], INK);
     assert!(hints.is_empty());
 
@@ -67,7 +67,7 @@ fn margin_long_press_places_drags_draws_and_toggles_dot() {
     assert!(dragged.y_bp > placed.y_bp);
 
     let mut drag_hints = vec![];
-    r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut drag_hints));
+    r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, crate::i18n::L10n::english(), &mut drag_hints));
     assert!(drag_hints.iter().any(|u| u.mode == RefreshMode::Fast));
 
     // Lifting saves the drag; the app's fast debt cleans up its trail.
@@ -144,7 +144,7 @@ fn page_turn_auto_clears_reading_mark_and_persists() {
     let center = dot_center(r.reading_mark.mark.as_ref().unwrap(), r.screen, &geometry, &theme);
     let (mut canvas, mut text, mut icons) = (Canvas::new(600, 800), TextRenderer::new(), IconRenderer::default());
     let mut hints = vec![];
-    r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+    r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, crate::i18n::L10n::english(), &mut hints));
     assert_eq!(canvas.gray_data()[(center.y * 600 + center.x) as usize], 255);
 
     remove_store("reading-mark-clear");

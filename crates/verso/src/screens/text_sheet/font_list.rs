@@ -4,7 +4,7 @@ use super::*;
 
 impl MoreFonts {
     /// From the offered modules (`Updates::offers`); None without a font pack.
-    pub fn new(offers: &[Module]) -> Option<Self> {
+    pub fn new(offers: &[Module], l10n: L10n) -> Option<Self> {
         let packs: Vec<_> = offers.iter().filter(|m| m.has_fonts() && m.id != "fonts-scripts").collect();
         if packs.is_empty() {
             return None;
@@ -13,7 +13,7 @@ impl MoreFonts {
         let faces =
             packs.iter().flat_map(|m| m.description.split(", ").flat_map(|s| s.split(" and "))).map(String::from);
         let download = packs.iter().map(|m| m.download).sum();
-        Some(Self { faces: faces.collect(), download: file_size(download) })
+        Some(Self { faces: faces.collect(), download: file_size(download, l10n) })
     }
 }
 
@@ -108,7 +108,9 @@ impl FontList {
         fonts.retain(|f| !(first == FirstFont::Inter && f.name.eq_ignore_ascii_case(INTER)));
         match first {
             FirstFont::None => {}
-            FirstFont::Publisher => fonts.insert(0, FontFace { name: PUBLISHER_FONT.into(), file: None }),
+            FirstFont::Publisher => {
+                fonts.insert(0, FontFace { name: crate::document::PUBLISHER_FONT.into(), file: None })
+            }
             FirstFont::Inter => fonts.insert(0, FontFace { name: INTER.into(), file: None }),
         }
         let mut pager = Pager::new(1);
@@ -153,7 +155,7 @@ impl FontList {
 
         if self.waiting() {
             let note = Rect::new(t.margin, self.area.y + t.mm(3.0), self.area.w - 2 * t.margin, t.row);
-            cx.line("Loading fonts…", t.body.gray(INK2), note, HAlign::Left);
+            cx.line(&cx.l10n.t("font-loading"), t.body.gray(INK2), note, HAlign::Left);
             return;
         }
         self.list.draw(cx);
@@ -170,8 +172,13 @@ impl FontList {
             // Each row in its own font: the Inter row in Inter itself, not
             // in the interface font that replaces it.
             let family = cx.text.book_family(&f.name, f.file.as_deref());
-            let label =
-                if i == 0 && self.first == FirstFont::Inter { "Inter (default)".into() } else { font_label(&f.name) };
+            let label = if i == 0 && self.first == FirstFont::Inter {
+                cx.l10n.t("font-inter-default")
+            } else if i == 0 && self.first == FirstFont::Publisher {
+                cx.l10n.t("font-publisher")
+            } else {
+                Cow::Borrowed(f.name.as_str())
+            };
             if self.selected == Some(i) {
                 let row_rect = Rect::new(self.area.x, self.area.y + slot as i32 * t.row, self.area.w, t.row);
                 // Clear the previous row's bottom hairline and this row's hairline so the pill floats cleanly.
@@ -221,7 +228,7 @@ impl FontList {
         cx.icon(Icon::ArrowLeft, icon_rect, t.icon, back_fg);
         let title_x = icon_rect.right() + t.mm(2.0);
         let title_rect = Rect::new(title_x, r.y, (r.right() - title_x).max(0), r.h);
-        cx.line("Font", t.heading.gray(back_fg), title_rect, HAlign::Left);
+        cx.line(&cx.l10n.t("text-sheet-font"), t.heading.gray(back_fg), title_rect, HAlign::Left);
         if self.mode == Mode::Sheet {
             self.close.draw(cx);
         }
@@ -235,15 +242,17 @@ impl FontList {
     fn draw_more(&self, cx: &mut DrawCx, more: &MoreFonts, rect: Rect, gray: u8) {
         let t = cx.theme;
         let (label, sub) = two_lines(t, rect);
-        cx.line("More fonts…", t.body.gray(gray), label, HAlign::Left);
+        cx.line(&cx.l10n.t("font-more"), t.body.gray(gray), label, HAlign::Left);
         let n = more.faces.len();
         let line = (1..=n)
             .rev()
             .map(|k| {
-                format!("{}{} · {} download", more.faces[..k].join(", "), if k < n { ", …" } else { "" }, more.download)
+                let ellipsis = if k < n { ", …" } else { "" };
+                let faces = format!("{}{ellipsis}", more.faces[..k].join(", "));
+                cx.l10n.fmt("font-more-faces", &[("faces", faces.into()), ("size", more.download.as_str().into())])
             })
             .find(|s| cx.text.width(s, t.small).ceil() as i32 <= sub.w)
-            .unwrap_or_else(|| format!("{} download", more.download));
+            .unwrap_or_else(|| cx.l10n.fmt("font-more-size", &[("size", more.download.as_str().into())]));
         cx.line(&line, t.small.gray(gray), sub, HAlign::Left);
     }
     #[allow(clippy::type_complexity)]

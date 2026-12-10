@@ -8,10 +8,12 @@
 //! buttons, and Progress sync only while it isn't Off; unlisted, a tile stays where it was saved. Every change saves at once. Like Library folders it's a list,
 //! not settings, so it is a screen of its own and pages where the rows
 //! don't fit.
+use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::geom::Rect;
 use crate::gfx::HAlign;
+use crate::i18n::L10n;
 use crate::screens::top_drawer::{Tile, TileSupport, shown_tiles};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::store::{DRAWER_TILES, MAX_DRAWER_TILES, Store, fix_drawer_tiles};
@@ -29,31 +31,28 @@ const BOTTOM_MM: f32 = 3.0;
 /// Above More tiles and above Reset to default.
 const GAP_MM: f32 = 3.0;
 
-pub(super) const FULL: &str = "Up to 12 tiles. Turn one off first.";
-
 /// The line under a tile in More tiles.
-fn note(tile: Tile) -> String {
-    let note = match tile {
-        Tile::Wifi => "Switch Wi-Fi on or off",
-        Tile::Bluetooth => "Switch Bluetooth on or off",
-        Tile::Ssh => "Developer access over Wi-Fi",
-        Tile::DarkMode => "Switch dark mode on or off",
-        Tile::Orientation => "Turn the screen",
-        Tile::Refresh => "Clear ghosting",
-        Tile::Transfer => "Books and files from a browser",
-        Tile::Settings => "All options",
-        Tile::Sleep => "Like the power button",
-        Tile::Exit => return format!("Back to the {} home", crate::platform::device_name()),
-        Tile::Report => "Save a problem report",
-        Tile::PageAnimation => "Switch the animation on or off",
-        Tile::SwapPageButtons => "Each button turns the other way",
-        Tile::Sync => "Sync your reading position now",
+fn note(tile: Tile, l10n: L10n) -> String {
+    match tile {
+        Tile::Wifi => l10n.t("drawer-tile-wifi-note").into_owned(),
+        Tile::Bluetooth => l10n.t("drawer-tile-bluetooth-note").into_owned(),
+        Tile::Ssh => l10n.t("drawer-tile-ssh-note").into_owned(),
+        Tile::DarkMode => l10n.t("drawer-tile-dark-note").into_owned(),
+        Tile::Orientation => l10n.t("drawer-tile-orientation-note").into_owned(),
+        Tile::Refresh => l10n.t("drawer-tile-refresh-note").into_owned(),
+        Tile::Transfer => l10n.t("drawer-tile-transfer-note").into_owned(),
+        Tile::Settings => l10n.t("drawer-tile-settings-note").into_owned(),
+        Tile::Sleep => l10n.t("drawer-tile-sleep-note").into_owned(),
+        Tile::Exit => l10n.fmt("drawer-tile-exit-note", &[("device", crate::platform::device_name().into())]),
+        Tile::Report => l10n.t("drawer-tile-report-note").into_owned(),
+        Tile::PageAnimation => l10n.t("drawer-tile-page-animation-note").into_owned(),
+        Tile::SwapPageButtons => l10n.t("drawer-tile-swap-buttons-note").into_owned(),
+        Tile::Sync => l10n.t("drawer-tile-sync-note").into_owned(),
         Tile::Screenshot => {
-            return format!("Tap to capture after {} seconds", crate::screens::top_drawer::SCREENSHOT_DELAY.as_secs());
+            l10n.count("drawer-tile-screenshot-note", crate::screens::top_drawer::SCREENSHOT_DELAY.as_secs() as usize)
         }
-        Tile::About => "Device, memory, storage and CPU",
-    };
-    note.into()
+        Tile::About => l10n.t("drawer-tile-about-note").into_owned(),
+    }
 }
 
 /// The tiles this device can show.
@@ -68,10 +67,8 @@ fn support(store: &Store) -> TileSupport {
 
 /// The tiles shown on this device: the count on Display's row.
 pub(super) fn summary(store: &Store) -> String {
-    match shown_tiles(&store.settings().drawer_tiles, support(store)).len() {
-        1 => "1 tile".into(),
-        n => format!("{n} tiles"),
-    }
+    let count = shown_tiles(&store.settings().drawer_tiles, support(store)).len();
+    store.l10n().count("drawer-tiles-count", count)
 }
 
 /// The saved tiles and the edits the page makes to them.
@@ -187,7 +184,7 @@ pub(super) struct DrawerScreen {
     lines: Vec<Line>,
     pages: Vec<Range<usize>>,
     /// This page's section labels, with Shown's count.
-    labels: Vec<(Rect, &'static str, Option<String>)>,
+    labels: Vec<(Rect, Cow<'static, str>, Option<String>)>,
     /// This page's shown and more rows, and the tile index each row is.
     shown: List,
     shown_rows: Vec<usize>,
@@ -203,7 +200,8 @@ pub(super) struct DrawerScreen {
 
 impl DrawerScreen {
     pub(super) fn new(t: &Theme, screen: Rect, store: Store) -> Self {
-        let mut top = TopBar::new(PageId::TopDrawer.title(), true);
+        let l10n = store.l10n();
+        let mut top = TopBar::new(PageId::TopDrawer.title(l10n), true);
         top.show_battery = true;
         top.place(screen, t);
         let below = screen.split_top(t.top_bar).1;
@@ -229,7 +227,7 @@ impl DrawerScreen {
             shown_rows: Vec::new(),
             more: List::new(Vec::new()),
             more_rows: Vec::new(),
-            reset: Button::new("Reset to default", ButtonKind::Secondary),
+            reset: Button::new(l10n.t("action-reset-default"), ButtonKind::Secondary),
             reset_here: false,
             pager,
         };
@@ -258,6 +256,7 @@ impl DrawerScreen {
     /// Lays out the current page's lines.
     fn place(&mut self, t: &Theme) {
         let (shown, more) = (self.tiles.shown(), self.tiles.more());
+        let l10n = self.store.l10n();
         let c = self.content;
         let (mut y, mut shown_y, mut more_y) = (c.y, None, None);
         self.labels.clear();
@@ -268,10 +267,11 @@ impl DrawerScreen {
             let bottom = Rect::new(c.x, y + h - t.mm(LABEL_MM), c.w, t.mm(LABEL_MM));
             match line {
                 Line::ShownLabel => {
-                    let count = format!("{} of {MAX_DRAWER_TILES}", shown.len());
-                    self.labels.push((bottom, "Shown", Some(count)));
+                    let count = l10n
+                        .fmt("drawer-shown-count", &[("shown", shown.len().into()), ("max", MAX_DRAWER_TILES.into())]);
+                    self.labels.push((bottom, l10n.t("drawer-shown"), Some(count)));
                 }
-                Line::MoreLabel => self.labels.push((bottom, "More tiles", None)),
+                Line::MoreLabel => self.labels.push((bottom, l10n.t("drawer-more-tiles"), None)),
                 Line::Shown(k) => {
                     shown_y.get_or_insert(y);
                     self.shown_rows.push(k);
@@ -294,9 +294,9 @@ impl DrawerScreen {
             .iter()
             .map(|&k| {
                 let tile = shown[k];
-                let row = Row::new(tile.name()).icon(tile.icon()).inert();
+                let row = Row::new(tile.label(l10n)).icon(tile.icon()).inert();
                 match tile {
-                    Tile::Settings => row.pinned(k + 1).value("Always last"),
+                    Tile::Settings => row.pinned(k + 1).value(l10n.t("drawer-always-last")),
                     _ => row.rank(Some(k + 1)).reorder(k > 0, k + 1 < last),
                 }
             })
@@ -305,7 +305,7 @@ impl DrawerScreen {
         let rows = self
             .more_rows
             .iter()
-            .map(|&k| Row::new(more[k].name()).sub(note(more[k])).icon(more[k].icon()).rank(None))
+            .map(|&k| Row::new(more[k].label(l10n)).sub(note(more[k], l10n)).icon(more[k].icon()).rank(None))
             .collect();
         place_list(&mut self.more, rows, more_y, t, c);
         self.reset.enabled = self.tiles.saved != DRAWER_TILES;
@@ -313,7 +313,7 @@ impl DrawerScreen {
 
     /// Saves `tiles` and shows them.
     fn save(&mut self, tiles: Vec<Tile>, cx: &mut EventCx) {
-        save(&self.store, cx, "Top Drawer tiles", |s| s.drawer_tiles = fix_drawer_tiles(tiles));
+        save(&self.store, cx, "settings-what-drawer-tiles", |s| s.drawer_tiles = fix_drawer_tiles(tiles));
         self.load(cx.theme);
     }
 
@@ -328,7 +328,7 @@ impl DrawerScreen {
 
     #[cfg(test)]
     fn shown_names(&self) -> Vec<String> {
-        self.tiles.shown().iter().map(|t| t.name()).collect()
+        self.tiles.shown().iter().map(|t| t.label(L10n::default()).into_owned()).collect()
     }
 }
 
@@ -420,7 +420,7 @@ impl Screen for DrawerScreen {
         if let Some(ListEvent::Lead(i) | ListEvent::Tapped(i)) = self.more.on_gesture(&g) {
             match self.tiles.with(more[self.more_rows[i]]) {
                 Some(tiles) => self.save(tiles, cx),
-                None => cx.toast(FULL, None),
+                None => cx.toast(cx.l10n.t("drawer-full"), None),
             }
         }
         Action::None
@@ -535,7 +535,7 @@ mod tests {
         let before = s.tiles.saved.clone();
         let r = lead(&s.more, 0, &t);
         let toast = tap(&mut s, r);
-        assert_eq!(toast.as_deref(), Some(FULL));
+        assert_eq!(toast.as_deref(), Some(L10n::default().t("drawer-full").as_ref()));
         assert_eq!((s.tiles.saved.clone(), summary(&store)), (before, "12 tiles".into()));
         // Reset, on the last page: the list no longer fits one.
         let pages = s.pages.len();

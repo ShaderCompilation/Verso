@@ -18,7 +18,7 @@ fn saved_tiles_show_in_their_order_and_ask_for_their_actions() {
     assert_eq!(tap_tile(&mut d, Tile::Report), Some(DrawerEvent::Report));
     let mut canvas = Canvas::new(1272, 1696);
     let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
-    d.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+    d.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
     // Every tile, Bluetooth and Sync found: past the cap, the last ones
     // before Settings give way.
     d.chosen = crate::store::fix_drawer_tiles(Tile::ALL);
@@ -42,7 +42,7 @@ fn ssh_tile_is_always_shown_and_stays_when_the_server_stops() {
         d.tile_kinds(),
         [Tile::Wifi, Tile::Ssh, Tile::DarkMode, Tile::Orientation, Tile::Refresh, Tile::Transfer, Tile::Settings]
     );
-    assert_eq!(d.tile_view(Tile::Transfer).2, "Transfer");
+    assert_eq!(d.tile_view(Tile::Transfer, L10n::default()).2, "Transfer");
     let height = d.rect().h;
     d.set_net(&t, net(Some(true), true), Instant::now());
     assert_eq!(d.tile_kinds().len(), 7);
@@ -53,6 +53,7 @@ fn ssh_tile_is_always_shown_and_stays_when_the_server_stops() {
 
 #[test]
 fn device_only_tiles_appear_only_on_devices_with_them() {
+    let l10n = L10n::default();
     let (t, mut d) = drawer(net(Some(true), false));
     assert!(!d.tile_kinds().contains(&Tile::Bluetooth));
     d.set_net(&t, NetState { bluetooth: Some(false), ..net(Some(true), false) }, Instant::now());
@@ -61,11 +62,11 @@ fn device_only_tiles_appear_only_on_devices_with_them() {
     assert_eq!(tap_tile(&mut d, Tile::Bluetooth), Some(DrawerEvent::Bluetooth(true)));
     let pending = NetState { bluetooth: Some(false), bluetooth_pending: Some(true), ..net(Some(true), false) };
     d.set_net(&t, pending, Instant::now());
-    assert_eq!(d.tile_view(Tile::Bluetooth).0, TileState::Pending);
+    assert_eq!(d.tile_view(Tile::Bluetooth, l10n).0, TileState::Pending);
     assert_eq!(tap_tile(&mut d, Tile::Bluetooth), None, "turning on ignores taps");
     let pending = NetState { bluetooth: Some(true), bluetooth_pending: Some(false), ..net(Some(true), false) };
     d.set_net(&t, pending, Instant::now());
-    let view = d.tile_view(Tile::Bluetooth);
+    let view = d.tile_view(Tile::Bluetooth, l10n);
     assert_eq!((view.0, view.3.as_ref()), (TileState::Off, "Off"), "turning off shows as off at once");
     assert_eq!(tap_tile(&mut d, Tile::Bluetooth), Some(DrawerEvent::Bluetooth(true)));
     // Page turn animation: saved, but shown only where the display can.
@@ -74,73 +75,90 @@ fn device_only_tiles_appear_only_on_devices_with_them() {
     assert_eq!(d.tile_kinds(), [Tile::Wifi, Tile::Settings]);
     let mut d = d.with_page_animation(&t, Some(false));
     assert_eq!(d.tile_kinds(), [Tile::Wifi, Tile::PageAnimation, Tile::Settings]);
-    assert_eq!(d.tile_view(Tile::PageAnimation), (TileState::Off, Icon::BookOpen, "Animation", "Off".into()));
+    assert_eq!(
+        d.tile_view(Tile::PageAnimation, l10n),
+        (TileState::Off, Icon::BookOpen, "Animation".into(), "Off".into())
+    );
     assert_eq!(tap_tile(&mut d, Tile::PageAnimation), Some(DrawerEvent::PageAnimation(true)));
-    assert_eq!(d.tile_view(Tile::PageAnimation).0, TileState::On, "switches at once");
+    assert_eq!(d.tile_view(Tile::PageAnimation, l10n).0, TileState::On, "switches at once");
     d.set_page_animation(false);
-    assert_eq!(d.tile_view(Tile::PageAnimation).0, TileState::Off, "back after a failed save");
+    assert_eq!(d.tile_view(Tile::PageAnimation, l10n).0, TileState::Off, "back after a failed save");
     // Swap page buttons: only with page buttons.
     d.chosen = vec![Tile::SwapPageButtons, Tile::Settings];
     d.place(&t);
     assert_eq!(d.tile_kinds(), [Tile::Settings]);
     let mut d = d.with_swap_page_buttons(&t, Some(false));
-    assert_eq!(d.tile_view(Tile::SwapPageButtons), (TileState::Off, Icon::Sort, "Swap keys", "Off".into()));
+    assert_eq!(
+        d.tile_view(Tile::SwapPageButtons, l10n),
+        (TileState::Off, Icon::Sort, "Swap keys".into(), "Off".into())
+    );
     assert_eq!(tap_tile(&mut d, Tile::SwapPageButtons), Some(DrawerEvent::SwapPageButtons(true)));
-    assert_eq!(d.tile_view(Tile::SwapPageButtons).0, TileState::On);
+    assert_eq!(d.tile_view(Tile::SwapPageButtons, l10n).0, TileState::On);
 }
 
 #[test]
 fn tile_states_follow_wifi_ssh_and_orientation() {
+    let l10n = L10n::default();
     let (_, mut d) = drawer(net(None, false));
     d.net.probing = true;
-    assert_eq!(d.tile_view(Tile::Wifi).0, TileState::Off);
-    assert_eq!(d.tile_view(Tile::Wifi).3, "Checking…");
+    assert_eq!(d.tile_view(Tile::Wifi, l10n).0, TileState::Off);
+    assert_eq!(d.tile_view(Tile::Wifi, l10n).3, "Checking…");
     d.net.probing = false;
-    assert_eq!(d.tile_view(Tile::Wifi).3, "Unknown");
+    assert_eq!(d.tile_view(Tile::Wifi, l10n).3, "Unknown");
     d.net = net(Some(false), false);
-    assert_eq!((d.tile_view(Tile::Wifi).0, d.tile_view(Tile::Wifi).3.as_ref()), (TileState::Off, "Off"));
+    assert_eq!((d.tile_view(Tile::Wifi, l10n).0, d.tile_view(Tile::Wifi, l10n).3.as_ref()), (TileState::Off, "Off"));
     d.net.wifi_pending = Some(true);
-    assert_eq!((d.tile_view(Tile::Wifi).0, d.tile_view(Tile::Wifi).3.as_ref()), (TileState::Pending, "Turning on…"));
+    assert_eq!(
+        (d.tile_view(Tile::Wifi, l10n).0, d.tile_view(Tile::Wifi, l10n).3.as_ref()),
+        (TileState::Pending, "Turning on…")
+    );
     d.net = net(Some(true), false);
-    assert_eq!((d.tile_view(Tile::Wifi).0, d.tile_view(Tile::Wifi).3.as_ref()), (TileState::On, "On"));
+    assert_eq!((d.tile_view(Tile::Wifi, l10n).0, d.tile_view(Tile::Wifi, l10n).3.as_ref()), (TileState::On, "On"));
     d.net.wifi_pending = Some(false);
-    assert_eq!(d.tile_view(Tile::Wifi).3, "Turning off…");
-    assert_eq!((d.tile_view(Tile::Ssh).0, d.tile_view(Tile::Ssh).3.as_ref()), (TileState::Off, "Off"));
+    assert_eq!(d.tile_view(Tile::Wifi, l10n).3, "Turning off…");
+    assert_eq!((d.tile_view(Tile::Ssh, l10n).0, d.tile_view(Tile::Ssh, l10n).3.as_ref()), (TileState::Off, "Off"));
     d.net.ssh_pending = Some(true);
-    assert_eq!((d.tile_view(Tile::Ssh).0, d.tile_view(Tile::Ssh).3.as_ref()), (TileState::Pending, "Starting…"));
+    assert_eq!(
+        (d.tile_view(Tile::Ssh, l10n).0, d.tile_view(Tile::Ssh, l10n).3.as_ref()),
+        (TileState::Pending, "Starting…")
+    );
     d.net = net(Some(true), true);
-    assert_eq!((d.tile_view(Tile::Ssh).0, d.tile_view(Tile::Ssh).3.as_ref()), (TileState::On, "On · :2222"));
+    assert_eq!(
+        (d.tile_view(Tile::Ssh, l10n).0, d.tile_view(Tile::Ssh, l10n).3.as_ref()),
+        (TileState::On, "On · :2222")
+    );
     d.net.ssh_pending = Some(false);
-    assert_eq!(d.tile_view(Tile::Ssh).3, "Stopping…");
-    assert_eq!(d.tile_view(Tile::DarkMode), (TileState::Off, Icon::Moon, "Dark mode", "Off".into()));
+    assert_eq!(d.tile_view(Tile::Ssh, l10n).3, "Stopping…");
+    assert_eq!(d.tile_view(Tile::DarkMode, l10n), (TileState::Off, Icon::Moon, "Dark mode".into(), "Off".into()));
     d.dark = true;
-    assert_eq!(d.tile_view(Tile::DarkMode), (TileState::On, Icon::Moon, "Dark mode", "On".into()));
-    assert_eq!(d.tile_view(Tile::Orientation).0, TileState::Off);
-    assert_eq!(d.tile_view(Tile::Orientation).1, Icon::Portrait);
-    assert_eq!(d.tile_view(Tile::Orientation).3, "Portrait");
+    assert_eq!(d.tile_view(Tile::DarkMode, l10n), (TileState::On, Icon::Moon, "Dark mode".into(), "On".into()));
+    assert_eq!(d.tile_view(Tile::Orientation, l10n).0, TileState::Off);
+    assert_eq!(d.tile_view(Tile::Orientation, l10n).1, Icon::Portrait);
+    assert_eq!(d.tile_view(Tile::Orientation, l10n).3, "Portrait");
     for (o, icon, name) in [
         (Orientation::Landscape, Icon::Landscape, "Landscape"),
         (Orientation::PortraitFlipped, Icon::Portrait, "Upside down"),
         (Orientation::LandscapeFlipped, Icon::Landscape, "Landscape left"),
     ] {
         d.orientation = o;
-        assert_eq!(d.tile_view(Tile::Orientation), (TileState::Off, icon, "Orientation", name.into()));
+        assert_eq!(d.tile_view(Tile::Orientation, l10n), (TileState::Off, icon, "Orientation".into(), name.into()));
     }
-    assert_eq!(d.tile_view(Tile::Refresh).0, TileState::Off);
+    assert_eq!(d.tile_view(Tile::Refresh, l10n).0, TileState::Off);
 }
 
 #[test]
 fn status_strip_names_the_ssh_address_while_it_runs() {
+    let l10n = L10n::default();
     let (_, mut d) = drawer(net(Some(true), false));
-    assert_eq!(d.net_note(), None);
+    assert_eq!(d.net_note(l10n), None);
     d.net = net(Some(true), true);
-    assert_eq!(d.net_note().as_deref(), Some("verso-2.local · 10.0.0.2"));
+    assert_eq!(d.net_note(l10n).as_deref(), Some("verso-2.local · 10.0.0.2"));
     d.net.ssh.hostname = None;
-    assert_eq!(d.net_note().as_deref(), Some("10.0.0.2"));
+    assert_eq!(d.net_note(l10n).as_deref(), Some("10.0.0.2"));
     d.net.ssh.address = None;
-    assert_eq!(d.net_note().as_deref(), Some("Waiting for Wi-Fi…"));
+    assert_eq!(d.net_note(l10n).as_deref(), Some("Waiting for Wi-Fi…"));
     d.net.wifi = Some(false);
-    assert_eq!(d.net_note().as_deref(), Some("Wi-Fi is off"));
+    assert_eq!(d.net_note(l10n).as_deref(), Some("Wi-Fi is off"));
 }
 
 #[test]
@@ -200,7 +218,7 @@ fn tiles_ask_for_their_actions_and_pending_tiles_ignore_taps() {
     assert_eq!(tap_tile(&mut d, Tile::Wifi), Some(DrawerEvent::Wifi(false)));
     assert_eq!(tap_tile(&mut d, Tile::Ssh), Some(DrawerEvent::Ssh(false)));
     d.net = net(Some(true), false);
-    d.net.ssh.unavailable = Some("not installed");
+    d.net.ssh.unavailable = Some(crate::platform::ssh::Unavailable::NotInstalled);
     assert_eq!(tap_tile(&mut d, Tile::Ssh), None);
     // A switch finishing under a held press doesn't turn a dashed tile live.
     d.net = net(Some(false), false);
@@ -292,6 +310,7 @@ fn light_sliders_follow_the_model_range() {
         LEGACY_DRAWER_TILES.to_vec(),
         None,
         Instant::now(),
+        crate::i18n::L10n::english(),
     );
     let light = row_parts(&t, d.layout().sliders[0], false).slider;
     let warmth = row_parts(&t, d.layout().sliders[1], false).slider;
@@ -327,6 +346,7 @@ fn late_frontlight_reading_adds_the_sliders_once() {
         LEGACY_DRAWER_TILES.to_vec(),
         None,
         Instant::now(),
+        crate::i18n::L10n::english(),
     );
     assert!(d.layout().sliders.is_empty());
     let short = d.rect().h;
@@ -347,7 +367,7 @@ fn drawing_shows_on_pending_and_pressed_tiles() {
     let refresh = tile_at(&d, Tile::Refresh);
     d.on_gesture(&Gesture::Down(refresh));
     {
-        let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints);
+        let mut cx = DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints);
         d.draw(&mut cx);
     }
     let px = |p: Point| canvas.gray_data()[p.y as usize * 1272 + p.x as usize];

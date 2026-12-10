@@ -6,23 +6,26 @@ mod layout;
 mod screen;
 mod state;
 
+pub(super) use layout::set_display_name;
 use layout::{wants_russian_forms, word_forms_details};
 
 use crate::{
     dictionary::{
         Dictionary, Source, WordFormsSource, WordFormsStatus,
-        languages::{all_languages, language_name},
+        languages::all_languages,
         sets::{DEFAULT, Edit, Preferences, Set},
         worker::Worker,
     },
     geom::Rect,
     gfx::{HAlign, Weight},
+    i18n::L10n,
     platform::{TextInput, Waker},
     screens::{
         Action, EventCx, Screen,
         books::{ConfirmDelete, Details},
         dictionary_folders::DictionaryFolders,
         downloads::ModuleSheet,
+        format,
         get_dictionaries::{GetDictionaries, credits},
         update::UpdateScreen,
     },
@@ -33,7 +36,6 @@ use crate::{
         widget::DrawCx,
         widgets::{Button, ButtonKind, Keyboard, KeyboardLayout, List, ListEvent, Pager, Row, TextField, TopBar},
     },
-    update::file_size,
 };
 use verso_update::check::Module;
 
@@ -104,6 +106,7 @@ pub struct Dictionaries {
     store: Store,
     waker: Waker,
     worker: Worker,
+    l10n: L10n,
     screen: Rect,
     top: TopBar,
     view: View,
@@ -138,3 +141,5 @@ pub struct Dictionaries {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(super) use tests::fit_samples;

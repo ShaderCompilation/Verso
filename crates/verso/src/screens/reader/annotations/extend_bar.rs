@@ -3,19 +3,20 @@
 use super::*;
 
 impl ExtendBar {
-    pub fn new(t: &Theme, screen: Rect) -> Self {
+    pub fn new(t: &Theme, screen: Rect, l10n: L10n) -> Self {
         let rect = screen.split_bottom(t.mm(13.0)).0;
         let gap = t.mm(2.0);
         let w = (rect.w - 2 * t.margin - 3 * gap) / 4;
-        let buttons = ["Previous", "Next", "Done", "Cancel"]
-            .into_iter()
-            .enumerate()
-            .map(|(i, label)| {
-                let mut b = Button::new(label, ButtonKind::Secondary);
-                b.place(Rect::new(t.margin + i as i32 * (w + gap), rect.y, w, t.target), t);
-                b
-            })
-            .collect();
+        let buttons =
+            [l10n.t("extend-previous"), l10n.t("extend-next"), l10n.t("extend-done"), l10n.t("extend-cancel")]
+                .into_iter()
+                .enumerate()
+                .map(|(i, label)| {
+                    let mut b = Button::new(label, ButtonKind::Secondary);
+                    b.place(Rect::new(t.margin + i as i32 * (w + gap), rect.y, w, t.target), t);
+                    b
+                })
+                .collect();
         Self { buttons, rect, owns: false }
     }
     pub fn draw(&mut self, cx: &mut DrawCx, page: usize, pages: usize, busy: bool) {

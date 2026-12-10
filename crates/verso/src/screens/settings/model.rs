@@ -4,10 +4,12 @@
 //! shows without syncing code.
 //! `SettingsPage` (screen.rs) lays the rows out, keeps their widgets by
 //! `RowId` and hands touches back to the page as row events.
+use std::borrow::Cow;
 use std::time::Instant;
 
 use crate::geom::Rect;
 use crate::gfx::{TextRenderer, Tint};
+use crate::i18n::L10n;
 use crate::platform::TextInput;
 use crate::screens::{Action, EventCx};
 use crate::ui::gesture::Gesture;
@@ -25,7 +27,7 @@ pub(super) type RowId = &'static str;
 /// the two columns.
 pub(super) struct Section {
     /// A section label above the rows.
-    pub(super) label: Option<String>,
+    pub(super) label: Option<Cow<'static, str>>,
     pub(super) rows: Vec<Row>,
 }
 
@@ -34,7 +36,7 @@ impl Section {
         Self { label: None, rows }
     }
 
-    pub(super) fn labelled(label: impl Into<String>, rows: Vec<Row>) -> Self {
+    pub(super) fn labelled(label: impl Into<Cow<'static, str>>, rows: Vec<Row>) -> Self {
         Self { label: Some(label.into()), rows }
     }
 }
@@ -52,7 +54,7 @@ pub(super) struct Row {
     pub(super) enabled: bool,
     /// Its name in search results where the label alone says too little
     /// ("Sleep screen shows" for Show).
-    pub(super) search: Option<String>,
+    pub(super) search: Option<Cow<'static, str>>,
     /// Words search finds the row by that its name doesn't use.
     pub(super) keywords: Vec<String>,
     /// The settings page a link opens: search lists that page in its place
@@ -63,7 +65,7 @@ pub(super) struct Row {
 /// One of a choice's options: its name, which search results show, and
 /// what its segment shows.
 pub(super) struct Opt {
-    pub(super) name: String,
+    pub(super) name: Cow<'static, str>,
     pub(super) face: Face,
 }
 
@@ -110,19 +112,19 @@ impl Row {
 
     pub(super) fn choice(
         id: RowId,
-        label: &str,
-        options: impl IntoIterator<Item = impl Into<String>>,
+        label: impl Into<String>,
+        options: impl IntoIterator<Item = impl Into<Cow<'static, str>>>,
         selected: Option<usize>,
     ) -> Self {
         let options = options.into_iter().map(|name| Opt { name: name.into(), face: Face::Text }).collect();
         Self::new(id, label, Kind::Choice { options, selected, proportional: false })
     }
 
-    pub(super) fn switch(id: RowId, label: &str, on: bool) -> Self {
+    pub(super) fn switch(id: RowId, label: impl Into<String>, on: bool) -> Self {
         Self::new(id, label, Kind::Switch { on })
     }
 
-    pub(super) fn button(id: RowId, label: &str, kind: ButtonKind) -> Self {
+    pub(super) fn button(id: RowId, label: impl Into<String>, kind: ButtonKind) -> Self {
         Self::new(id, label, Kind::Button { kind })
     }
 
@@ -135,7 +137,7 @@ impl Row {
         Self::new(id, "", Kind::Note).note(note)
     }
 
-    pub(super) fn custom(id: RowId, label: &str) -> Self {
+    pub(super) fn custom(id: RowId, label: impl Into<String>) -> Self {
         Self::new(id, label, Kind::Custom)
     }
 
@@ -155,13 +157,13 @@ impl Row {
     }
 
     /// Its name in search results, for a label that says too little alone.
-    pub(super) fn search(mut self, name: impl Into<String>) -> Self {
+    pub(super) fn search(mut self, name: impl Into<Cow<'static, str>>) -> Self {
         self.search = Some(name.into());
         self
     }
 
-    pub(super) fn keywords(mut self, words: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
-        self.keywords = words.into_iter().map(|w| w.as_ref().to_owned()).collect();
+    pub(super) fn keywords(mut self, words: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.keywords = words.into_iter().map(Into::into).collect();
         self
     }
 
@@ -176,7 +178,7 @@ impl Row {
     pub(super) fn search_name(&self) -> Option<&str> {
         match (&self.search, &self.kind) {
             (_, Kind::Note) => None,
-            (Some(name), _) => Some(name.as_str()),
+            (Some(name), _) => Some(name.as_ref()),
             (None, _) => Some(self.label.as_str()).filter(|l| !l.is_empty()),
         }
     }
@@ -184,13 +186,13 @@ impl Row {
     /// Its value as search results show it: the chosen option, On or Off,
     /// or a link's value. None while disabled, when it may not apply (Order
     /// for a book cover) or isn't known yet (Wi-Fi).
-    pub(super) fn current(&self) -> Option<String> {
+    pub(super) fn current(&self, l10n: L10n) -> Option<String> {
         if !self.enabled {
             return None;
         }
         match &self.kind {
-            Kind::Choice { options, selected, .. } => selected.map(|i| options[i].name.clone()),
-            Kind::Switch { on } => Some(if *on { "On" } else { "Off" }.to_owned()),
+            Kind::Choice { options, selected, .. } => selected.map(|i| options[i].name.clone().into_owned()),
+            Kind::Switch { on } => Some(l10n.t(if *on { "switch-on" } else { "switch-off" }).into_owned()),
             Kind::Link { value, .. } => value.clone(),
             _ => None,
         }

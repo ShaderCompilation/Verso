@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{LANG}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -335,19 +335,19 @@ footer a { color: inherit; }
 <body>
 <section id="signin" class="card" hidden>
   <h2>Verso</h2>
-  <p>Enter the code shown on your {{DEVICE}}.</p>
+  <p data-i18n="web-signin-prompt">Enter the code shown on your {{DEVICE}}.</p>
   <form id="form" class="signin-form">
     <input id="code" class="code-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="one-time-code"
-           aria-label="Code" required>
-    <button class="primary" id="go">Connect</button>
+           aria-label="Code" data-i18n-aria="web-signin-code-label" required>
+    <button class="primary" id="go" data-i18n="web-signin-connect">Connect</button>
   </form>
   <p class="error" id="error" role="alert"></p>
-  <p>This page isn’t encrypted: use Wi-Fi transfer only on a network you trust.</p>
+  <p data-i18n="web-signin-warning">This page isn’t encrypted: use Wi-Fi transfer only on a network you trust.</p>
 </section>
 
 <section id="gone" class="card" hidden>
-  <h2>Wi-Fi transfer has stopped</h2>
-  <p>Open Wi-Fi transfer on the {{DEVICE}} again, then reload this page.</p>
+  <h2 data-i18n="web-gone-title">Wi-Fi transfer has stopped</h2>
+  <p data-i18n="web-gone-body">Open Wi-Fi transfer on the {{DEVICE}} again, then reload this page.</p>
 </section>
 
 <div id="app" hidden>
@@ -356,45 +356,46 @@ footer a { color: inherit; }
     <div id="facts"></div>
   </header>
   <nav role="tablist">
-    <button role="tab" id="tab-books" aria-controls="books">Books</button>
-    <button role="tab" id="tab-highlights" aria-controls="highlights">Highlights</button>
-    <button role="tab" id="tab-screenshots" aria-controls="screenshots">Screenshots</button>
-    <button role="tab" id="tab-dictionaries" aria-controls="dictionaries">Dictionaries</button>
-    <button role="tab" id="tab-files" aria-controls="files">Files</button>
-    <button role="tab" id="tab-settings" aria-controls="settings">Settings</button>
+    <button role="tab" id="tab-books" aria-controls="books" data-i18n="web-tab-books">Books</button>
+    <button role="tab" id="tab-highlights" aria-controls="highlights" data-i18n="web-tab-highlights">Highlights</button>
+    <button role="tab" id="tab-screenshots" aria-controls="screenshots" data-i18n="web-tab-screenshots">Screenshots</button>
+    <button role="tab" id="tab-dictionaries" aria-controls="dictionaries" data-i18n="web-tab-dictionaries">Dictionaries</button>
+    <button role="tab" id="tab-files" aria-controls="files" data-i18n="web-tab-files">Files</button>
+    <button role="tab" id="tab-settings" aria-controls="settings" data-i18n="web-tab-settings">Settings</button>
   </nav>
   <main>
     <section role="tabpanel" id="books" aria-labelledby="tab-books">
       <p id="books-readonly" class="readonly-note" hidden></p>
       <div id="book-drop" class="drop">
         <div class="drop-main">
-          <span>Drop books here, or</span>
-          <button type="button" class="primary" id="book-pick">Choose files</button>
+          <span data-i18n="web-books-drop">Drop books here, or</span>
+          <button type="button" class="primary" id="book-pick" data-i18n="web-choose-files">Choose files</button>
           <input type="file" id="book-input" accept=".epub,.pdf,.fb2,.fbz,.zip,.cbz,.cbt,.md,.markdown,.txt" multiple hidden>
         </div>
-        <p class="drop-hint">Accepts .epub, .pdf, .fb2, .fbz, .fb2.zip, .cbz, .cbt, .md, .markdown, and .txt files.</p>
+        <p class="drop-hint" data-i18n="web-books-formats">Accepts .epub, .pdf, .fb2, .fbz, .fb2.zip, .cbz, .cbt, .md, .markdown, and .txt files.</p>
         <div class="drop-dest">
-          <label for="book-folder">Save to:</label>
+          <label for="book-folder" data-i18n="web-save-to">Save to:</label>
           <select id="book-folder"></select>
-          <button type="button" id="mkdir-toggle">+ New folder</button>
+          <button type="button" id="mkdir-toggle" data-i18n="web-new-folder-btn">+ New folder</button>
         </div>
         <form id="mkdir-form" class="mkdir-row" hidden>
-          <input type="text" id="mkdir-name" placeholder="Folder name" aria-label="New folder name" required>
-          <button type="submit" class="primary" id="mkdir-submit">Create</button>
-          <button type="button" id="mkdir-cancel">Cancel</button>
+          <input type="text" id="mkdir-name" placeholder="Folder name" aria-label="New folder name"
+                 data-i18n-placeholder="web-folder-name-placeholder" data-i18n-aria="web-new-folder-label" required>
+          <button type="submit" class="primary" id="mkdir-submit" data-i18n="web-create">Create</button>
+          <button type="button" id="mkdir-cancel" data-i18n="web-cancel">Cancel</button>
         </form>
       </div>
 
       <div id="upload-box" class="upload-box" hidden>
         <div class="upload-head">
           <div>
-            <span>Uploading </span>
+            <span data-i18n="web-uploading">Uploading</span><span> </span>
             <span id="upload-name" class="upload-name"></span>
             <span id="upload-pct" class="upload-meta"></span>
           </div>
           <div>
             <span id="upload-queued" class="upload-meta"></span>
-            <button type="button" class="ghost" id="upload-cancel">Cancel</button>
+            <button type="button" class="ghost" id="upload-cancel" data-i18n="web-cancel">Cancel</button>
           </div>
         </div>
         <progress id="upload-bar" max="100" value="0"></progress>
@@ -404,7 +405,8 @@ footer a { color: inherit; }
 
       <div class="toolbar">
         <div class="search-wrap">
-          <input type="search" id="book-search" placeholder="Search books…" aria-label="Search books">
+          <input type="search" id="book-search" placeholder="Search books…" aria-label="Search books"
+                 data-i18n-placeholder="web-search-books-placeholder" data-i18n-aria="web-search-books-label">
         </div>
       </div>
 
@@ -414,13 +416,14 @@ footer a { color: inherit; }
     <section role="tabpanel" id="highlights" aria-labelledby="tab-highlights" hidden>
       <div class="toolbar">
         <div class="search-wrap">
-          <input type="search" id="hl-search" placeholder="Search books…" aria-label="Search highlighted books">
+          <input type="search" id="hl-search" placeholder="Search books…" aria-label="Search highlighted books"
+                 data-i18n-placeholder="web-search-books-placeholder" data-i18n-aria="web-search-highlighted-label">
         </div>
       </div>
 
       <div id="hl-head" class="hl-head" hidden>
         <span id="hl-summary" class="hl-summary"></span>
-        <a class="btn" id="hl-zip" href="/api/highlights.zip" download="verso-highlights.zip">Download all (.zip)</a>
+        <a class="btn" id="hl-zip" href="/api/highlights.zip" download="verso-highlights.zip" data-i18n="web-download-all-zip">Download all (.zip)</a>
       </div>
       <div id="hl-list"></div>
     </section>
@@ -429,7 +432,7 @@ footer a { color: inherit; }
       <div id="shot-notices" class="notices" aria-live="polite"></div>
       <div id="shot-head" class="hl-head" hidden>
         <span id="shot-summary" class="hl-summary"></span>
-        <a class="btn" id="shot-zip" href="/api/screenshots.zip" download="verso-screenshots.zip">Download all (.zip)</a>
+        <a class="btn" id="shot-zip" href="/api/screenshots.zip" download="verso-screenshots.zip" data-i18n="web-download-all-zip">Download all (.zip)</a>
       </div>
       <div id="shot-list"></div>
     </section>
@@ -437,23 +440,23 @@ footer a { color: inherit; }
     <section role="tabpanel" id="dictionaries" aria-labelledby="tab-dictionaries" hidden>
       <div id="dict-drop" class="drop">
         <div class="drop-main">
-          <span>Drop a StarDict archive or loose files here, or</span>
-          <button type="button" class="primary" id="dict-pick">Choose files</button>
+          <span data-i18n="web-dicts-drop">Drop a StarDict archive or loose files here, or</span>
+          <button type="button" class="primary" id="dict-pick" data-i18n="web-choose-files">Choose files</button>
           <input type="file" id="dict-input" multiple hidden>
         </div>
-        <p class="drop-hint">Accepts .zip, .tar.gz, .tar.bz2, or loose .ifo/.idx/.dict/.syn files.</p>
+        <p class="drop-hint" data-i18n="web-dicts-formats">Accepts .zip, .tar.gz, .tar.bz2, or loose .ifo/.idx/.dict/.syn files.</p>
       </div>
 
       <div id="dict-upload-box" class="upload-box" hidden>
         <div class="upload-head">
           <div>
-            <span>Uploading </span>
+            <span data-i18n="web-uploading">Uploading</span><span> </span>
             <span id="dict-upload-name" class="upload-name"></span>
             <span id="dict-upload-pct" class="upload-meta"></span>
           </div>
           <div>
             <span id="dict-upload-queued" class="upload-meta"></span>
-            <button type="button" class="ghost" id="dict-upload-cancel">Cancel</button>
+            <button type="button" class="ghost" id="dict-upload-cancel" data-i18n="web-cancel">Cancel</button>
           </div>
         </div>
         <progress id="dict-upload-bar" max="100" value="0"></progress>
@@ -471,31 +474,32 @@ footer a { color: inherit; }
       <div id="files-shortcuts" class="shortcuts"></div>
       <div id="files-crumbs" class="crumbs"></div>
       <p id="files-readonly" class="readonly-note" hidden></p>
-      <p id="files-live" class="readonly-note" hidden>Verso uses changes here after it restarts: tap Done on the {{DEVICE}}, then Restart. Until then the Books tab is read-only.</p>
+      <p id="files-live" class="readonly-note" hidden data-i18n="web-files-live-note">Verso uses changes here after it restarts: tap Done on the {{DEVICE}}, then Restart. Until then the Books tab is read-only.</p>
       <div id="files-drop" class="drop">
         <div class="drop-main">
-          <span>Drop files here, or</span>
-          <button type="button" class="primary" id="files-pick">Choose files</button>
+          <span data-i18n="web-files-drop">Drop files here, or</span>
+          <button type="button" class="primary" id="files-pick" data-i18n="web-choose-files">Choose files</button>
           <input type="file" id="files-input" multiple hidden>
-          <button type="button" id="files-mkdir-toggle">+ New folder</button>
+          <button type="button" id="files-mkdir-toggle" data-i18n="web-new-folder-btn">+ New folder</button>
         </div>
         <form id="files-mkdir-form" class="mkdir-row" hidden>
-          <input type="text" id="files-mkdir-name" placeholder="Folder name" aria-label="New folder name" required>
-          <button type="submit" class="primary" id="files-mkdir-submit">Create</button>
-          <button type="button" id="files-mkdir-cancel">Cancel</button>
+          <input type="text" id="files-mkdir-name" placeholder="Folder name" aria-label="New folder name"
+                 data-i18n-placeholder="web-folder-name-placeholder" data-i18n-aria="web-new-folder-label" required>
+          <button type="submit" class="primary" id="files-mkdir-submit" data-i18n="web-create">Create</button>
+          <button type="button" id="files-mkdir-cancel" data-i18n="web-cancel">Cancel</button>
         </form>
       </div>
 
       <div id="files-upload-box" class="upload-box" hidden>
         <div class="upload-head">
           <div>
-            <span>Uploading </span>
+            <span data-i18n="web-uploading">Uploading</span><span> </span>
             <span id="files-upload-name" class="upload-name"></span>
             <span id="files-upload-pct" class="upload-meta"></span>
           </div>
           <div>
             <span id="files-upload-queued" class="upload-meta"></span>
-            <button type="button" class="ghost" id="files-upload-cancel">Cancel</button>
+            <button type="button" class="ghost" id="files-upload-cancel" data-i18n="web-cancel">Cancel</button>
           </div>
         </div>
         <progress id="files-upload-bar" max="100" value="0"></progress>
@@ -505,78 +509,79 @@ footer a { color: inherit; }
 
       <div class="toolbar">
         <span id="files-count" class="hl-summary"></span>
-        <label class="switch"><input type="checkbox" id="files-hidden"> Show hidden files</label>
+        <label class="switch"><input type="checkbox" id="files-hidden"> <span data-i18n="web-files-show-hidden">Show hidden files</span></label>
       </div>
 
       <div id="files-list"></div>
     </section>
     <section role="tabpanel" id="settings" aria-labelledby="tab-settings" hidden>
-      <h2 class="settings-title">Translation</h2>
+      <h2 class="settings-title" data-i18n="web-settings-translation">Translation</h2>
       <p id="translate-readonly" class="readonly-note" hidden></p>
       <div id="translate-notices" class="notices" aria-live="polite"></div>
       <div class="settings-card">
         <div class="settings-group">
-          <span class="settings-label">Translation provider</span>
-          <div class="seg" role="group" aria-label="Translation provider">
-            <button type="button" id="tr-google" aria-pressed="true">Google Translate</button>
+          <span class="settings-label" data-i18n="web-translation-provider">Translation provider</span>
+          <div class="seg" role="group" aria-label="Translation provider" data-i18n-aria="web-translation-provider">
+            <button type="button" id="tr-google" aria-pressed="true" data-i18n="web-provider-google">Google Translate</button>
             <button type="button" id="tr-deepl" aria-pressed="false">DeepL</button>
           </div>
           <p id="tr-provider-hint" class="settings-hint"></p>
         </div>
         <div class="settings-group">
-          <label class="settings-label" for="deepl-key">DeepL API key</label>
+          <label class="settings-label" for="deepl-key" data-i18n="web-deepl-key-label">DeepL API key</label>
           <div id="deepl-saved" class="key-saved" hidden>
-            <span class="key-desc">✓ Saved · <code id="deepl-hint"></code> · <span id="deepl-tier"></span></span>
-            <button type="button" id="deepl-replace">Replace</button>
-            <button type="button" id="deepl-remove">Remove key</button>
+            <span class="key-desc"><span data-i18n="web-deepl-saved-badge">✓ Saved</span> · <code id="deepl-hint"></code> · <span id="deepl-tier"></span></span>
+            <button type="button" id="deepl-replace" data-i18n="web-replace">Replace</button>
+            <button type="button" id="deepl-remove" data-i18n="web-deepl-remove">Remove key</button>
           </div>
           <form id="deepl-form" class="key-form">
             <input type="text" id="deepl-key" placeholder="Paste DeepL API key (Free keys end with :fx)"
+                   data-i18n-placeholder="web-deepl-key-placeholder"
                    autocomplete="off" spellcheck="false" autocapitalize="off">
-            <button type="submit" class="primary" id="deepl-save">Save key</button>
-            <button type="button" id="deepl-cancel" hidden>Cancel</button>
+            <button type="submit" class="primary" id="deepl-save" data-i18n="web-deepl-save">Save key</button>
+            <button type="button" id="deepl-cancel" data-i18n="web-cancel" hidden>Cancel</button>
           </form>
-          <p class="settings-hint">Free keys (up to 500,000 characters/month at deepl.com) end with :fx; Pro keys are detected automatically. Languages DeepL doesn’t support fall back to Google Translate. Your key is stored only on this {{DEVICE}} and omitted from problem reports. This page isn’t encrypted, so others on the network could read the key: paste it only on a network you trust.</p>
+          <p class="settings-hint" data-i18n="web-deepl-key-hint">Free keys (up to 500,000 characters/month at deepl.com) end with :fx; Pro keys are detected automatically. Languages DeepL doesn’t support fall back to Google Translate. Your key is stored only on this {{DEVICE}} and omitted from problem reports. This page isn’t encrypted, so others on the network could read the key: paste it only on a network you trust.</p>
         </div>
       </div>
 
-      <h2 class="settings-title">Sync</h2>
+      <h2 class="settings-title" data-i18n="web-settings-sync">Sync</h2>
       <p id="sync-readonly" class="readonly-note" hidden></p>
       <div id="sync-notices" class="notices" aria-live="polite"></div>
       <form id="sync-form" class="settings-card">
-        <span class="settings-label">Progress sync login</span>
+        <span class="settings-label" data-i18n="web-sync-login">Progress sync login</span>
         <p id="sync-mode-hint" class="settings-hint"></p>
         <div class="login-field">
-          <label class="settings-label" for="sync-address">Server address</label>
+          <label class="settings-label" for="sync-address" data-i18n="web-sync-address">Server address</label>
           <!-- &#47; keeps URLs out of the page source (api.rs checks). -->
           <input type="text" id="sync-address" inputmode="url" placeholder="https:&#47;&#47;books.example.com"
                  autocomplete="off" spellcheck="false" autocapitalize="off">
           <p id="sync-address-hint" class="settings-hint" hidden></p>
         </div>
         <div class="login-field">
-          <label class="settings-label" for="sync-username">Username</label>
+          <label class="settings-label" for="sync-username" data-i18n="web-sync-username">Username</label>
           <input type="text" id="sync-username" autocomplete="username" spellcheck="false" autocapitalize="off">
         </div>
         <div class="login-field">
-          <label class="settings-label" for="sync-password">Password</label>
+          <label class="settings-label" for="sync-password" data-i18n="web-sync-password">Password</label>
           <input type="password" id="sync-password" autocomplete="new-password">
         </div>
-        <button type="submit" class="primary" id="sync-save">Save</button>
-        <p class="settings-hint">Only a hash of the password is kept on this {{DEVICE}}, and it is never shown again: leave the password empty to keep the saved one. This page isn’t encrypted, so others on the network could read the login: enter it only on a network you trust.</p>
+        <button type="submit" class="primary" id="sync-save" data-i18n="web-save">Save</button>
+        <p class="settings-hint" data-i18n="web-sync-password-hint">Only a hash of the password is kept on this {{DEVICE}}, and it is never shown again: leave the password empty to keep the saved one. This page isn’t encrypted, so others on the network could read the login: enter it only on a network you trust.</p>
       </form>
     </section>
   </main>
 </div>
 <footer><a href="https://verso-reader.app" target="_blank" rel="noopener noreferrer">verso-reader.app</a> ·
-  <a href="https://github.com/ShaderCompilation/Verso" target="_blank" rel="noopener noreferrer">Source code (AGPLv3)</a></footer>
+  <a href="https://github.com/ShaderCompilation/Verso" target="_blank" rel="noopener noreferrer" data-i18n="web-footer-source">Source code (AGPLv3)</a></footer>
 
 <div id="confirm-backdrop" class="modal-backdrop" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
     <h3 id="confirm-title">Delete book?</h3>
     <p id="confirm-text"></p>
     <div class="modal-actions">
-      <button type="button" id="confirm-cancel">Cancel</button>
-      <button type="button" class="danger" id="confirm-ok">Delete</button>
+      <button type="button" id="confirm-cancel" data-i18n="web-cancel">Cancel</button>
+      <button type="button" class="danger" id="confirm-ok" data-i18n="web-delete">Delete</button>
     </div>
   </div>
 </div>
@@ -588,29 +593,30 @@ footer a { color: inherit; }
     <div id="dialog-body"></div>
     <p class="error" id="dialog-error" role="alert"></p>
     <div class="modal-actions">
-      <button type="button" id="dialog-cancel">Cancel</button>
-      <button type="submit" class="primary" id="dialog-ok">OK</button>
+      <button type="button" id="dialog-cancel" data-i18n="web-cancel">Cancel</button>
+      <button type="submit" class="primary" id="dialog-ok" data-i18n="web-ok">OK</button>
     </div>
   </form>
 </div>
 
 <div id="shot-viewer" class="shot-viewer" role="dialog" aria-modal="true"
-     aria-label="Screenshot preview — use left and right arrows to browse, Escape to close" hidden>
+     aria-label="Screenshot preview — use left and right arrows to browse, Escape to close"
+     data-i18n-aria="web-shot-viewer-label" hidden>
   <img id="shot-viewer-img" class="shot-viewer-img" alt="" draggable="false">
   <div class="shot-viewer-bar">
     <span id="shot-viewer-name" class="shot-viewer-name"></span>
     <span id="shot-viewer-count" class="shot-viewer-count" aria-live="polite"></span>
-    <button type="button" id="shot-viewer-prev" class="shot-viewer-btn" aria-label="Previous screenshot"></button>
-    <button type="button" id="shot-viewer-next" class="shot-viewer-btn" aria-label="Next screenshot"></button>
-    <button type="button" id="shot-viewer-close" class="shot-viewer-btn" aria-label="Close preview"></button>
+    <button type="button" id="shot-viewer-prev" class="shot-viewer-btn" aria-label="Previous screenshot" data-i18n-aria="web-shot-prev"></button>
+    <button type="button" id="shot-viewer-next" class="shot-viewer-btn" aria-label="Next screenshot" data-i18n-aria="web-shot-next"></button>
+    <button type="button" id="shot-viewer-close" class="shot-viewer-btn" aria-label="Close preview" data-i18n-aria="web-shot-close"></button>
   </div>
 </div>
 
 <div id="hl-preview" class="hl-preview" role="dialog" aria-modal="true" aria-labelledby="hl-preview-bar-title" hidden>
   <div class="hlp-bar">
-    <button type="button" id="hl-preview-close" class="icon-btn" aria-label="Close preview" title="Close"></button>
+    <button type="button" id="hl-preview-close" class="icon-btn" aria-label="Close preview" data-i18n-aria="web-shot-close" title="Close" data-i18n-title="web-close"></button>
     <span id="hl-preview-bar-title" class="hlp-bar-title"></span>
-    <a class="btn" id="hl-preview-download" download="">Download</a>
+    <a class="btn" id="hl-preview-download" download="" data-i18n="web-download">Download</a>
   </div>
   <div class="hlp-scroll" id="hl-preview-scroll">
     <article class="hlp-page" id="hl-preview-body" aria-live="polite"></article>
@@ -661,6 +667,44 @@ footer a { color: inherit; }
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
+window.WEB_I18N = {{WEB_I18N}};
+const I18N = window.WEB_I18N || {};
+const LANG = document.documentElement.lang || "en";
+const PLURAL = new Intl.PluralRules(LANG);
+function fmtVars(template, vars) {
+  if (!vars) return template;
+  return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+}
+function tr(key, vars) {
+  const entry = I18N[key];
+  if (typeof entry !== "string") return key;
+  return fmtVars(entry, vars);
+}
+function trCount(key, count, vars) {
+  const entry = I18N[key];
+  const allVars = Object.assign({ count }, vars || {});
+  if (typeof entry === "string") return fmtVars(entry, allVars);
+  if (!entry || typeof entry !== "object") return key;
+  const exact = "=" + count;
+  const tpl = entry[exact] ?? entry[PLURAL.select(count)] ?? entry.other ?? Object.values(entry)[0] ?? key;
+  return fmtVars(tpl, allVars);
+}
+for (const el of document.querySelectorAll("[data-i18n]")) {
+  const key = el.getAttribute("data-i18n");
+  if (key in I18N) el.textContent = tr(key);
+}
+for (const el of document.querySelectorAll("[data-i18n-placeholder]")) {
+  const key = el.getAttribute("data-i18n-placeholder");
+  if (key in I18N) el.placeholder = tr(key);
+}
+for (const el of document.querySelectorAll("[data-i18n-aria]")) {
+  const key = el.getAttribute("data-i18n-aria");
+  if (key in I18N) el.setAttribute("aria-label", tr(key));
+}
+for (const el of document.querySelectorAll("[data-i18n-title]")) {
+  const key = el.getAttribute("data-i18n-title");
+  if (key in I18N) el.title = tr(key);
+}
 const views = ["signin", "gone", "app"];
 function show(view) {
   if (view !== "app") {
@@ -683,10 +727,14 @@ async function call(path, options = {}) {
   }
 }
 
+// `places` decimals with the language's separator (6.1, 6,1), as on the device.
+function decimal(value, places) {
+  return value.toLocaleString(LANG, { minimumFractionDigits: places, maximumFractionDigits: places, useGrouping: false });
+}
 function size(bytes) {
-  if (bytes >= 1e9) return (bytes / 1e9).toFixed(1) + " GB";
-  if (bytes >= 1e6) return (bytes / 1e6).toFixed(bytes >= 1e7 ? 0 : 1) + " MB";
-  return Math.max(1, Math.round(bytes / 1e3)) + " KB";
+  if (bytes >= 1e9) return tr("web-size-gb", { value: decimal(bytes / 1e9, 1) });
+  if (bytes >= 1e6) return tr("web-size-mb", { value: decimal(bytes / 1e6, bytes >= 1e7 ? 0 : 1) });
+  return tr("web-size-kb", { value: Math.max(1, Math.round(bytes / 1e3)) });
 }
 
 function svgIcon(id) {
@@ -704,8 +752,13 @@ async function loadStatus() {
   const status = await response.json();
   $("name").textContent = status.name ? "· " + status.name : "";
   const facts = [];
-  if (typeof status.free === "number") facts.push(size(status.free) + " free");
-  if (status.battery) facts.push(status.battery.percent + "% battery" + (status.battery.charging ? ", charging" : ""));
+  if (typeof status.free === "number") facts.push(tr("web-status-free", { size: size(status.free) }));
+  if (status.battery) {
+    facts.push(tr(
+      status.battery.charging ? "web-status-battery-charging" : "web-status-battery",
+      { percent: status.battery.percent }
+    ));
+  }
   $("facts").textContent = facts.join(" · ");
   setBooksLocked(!!status.restart);
   show("app");
@@ -713,9 +766,9 @@ async function loadStatus() {
 }
 
 const messages = {
-  wrong: "That code didn't work. Check the code on the {{DEVICE}}.",
-  "new-code": "Too many tries. The {{DEVICE}} now shows a new code.",
-  busy: "Wait a moment, then try again.",
+  wrong: tr("web-login-wrong"),
+  "new-code": tr("web-login-new-code"),
+  busy: tr("web-login-busy"),
 };
 
 async function signIn(code, retries = 2) {
@@ -808,8 +861,7 @@ function setBooksLocked(locked) {
   $("book-drop").hidden = locked;
   const note = $("books-readonly");
   note.hidden = !locked;
-  note.replaceChildren(svgIcon("icon-lock"),
-    document.createTextNode("Books are read-only until Verso restarts, because you changed its data in Files. Tap Done on the {{DEVICE}}, then Restart."));
+  note.replaceChildren(svgIcon("icon-lock"), document.createTextNode(tr("web-books-readonly")));
   if (locked) uploadQueue = [];
   renderBooks();
 }
@@ -824,7 +876,7 @@ function addNoticeTo(containerId, text, isError) {
   close.type = "button";
   close.className = "ghost";
   close.textContent = "×";
-  close.setAttribute("aria-label", "Dismiss");
+  close.setAttribute("aria-label", tr("web-dismiss"));
   close.addEventListener("click", () => el.remove());
   el.append(span, close);
   wrap.prepend(el);
@@ -899,7 +951,9 @@ function renderBooks() {
   if (filtered.length === 0) {
     const p = document.createElement("p");
     p.className = "empty";
-    p.textContent = q ? "No books match \"" + $("book-search").value.trim() + "\"." : "No books in the library yet.";
+    p.textContent = q
+      ? tr("web-books-search-empty", { query: $("book-search").value.trim() })
+      : tr("web-books-empty");
     list.appendChild(p);
     return;
   }
@@ -907,13 +961,12 @@ function renderBooks() {
   const map = new Map();
   for (const b of filtered) {
     const key = b.folder + "\0" + b.group;
-    if (!map.has(key)) map.set(key, { key, label: b.group, books: [] });
+    if (!map.has(key)) map.set(key, { key, label: b.group, loose: !!b.loose, books: [] });
     map.get(key).books.push(b);
   }
   const groups = Array.from(map.values()).sort((a, b) => {
-    const aLoose = a.label === "Loose books" || a.label.endsWith(" (loose)");
-    const bLoose = b.label === "Loose books" || b.label.endsWith(" (loose)");
-    if (aLoose !== bLoose) return aLoose ? 1 : -1;
+    // Books loose at the top of a library folder come last.
+    if (a.loose !== b.loose) return a.loose ? 1 : -1;
     return a.label.localeCompare(b.label, undefined, { sensitivity: "base" });
   });
 
@@ -967,12 +1020,13 @@ function renderBooks() {
       meta.className = "book-meta";
       const prog = document.createElement("span");
       prog.textContent = b.finished
-        ? (b.rereading ? "done · re-reading " + (b.progress || 0) + "%" : "done")
+        ? (b.rereading ? tr("web-book-done-rereading", { percent: b.progress || 0 }) : tr("web-book-done"))
         : b.did_not_finish
-          ? (typeof b.progress === "number" ? "did not finish · " + b.progress + "%" : "did not finish")
-          : (typeof b.progress === "number" ? b.progress + "%" : "new");
+          ? (typeof b.progress === "number" ? tr("web-book-dnf-progress", { percent: b.progress }) : tr("web-book-dnf"))
+          : (typeof b.progress === "number" ? b.progress + "%" : tr("web-book-new"));
       if (b.finished && b.finished_at) {
-        prog.title = "Finished " + new Date(b.finished_at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+        const finishedDate = new Date(b.finished_at * 1000).toLocaleDateString(LANG, { day: "numeric", month: "short", year: "numeric" });
+        prog.title = tr("web-book-finished-title", { date: finishedDate });
       }
       const sz = document.createElement("span");
       sz.textContent = size(b.size || 0);
@@ -981,15 +1035,15 @@ function renderBooks() {
       dl.className = "icon-btn";
       dl.href = "/api/books/" + encodeURIComponent(b.id);
       dl.setAttribute("download", b.filename || "");
-      dl.title = "Download " + (b.filename || "book");
-      dl.setAttribute("aria-label", "Download " + (b.title || b.filename));
+      dl.title = tr("web-book-download-title", { name: b.filename || tr("web-book-word") });
+      dl.setAttribute("aria-label", tr("web-book-download-title", { name: b.title || b.filename }));
       dl.appendChild(svgIcon("icon-download"));
 
       const del = document.createElement("button");
       del.type = "button";
       del.className = "icon-btn del";
-      del.title = "Delete";
-      del.setAttribute("aria-label", "Delete " + (b.title || b.filename));
+      del.title = tr("web-delete");
+      del.setAttribute("aria-label", tr("web-delete-label", { name: b.title || b.filename }));
       del.appendChild(svgIcon("icon-trash"));
       del.addEventListener("click", () => askDelete(b));
 
@@ -1017,14 +1071,14 @@ function renderHighlights() {
   const filtered = q ? all.filter((b) => matchesQuery(b, q)) : all;
 
   $("hl-head").hidden = all.length === 0;
-  $("hl-summary").textContent = all.length === 1 ? "1 book with highlights" : all.length + " books with highlights";
+  $("hl-summary").textContent = trCount("web-hl-books-count", all.length);
 
   if (filtered.length === 0) {
     const p = document.createElement("p");
     p.className = "empty";
     p.textContent = q
-      ? "No highlighted books match \"" + $("hl-search").value.trim() + "\"."
-      : "No highlights yet.";
+      ? tr("web-hl-search-empty", { query: $("hl-search").value.trim() })
+      : tr("web-hl-empty");
     list.appendChild(p);
     return;
   }
@@ -1055,7 +1109,7 @@ function renderHighlights() {
     const n = b.highlight_count || 0;
     if (n > 0) {
       const cnt = document.createElement("span");
-      cnt.textContent = n === 1 ? "1 highlight" : n + " highlights";
+      cnt.textContent = trCount("web-hl-count", n);
       meta.appendChild(cnt);
     }
 
@@ -1063,15 +1117,15 @@ function renderHighlights() {
     dl.className = "icon-btn";
     dl.href = "/api/highlights/" + encodeURIComponent(b.id);
     dl.setAttribute("download", "");
-    dl.title = "Download Markdown highlights";
-    dl.setAttribute("aria-label", "Download highlights for " + (b.title || b.filename));
+    dl.title = tr("web-hl-download-title");
+    dl.setAttribute("aria-label", tr("web-hl-download-label", { name: b.title || b.filename }));
     dl.appendChild(svgIcon("icon-download"));
 
     const view = document.createElement("button");
     view.type = "button";
     view.className = "icon-btn";
-    view.title = "Preview highlights";
-    view.setAttribute("aria-label", "Preview highlights for " + (b.title || b.filename));
+    view.title = tr("web-hl-preview-title");
+    view.setAttribute("aria-label", tr("web-hl-preview-label", { name: b.title || b.filename }));
     view.appendChild(svgIcon("icon-eye"));
     view.addEventListener("click", () => openHighlightPreview(b, view));
     meta.append(view, dl);
@@ -1098,9 +1152,9 @@ async function openHighlightPreview(book, opener) {
   hlPreviewReturnFocus = opener && document.contains(opener) ? opener : null;
   $("hl-preview-bar-title").textContent = label;
   $("hl-preview-download").href = "/api/highlights/" + encodeURIComponent(book.id);
-  $("hl-preview-download").setAttribute("aria-label", "Download highlights for " + label + " as Markdown");
+  $("hl-preview-download").setAttribute("aria-label", tr("web-hl-download-label", { name: label }));
   const body = $("hl-preview-body");
-  body.replaceChildren(previewEmpty("Loading highlights…"));
+  body.replaceChildren(previewEmpty(tr("web-hl-preview-loading")));
   $("hl-preview-scroll").scrollTop = 0;
   $("hl-preview").hidden = false;
   document.body.style.overflow = "hidden";
@@ -1115,7 +1169,7 @@ async function openHighlightPreview(book, opener) {
   const data = await response.json().catch(() => null);
   if (serial !== hlPreviewSerial) return;
   if (!response.ok || !data || !Array.isArray(data.records)) {
-    body.replaceChildren(previewEmpty((data && data.error) || "Couldn't load this book's highlights."));
+    body.replaceChildren(previewEmpty((data && data.error) || tr("web-hl-preview-error")));
     return;
   }
   renderHighlightPreview(data);
@@ -1135,22 +1189,28 @@ function previewDate(created) {
   if (!m) return created || "";
   const d = new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0));
   if (isNaN(d)) return created;
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return d.toLocaleDateString(LANG || undefined, { day: "numeric", month: "short", year: "numeric" });
 }
 
-function plural(n, one, many) {
-  return n + " " + (n === 1 ? one : many);
-}
-
-const STYLE_NAMES = { highlight: "Highlight", underline: "Underline", strikethrough: "Strikethrough" };
-const COLOR_NAMES = { yellow: "Yellow", orange: "Orange", blue: "Blue", pink: "Pink", green: "Green" };
+const STYLE_KEYS = {
+  highlight: "web-hl-style-highlight",
+  underline: "web-hl-style-underline",
+  strikethrough: "web-hl-style-strikethrough",
+};
+const COLOR_KEYS = {
+  yellow: "web-hl-color-yellow",
+  orange: "web-hl-color-orange",
+  blue: "web-hl-color-blue",
+  pink: "web-hl-color-pink",
+  green: "web-hl-color-green",
+};
 
 function previewNote(text) {
   const note = document.createElement("div");
   note.className = "hlp-note";
   const label = document.createElement("span");
   label.className = "hlp-note-label";
-  label.textContent = "Note";
+  label.textContent = tr("web-hl-preview-note");
   note.append(label, document.createTextNode(text));
   return note;
 }
@@ -1162,7 +1222,7 @@ function renderHighlightPreview(data) {
   head.className = "hlp-head";
   const title = document.createElement("h2");
   title.className = "hlp-title";
-  title.textContent = data.title || "Untitled";
+  title.textContent = data.title || tr("web-hl-preview-untitled");
   head.appendChild(title);
   if (data.author) {
     const author = document.createElement("p");
@@ -1172,9 +1232,9 @@ function renderHighlightPreview(data) {
   }
   const bookmarks = records.filter((r) => r.kind === "bookmark").length;
   const notes = records.filter((r) => r.note).length;
-  const counts = [plural(records.length - bookmarks, "highlight", "highlights")];
-  if (bookmarks) counts.push(plural(bookmarks, "bookmark", "bookmarks"));
-  if (notes) counts.push(plural(notes, "note", "notes"));
+  const counts = [trCount("web-hl-count", records.length - bookmarks)];
+  if (bookmarks) counts.push(trCount("web-hl-bookmarks-count", bookmarks));
+  if (notes) counts.push(trCount("web-hl-notes-count", notes));
   const stats = document.createElement("p");
   stats.className = "hlp-stats";
   stats.textContent = counts.join(" · ");
@@ -1182,7 +1242,7 @@ function renderHighlightPreview(data) {
 
   const chapters = new Map();
   for (const r of records) {
-    const name = (r.chapter || "").replace(/\s+/g, " ").trim() || "Untitled chapter";
+    const name = (r.chapter || "").replace(/\s+/g, " ").trim() || tr("web-hl-preview-untitled-chapter");
     if (!chapters.has(name)) chapters.set(name, []);
     chapters.get(name).push(r);
   }
@@ -1204,8 +1264,8 @@ function previewHighlight(r) {
   const li = document.createElement("li");
   const fig = document.createElement("figure");
   fig.className = "hlp-quote";
-  const style = STYLE_NAMES[r.style] ? r.style : "highlight";
-  const color = COLOR_NAMES[r.color] ? r.color : "yellow";
+  const style = STYLE_KEYS[r.style] ? r.style : "highlight";
+  const color = COLOR_KEYS[r.color] ? r.color : "yellow";
   fig.dataset.style = style;
   fig.dataset.color = color;
   const quote = document.createElement("blockquote");
@@ -1221,7 +1281,7 @@ function previewHighlight(r) {
   if (r.note) fig.appendChild(previewNote(r.note));
   // Like the download, a yellow fill (the default) goes unnamed.
   const meta = [];
-  if (style !== "highlight" || color !== "yellow") meta.push(STYLE_NAMES[style] + " · " + COLOR_NAMES[color]);
+  if (style !== "highlight" || color !== "yellow") meta.push(tr(STYLE_KEYS[style]) + " · " + tr(COLOR_KEYS[color]));
   const date = previewDate(r.created);
   if (date) meta.push(date);
   if (meta.length) {
@@ -1240,7 +1300,7 @@ function previewBookmark(r) {
   li.className = "hlp-bookmark";
   const label = document.createElement("span");
   label.className = "hlp-bookmark-label";
-  label.textContent = "Bookmark";
+  label.textContent = tr("web-hl-preview-bookmark");
   const words = document.createElement("span");
   words.className = "hlp-bookmark-words";
   const text = (r.quotation || "").replace(/\s+/g, " ").trim();
@@ -1307,12 +1367,12 @@ function renderScreenshots() {
   const list = $("shot-list");
   list.replaceChildren();
   $("shot-head").hidden = shotData.length === 0;
-  $("shot-summary").textContent = shotData.length === 1 ? "1 screenshot" : shotData.length + " screenshots";
+  $("shot-summary").textContent = trCount("web-shots-count", shotData.length);
 
   if (shotData.length === 0) {
     const p = document.createElement("p");
     p.className = "empty";
-    p.textContent = "No screenshots yet. On the {{DEVICE}}, tap the Screenshot tile in the top drawer to capture after 3 seconds.";
+    p.textContent = tr("web-shots-empty");
     list.appendChild(p);
     closeShotViewer();
     return;
@@ -1332,8 +1392,9 @@ function renderScreenshots() {
     const open = document.createElement("button");
     open.type = "button";
     open.className = "shot-open";
-    open.setAttribute("aria-label", "View " + s.name);
-    open.title = "View " + s.name;
+    const viewLabel = tr("web-shot-view", { name: s.name });
+    open.setAttribute("aria-label", viewLabel);
+    open.title = viewLabel;
     open.appendChild(img);
     open.addEventListener("click", () => openShotViewer(s, open));
 
@@ -1350,14 +1411,14 @@ function renderScreenshots() {
     dl.className = "icon-btn";
     dl.href = shotUrl(s.name) + "&download=1";
     dl.setAttribute("download", s.name);
-    dl.title = "Download";
-    dl.setAttribute("aria-label", "Download " + s.name);
+    dl.title = tr("web-download");
+    dl.setAttribute("aria-label", tr("web-download-label", { name: s.name }));
     dl.appendChild(svgIcon("icon-download"));
     const del = document.createElement("button");
     del.type = "button";
     del.className = "icon-btn del";
-    del.title = "Delete";
-    del.setAttribute("aria-label", "Delete " + s.name);
+    del.title = tr("web-delete");
+    del.setAttribute("aria-label", tr("web-delete-label", { name: s.name }));
     del.appendChild(svgIcon("icon-trash"));
     del.addEventListener("click", () => askDeleteShot(s));
     acts.append(dl, del);
@@ -1511,9 +1572,9 @@ $("mkdir-form").addEventListener("submit", async (event) => {
       chosenFolder = data.path;
       $("mkdir-form").hidden = true;
       await loadBooks();
-      addNotice("Created folder \"" + data.label + "\".", false);
+      addNotice(tr("web-folder-created", { name: data.label }), false);
     } else {
-      addNotice(data.error || "Couldn't create folder.", true);
+      addNotice(data.error || tr("web-folder-create-failed"), true);
       if (data.restart) loadStatus().catch(() => {});
     }
   } finally {
@@ -1539,12 +1600,12 @@ function queueFiles(fileList) {
   if (booksLocked) return;
   const folder = $("book-folder").value;
   if (!folder) {
-    addNotice("Choose a destination folder first.", true);
+    addNotice(tr("web-choose-dest-first"), true);
     return;
   }
   for (const file of fileList) {
     if (!bookFormat(file.name)) {
-      addNotice(file.name + ": only EPUB, PDF, FB2, comic (CBZ, CBT), Markdown and text (TXT) books can be added here. Use the Files tab for other files.", true);
+      addNotice(tr("web-book-unsupported", { name: file.name }), true);
       continue;
     }
     uploadQueue.push({ file, folder });
@@ -1559,7 +1620,7 @@ function updateQueueUi() {
     return;
   }
   $("upload-box").hidden = false;
-  $("upload-queued").textContent = uploadQueue.length > 0 ? uploadQueue.length + " more queued" : "";
+  $("upload-queued").textContent = uploadQueue.length > 0 ? trCount("web-more-queued", uploadQueue.length) : "";
 }
 
 function stopBooksQueue(view) {
@@ -1653,7 +1714,7 @@ async function runNextUpload() {
     const format = bookFormat(item.file.name);
     const header = HEADERS[format];
     if (header && !(await hasHeader(item.file, header))) {
-      addNotice(item.file.name + ": This file isn't a valid " + (header.label || format.toUpperCase()) + ". Use the Files tab for other files.", true);
+      addNotice(tr("web-book-invalid-header", { name: item.file.name, format: header.label || format.toUpperCase() }), true);
       runNextUpload();
       return;
     }
@@ -1662,7 +1723,7 @@ async function runNextUpload() {
       result = await sendBookPut("/api/books?" + params.toString(), item.file);
     } catch (e) {
       if (e && e.message === "aborted") {
-        addNotice("Cancelled " + item.file.name + ".", false);
+        addNotice(tr("web-upload-cancelled", { name: item.file.name }), false);
         runNextUpload();
         return;
       }
@@ -1672,7 +1733,7 @@ async function runNextUpload() {
         return;
       }
       if (state === "ok") {
-        addNotice(item.file.name + ": the upload didn't finish. Try it again.", true);
+        addNotice(tr("web-upload-incomplete", { name: item.file.name }), true);
         runNextUpload();
         return;
       }
@@ -1685,11 +1746,15 @@ async function runNextUpload() {
     return;
   }
   if (result.status >= 200 && result.status < 300) {
-    const saved = result.data.filename && result.data.filename !== item.file.name ? " (saved as " + result.data.filename + ")" : "";
-    addNotice("Added \"" + (result.data.title || item.file.name) + "\"" + saved + ".", false);
+    const title = result.data.title || item.file.name;
+    if (result.data.filename && result.data.filename !== item.file.name) {
+      addNotice(tr("web-book-added-as", { title, filename: result.data.filename }), false);
+    } else {
+      addNotice(tr("web-book-added", { title }), false);
+    }
     await Promise.all([loadBooks(), loadStatus()]).catch(() => {});
   } else {
-    addNotice(item.file.name + ": " + (result.data.error || "Upload failed (" + result.status + ")."), true);
+    addNotice(item.file.name + ": " + (result.data.error || tr("web-upload-failed-status", { status: result.status })), true);
     if (result.data.restart) loadStatus().catch(() => {});
   }
   runNextUpload();
@@ -1724,22 +1789,22 @@ drop.addEventListener("drop", (ev) => {
 // Delete confirmation dialog (shared by Books and Dictionaries)
 function askDelete(book) {
   pendingDelete = { kind: "book", item: book };
-  $("confirm-title").textContent = "Delete \"" + (book.title || book.filename) + "\"?";
-  $("confirm-text").textContent = "This removes the book file and your reading progress from the {{DEVICE}}.";
+  $("confirm-title").textContent = tr("web-confirm-delete-title", { name: book.title || book.filename });
+  $("confirm-text").textContent = tr("web-confirm-delete-book");
   $("confirm-backdrop").hidden = false;
   $("confirm-cancel").focus();
 }
 function askDeleteShot(shot) {
   pendingDelete = { kind: "shot", item: shot };
-  $("confirm-title").textContent = "Delete \"" + shot.name + "\"?";
-  $("confirm-text").textContent = "This removes the screenshot from the {{DEVICE}}.";
+  $("confirm-title").textContent = tr("web-confirm-delete-title", { name: shot.name });
+  $("confirm-text").textContent = tr("web-confirm-delete-shot");
   $("confirm-backdrop").hidden = false;
   $("confirm-cancel").focus();
 }
 function askDeleteDict(dict) {
   pendingDelete = { kind: "dict", item: dict };
-  $("confirm-title").textContent = "Delete \"" + dict.name + "\"?";
-  $("confirm-text").textContent = "This removes the dictionary and its index cache from Verso's folder.";
+  $("confirm-title").textContent = tr("web-confirm-delete-title", { name: dict.name });
+  $("confirm-text").textContent = tr("web-confirm-delete-dict");
   $("confirm-backdrop").hidden = false;
   $("confirm-cancel").focus();
 }
@@ -1775,25 +1840,25 @@ $("confirm-ok").addEventListener("click", async () => {
     if (pending.kind === "book") {
       if (response.ok) {
         if (data.warning) addNotice(data.warning, true);
-        else addNotice("Deleted \"" + (pending.item.title || pending.item.filename) + "\".", false);
+        else addNotice(tr("web-deleted-item", { name: pending.item.title || pending.item.filename }), false);
         await Promise.all([loadBooks(), loadStatus()]);
       } else {
-        addNotice(data.error || "Couldn't delete the book.", true);
+        addNotice(data.error || tr("web-delete-book-failed"), true);
         if (data.restart) loadStatus().catch(() => {});
       }
     } else if (pending.kind === "shot") {
       if (response.ok) {
-        addShotNotice("Deleted \"" + pending.item.name + "\".", false);
+        addShotNotice(tr("web-deleted-item", { name: pending.item.name }), false);
         await loadScreenshots();
       } else {
-        addShotNotice(data.error || "Couldn't delete the screenshot.", true);
+        addShotNotice(data.error || tr("web-delete-shot-failed"), true);
       }
     } else {
       if (response.ok) {
-        addDictNotice("Deleted \"" + pending.item.name + "\".", false);
+        addDictNotice(tr("web-deleted-item", { name: pending.item.name }), false);
         await Promise.all([loadDictionaries(), loadStatus()]);
       } else {
-        addDictNotice(data.error || "Couldn't delete the dictionary.", true);
+        addDictNotice(data.error || tr("web-delete-dict-failed"), true);
       }
     }
   } finally {
@@ -1826,14 +1891,12 @@ function renderDictionaries() {
   const list = $("dict-list");
   list.replaceChildren();
   const dicts = dictData.dictionaries || [];
-  $("dict-count").textContent = dicts.length === 0
-    ? ""
-    : (dicts.length === 1 ? "1 dictionary installed" : dicts.length + " dictionaries installed");
+  $("dict-count").textContent = dicts.length === 0 ? "" : trCount("web-dicts-installed", dicts.length);
 
   if (dicts.length === 0) {
     const p = document.createElement("p");
     p.className = "empty";
-    p.textContent = "No dictionaries installed yet.";
+    p.textContent = tr("web-dicts-empty");
     list.appendChild(p);
     return;
   }
@@ -1861,7 +1924,7 @@ function renderDictionaries() {
     meta.className = "book-meta";
     if (typeof d.word_count === "number") {
       const words = document.createElement("span");
-      words.textContent = d.word_count.toLocaleString() + " words";
+      words.textContent = trCount("web-dict-words", d.word_count, { formatted: d.word_count.toLocaleString(LANG) });
       meta.appendChild(words);
     }
     const loc = document.createElement("span");
@@ -1873,8 +1936,8 @@ function renderDictionaries() {
       const del = document.createElement("button");
       del.type = "button";
       del.className = "icon-btn del";
-      del.title = "Delete";
-      del.setAttribute("aria-label", "Delete " + d.name);
+      del.title = tr("web-delete");
+      del.setAttribute("aria-label", tr("web-delete-label", { name: d.name }));
       del.appendChild(svgIcon("icon-trash"));
       del.addEventListener("click", () => askDeleteDict(d));
       meta.appendChild(del);
@@ -1903,9 +1966,9 @@ function queueDictFiles(fileList) {
     } else if (hasExt(file.name, LOOSE_EXTS)) {
       loose.push(file);
     } else if (hasExt(file.name, UNSUPPORTED_ARCHIVES)) {
-      addDictNotice(file.name + ": unsupported archive format. Unpack it first, or re-pack it as .zip, .tar.gz or .tar.bz2.", true);
+      addDictNotice(tr("web-dict-unsupported-archive", { name: file.name }), true);
     } else {
-      addDictNotice(file.name + ": send a .zip, .tar.gz or .tar.bz2 archive, or loose StarDict files. Use the Files tab for other files.", true);
+      addDictNotice(tr("web-dict-unsupported-file", { name: file.name }), true);
     }
   }
   if (loose.length > 0) {
@@ -1922,7 +1985,7 @@ function updateDictQueueUi() {
     return;
   }
   $("dict-upload-box").hidden = false;
-  $("dict-upload-queued").textContent = dictQueue.length > 0 ? dictQueue.length + " more queued" : "";
+  $("dict-upload-queued").textContent = dictQueue.length > 0 ? trCount("web-more-queued", dictQueue.length) : "";
 }
 
 function stopDictQueue(view) {
@@ -1991,7 +2054,7 @@ async function runNextDictUpload() {
         const params = new URLSearchParams({ name: job.file.name });
         const markUnpacking = () => {
           $("dict-upload-bar").value = 100;
-          $("dict-upload-pct").textContent = " unpacking…";
+          $("dict-upload-pct").textContent = " " + tr("web-dict-unpacking");
           $("dict-upload-cancel").disabled = true;
         };
         res = await sendXhrPut("/api/dictionaries?" + params.toString(), job.file, (ev) => {
@@ -2012,10 +2075,10 @@ async function runNextDictUpload() {
       }
       if (res.status >= 200 && res.status < 300) {
         const names = (res.data.installed || []).map((d) => d.name).join(", ");
-        addDictNotice("Installed " + (names || job.file.name) + ".", false);
+        addDictNotice(tr("web-dict-installed", { name: names || job.file.name }), false);
         await Promise.all([loadDictionaries(), loadStatus()]).catch(() => {});
       } else {
-        addDictNotice(job.file.name + ": " + (res.data.error || "Upload failed (" + res.status + ")."), true);
+        addDictNotice(job.file.name + ": " + (res.data.error || tr("web-upload-failed-status", { status: res.status })), true);
       }
     } else {
       $("dict-upload-cancel").disabled = false;
@@ -2027,7 +2090,7 @@ async function runNextDictUpload() {
       }
       const batchData = await batchResp.json().catch(() => ({}));
       if (!batchResp.ok || !batchData.id) {
-        addDictNotice(batchData.error || "Couldn't start dictionary upload.", true);
+        addDictNotice(batchData.error || tr("web-dict-start-failed"), true);
         runNextDictUpload();
         return;
       }
@@ -2060,7 +2123,7 @@ async function runNextDictUpload() {
           return;
         }
         if (res.status < 200 || res.status >= 300) {
-          addDictNotice(file.name + ": " + (res.data.error || "Upload failed (" + res.status + ")."), true);
+          addDictNotice(file.name + ": " + (res.data.error || tr("web-upload-failed-status", { status: res.status })), true);
           failed = true;
           break;
         }
@@ -2078,10 +2141,10 @@ async function runNextDictUpload() {
         const commitData = await commitResp.json().catch(() => ({}));
         if (commitResp.ok) {
           const names = (commitData.installed || []).map((d) => d.name).join(", ");
-          addDictNotice("Installed " + (names || "dictionary") + ".", false);
+          addDictNotice(tr("web-dict-installed", { name: names || tr("web-dict-fallback-name") }), false);
           await Promise.all([loadDictionaries(), loadStatus()]).catch(() => {});
         } else {
-          addDictNotice(commitData.error || "Dictionary files are incomplete.", true);
+          addDictNotice(commitData.error || tr("web-dict-incomplete"), true);
         }
       }
     }
@@ -2091,7 +2154,7 @@ async function runNextDictUpload() {
       activeBatchId = null;
     }
     if (e && e.message === "aborted") {
-      addDictNotice("Cancelled dictionary upload.", false);
+      addDictNotice(tr("web-dict-upload-cancelled"), false);
     } else if (e && e.message === "network") {
       const state = await probeDevice();
       if (state === "signin") {
@@ -2099,7 +2162,7 @@ async function runNextDictUpload() {
         return;
       }
       if (state === "ok") {
-        addDictNotice("The dictionary upload didn't finish. Try it again.", true);
+        addDictNotice(tr("web-dict-upload-incomplete"), true);
       } else {
         stopDictQueue("gone");
         return;
@@ -2148,7 +2211,7 @@ function openDialog(options) {
   $("dialog-text").hidden = !options.text;
   $("dialog-body").replaceChildren(...(options.body ? [options.body] : []));
   $("dialog-error").textContent = "";
-  $("dialog-ok").textContent = options.ok || "OK";
+  $("dialog-ok").textContent = options.ok || tr("web-ok");
   $("dialog-ok").className = options.danger ? "danger" : "primary";
   $("dialog-ok").disabled = !!options.disabled;
   $("dialog-backdrop").hidden = false;
@@ -2200,10 +2263,6 @@ function addFilesNotice(text, isError) {
   addNoticeTo("files-notices", text, isError);
 }
 
-function quoted(name) {
-  return "“" + name + "”";
-}
-
 async function loadFiles(path = filesPath) {
   const reqId = ++filesRequestId;
   const params = new URLSearchParams({ path });
@@ -2217,7 +2276,7 @@ async function loadFiles(path = filesPath) {
   const data = await response.json().catch(() => ({}));
   if (reqId !== filesRequestId) return;
   if (!response.ok) {
-    addFilesNotice(data.error || "Couldn't open that folder.", true);
+    addFilesNotice(data.error || tr("web-folder-open-failed"), true);
     if (path !== "") await loadFiles("");
     return;
   }
@@ -2270,15 +2329,15 @@ function renderFiles() {
   $("files-drop").hidden = !data.writable;
   const note = $("files-readonly");
   note.hidden = data.writable;
-  note.replaceChildren(svgIcon("icon-lock"), document.createTextNode("This folder is read-only."));
+  note.replaceChildren(svgIcon("icon-lock"), document.createTextNode(tr("web-folder-readonly")));
   $("files-live").hidden = !(data.live && data.writable);
 
   const entries = data.entries || [];
   const folders = entries.filter((e) => e.dir).length;
   const files = entries.length - folders;
   const parts = [];
-  if (folders) parts.push(folders === 1 ? "1 folder" : folders + " folders");
-  if (files) parts.push(files === 1 ? "1 file" : files + " files");
+  if (folders) parts.push(trCount("web-files-folders-count", folders));
+  if (files) parts.push(trCount("web-files-files-count", files));
   $("files-count").textContent = parts.join(", ");
 
   const list = $("files-list");
@@ -2286,7 +2345,7 @@ function renderFiles() {
   if (entries.length === 0) {
     const p = document.createElement("p");
     p.className = "empty";
-    p.textContent = "This folder is empty.";
+    p.textContent = tr("web-folder-empty");
     list.appendChild(p);
     return;
   }
@@ -2314,12 +2373,12 @@ function renderFiles() {
     meta.className = "book-meta";
     if (typeof entry.size === "number") {
       const sz = document.createElement("span");
-      sz.textContent = entry.size < 1000 ? entry.size + " B" : size(entry.size);
+      sz.textContent = entry.size < 1000 ? tr("web-size-b", { value: entry.size }) : size(entry.size);
       meta.appendChild(sz);
     }
     if (typeof entry.modified === "number") {
       const date = document.createElement("span");
-      date.textContent = new Date(entry.modified * 1000).toLocaleDateString();
+      date.textContent = new Date(entry.modified * 1000).toLocaleDateString(LANG);
       meta.appendChild(date);
     }
     if (!entry.dir) {
@@ -2327,21 +2386,21 @@ function renderFiles() {
       a.className = "icon-btn";
       a.href = "/api/files/download?" + new URLSearchParams({ path: entry.path }).toString();
       a.setAttribute("download", entry.name);
-      a.title = "Download";
-      a.setAttribute("aria-label", "Download " + entry.name);
+      a.title = tr("web-download");
+      a.setAttribute("aria-label", tr("web-download-label", { name: entry.name }));
       a.appendChild(svgIcon("icon-download"));
       meta.appendChild(a);
     }
     if (entry.writable) {
-      meta.appendChild(iconButton("icon-rename", "Rename " + entry.name,
-        () => warnBeforeChange(entry, "renamed").then((go) => go && renameEntry(entry))));
-      meta.appendChild(iconButton("icon-move", "Move " + entry.name,
-        () => warnBeforeChange(entry, "moved").then((go) => go && moveEntry(entry))));
-      meta.appendChild(iconButton("icon-trash", "Delete " + entry.name, () => deleteEntry(entry).catch(() => {})));
+      meta.appendChild(iconButton("icon-rename", tr("web-rename-label", { name: entry.name }),
+        () => warnBeforeChange(entry, "rename").then((go) => go && renameEntry(entry))));
+      meta.appendChild(iconButton("icon-move", tr("web-move-label", { name: entry.name }),
+        () => warnBeforeChange(entry, "move").then((go) => go && moveEntry(entry))));
+      meta.appendChild(iconButton("icon-trash", tr("web-delete-label", { name: entry.name }), () => deleteEntry(entry).catch(() => {})));
     } else if (entry.readonly) {
       const lock = document.createElement("span");
       lock.className = "lock";
-      lock.title = "Read-only";
+      lock.title = tr("web-readonly");
       lock.appendChild(svgIcon("icon-lock"));
       meta.appendChild(lock);
     }
@@ -2367,43 +2426,39 @@ async function postFiles(what, body) {
 }
 
 // Why a folder should stay where it is, from the entry's `needs`.
-function needsText(entry, done) {
+function needsText(entry, op) {
   const lines = [];
   const needs = entry.needs || [];
-  if (needs.includes("koreader")) lines.push("KOReader needs this folder: once it's " + done + ", KOReader won't start.");
-  if (needs.includes("library")) {
-    lines.push("This is, or holds, one of Verso's library folders: once it's " + done +
-      ", Verso won't show its books until you add the new place in Settings → Library.");
-  }
-  if (needs.includes("documents")) {
-    lines.push("The {{DEVICE}} keeps its books in “documents”: once it's " + done + ", the {{DEVICE}}'s Home won't find them.");
-  }
+  if (needs.includes("koreader")) lines.push(tr(op === "rename" ? "web-needs-koreader-rename" : "web-needs-koreader-move"));
+  if (needs.includes("library")) lines.push(tr(op === "rename" ? "web-needs-library-rename" : "web-needs-library-move"));
+  if (needs.includes("documents")) lines.push(tr(op === "rename" ? "web-needs-documents-rename" : "web-needs-documents-move"));
   return lines.join(" ");
 }
 
-async function warnBeforeChange(entry, done) {
-  const text = needsText(entry, done);
+async function warnBeforeChange(entry, op) {
+  const text = needsText(entry, op);
   if (!text) return true;
-  const verb = done === "renamed" ? "Rename" : "Move";
-  return ask(verb + " " + quoted(entry.name) + "?", text, verb, true);
+  const title = tr(op === "rename" ? "web-rename-confirm-title" : "web-move-confirm-title", { name: entry.name });
+  const ok = tr(op === "rename" ? "web-rename" : "web-move");
+  return ask(title, text, ok, true);
 }
 
 function renameEntry(entry) {
   const input = document.createElement("input");
   input.type = "text";
   input.value = entry.name;
-  input.setAttribute("aria-label", "New name");
+  input.setAttribute("aria-label", tr("web-new-name-label"));
   openDialog({
-    title: "Rename " + quoted(entry.name),
+    title: tr("web-rename-dialog-title", { name: entry.name }),
     body: input,
-    ok: "Rename",
+    ok: tr("web-rename"),
     focus: input,
     onOk: async () => {
       const name = input.value.trim();
-      if (!name) return "Enter a name.";
+      if (!name) return tr("web-enter-name");
       const result = await postFiles("rename", { path: entry.path, name });
       if (!result) return null;
-      if (!result.ok) return result.data.error || "Couldn't rename it.";
+      if (!result.ok) return result.data.error || tr("web-rename-failed");
       await Promise.all([loadFiles(), loadStatus()]);
       return null;
     },
@@ -2437,7 +2492,7 @@ function moveEntry(entry) {
     const data = await response.json().catch(() => ({}));
     if (reqId !== browseId || dialog === null) return;
     if (!response.ok) {
-      $("dialog-error").textContent = data.error || "Couldn't open that folder.";
+      $("dialog-error").textContent = data.error || tr("web-folder-open-failed");
       return;
     }
     destination = data.path;
@@ -2457,21 +2512,21 @@ function moveEntry(entry) {
     if (folders.length === 0) {
       const li = document.createElement("li");
       li.className = "none";
-      li.textContent = "No folders here.";
+      li.textContent = tr("web-no-folders-here");
       list.appendChild(li);
     }
     $("dialog-ok").disabled = !data.writable || destination === from;
-    $("dialog-error").textContent = data.writable ? "" : "This folder is read-only.";
+    $("dialog-error").textContent = data.writable ? "" : tr("web-folder-readonly");
   }
   openDialog({
-    title: "Move " + quoted(entry.name),
+    title: tr("web-move-dialog-title", { name: entry.name }),
     body: box,
-    ok: "Move here",
+    ok: tr("web-move-here"),
     disabled: true,
     onOk: async () => {
       const result = await postFiles("move", { path: entry.path, to: destination });
       if (!result) return null;
-      if (!result.ok) return result.data.error || "Couldn't move it.";
+      if (!result.ok) return result.data.error || tr("web-move-failed");
       await Promise.all([loadFiles(), loadStatus()]);
       return null;
     },
@@ -2480,17 +2535,18 @@ function moveEntry(entry) {
 }
 
 function describeContents(info) {
-  if (info.files === 0 && info.folders === 0) return "This folder is empty.";
-  const files = info.files === 1 ? "1 file" : info.files + " files";
-  const folders = info.folders === 1 ? "1 folder" : info.folders + " folders";
-  const amount = (info.more ? "more than " : "") + files + " and " + folders;
-  return "This folder holds " + amount + " (" + size(info.bytes) + "). Everything in it is deleted.";
+  if (info.files === 0 && info.folders === 0) return tr("web-folder-empty");
+  const files = trCount("web-files-files-count", info.files);
+  const folders = trCount("web-files-folders-count", info.folders);
+  return tr(info.more ? "web-folder-holds-more" : "web-folder-holds", {
+    files,
+    folders,
+    size: size(info.bytes),
+  });
 }
 
 async function deleteEntry(entry) {
-  let text = entry.link
-    ? "This removes the link from the {{DEVICE}} (the target isn't deleted)."
-    : "This removes the file from the {{DEVICE}}.";
+  let text = tr(entry.link ? "web-confirm-delete-link" : "web-confirm-delete-file");
   if (entry.dir && !entry.link) {
     const response = await call("/api/files/info?" + new URLSearchParams({ path: entry.path }).toString());
     if (response.status === 401) {
@@ -2498,15 +2554,13 @@ async function deleteEntry(entry) {
       return;
     }
     const info = response.ok ? await response.json().catch(() => null) : null;
-    text = info ? describeContents(info) : "This removes the folder and everything in it.";
+    text = info ? describeContents(info) : tr("web-confirm-delete-folder-fallback");
   }
-  if (!(await ask("Delete " + quoted(entry.name) + "?", text, "Delete", true))) return;
+  if (!(await ask(tr("web-confirm-delete-title", { name: entry.name }), text, tr("web-delete"), true))) return;
   const params = new URLSearchParams({ path: entry.path });
   if (entry.twice) {
-    const second = (entry.needs || []).includes("koreader")
-      ? "KOReader and all its settings, reading progress and highlights will be gone. This can't be undone."
-      : "This is, or holds, a library folder: every book in it is deleted, with its reading progress. This can't be undone.";
-    if (!(await ask("Delete all of " + quoted(entry.name) + "?", second, "Delete everything", true))) return;
+    const second = tr((entry.needs || []).includes("koreader") ? "web-confirm-delete-koreader" : "web-confirm-delete-library");
+    if (!(await ask(tr("web-confirm-delete-all-title", { name: entry.name }), second, tr("web-delete-everything"), true))) return;
     params.set("confirm", "2");
   }
   const response = await call("/api/files?" + params.toString(), { method: "DELETE" });
@@ -2515,14 +2569,14 @@ async function deleteEntry(entry) {
     return;
   }
   const data = await response.json().catch(() => ({}));
-  if (response.ok) addFilesNotice("Deleted " + quoted(entry.name) + ".", false);
-  else addFilesNotice(data.error || "Couldn't delete it.", true);
+  if (response.ok) addFilesNotice(tr("web-deleted-item", { name: entry.name }), false);
+  else addFilesNotice(data.error || tr("web-delete-failed"), true);
   await Promise.all([loadFiles(), loadStatus()]);
 }
 
 function updateFilesQueueUi() {
   $("files-upload-box").hidden = !activeFilesXhr && filesQueue.length === 0;
-  $("files-upload-queued").textContent = filesQueue.length > 0 ? filesQueue.length + " more queued" : "";
+  $("files-upload-queued").textContent = filesQueue.length > 0 ? trCount("web-more-queued", filesQueue.length) : "";
 }
 
 function sendFilesPut(url, file) {
@@ -2619,7 +2673,7 @@ async function runNextFilesUpload() {
         result = await sendFilesPut("/api/files?" + params.toString(), item.file);
       } catch (e) {
         if (e && e.message === "aborted") {
-          addFilesNotice("Cancelled " + item.file.name + ".", false);
+          addFilesNotice(tr("web-upload-cancelled", { name: item.file.name }), false);
           break;
         }
         // Something changed after the check, or the connection dropped.
@@ -2629,7 +2683,7 @@ async function runNextFilesUpload() {
           return;
         }
         if (state === "ok") {
-          addFilesNotice(item.file.name + ": the upload didn't finish. Try it again.", true);
+          addFilesNotice(tr("web-upload-incomplete", { name: item.file.name }), true);
           break;
         }
         stopFilesQueue("gone");
@@ -2641,17 +2695,21 @@ async function runNextFilesUpload() {
       return;
     }
     if (result.status === 409 && result.data.exists && !overwrite) {
-      const replace = await ask("Replace " + quoted(item.file.name) + "?",
-        "A file with this name is already in this folder.", "Replace", true);
+      const replace = await ask(
+        tr("web-replace-title", { name: item.file.name }),
+        tr("web-replace-body"),
+        tr("web-replace"),
+        true
+      );
       if (replace) {
         overwrite = true;
         continue;
       }
-      addFilesNotice("Kept the file already there: " + item.file.name + ".", false);
+      addFilesNotice(tr("web-kept-existing", { name: item.file.name }), false);
     } else if (result.status >= 200 && result.status < 300) {
-      addFilesNotice("Uploaded " + item.file.name + ".", false);
+      addFilesNotice(tr("web-uploaded-file", { name: item.file.name }), false);
     } else {
-      addFilesNotice(item.file.name + ": " + (result.data.error || "Upload failed (" + result.status + ")."), true);
+      addFilesNotice(item.file.name + ": " + (result.data.error || tr("web-upload-failed-status", { status: result.status })), true);
     }
     break;
   }
@@ -2701,7 +2759,7 @@ $("files-mkdir-form").addEventListener("submit", async (ev) => {
     const result = await postFiles("mkdir", { path: filesPath, name });
     if (!result) return;
     if (!result.ok) {
-      addFilesNotice(result.data.error || "Couldn't create the folder.", true);
+      addFilesNotice(result.data.error || tr("web-folder-create-failed"), true);
       return;
     }
     $("files-mkdir-form").hidden = true;
@@ -2737,8 +2795,7 @@ function renderTranslate() {
   const locked = !!translateData.restart;
   const note = $("translate-readonly");
   note.hidden = !locked;
-  note.replaceChildren(svgIcon("icon-lock"),
-    document.createTextNode("Translation settings are read-only until Verso restarts, because you changed its data in Files. Tap Done on the {{DEVICE}}, then Restart."));
+  note.replaceChildren(svgIcon("icon-lock"), document.createTextNode(tr("web-translate-readonly")));
   const isDeepl = translateData.provider === "deepl";
   $("tr-google").setAttribute("aria-pressed", String(!isDeepl));
   $("tr-deepl").setAttribute("aria-pressed", String(isDeepl));
@@ -2754,12 +2811,12 @@ function renderTranslate() {
   $("deepl-cancel").hidden = !translateData.has_key;
 
   if (!isDeepl) {
-    $("tr-provider-hint").textContent = "Google Translate is active. Works out of the box with no API key.";
+    $("tr-provider-hint").textContent = tr("web-translate-hint-google");
   } else if (translateData.has_key) {
     const tier = translateData.key_tier === "pro" ? "Pro" : "Free";
-    $("tr-provider-hint").textContent = "DeepL (" + tier + ") is active for supported languages; other languages fall back to Google Translate.";
+    $("tr-provider-hint").textContent = tr("web-translate-hint-deepl", { tier });
   } else {
-    $("tr-provider-hint").textContent = "DeepL is selected, but no API key is saved yet — using Google Translate until you paste one below.";
+    $("tr-provider-hint").textContent = tr("web-translate-hint-deepl-no-key");
   }
 
   if (translateData.has_key) {
@@ -2780,7 +2837,7 @@ async function saveTranslate(payload, successText) {
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    addTranslateNotice(data.error || "Couldn't save translation settings.", true);
+    addTranslateNotice(data.error || tr("web-translate-save-failed"), true);
     if (data.restart) loadStatus().catch(() => {});
     return false;
   }
@@ -2792,24 +2849,24 @@ async function saveTranslate(payload, successText) {
 
 $("tr-google").addEventListener("click", () => {
   if (translateData.provider !== "google") {
-    saveTranslate({ provider: "google" }, "Switched to Google Translate.").catch(() => {});
+    saveTranslate({ provider: "google" }, tr("web-translate-switched-google")).catch(() => {});
   }
 });
 $("tr-deepl").addEventListener("click", () => {
   if (translateData.provider !== "deepl") {
-    saveTranslate({ provider: "deepl" }, "Switched to DeepL.").catch(() => {});
+    saveTranslate({ provider: "deepl" }, tr("web-translate-switched-deepl")).catch(() => {});
   }
 });
 $("deepl-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const key = $("deepl-key").value.trim();
   if (!key) {
-    addTranslateNotice("Paste a DeepL API key first.", true);
+    addTranslateNotice(tr("web-deepl-paste-first"), true);
     return;
   }
   $("deepl-save").disabled = true;
   try {
-    const ok = await saveTranslate({ api_key: key, provider: "deepl" }, "Saved DeepL API key and switched to DeepL.");
+    const ok = await saveTranslate({ api_key: key, provider: "deepl" }, tr("web-deepl-key-saved"));
     if (ok) {
       $("deepl-key").value = "";
       replacingKey = false;
@@ -2832,7 +2889,7 @@ $("deepl-cancel").addEventListener("click", () => {
 $("deepl-remove").addEventListener("click", async () => {
   $("deepl-remove").disabled = true;
   try {
-    await saveTranslate({ api_key: "" }, "Removed DeepL API key.");
+    await saveTranslate({ api_key: "" }, tr("web-deepl-key-removed"));
   } finally {
     $("deepl-remove").disabled = !!translateData.restart;
   }
@@ -2864,9 +2921,9 @@ function isPlainHttp(address) {
 function renderSyncAddressHint() {
   const hint = $("sync-address-hint");
   if (syncData.preset === "koreader") {
-    hint.textContent = "KOReader’s public server is chosen on the {{DEVICE}}, so the address isn’t used.";
+    hint.textContent = tr("web-sync-koreader-hint");
   } else if (isPlainHttp($("sync-address").value)) {
-    hint.textContent = "This server isn’t encrypted: your login and positions can be read on the network.";
+    hint.textContent = tr("web-sync-http-hint");
   } else {
     hint.textContent = "";
   }
@@ -2878,18 +2935,15 @@ function renderSync(fill) {
   const locked = !!syncData.restart;
   const note = $("sync-readonly");
   note.hidden = !locked;
-  note.replaceChildren(svgIcon("icon-lock"),
-    document.createTextNode("Sync settings are read-only until Verso restarts, because you changed its data in Files. Tap Done on the {{DEVICE}}, then Restart."));
+  note.replaceChildren(svgIcon("icon-lock"), document.createTextNode(tr("web-sync-readonly")));
   for (const id of ["sync-address", "sync-username", "sync-password", "sync-save"]) $(id).disabled = locked;
   if (fill) {
     $("sync-address").value = syncData.address;
     $("sync-username").value = syncData.username;
     $("sync-password").value = "";
   }
-  $("sync-password").placeholder = syncData.has_password ? "Saved (leave empty to keep it)" : "";
-  $("sync-mode-hint").textContent = !syncData.on
-    ? "Progress sync is off. Turn it on and choose the server on the {{DEVICE}}: Settings → Reading → Progress sync."
-    : "Turn sync on or off and choose the server on the {{DEVICE}}: Settings → Reading → Progress sync.";
+  $("sync-password").placeholder = syncData.has_password ? tr("web-sync-password-placeholder") : "";
+  $("sync-mode-hint").textContent = tr(syncData.on ? "web-sync-mode-on" : "web-sync-mode-off");
   renderSyncAddressHint();
 }
 
@@ -2900,7 +2954,7 @@ $("sync-form").addEventListener("submit", async (ev) => {
   const password = $("sync-password").value;
   if (password) payload.password = password;
   else if (!syncData.has_password) {
-    addSyncNotice("Enter the password first.", true);
+    addSyncNotice(tr("web-sync-enter-password"), true);
     return;
   }
   $("sync-save").disabled = true;
@@ -2916,13 +2970,13 @@ $("sync-form").addEventListener("submit", async (ev) => {
     }
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      addSyncNotice(data.error || "Couldn't save the sync settings.", true);
+      addSyncNotice(data.error || tr("web-sync-save-failed"), true);
       if (data.restart) loadStatus().catch(() => {});
       return;
     }
     syncData = data;
     renderSync(true);
-    addSyncNotice("Saved the sync login. Tap Test connection on the {{DEVICE}} to check it.", false);
+    addSyncNotice(tr("web-sync-saved"), false);
   } finally {
     $("sync-save").disabled = !!syncData.restart;
   }

@@ -1,8 +1,12 @@
 //! The Books sheets: `NameSheet` (naming a folder), `Details` (a book's
 //! details, paged by `detail_pages`, synopsis from `synopsis_html`),
 //! `ConfirmDelete` and `PageJump`, plus `refresh_sheet_page`.
+use std::borrow::Cow;
+
 use super::text::reading_stats;
 use super::*;
+use crate::i18n::L10n;
+use crate::screens::format;
 
 #[derive(Clone)]
 pub(super) enum NameOperation {
@@ -24,13 +28,23 @@ pub(super) struct NameSheet {
     pub(super) error_rect: Rect,
 }
 impl NameSheet {
-    pub(super) fn new(t: &Theme, screen: Rect, operation: NameOperation, layouts: &[KeyboardLayout]) -> Self {
+    pub(super) fn new(
+        t: &Theme,
+        screen: Rect,
+        operation: NameOperation,
+        layouts: &[KeyboardLayout],
+        l10n: L10n,
+    ) -> Self {
         let (title, label, value) = match &operation {
-            NameOperation::Create(_) => ("New folder", "Create", String::new()),
-            NameOperation::Rename(path) => ("Rename folder", "Rename", collections::name(path)),
+            NameOperation::Create(_) => {
+                (l10n.t("library-new-folder-title"), l10n.t("library-create-button"), String::new())
+            }
+            NameOperation::Rename(path) => {
+                (l10n.t("library-rename-folder-title"), l10n.t("library-rename-button"), collections::name(path))
+            }
         };
         let mut keyboard = Keyboard::new(layouts);
-        keyboard.set_submit(label);
+        keyboard.set_submit(label.clone());
         keyboard.visible = true;
         keyboard.place(screen, t);
         // Reserve the tallest language keyboard, keeping the editor stationary
@@ -38,7 +52,7 @@ impl NameSheet {
         let height = (screen.bottom() - keyboard.rect().y + t.target + t.mm(50.0)).min(screen.h - t.top_bar);
         let sheet = Sheet::open(title, height, screen, t);
         let area = sheet.content(t);
-        let mut field = TextField::new("Folder name");
+        let mut field = TextField::new(l10n.t("library-folder-name-placeholder"));
         field.edit(&TextInput::Insert(value));
         field.focused = true;
         let landscape = screen.w > screen.h;
@@ -50,7 +64,7 @@ impl NameSheet {
         let width = (area.w - t.mm(3.0)) / 2;
         let mut submit = Button::new(label, ButtonKind::Primary);
         submit.place(Rect::new(area.right() - width, y, width, t.button_h), t);
-        let mut cancel = Button::new("Cancel", ButtonKind::Secondary);
+        let mut cancel = Button::new(l10n.t("common-cancel"), ButtonKind::Secondary);
         cancel.place(Rect::new(area.x, y, width, t.button_h), t);
         if landscape {
             let width = (area.w - field_w - 2 * t.mm(3.0)) / 2;
@@ -134,25 +148,39 @@ pub(crate) struct Details {
     pub(super) text: Rect,
 }
 impl Details {
-    pub(super) fn new(t: &Theme, screen: Rect, book: &Book, state: &BookState) -> Self {
-        let content = format!(
-            "{}\n\nAuthor: {}{}\n\nLanguage: {}\n\nStatus: {}{}\n\nFile: {}{}",
-            book.metadata.title,
-            if book.metadata.authors.is_empty() { "Unknown" } else { &book.metadata.authors },
-            book.metadata.series_label().map(|s| format!("\n\nSeries: {s}")).unwrap_or_default(),
-            library::language::describe(&book.metadata.language, state.language.as_ref()),
-            status(state),
-            if state.hidden_from_continue {
-                " (removed from Home)"
-            } else if state.pinned() {
-                " (pinned to Home)"
-            } else {
-                ""
-            },
-            book.path.display(),
-            book.error.as_ref().map(|e| format!("\n\nMetadata error: {e}")).unwrap_or_default()
-        ) + &reading_stats(state).map(|stats| format!("\n\n{stats}")).unwrap_or_default();
-        Self::from_text(t, screen, "Book details", content)
+    pub(super) fn new(t: &Theme, screen: Rect, book: &Book, state: &BookState, l10n: L10n) -> Self {
+        let author = if book.metadata.authors.is_empty() {
+            l10n.t("book-author-unknown")
+        } else {
+            Cow::Borrowed(book.metadata.authors.as_str())
+        };
+        let series = format::series_label(&book.metadata, l10n)
+            .map(|s| format!("\n\n{}", l10n.fmt("book-details-series", &[("series", s.into())])))
+            .unwrap_or_default();
+        let status_key = if state.hidden_from_continue {
+            "book-details-status-removed"
+        } else if state.pinned() {
+            "book-details-status-pinned"
+        } else {
+            "book-details-status"
+        };
+        let err = book
+            .error
+            .as_ref()
+            .map(|e| format!("\n\n{}", l10n.fmt("book-details-metadata-error", &[("error", e.as_str().into())])))
+            .unwrap_or_default();
+        let lang = format::language_describe(&book.metadata.language, state.language.as_ref(), l10n);
+        let mut parts = vec![
+            book.metadata.title.clone(),
+            format!("{}{series}", l10n.fmt("book-details-author", &[("author", (&*author).into())])),
+            l10n.fmt("book-details-language", &[("language", lang.into())]),
+            l10n.fmt(status_key, &[("status", status(state, l10n).into())]),
+            format!("{}{err}", l10n.fmt("book-details-file", &[("path", book.path.display().to_string().into())])),
+        ];
+        if let Some(stats) = reading_stats(state, l10n) {
+            parts.push(stats);
+        }
+        Self::from_text(t, screen, &l10n.t("book-details-title"), parts.join("\n\n"))
     }
     pub(crate) fn from_text(t: &Theme, screen: Rect, title: &str, content: String) -> Self {
         let sheet = Sheet::open(title, screen.h * 3 / 4, screen, t);
@@ -225,33 +253,43 @@ pub(crate) struct ConfirmDelete<T> {
     pub(super) text: Rect,
     pub(crate) cancel: Button,
     pub(crate) delete: Button,
+    l10n: L10n,
     /// A count or confirmed operation is running; the sheet ignores touches.
     pub(super) working: bool,
 }
 impl<T> ConfirmDelete<T> {
-    pub(crate) fn new(t: &Theme, screen: Rect, target: T, title: &str, message: String) -> Self {
-        Self::with_action(t, screen, target, title, message, "Delete", Icon::Trash)
+    pub(crate) fn new(
+        t: &Theme,
+        screen: Rect,
+        target: T,
+        title: impl Into<String>,
+        message: String,
+        l10n: L10n,
+    ) -> Self {
+        Self::with_action(t, screen, target, title, message, l10n.t("common-delete"), Icon::Trash, l10n)
     }
     /// Like `new`, with another name and icon on the accepting button.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn with_action(
         t: &Theme,
         screen: Rect,
         target: T,
-        title: &str,
+        title: impl Into<String>,
         message: String,
-        action: &str,
+        action: impl Into<String>,
         icon: Icon,
+        l10n: L10n,
     ) -> Self {
         let sheet = Sheet::open(title, t.mm(62.0).min(screen.h - t.top_bar), screen, t);
         let c = sheet.content(t);
         let buttons_y = c.bottom() - t.margin - t.button_h;
         let text = Rect { h: buttons_y - c.y - t.mm(3.0), ..c };
         let w = (c.w - t.mm(3.0)) / 2;
-        let mut cancel = Button::new("Cancel", ButtonKind::Secondary);
+        let mut cancel = Button::new(l10n.t("common-cancel"), ButtonKind::Secondary);
         cancel.place(Rect::new(c.x, buttons_y, w, t.button_h), t);
         let mut delete = Button::new(action, ButtonKind::Primary).with_icon(icon);
         delete.place(Rect::new(c.right() - w, buttons_y, w, t.button_h), t);
-        Self { target, sheet, message, text, cancel, delete, working: false }
+        Self { target, sheet, message, text, cancel, delete, l10n, working: false }
     }
     pub(crate) fn draw(&self, cx: &mut DrawCx) {
         self.sheet.draw(cx);
@@ -274,8 +312,8 @@ impl<T> ConfirmDelete<T> {
 impl ConfirmDelete<ConfirmRequest> {
     pub(super) fn start_counting(&mut self) {
         self.message = match &self.target {
-            ConfirmRequest::CountItem(_) => "Counting folder contents…".into(),
-            ConfirmRequest::CountSelection(_) => "Counting selected items…".into(),
+            ConfirmRequest::CountItem(_) => self.l10n.t("library-counting-folder").into_owned(),
+            ConfirmRequest::CountSelection(_) => self.l10n.t("library-counting-selection").into_owned(),
             _ => unreachable!("only a new folder or selection delete counts first"),
         };
         self.cancel.enabled = false;
@@ -291,9 +329,14 @@ impl ConfirmDelete<ConfirmRequest> {
     }
     pub(super) fn start_working(&mut self) {
         self.message = match &self.target {
-            ConfirmRequest::Selection(targets) => format!("Deleting {}…", counted(targets.len(), "item")),
-            ConfirmRequest::Item(_) => "Deleting…".into(),
-            ConfirmRequest::Mark(name, ..) => format!("Marking “{name}”…"),
+            ConfirmRequest::Selection(targets) => {
+                let items = counted(targets.len(), CountNoun::Item, self.l10n);
+                self.l10n.fmt("library-deleting-items", &[("items", items.into())])
+            }
+            ConfirmRequest::Item(_) => self.l10n.t("library-deleting").into_owned(),
+            ConfirmRequest::Mark(name, ..) => {
+                self.l10n.fmt("library-marking-progress", &[("name", name.as_str().into())])
+            }
             ConfirmRequest::CountItem(_) | ConfirmRequest::CountSelection(_) => {
                 unreachable!("a counting sheet has no enabled accept button")
             }
@@ -316,8 +359,8 @@ pub(super) enum JumpEvent {
     Go(usize),
 }
 impl PageJump {
-    pub(super) fn new(t: &Theme, screen: Rect, page: usize, pages: usize) -> Self {
-        let sheet = Sheet::open("Go to page", t.mm(42.0), screen, t);
+    pub(super) fn new(t: &Theme, screen: Rect, page: usize, pages: usize, l10n: L10n) -> Self {
+        let sheet = Sheet::open(l10n.t("library-go-to-page"), t.mm(42.0), screen, t);
         let c = sheet.content(t);
         let label = Rect::new(c.x, c.y + t.mm(1.0), c.w, t.mm(8.0));
         let start = Rect::new(c.x, label.bottom(), c.w, t.mm(6.0));
@@ -331,9 +374,11 @@ impl PageJump {
     pub(super) fn draw(&self, cx: &mut DrawCx, pages: usize, start: &str) {
         let t = cx.theme;
         self.sheet.draw(cx);
-        cx.line(&format!("Page {} of {pages}", self.page() + 1), t.title, self.label, HAlign::Left);
+        let page_lbl = cx.l10n.fmt("library-page-of", &[("page", (self.page() + 1).into()), ("pages", pages.into())]);
+        cx.line(&page_lbl, t.title, self.label, HAlign::Left);
         if !start.is_empty() {
-            cx.line(&format!("Starts with {start}"), t.body.gray(INK2), self.start, HAlign::Left);
+            let starts = cx.l10n.fmt("library-starts-with", &[("start", start.into())]);
+            cx.line(&starts, t.body.gray(INK2), self.start, HAlign::Left);
         }
         self.slider.draw(cx);
     }
@@ -382,20 +427,25 @@ pub(in crate::screens) fn fit_samples(
     t: &Theme,
     screen: Rect,
     text: &mut crate::gfx::TextRenderer,
+    l10n: L10n,
 ) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::{Parts, text_h};
     let line = |style: crate::gfx::TextStyle| style.line_height().ceil() as i32;
-    let name = NameSheet::new(t, screen, NameOperation::Rename("/books/A folder with a long name".into()), &[]);
+    let name = NameSheet::new(t, screen, NameOperation::Rename("/books/A folder with a long name".into()), &[], l10n);
     let error = text_h(text, "A folder with this name already exists.", t.caption, name.error_rect.w);
-    let crash = CrashSheet::new(t, screen, crate::report::CrashNotice { filename: "crash-20261122-123000.txt".into() });
-    let details = Details::from_text(t, screen, "Book details", "A long line of details. ".repeat(200));
-    let message = selection::selection_delete_message(&files::Contents { books: 12, folders: 2, other_files: 3 }, true);
-    let confirm = ConfirmDelete::new(t, screen, (), "Delete 15 items?", message);
-    let jump = PageJump::new(t, screen, 3, 10);
+    let crash =
+        CrashSheet::new(t, screen, crate::report::CrashNotice { filename: "crash-20261122-123000.txt".into() }, l10n);
+    let details = Details::from_text(t, screen, &l10n.t("book-details-title"), "A long line of details. ".repeat(200));
+    let message =
+        selection::selection_delete_message(&files::Contents { books: 12, folders: 2, other_files: 3 }, true, l10n);
+    let confirm = ConfirmDelete::new(t, screen, (), l10n.t("library-delete-selection-title"), message, l10n);
+    let jump = PageJump::new(t, screen, 3, 10, l10n);
+    let (key, key_needed) = name.keyboard.submit_fit(text, l10n, t);
     let mut samples = vec![
         Parts::new("NameSheet", name.sheet.rect(), [name.cancel.rect(), name.submit.rect()])
             .body(name.error_rect, error)
             .keyboard(name.keyboard.rect()),
+        Parts::new("NameSheet keyboard submit key", name.sheet.rect(), []).title(key, key_needed),
         Parts::new("CrashSheet", crash.sheet.rect(), [crash.ok.rect()])
             .body(crash.body, text_h(text, &crash.message(), t.small, crash.body.w)),
         Parts::new("Details", details.sheet.rect(), [details.pager.rect()]).body(details.text, line(t.body)),
@@ -405,6 +455,6 @@ pub(in crate::screens) fn fit_samples(
             .body(jump.label, line(t.title))
             .body(jump.start, line(t.body)),
     ];
-    samples.extend(moving::fit_samples(t, screen, text));
+    samples.extend(moving::fit_samples(t, screen, text, l10n));
     samples
 }

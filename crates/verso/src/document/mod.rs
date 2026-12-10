@@ -133,7 +133,7 @@ pub fn effective_shaping(setting: TextShaping, language: &str, title: &str) -> T
 }
 
 /// `Typography::font` for the book's own fonts. A saved value, never
-/// translated: `text_sheet::font_label` is what the reader sees.
+/// translated: the font rows show `font-publisher` in its place.
 pub const PUBLISHER_FONT: &str = "Publisher font";
 
 /// An open book, laid out into pages for one screen size and typography.

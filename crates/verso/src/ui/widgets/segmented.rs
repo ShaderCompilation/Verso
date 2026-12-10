@@ -57,8 +57,8 @@ impl Segmented {
         }
     }
 
-    pub fn texts(labels: &[impl AsRef<str>], selected: usize) -> Self {
-        Self::new(labels.iter().map(|s| Segment::Text(s.as_ref().to_owned())).collect(), selected)
+    pub fn texts(labels: &[&str], selected: usize) -> Self {
+        Self::new(labels.iter().map(|s| Segment::Text((*s).to_owned())).collect(), selected)
     }
 
     /// Gives longer labels wider segments instead of equal columns.
@@ -331,7 +331,7 @@ mod tests {
         s.dot = Some(2);
         let rect = Rect::new(20, 20, 600, t.button_h);
         s.place(rect);
-        s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        s.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
 
         let at = |x: i32, y: i32| canvas.gray_data()[y as usize * 700 + x as usize];
         let segs: Vec<_> = s.segments().collect();
@@ -350,9 +350,10 @@ mod tests {
     fn proportional_segments_fit_auto_rotate_on_oasis1() {
         let t = Theme::for_dpi(300);
         let mut text = crate::gfx::TextRenderer::new();
-        let labels = crate::store::AutoRotate::ALL.map(crate::store::AutoRotate::label);
+        let labels = crate::store::AutoRotate::ALL
+            .map(|m| crate::screens::format::auto_rotate_label(m, crate::i18n::L10n::default()));
         for (x, w) in [(59, 606), (300, 647)] {
-            let mut s = Segmented::texts(&labels, 0).proportional();
+            let mut s = Segmented::texts(&labels.each_ref().map(|l| l.as_ref()), 0).proportional();
             let rect = Rect::new(x, 100, w, t.target);
             s.place(rect);
             let segs: Vec<_> = s.segments().collect();

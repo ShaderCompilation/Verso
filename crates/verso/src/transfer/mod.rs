@@ -103,7 +103,16 @@ pub enum Activity {
     Received { name: String, folder: String },
     Deleted { name: String },
     Dictionary { name: String },
-    Setting { label: String },
+    Setting(SettingChange),
+}
+
+/// A setting the web app changed, for the activity list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingChange {
+    SyncLogin,
+    DeepLKeySaved,
+    DeepLKeyRemoved,
+    TranslateProvider(crate::store::TranslateProvider),
 }
 
 /// What the screen shows.
@@ -308,7 +317,8 @@ impl Session {
         };
         self.last_code = code.clone();
         // Made before locking: it reads the names, which takes the lock.
-        let api = Arc::new(Api::new(Auth::with_code(code), self.context()));
+        let store = self.store.clone();
+        let api = Arc::new(Api::new(Auth::with_code(code), self.context()).with_l10n(move || store.l10n()));
         {
             let mut state = self.shared.lock();
             state.stop = false;

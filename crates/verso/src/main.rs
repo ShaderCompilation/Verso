@@ -348,10 +348,6 @@ fn run() -> Result<i32> {
     // One Store for every screen, so they share preferences and the dictionary service.
     let store = store::Store::new();
     let settings = store.settings();
-    // Before the first screen is made; English needs nothing until text is.
-    if settings.language.is_some() {
-        i18n::set_language(settings.language.as_deref(), settings.developer);
-    }
     platform.set_dark_refresh(settings.dark_refresh());
     let model = platform.model();
     // Auto-rotate starts the way the device is held, else as saved, on the
@@ -450,7 +446,13 @@ fn run() -> Result<i32> {
     // After a rollback, the restored version says why with its first frame.
     if let Some(rollback) = store.updates().rollback() {
         log::info!("showing the rollback note: {:?}", rollback.reason);
-        app.show_rollback(screens::update::RollbackSheet::new(&theme, bounds, store.updates(), &rollback));
+        app.show_rollback(screens::update::RollbackSheet::new(
+            &theme,
+            bounds,
+            store.updates(),
+            &rollback,
+            store.l10n(),
+        ));
     }
     let home = matches!(opts.screen.as_deref(), None | Some("home"));
     let setup = home && screens::setup::due(&store.settings());
@@ -465,6 +467,7 @@ fn run() -> Result<i32> {
                 bounds,
                 store.updates(),
                 &news,
+                store.l10n(),
             ))));
         }
     }
@@ -472,13 +475,13 @@ fn run() -> Result<i32> {
     // First-time setup over Home; it shows the untested-model line itself.
     if setup {
         log::info!("showing first-time setup");
-        let note = screens::setup::untested_model(&store, &model);
+        let untested = screens::setup::take_untested(&store, &model);
         app.push_screen(Box::new(screens::setup::SetupScreen::new(
             &theme,
             bounds,
             store.clone(),
             platform.waker(),
-            note,
+            untested,
         )));
     } else if screens::untested::due(&store.settings(), &model) {
         log::info!("showing the untested-model notice: {}", model.name);
@@ -487,6 +490,7 @@ fn run() -> Result<i32> {
             bounds,
             store.clone(),
             &model,
+            store.l10n(),
         ))));
     }
     if let Some(light) = platform.initial_frontlight() {
@@ -650,7 +654,7 @@ fn run() -> Result<i32> {
             continue;
         }
         if let Some(state) = app.prepare_rebuild() {
-            log::info!("interface font changed: {state:?}");
+            log::info!("interface font or language changed: {state:?}");
             gestures.reset();
             let name = opts.screen.as_deref();
             app.rebuild(|theme, rect, kept| {

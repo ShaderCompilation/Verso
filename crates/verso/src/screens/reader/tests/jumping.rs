@@ -25,7 +25,7 @@ fn jumps_offer_one_tap_back_until_the_next_page_turn() {
     let (mut canvas, mut text, mut icons) = (Canvas::new(600, 800), TextRenderer::new(), IconRenderer::default());
     let mut draw = |r: &mut Reader| {
         let mut hints = vec![];
-        r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+        r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
         r.back_rect
     };
     // The book thread locates the latest jump and sends its page.
@@ -94,7 +94,7 @@ fn jumps_offer_one_tap_back_until_the_next_page_turn() {
     // Search hits keep their own Return on the search bar.
     test_cx(&theme, |cx| r.jump_away(None, Position("page-9".into()), cx));
     arrive(&mut r, 9);
-    r.search_bar = Some(SearchBar::new(&theme, r.screen));
+    r.search_bar = Some(SearchBar::new(&theme, r.screen, L10n::default()));
     assert!(draw(&mut r).is_empty());
 }
 
@@ -148,7 +148,7 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     assert_eq!(r.target, 3, "the reading position stays");
     let (mut canvas, mut text, mut icons) = (Canvas::new(600, 800), TextRenderer::new(), IconRenderer::default());
     let mut hints = vec![];
-    r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+    r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
 
     // Go to note jumps there and offers the way back.
     let Overlay::Footnote(sheet) = &r.overlay else { unreachable!() };
@@ -212,6 +212,7 @@ fn holding_a_picture_opens_the_viewer_before_text_selection() {
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         };
         for g in gestures {
             r.on_gesture(*g, &mut cx);
@@ -268,6 +269,7 @@ fn holding_a_picture_opens_the_viewer_before_text_selection() {
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     };
     r.receive(Reply::Image { request, result: image() }, &mut cx);
     assert_eq!(cx_forced, clean);
@@ -501,7 +503,16 @@ fn contents_opened_before_repagination_uses_positions_after_it_finishes() {
         vec![TocEntry { title: "Chapter".into(), level: 1, page: 1, position: Position("chapter".into()), y: None }];
     let numbering = r.page_numbering();
     r.overlay = Overlay::Contents(Box::new(Contents::new(
-        &theme, r.screen, &old_toc, numbering, 0, r.pages, false, None, None,
+        &theme,
+        r.screen,
+        &old_toc,
+        numbering,
+        0,
+        r.pages,
+        false,
+        None,
+        None,
+        L10n::default(),
     )));
     r.layout = LayoutState::Idle { trying: false }; // The new layout has finished since opening Contents.
     let p = crate::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);

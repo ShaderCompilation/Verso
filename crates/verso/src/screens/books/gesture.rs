@@ -63,9 +63,9 @@ impl Books {
             && let Some(PressEvent::Tap) = self.home_view.notice_press.on_gesture(g, self.home_view.notice_rect)
         {
             if let Some(crash) = self.crash_notice.clone() {
-                self.overlay = Some(Overlay::Crash(CrashSheet::new(cx.theme, self.screen, crash)));
+                self.overlay = Some(Overlay::Crash(CrashSheet::new(cx.theme, self.screen, crash, cx.l10n)));
             } else if let Some(offer) = &self.notice {
-                self.overlay = Some(Overlay::Offer(OfferSheet::new(cx.theme, self.screen, offer.clone())));
+                self.overlay = Some(Overlay::Offer(OfferSheet::new(cx.theme, self.screen, offer.clone(), cx.l10n)));
             }
             return Action::None;
         }
@@ -193,7 +193,7 @@ impl Books {
                 self.overlay = Some(Overlay::Details(Details::from_text(
                     cx.theme,
                     self.screen,
-                    "Folder path",
+                    &cx.l10n.t("library-folder-path"),
                     path.display().to_string(),
                 )));
                 return Action::None;
@@ -202,8 +202,13 @@ impl Books {
         if !self.is_home() {
             let old_page = self.pager.page;
             if self.pager.on_gesture(g) == Some(PagerEvent::Jump) {
-                self.overlay =
-                    Some(Overlay::Jump(PageJump::new(cx.theme, self.screen, self.pager.page, self.pager.pages)));
+                self.overlay = Some(Overlay::Jump(PageJump::new(
+                    cx.theme,
+                    self.screen,
+                    self.pager.page,
+                    self.pager.pages,
+                    cx.l10n,
+                )));
                 return Action::None;
             }
             if let Gesture::Swipe { dir, .. } = *g {
@@ -224,7 +229,7 @@ impl Books {
                     if let Some(path) = self.folders.get(i).cloned() {
                         self.navigate(Some(path), cx);
                     } else {
-                        cx.toast("Paste or cancel first", None);
+                        cx.toast(cx.l10n.t("library-paste-or-cancel-first"), None);
                     }
                 }
                 self.apply_pending(cx);
@@ -435,44 +440,30 @@ impl Books {
             } else if menu.is_pressed() != before {
                 cx.redraw();
             }
-        } else if let Some(Overlay::Menu(target, actions, menu)) = &mut self.overlay {
+        } else if let Some(Overlay::Menu(target, menu)) = &mut self.overlay {
             let before = menu.is_pressed();
             let event = menu.on_gesture(&g, cx.theme);
-            // An item does what it said when it was tapped (a folder's or
-            // group's Mark all too, even if states that would relabel it
-            // arrived since): menus act on the action, never on the label.
-            let chosen = match event {
-                Some(MenuEvent::Chosen(i)) => actions.get(i).copied(),
-                _ => None,
-            };
             let target = target.clone();
-            if event.is_some() {
+            if let Some(event) = event {
                 self.overlay = None;
-                match (target, chosen) {
-                    (target, Some(MenuAction::Select)) => {
-                        self.start_selection(target, cx);
-                        return Action::None;
-                    }
-                    (target, Some(MenuAction::Move)) => {
-                        self.start_move(vec![target], cx);
-                        return Action::None;
-                    }
-                    (_, None) => {}
-                    (Target::Book(id), Some(action)) => self.book_menu_chosen(id, action, cx),
-                    (Target::Group(group, series), Some(action)) => self.group_menu_chosen(group, series, action, cx),
-                    (Target::Folder(path), Some(action)) => match action {
-                        MenuAction::Open => self.navigate(Some(path), cx),
-                        MenuAction::Details => self.folder_details(&path, cx.theme),
-                        MenuAction::Search => {
-                            self.navigate(Some(path.clone()), cx);
-                            self.toggle_search(cx);
+                if let MenuEvent::Chosen(i) = event {
+                    match target {
+                        MenuTarget::Book(id, actions) => {
+                            if let Some(&action) = actions.get(i) {
+                                self.book_menu_chosen(id, action, cx);
+                            }
                         }
-                        MenuAction::MarkAll { finished } => self.ask_mark_folder(path, finished, cx),
-                        MenuAction::NewFolder => self.start_name(NameOperation::Create(path), cx.theme),
-                        MenuAction::Rename => self.start_name(NameOperation::Rename(path), cx.theme),
-                        MenuAction::Delete => self.ask_delete_folder(path, cx),
-                        _ => {}
-                    },
+                        MenuTarget::Folder(path, actions) => {
+                            if let Some(&action) = actions.get(i) {
+                                self.folder_menu_chosen(path, action, cx);
+                            }
+                        }
+                        MenuTarget::Group(group, series, actions) => {
+                            if let Some(&action) = actions.get(i) {
+                                self.group_menu_chosen(group, series, action, cx);
+                            }
+                        }
+                    }
                 }
                 if self.reader.is_none() {
                     cx.redraw();

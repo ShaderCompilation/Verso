@@ -4,6 +4,7 @@
 use crate::{
     document::{Note, Position},
     geom::Rect,
+    i18n::L10n,
     screens::styled_sheet::{StyledSheet, StyledSheetEvent},
     ui::{
         gesture::Gesture,
@@ -24,27 +25,31 @@ pub struct Footnote {
 }
 
 /// "Note 12" for a numbered marker, "Note" for a symbol or linked phrase.
-fn title(label: &str) -> String {
+fn title(label: &str, l10n: L10n) -> String {
     let numbered = !label.is_empty() && label.chars().count() <= 6 && label.chars().all(char::is_alphanumeric);
-    if numbered { format!("Note {label}") } else { "Note".into() }
+    if numbered {
+        l10n.fmt("footnote-title-numbered", &[("label", label.into())])
+    } else {
+        l10n.t("footnote-title").into_owned()
+    }
 }
 
 impl Footnote {
     /// `marker` is where the tapped link is on the page. A bottom sheet as
     /// tall as the note needs, up to 3/5 of the screen; in landscape a side
     /// panel away from the marker.
-    pub fn new(note: &Note, target: Position, t: &Theme, screen: Rect, marker: Rect) -> Self {
+    pub fn new(note: &Note, target: Position, t: &Theme, screen: Rect, marker: Rect, l10n: L10n) -> Self {
         let side = screen.w > screen.h;
-        let title = title(&note.label);
+        let title = title(&note.label, l10n);
         let sheet = if side {
             let right = marker.center().x < screen.center().x;
             Sheet::side(title, (screen.w * 11 / 20).max(t.mm(72.0)).min(screen.w), right, screen, t)
         } else {
             Sheet::open(title, screen.h * 3 / 5, screen, t)
         };
-        let go = Button::new("Go to note", ButtonKind::Secondary);
+        let go = Button::new(l10n.t("footnote-go-to"), ButtonKind::Secondary);
         let mut view =
-            StyledSheet::new(sheet, screen, &note.html, "This note has no text.", "note", t).with_button(go, t);
+            StyledSheet::new(sheet, screen, &note.html, &l10n.t("footnote-empty"), "note", t, l10n).with_button(go, t);
         if side {
             view = view.at_side();
         }
@@ -78,9 +83,9 @@ impl Footnote {
 
 /// A note too long for one page, for `screens/fit_tests.rs`.
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
+pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
     let note = Note { label: "12".into(), html: "<p>A long note that runs on. </p>".repeat(80) };
-    let f = Footnote::new(&note, Position::default(), t, screen, Rect::new(screen.w / 4, screen.h / 3, 20, 20));
+    let f = Footnote::new(&note, Position::default(), t, screen, Rect::new(screen.w / 4, screen.h / 3, 20, 20), l10n);
     let v = &f.view;
     let line = t.body.line_height().ceil() as i32;
     vec![
@@ -102,7 +107,8 @@ mod tests {
             label: "2".into(),
             html: "<div><div><b></b></div><div> Second note, with <i>italic</i> words.</div><div></div></div>".into(),
         };
-        let f = Footnote::new(&note, Position("p".into()), &t, screen, Rect::new(100, 100, 20, 20));
+        let l10n = L10n::default();
+        let f = Footnote::new(&note, Position("p".into()), &t, screen, Rect::new(100, 100, 20, 20), l10n);
         let texts: Vec<_> = f
             .view
             .text
@@ -124,6 +130,7 @@ mod tests {
             &t,
             screen,
             Rect::default(),
+            l10n,
         );
         assert!(
             matches!(&empty.view.text.blocks()[0], StyledBlock::Paragraph(p) if p.text == "This note has no text.")
@@ -135,12 +142,13 @@ mod tests {
         let t = Theme::for_dpi(300);
         let (mut canvas, mut text, mut icons) =
             (crate::gfx::Canvas::new(1272, 1696), TextRenderer::new(), crate::gfx::IconRenderer::default());
+        let l10n = L10n::default();
         let note = Note { label: "1".into(), html: "<div>One line.</div>".into() };
         let screen = Rect::new(0, 0, 1272, 1696);
-        let mut f = Footnote::new(&note, Position("p".into()), &t, screen, Rect::default());
+        let mut f = Footnote::new(&note, Position("p".into()), &t, screen, Rect::default(), l10n);
         let full = f.view.sheet.rect();
         let mut hints = vec![];
-        f.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+        f.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
         assert!(
             f.view.sheet.rect().h < full.h / 2 && f.view.sheet.rect().bottom() == screen.bottom(),
             "{:?}",
@@ -148,8 +156,8 @@ mod tests {
         );
         assert!(f.go_rect().bottom() <= screen.bottom() && f.view.text.body().bottom() <= f.go_rect().y);
         let long = Note { label: "1".into(), html: "<p>A long note sentence goes on.</p>".repeat(300) };
-        let mut f = Footnote::new(&long, Position("p".into()), &t, screen, Rect::default());
-        f.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+        let mut f = Footnote::new(&long, Position("p".into()), &t, screen, Rect::default(), l10n);
+        f.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
         assert_eq!(f.view.sheet.rect(), full, "a long note keeps the tall sheet");
         assert!(f.view.text.pager.pages > 1);
         assert!(
@@ -162,16 +170,17 @@ mod tests {
         );
         assert_eq!(f.view.text.pager.page, 1);
         let wide = Rect::new(0, 0, 1696, 1272);
-        let f = Footnote::new(&note, Position("p".into()), &t, wide, Rect::new(100, 100, 20, 20));
+        let f = Footnote::new(&note, Position("p".into()), &t, wide, Rect::new(100, 100, 20, 20), l10n);
         assert_eq!(f.view.sheet.rect().right(), wide.right(), "away from a marker on the left");
     }
 
     #[test]
     fn titles_name_numbered_markers() {
-        assert_eq!(title("12"), "Note 12");
-        assert_eq!(title("iv"), "Note iv");
-        assert_eq!(title("*"), "Note");
-        assert_eq!(title("Gilfanon a · Davrobel"), "Note");
-        assert_eq!(title(""), "Note");
+        let l10n = L10n::default();
+        assert_eq!(title("12", l10n), "Note 12");
+        assert_eq!(title("iv", l10n), "Note iv");
+        assert_eq!(title("*", l10n), "Note");
+        assert_eq!(title("Gilfanon a · Davrobel", l10n), "Note");
+        assert_eq!(title("", l10n), "Note");
     }
 }

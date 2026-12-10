@@ -79,7 +79,7 @@ key, a worker's news, a tick), not on every draw.
      transfer firewall), rollback recording and the update check if one is due.
    - Handle quit (`app.on_quit()`, which may refuse exit if a durable save fails),
      live orientation changes (`prepare_orientation` → drop old stack → rebuild
-     via `RelayoutState`; a changed `ui_font` takes the same path with `Full`, and
+     via `RelayoutState`; a changed `ui_font` or language takes the same path with `Full`, and
      `Screen::take_reader` carries the open book through without laying it out
      again), and two-step pending work (runs after a "please wait"
      frame reaches the screen).
@@ -127,13 +127,13 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 | `verso-light` | `Kindle::light_writer` (lazy) | Coalescing frontlight writer (`platform/kindle_light.rs`): keeps only the newest pending level and runs `lipc-set-prop` off the UI thread. |
 | One-shot helpers | Various | `verso-input-init` (touch and buttons open during the first frame), `verso-postpone` (idle sleep, while a remote is used), `verso-frontlight` (startup read), `verso-sleep` (the Sleep tile's `lipc`), `verso-language` (`whatlang`), `verso-koreader` (bulk import), `verso-report` (`report.sh`), `verso-stats` (Stats screen history read), `verso-update-save` (Later or Skip's `state.json` write), `verso-storage` (About's `statvfs`, which is FUSE), `started` (5 s trial marker), `ssh-restart`, `verso-screenshot` (encodes and writes a copy of the canvas `App::frame` took; one at a time). |
 
-
 ### Live text preview (`screens/reader/replies.rs`, `document/thread.rs`)
 
 - While the Text sheet or Font list is open, each change sends `Command::Layout { preview: true }`. On a multi-section book crengine lays out only the section at the pinned anchor (`verso_cre_partial_*`, about 20 ms of CPU on the PW6) and the reply is `Reply::Preview`. Single-section and small books, or one fragment over 80% of the book, decline and take the normal full layout.
 - A preview never moves `Reader::anchor`, saves a position, prefetches neighbours or updates the page count (the bars hide the pagination items while `pages_stale`). It refreshes with `Ui`, not `Full`.
 - Closing the sheet, or sleeping with it open, sends `preview: false` at once; `verso-book` ends partial mode with one full layout (as slow as before, seconds on a long book), and the reader keeps the preview on screen until it lands. A page turn in that time waits in `LayoutState::Finalizing`.
 - crengine never saves a partial layout to `.cr3`, and any other book command first gets the full layout. `getToc()` is off limits in partial mode: it marks the cache stale.
+
 ---
 
 ## 4. Drawing, damage tracking and e-ink refresh
@@ -233,9 +233,8 @@ light columns). A dark `Clean` is partial by default (`Changed`), flashing with
 drops queued refreshes and fast debt.
 
 - **Non-blocking flashes (`platform/flash.rs`):** `Display::present` records
-  FBInk's refresh marker in `FlashFence` instead of blocking ~300 ms immediately,
-  and awaits it lazily right before the next framebuffer write or
-  exit.
+  FBInk's refresh marker in `FlashFence` instead of blocking ~300 ms, and
+  awaits it lazily right before the next framebuffer write or exit.
 - **Periodic cadence (`reader/mod.rs`):** flashes every `page_flash` turns
   (default `0` = never). Pages with images request `Clean` and TOC chapter
   starts `Full`; both reset the counter. In dark mode
@@ -410,6 +409,11 @@ and Verso exits with `EXIT_RESTART` (87) for the launcher to relaunch cleanly.
   stays stable across runs; omitting a font invalidates every cached `.cr3`.
 - **Prelayout coordination:** always call `prelayout.before_open(&engine)` (kill
   child + `verso_cre_cache_reload()` once a run started its engine) before opening a book.
+- **One interface language:** screens take `Store::l10n()` when built and
+  never re-sync it; `DrawCx` and `EventCx` carry `App`'s same handle. A
+  change (`Action::Language`) is applied only in `App::prepare_rebuild`,
+  which rebuilds every screen, as for the interface font. Decimals reach
+  Fluent as text from `format::decimal` (Fluent prints a dot).
 - **No `Store` self-cycles:** worker clones strip `dictionary_service` and
   `library_worker` handles (`Store::dictionary_context`, `Store::library_worker`).
 - **Sort keys are built once** per index or sort change (`library::sort::Keys`;

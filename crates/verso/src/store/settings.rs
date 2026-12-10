@@ -186,10 +186,14 @@ pub struct Settings {
     /// The font that replaces Inter in the interface; `None` is Inter.
     /// Settings → Display → Interface → Interface font.
     pub ui_font: Option<UiFont>,
-    /// The interface language's code (`ru`, or an override file's name);
-    /// `None` is English. A language that is gone shows English (`i18n`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub language: Option<String>,
+    /// Interface language code (`"en"`, `"ru"`, ...), matching a `.ftl` file in `locales/`.
+    /// Settings → Display → Interface → Language.
+    #[serde(default = "default_language")]
+    pub language: String,
+}
+
+fn default_language() -> String {
+    crate::i18n::DEFAULT_CODE.to_owned()
 }
 
 /// [`Settings::light`]: the platform's `Frontlight`, in its own scale.
@@ -273,7 +277,7 @@ impl Default for Settings {
             keyboard_layouts: vec![KeyboardLayout::En],
             highlight: Default::default(),
             ui_font: None,
-            language: None,
+            language: default_language(),
         }
     }
 }
@@ -312,6 +316,7 @@ impl Settings {
             self.text_files_min_kb = TextFiles::DEFAULT_MIN_KB;
         }
         self.daily_reading_goal_mins = self.daily_reading_goal_mins.min(MAX_DAILY_GOAL_MINS);
+        self.language = crate::i18n::normalize_code(&self.language).to_owned();
     }
 }
 /// The longest daily reading goal, in minutes: 8 hours. A longer saved one
@@ -397,17 +402,6 @@ impl AutoRotate {
 
     pub fn is_on(self) -> bool {
         self != AutoRotate::Off
-    }
-
-    /// Its name in Settings and the drawer.
-    pub fn label(self) -> String {
-        let label = match self {
-            AutoRotate::Off => "Off",
-            AutoRotate::Portrait => "Portrait",
-            AutoRotate::Landscape => "Landscape",
-            AutoRotate::All => "All",
-        };
-        label.into()
     }
 
     /// Whether it follows a turn to `o`.
@@ -958,6 +952,48 @@ mod tests {
         let json = serde_json::to_string(&migrated)?;
         assert!(json.contains(r#""page_numbers":"book""#), "{json}");
         assert_eq!(load(&json)?.page_numbers(), PageNumbers::Book);
+        Ok(())
+    }
+    #[test]
+    fn language_normalizes_and_falls_back_across_persisted_formats() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.json");
+
+        // Missing field defaults to "en".
+        std::fs::write(&path, "{}")?;
+        assert_eq!(read_settings(&path).unwrap().language, "en");
+
+        // Canonical and legacy region/case aliases normalize via Settings::normalize().
+        for (raw, expected) in [
+            ("en", "en"),
+            ("ru", "ru"),
+            ("RU", "ru"),
+            ("ru-RU", "ru"),
+            ("ru_RU", "ru"),
+            ("en-US", "en"),
+            ("xx", "en"),
+            ("", "en"),
+        ] {
+            std::fs::write(&path, format!(r#"{{"language":{raw:?}}}"#))?;
+            let mut loaded = read_settings(&path)?;
+            loaded.normalize();
+            assert_eq!(loaded.language, expected, "{raw:?}");
+        }
+
+        // Invalid JSON field types fall back to "en" while keeping valid neighbors.
+        for bad in [r#"{"language":null,"page_flash":5}"#, r#"{"language":7,"page_flash":5}"#] {
+            std::fs::write(&path, bad)?;
+            let loaded = read_settings(&path).unwrap();
+            assert_eq!(loaded.language, "en", "{bad}");
+            assert_eq!(loaded.page_flash, 5, "{bad}");
+        }
+
+        // Round-trip.
+        let saved = Settings { language: "ru".into(), ..Settings::default() };
+        let json = serde_json::to_string(&saved)?;
+        assert!(json.contains(r#""language":"ru""#), "{json}");
+        std::fs::write(&path, json)?;
+        assert_eq!(read_settings(&path).unwrap().language, "ru");
         Ok(())
     }
 }

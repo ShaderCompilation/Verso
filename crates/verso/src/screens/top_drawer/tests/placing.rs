@@ -158,26 +158,33 @@ fn every_tile_count_fits_and_makes_room_for_the_rotation_panel() {
             if sizes.len() == 1 && closed.tiles[0].h < picker.1 {
                 assert!(l.panel.h > closed.panel.h, "{at}: one row grows the drawer");
             }
-            let panel = RotationPanel::new(&t, l.rotation, Orientation::Portrait, Some(AutoRotate::All));
-            let (p, (modes, label)) = (panel.picker.rect(), panel.auto.unwrap());
-            assert!(l.rotation.contains_rect(&p), "{at}");
-            assert!(panel.title.w > 0 && panel.hint.w > 0 && label.w > 0, "{at}");
-            let mut text = TextRenderer::new();
-            assert!(text.width(&rotation_picker::auto(), t.body) <= label.w as f32, "{at}: label overflows");
-            for (mode, seg) in AutoRotate::ALL.iter().zip(modes.segments()) {
+            for &l10n in crate::i18n::locales() {
+                let panel = RotationPanel::new(&t, l.rotation, Orientation::Portrait, Some(AutoRotate::All), l10n);
+                let (p, (modes, label)) = (panel.picker.rect(), panel.auto.unwrap());
+                assert!(l.rotation.contains_rect(&p), "{at}");
+                assert!(panel.title.w > 0 && panel.hint.w > 0 && label.w > 0, "{at}");
+                let mut text = TextRenderer::new();
                 assert!(
-                    Segmented::label_fits(&t, &mut text, &mode.label(), seg),
-                    "{at}: {:?} doesn't fit {}x{}",
-                    mode.label(),
-                    seg.w,
-                    seg.h
+                    text.width(&rotation_picker::auto(l10n), t.body) <= label.w as f32,
+                    "{at} [{}]: label overflows",
+                    l10n.code()
+                );
+                for (mode, seg) in AutoRotate::ALL.iter().zip(modes.segments()) {
+                    let label = format::auto_rotate_label(*mode, l10n);
+                    assert!(
+                        Segmented::label_fits(&t, &mut text, &label, seg),
+                        "{at} [{}]: {label:?} doesn't fit {}x{}",
+                        l10n.code(),
+                        seg.w,
+                        seg.h
+                    );
+                }
+                let m = modes.rect();
+                assert!(
+                    l.rotation.contains_rect(&m) && m.y >= p.bottom() && m.h >= t.target,
+                    "{at}: modes below the picker"
                 );
             }
-            let m = modes.rect();
-            assert!(
-                l.rotation.contains_rect(&m) && m.y >= p.bottom() && m.h >= t.target,
-                "{at}: modes below the picker"
-            );
             l.show_rotation(false, screen);
             assert_eq!(l, closed, "{at}");
         }
@@ -204,6 +211,7 @@ fn in_book_drawer_header_geometry_and_actions_in_portrait_landscape_and_small() 
             LEGACY_DRAWER_TILES.to_vec(),
             book(),
             Instant::now(),
+            crate::i18n::L10n::english(),
         );
         check_layout(&t, d.layout(), screen);
         let head_mm = mm(&t, d.layout().status.h);
@@ -229,7 +237,7 @@ fn in_book_drawer_header_geometry_and_actions_in_portrait_landscape_and_small() 
         // Drawing succeeds cleanly with book header, battery, clock, and SSH subline.
         let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
         let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
-        let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints);
+        let mut cx = DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints);
         cx.battery = Some(crate::platform::Battery { percent: 82, charging: false });
         d.draw(&mut cx);
     }
@@ -246,6 +254,7 @@ fn in_book_drawer_header_geometry_and_actions_in_portrait_landscape_and_small() 
         LEGACY_DRAWER_TILES.to_vec(),
         Some(TopDrawerBook { title: "Saga 12".into(), searchable: false }),
         Instant::now(),
+        crate::i18n::L10n::english(),
     );
     assert!(comic.back_rect().is_some() && comic.search_rect().is_none());
     // Home/Library drawer has no back/search buttons.
@@ -278,6 +287,7 @@ fn tile_labels_fit_across_devices() {
             LEGACY_DRAWER_TILES.to_vec(),
             None,
             Instant::now(),
+            crate::i18n::L10n::english(),
         );
         let title_style = t.small.weight(Weight::SemiBold);
         let sub_style = t.caption;
@@ -288,10 +298,16 @@ fn tile_labels_fit_across_devices() {
             .min()
             .unwrap();
         let inner = (min_tile_w - 2 * t.mm(1.2)) as f32;
-        for tile in Tile::ALL {
-            let (_, _, title, _) = d.tile_view(tile);
-            let w = text.width(title, title_style);
-            assert!(w <= inner, "{name} title {title:?} width {w} > inner {inner} (tile {min_tile_w}px)");
+        for &l10n in crate::i18n::locales() {
+            for tile in Tile::ALL {
+                let (_, _, title, _) = d.tile_view(tile, l10n);
+                let w = text.width(&title, title_style);
+                assert!(
+                    w <= inner,
+                    "{name} [{}] title {title:?} width {w} > inner {inner} (tile {min_tile_w}px)",
+                    l10n.code()
+                );
+            }
         }
         for sub in [
             "Turning off…",
