@@ -216,6 +216,11 @@ impl Reader {
         self.highlight = None;
         self.highlight_pending = None;
         self.highlight_found = None;
+        // A panel or image query from the old layout gets no reply (the
+        // book thread drops it by generation): clear it here so `busy()`
+        // doesn't wait on it forever.
+        self.panel_pending = None;
+        self.image_pending = None;
         // A short debounce makes several quick taps one layout.
         self.annotations.invalidate_import(&self.store.l10n().t("notes-import-text-changed"));
         self.cache.reset(self.cache.generation + 1);

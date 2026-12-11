@@ -449,9 +449,17 @@ impl Reader {
             // Width part 2 never lands on panel 2: a page drawn in the other
             // mode landing after the switch (no layout for the new mode
             // running yet, so `pdf_changed`'s anchor stands) must not move
-            // the anchor back to its own part.
+            // the anchor back to its own part. The pressed-panel anchor a
+            // long-press sets on the same page stands too.
             let panels_switched = !layout_changed && self.panels_on() != self.shown.as_ref().is_some_and(|p| p.panels);
-            self.anchor = if panels_switched { pdf::position(page.number, 0) } else { page.position.clone() };
+            if panels_switched {
+                let anchor_page = pdf::parse_position(&self.anchor).map(|(page, _)| page);
+                if anchor_page != Some(page.number) {
+                    self.anchor = pdf::position(page.number, 0);
+                }
+            } else {
+                self.anchor = page.position.clone();
+            }
         }
         if let Some((request, _, rects)) = self.highlight_found.take_if(|(r, at, _)| {
             page.generation == r.generation
@@ -585,7 +593,10 @@ impl Reader {
             return;
         }
         self.language.pending_shaping_relayout = false;
-        // Previews of the old generation that land late are dropped.
+        // Previews of the old generation that land late are dropped, as is
+        // a panel or image query still waiting on one.
+        self.panel_pending = None;
+        self.image_pending = None;
         self.cache.reset(self.cache.generation + 1);
         self.layout = LayoutState::Finalizing { pending_step: None };
         self.send_layout(false);

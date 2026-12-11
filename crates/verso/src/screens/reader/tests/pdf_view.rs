@@ -347,6 +347,13 @@ fn a_long_press_zooms_into_the_pressed_panel_and_back_out() {
     );
     r.persistence.flush().unwrap();
     assert!(r.store.book("book").pdf.is_some_and(|v| v.panels), "saved");
+    // A page drawn in the old mode landing after the long-press (before
+    // the new layout) must not override the pressed panel with part 0.
+    r.layout = LayoutState::Idle { trying: false };
+    let mut stale = (*page(false, drawn)).clone();
+    (stale.part, stale.parts, stale.position) = (1, 4, pdf::position(2, 1));
+    test_cx(&theme, |cx| r.display(Arc::new(stale), cx));
+    assert_eq!(r.anchor, pdf::position(2, 2), "a stale page kept the pressed panel");
     // A reply whose page turned meanwhile is dropped.
     r.layout = LayoutState::Idle { trying: false };
     r.panel_pending = Some(PanelRequest { generation: 1, page: 2, part: 0, at: press, id: 99 });
@@ -388,6 +395,13 @@ fn a_long_press_zooms_into_the_pressed_panel_and_back_out() {
     );
     assert!(toast.is_some(), "no panels toasts");
     assert!(!r.pdf.as_ref().is_some_and(|v| v.panels), "Panels stays off");
+    // A panel query whose generation moved on (a relayout started) gets no
+    // reply: the relayout drops it, so `busy()` doesn't wait on it forever.
+    r.panel_pending = Some(PanelRequest { generation: 1, page: 2, part: 1, at: press, id: 101 });
+    r.image_pending = Some(crate::document::thread::ImageRequest { generation: 1, page: 2, image: 0, id: 101 });
+    r.relayout();
+    assert!(r.panel_pending.is_none() && r.image_pending.is_none(), "a relayout drops waiting queries");
+    r.layout = LayoutState::Idle { trying: false };
     // A long-press in Panels goes back to the previous view at part 0.
     r.pdf = Some(PdfView { panels: true, ..page_view.clone() });
     r.anchor = pdf::position(2, 3);

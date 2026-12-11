@@ -239,7 +239,6 @@ pub fn page_parts(
         let whole = (vw as f32 / bw).min(vh as f32 / bh);
         return panels
             .iter()
-            .filter(|p| p.valid())
             .map(|p| {
                 let (px0, py0) = (p.left * pw, p.top * ph);
                 let (pbw, pbh) = ((p.right - p.left) * pw, (p.bottom - p.top) * ph);
@@ -363,11 +362,16 @@ fn flip_rgb(line: &mut [u8]) {
 
 /// The scale and pixel size a `pw` × `ph` points page is drawn at for
 /// sampling: at most `width` pixels wide and [`SAMPLE_MAX_ROWS`] tall,
-/// scaled down to fit rather than cut off. The page fills the size to
-/// within half a pixel each way.
+/// and never wider than that either (an extreme width:height page),
+/// scaled down to fit both rather than cut off. The page fills the size
+/// to within half a pixel each way.
 fn sample_size((pw, ph): (f32, f32), width: f32) -> (f32, i32, i32) {
-    let scale = (width / pw).min(SAMPLE_MAX_ROWS as f32 / ph);
-    (scale, ((pw * scale).round() as i32).max(1), ((ph * scale).round() as i32).clamp(1, SAMPLE_MAX_ROWS))
+    let scale = (width.min(SAMPLE_MAX_ROWS as f32) / pw).min(SAMPLE_MAX_ROWS as f32 / ph);
+    (
+        scale,
+        ((pw * scale).round() as i32).clamp(1, SAMPLE_MAX_ROWS),
+        ((ph * scale).round() as i32).clamp(1, SAMPLE_MAX_ROWS),
+    )
 }
 
 /// The ink box of a `w` × `h` gray picture, or None when it has no ink.
@@ -1041,19 +1045,25 @@ impl PdfDocument {
     }
 
     /// The panels of page `page`, found once per direction and cached
-    /// (empty where there are none, failures included). `rtl` orders each
-    /// band right to left, and a spread's right page first. Only Panels
-    /// view and a long-press call this.
+    /// (empty where there are none, failures included), invalid boxes
+    /// dropped here so every caller indexes the same list. `rtl` orders
+    /// each band right to left, and a spread's right page first. Only
+    /// Panels view and a long-press call this.
     pub fn panels(&mut self, page: usize, rtl: bool) -> Vec<CropBox> {
         if let Some(found) = self.panel_boxes.get(&(page, rtl)) {
             return found.clone();
         }
         let started = Instant::now();
-        let found =
-            self.size(page).and_then(|size| self.pdf.panels(page, size, rtl, &mut Vec::new())).unwrap_or_else(|e| {
+        let found = self
+            .size(page)
+            .and_then(|size| self.pdf.panels(page, size, rtl, &mut Vec::new()))
+            .unwrap_or_else(|e| {
                 log::warn!("pdf panels: page {}: {e:#}", page + 1);
                 Vec::new()
-            });
+            })
+            .into_iter()
+            .filter(|b| b.valid())
+            .collect::<Vec<_>>();
         log::info!("pdf panels: page {}: {} in {:?}", page + 1, found.len(), started.elapsed());
         self.panel_boxes.insert((page, rtl), found.clone());
         found
@@ -1510,6 +1520,14 @@ mod tests {
         assert_eq!(h, SAMPLE_MAX_ROWS);
         assert!(w < 300 && w > 0, "width {w}");
         assert!((ph * scale - h as f32).abs() <= 0.5 && (pw * scale - w as f32).abs() <= 0.5, "scale {scale}");
+        // A very wide page (the panel sample's width grows with the aspect
+        // ratio) is scaled down so its width fits the cap too.
+        let (pw, ph) = (100_000.0, 612.0);
+        let width = (PANEL_SAMPLE_AREA * pw / ph).sqrt();
+        let (scale, w, h) = sample_size((pw, ph), width);
+        assert_eq!(w, SAMPLE_MAX_ROWS);
+        assert!(h < SAMPLE_MAX_ROWS && h > 0, "height {h}");
+        assert!((pw * scale - w as f32).abs() <= 0.5 && (ph * scale - h as f32).abs() <= 0.5, "scale {scale}");
     }
 
     #[test]
