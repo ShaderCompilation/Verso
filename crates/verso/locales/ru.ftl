@@ -414,11 +414,6 @@ sleep-refused-failed = Не удалось перевести { $device } в с�
 report-saved = Отчёт сохранён: { $name }
 report-failed = Не удалось создать отчёт
 report-sheet-title = Отчёт об ошибке сохранён
-report-sheet-body =
-    Сохранено в:
-    verso/reports/{ $filename }
-
-    Скопируйте его через передачу по Wi-Fi (Файлы → Отчёты) или по USB и приложите к сообщению об ошибке. Названия книг удалены.
 screenshot-countdown =
     { $count ->
         [one] Снимок экрана через { $count } секунду — нажмите для отмены

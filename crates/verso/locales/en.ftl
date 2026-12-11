@@ -408,9 +408,9 @@ sleep-refused-failed = Couldn't put the { $device } to sleep
 report-saved = Report saved: { $name }
 report-failed = Couldn't create problem report
 report-sheet-title = Problem report saved
-report-sheet-body =
+report-sheet-saved =
     Saved to:
-    verso/reports/{ $filename }
+    { $path }
 
     Copy it with Wi-Fi transfer → Files → Reports (or over USB) and attach it to a bug report. Book names have been removed.
 screenshot-countdown =

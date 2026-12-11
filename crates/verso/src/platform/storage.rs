@@ -70,7 +70,6 @@ impl DevicePaths {
     /// Verso's own folder on a device (`/mnt/us/verso`, `.adds/verso`):
     /// the one above `data`, holding the binary, `bin/`, `tools/` and
     /// `ssh/`.
-    #[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
     pub fn app(&self) -> &Path {
         self.data.parent().unwrap_or(&self.data)
     }

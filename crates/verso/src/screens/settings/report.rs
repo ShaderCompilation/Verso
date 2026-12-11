@@ -22,7 +22,7 @@ impl ReportSheet {
         let mut ok = Button::new(l10n.t("action-ok"), ButtonKind::Primary);
         ok.place(Rect::new(c.x, c.bottom() - t.margin - t.button_h, c.w, t.button_h), t);
         let body = Rect { h: (ok.rect().y - c.y - t.mm(3.0)).max(0), ..c };
-        let message = l10n.fmt("report-sheet-body", &[("filename", filename.into())]);
+        let message = l10n.fmt("report-sheet-saved", &[("path", crate::report::shown_path(&filename).into())]);
         Self { sheet, message, body, ok }
     }
 

@@ -21,10 +21,25 @@ pub struct CrashNotice {
 }
 
 impl CrashNotice {
-    /// Display path relative to the Kindle's USB storage root.
+    /// Where the user finds the report over USB ([`shown_path`]).
     pub fn display_path(&self) -> String {
-        format!("verso/reports/{}", self.filename)
+        shown_path(&self.filename)
     }
+}
+
+/// The report `filename` as the user finds it over USB, from the root of
+/// the device's storage: `verso/reports/…` on the Kindle,
+/// `.adds/verso/reports/…` on the Kobo.
+pub fn shown_path(filename: &str) -> String {
+    shown_path_in(crate::platform::storage::paths(), filename)
+}
+
+/// [`shown_path`] with `paths`. Verso's folder outside the storage (the
+/// simulator's) shows as the Kindle's.
+fn shown_path_in(paths: &crate::platform::storage::DevicePaths, filename: &str) -> String {
+    let app = paths.storage.as_deref().and_then(|s| paths.app().strip_prefix(s).ok());
+    let app = app.map_or("verso".into(), |a| a.to_string_lossy());
+    format!("{app}/reports/{filename}")
 }
 
 /// Where crash and problem reports live (`<storage_root>/verso/reports`).
@@ -163,6 +178,14 @@ mod tests {
         let p = dir.join("collect-diagnostics.sh");
         fs::write(&p, "#!/bin/sh\necho 'Verso device diagnostics - format 1'\necho 'Fake hardware ok'\n").unwrap();
         p
+    }
+
+    #[test]
+    fn report_paths_show_from_the_storage_root() {
+        let kobo = crate::platform::storage::kobo(Path::new("/mnt/onboard"));
+        assert_eq!(shown_path_in(&kobo, "crash-1.txt"), ".adds/verso/reports/crash-1.txt");
+        let outside = crate::platform::storage::DevicePaths { storage: None, ..kobo };
+        assert_eq!(shown_path_in(&outside, "crash-1.txt"), "verso/reports/crash-1.txt");
     }
 
     #[test]
