@@ -224,10 +224,10 @@ impl Details {
     }
 }
 
-/// Cleans a text sheet after a page change: a flash in light mode, none in
-/// dark, where text on black ghosts too little to be worth a white flash.
+/// Cleans a text sheet after a page change with `Ui`, never a flash, like
+/// the reader's footnote sheets.
 pub(super) fn refresh_sheet_page(rect: Rect, cx: &mut EventCx) {
-    cx.refresh(rect, if cx.dark { RefreshMode::Ui } else { RefreshMode::Full });
+    cx.refresh(rect, RefreshMode::Ui);
 }
 
 /// What a library confirmation sheet acts on once accepted.

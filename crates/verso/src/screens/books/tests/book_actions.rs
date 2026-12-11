@@ -402,7 +402,7 @@ fn delete_messages_and_folder_subtitles_name_what_is_inside() {
 }
 
 #[test]
-fn details_paginate_long_unicode_paths_and_flash_page_changes_only_in_light() {
+fn details_paginate_long_unicode_paths_and_page_without_a_flash() {
     let theme = Theme::for_dpi(167);
     let mut text = crate::gfx::TextRenderer::new();
     let content = format!("Title\n\nAuthor\n\nFile: {}", "Папка 世界 / ".repeat(300));
@@ -413,10 +413,9 @@ fn details_paginate_long_unicode_paths_and_flash_page_changes_only_in_light() {
     for page in &pages {
         assert!(text.measure(page, theme.body, Some(area.w as f32)).1 <= area.h as f32);
     }
-    // Paging the sheet flashes it in light mode; dark text on black doesn't
-    // need the white flash.
+    // Paging the sheet cleans it with `Ui` in both modes, never a flash.
     let screen = Rect::new(0, 0, 600, 800);
-    for (dark, mode) in [(false, RefreshMode::Full), (true, RefreshMode::Ui)] {
+    for dark in [false, true] {
         let mut details = Details::from_text(&theme, screen, "Details", content.clone());
         details.pager.set(0, pages.len());
         let mut forced = Vec::new();
@@ -442,7 +441,11 @@ fn details_paginate_long_unicode_paths_and_flash_page_changes_only_in_light() {
         );
         assert!(!closed);
         assert_eq!(details.pager.page, 1);
-        assert_eq!(forced, [crate::platform::Update { rect: details.sheet.rect(), mode }], "dark: {dark}");
+        assert_eq!(
+            forced,
+            [crate::platform::Update { rect: details.sheet.rect(), mode: RefreshMode::Ui }],
+            "dark: {dark}"
+        );
     }
 }
 

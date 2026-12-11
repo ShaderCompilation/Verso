@@ -239,7 +239,7 @@ drops queued refreshes and fast debt.
   (default `0` = never). Pages with images request `Clean` and TOC chapter
   starts `Full`; both reset the counter. In dark mode
   (`EventCx::dark`) `dark_page_flash` replaces `page_flash` when set, chapter
-  starts flash only with `dark_chapter_flash`, and text sheets never do. Rapid turns (`< 400 ms` apart)
+  starts flash only with `dark_chapter_flash`. Library text sheets page with `Ui`, never a flash, in either mode. Rapid turns (`< 400 ms` apart)
   defer periodic flashes up to `2 × page_flash` turns.
 
 ---
