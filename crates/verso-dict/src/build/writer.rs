@@ -55,11 +55,15 @@ pub fn write(dict: Dictionary, base: &Path, meta: &Metadata, chunk: usize) -> Re
         idx.extend_from_slice(&(size as u32).to_be_bytes());
     }
     let ordinal: HashMap<&str, u32> = articles.iter().enumerate().map(|(i, (w, _))| (w.as_str(), i as u32)).collect();
+    // Checked before sorting: the comparator indexes `ordinal`.
+    for (form, lemma) in &synonyms {
+        ensure!(ordinal.contains_key(lemma.as_str()), "form {form:?} points at no article");
+    }
     synonyms.sort_by(|a, b| stardict_order(&a.0, &b.0).then_with(|| ordinal[a.1.as_str()].cmp(&ordinal[b.1.as_str()])));
     synonyms.dedup();
     let mut syn = Vec::new();
     for (form, lemma) in &synonyms {
-        let target = *ordinal.get(lemma.as_str()).with_context(|| format!("form {form:?} points at no article"))?;
+        let target = ordinal[lemma.as_str()];
         syn.extend_from_slice(form.as_bytes());
         syn.push(0);
         syn.extend_from_slice(&target.to_be_bytes());
@@ -333,14 +337,8 @@ mod tests {
         .check();
     }
 
-    // KNOWN BUG: `writer.rs:58` looks synonyms up in `ordinal` inside the
-    // sort comparator (`ordinal[a.1.as_str()]`), so a form pointing at a
-    // headword that does not exist panics ("no entry found for key") whenever
-    // two synonyms share the form and the comparator breaks the tie — the
-    // graceful `points at no article` error at line 62 never runs. With
-    // `panic = "abort"` this closes `vdict-build`. Minimal counterexample:
-    // articles `[("run", …)]`, synonyms `[("a", "a!"), ("a", "run")]`.
-    #[should_panic(expected = "Minimal counterexample")]
+    // A form pointing at no article is an error, not a panic, even when the
+    // sort has to compare it with another synonym of the same form.
     #[tear_pbt::test]
     fn writer_rejects_synonym_pointing_at_no_article() {
         use tear_pbt::prelude::*;
