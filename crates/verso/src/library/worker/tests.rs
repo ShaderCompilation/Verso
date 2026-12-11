@@ -522,6 +522,29 @@ fn sleep_covers_prepare_while_reading_pauses_the_library() -> Result<()> {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(covers::load_sleep(&fill, 60, 80, store.color_mode()).is_ok());
+
+    // Only with a cover prepared: the background comes from the settings
+    // too. (Library3's 2:3 cover leaves bars at 60x80: corners carry it.)
+    store.update_settings(|settings| {
+        settings.sleep_cover_fit = crate::store::SleepFit::Fit;
+        settings.sleep_cover_background = crate::store::SleepBackground::White;
+    })?;
+    worker.prepare_last_sleep_cover();
+    let white = covers::sleep_path(
+        &store,
+        &covers::key(&book, store.color_mode(), false),
+        60,
+        80,
+        false,
+        crate::store::SleepBackground::White,
+    );
+    while !white.exists() {
+        assert!(Instant::now() < deadline, "paused worker never prepared the white last-read cover");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let white = covers::load_sleep(&white, 60, 80, store.color_mode())?;
+    let covers::CoverImage::Gray(white) = white else { panic!("the white sleep cover should be gray") };
+    assert_eq!(white.get_pixel(0, 0)[0], 255, "the white cover's bars are white");
     Ok(())
 }
 

@@ -89,9 +89,22 @@ impl Books {
         match covers::load_sleep(&path, width, height, color) {
             Ok(image) => Some(SleepArt::Cover(image)),
             Err(e) => {
-                log::debug!("prepared sleep cover unavailable: {e:#}");
-                let title = crate::screens::reader::book_title(book);
-                Some(SleepArt::Title { title, authors: book.metadata.authors.clone() })
+                // The chosen background's cover isn't ready yet (say, just
+                // after switching): the other background's, same fit,
+                // beats the title until the worker re-renders.
+                let other = match background {
+                    crate::store::SleepBackground::White => crate::store::SleepBackground::Black,
+                    _ => crate::store::SleepBackground::White,
+                };
+                let other_path = covers::sleep_path(&self.store, &key, width, height, fill, other);
+                match covers::load_sleep(&other_path, width, height, color) {
+                    Ok(image) => Some(SleepArt::Cover(image)),
+                    Err(other_err) => {
+                        log::debug!("prepared sleep cover unavailable: {e:#}; {other_err:#}");
+                        let title = crate::screens::reader::book_title(book);
+                        Some(SleepArt::Title { title, authors: book.metadata.authors.clone() })
+                    }
+                }
             }
         }
     }

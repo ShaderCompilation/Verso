@@ -538,6 +538,37 @@ fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() ->
     assert!(cover(&mut books));
     with_cx(&t, screen, |cx| books.toggle_search(cx));
     assert!(cover(&mut books));
+    // The setting names the cached cover: White prepares its own file,
+    // with white bars, and shows it. Until it is prepared, the other
+    // background's cover shows instead of the title. (The book's source
+    // is the removed path above, so prepare from the fixture again.)
+    books.index.books[0].path = path.clone();
+    covers::prepare_sleep(
+        &books.index.books[0].clone(),
+        &store,
+        600,
+        800,
+        false,
+        crate::store::SleepBackground::White,
+    )?;
+    books.index.books[0].path = root.join("source-book-removed.epub");
+    let white_path = covers::sleep_path(
+        &store,
+        &covers::key(&books.index.books[0], store.color_mode(), false),
+        600,
+        800,
+        false,
+        crate::store::SleepBackground::White,
+    );
+    store.update_settings(|s| s.sleep_cover_background = crate::store::SleepBackground::White)?;
+    assert!(cover(&mut books), "the white cover shows");
+    let Some(SleepArt::Cover(covers::CoverImage::Gray(white))) = books.sleep_art(600, 800) else {
+        panic!("the white sleep cover should be gray")
+    };
+    assert_eq!(white.get_pixel(0, 0)[0], 255, "the named cover's bars are white");
+    std::fs::remove_file(&white_path)?;
+    assert!(cover(&mut books), "the black cover covers until the white one is prepared");
+    assert!(covers::load_sleep(&white_path, 600, 800, store.color_mode()).is_err());
     // Without a cover that decodes, the title and authors.
     let b = &mut books.index.books[0];
     (b.metadata.cover, b.path) = (None, root.join("gone.epub"));

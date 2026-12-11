@@ -222,11 +222,13 @@ pub fn key(name: &str, stamp: &Stamp, target: Target) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-/// The worker's side: remembers the pictures that failed, so each is tried
-/// and logged once a session.
+/// The worker's side: remembers the pictures that failed and the pictures
+/// whose thumbnail write failed, so each is tried and logged once a
+/// session.
 #[derive(Default)]
 pub struct Sleep {
     failed: HashSet<String>,
+    thumb_failed: HashSet<String>,
     /// Pictures decoded and written, for the log and tests.
     pub prepared: usize,
 }
@@ -278,8 +280,17 @@ impl Sleep {
             if entry.ready && entry.thumb {
                 continue;
             }
-            if !entry.ready && self.failed.contains(&entry.key) {
-                skipped += 1;
+            if self.failed.contains(&entry.key) {
+                // Counted as skipped only until it's ready: a ready entry
+                // whose corrupt full PNG couldn't be deleted stays ready,
+                // but isn't re-prepared from its source every pass.
+                skipped += !entry.ready as usize;
+                continue;
+            }
+            if self.thumb_failed.contains(&entry.key) {
+                // A failed thumb write isn't retried this session; the
+                // picture is (if it were ever not ready) already counted
+                // by `failed`, so nothing is added here.
                 continue;
             }
             if interrupted(&ready(&entries, skipped)) {
@@ -294,6 +305,9 @@ impl Sleep {
                 match load(&entry.out, width, height, target.color) {
                     Ok(full) => {
                         entry.thumb = write_thumb(&full, &entry.thumb_out, &name);
+                        if !entry.thumb {
+                            self.thumb_failed.insert(entry.key.clone());
+                        }
                         continue;
                     }
                     Err(e) => {
@@ -320,7 +334,8 @@ impl Sleep {
                 }
             };
             if let Err(e) = image.write_png(&entry.out) {
-                // Not the picture's fault: tried again next pass.
+                // Not the picture's fault: tried again next pass. (Not
+                // remembered for the session, or it would never be retried.)
                 log::warn!("saving sleep picture {name:?}: {e:#}");
                 skipped += 1;
                 continue;
@@ -328,6 +343,9 @@ impl Sleep {
             self.prepared += 1;
             entry.ready = true;
             entry.thumb = write_thumb(&image, &entry.thumb_out, &name);
+            if !entry.thumb {
+                self.thumb_failed.insert(entry.key.clone());
+            }
         }
         prune(prune_candidates, &keep);
         Outcome::Done(ready(&entries, skipped))
@@ -370,7 +388,7 @@ fn thumb_size(picture: &Picture) -> (u32, u32) {
 
 /// Writes `picture`'s thumbnail to `out` (its alpha kept, like the full
 /// PNG's). A failure is not the picture's fault: the picture stays ready
-/// and the thumbnail is retried next pass.
+/// and the thumbnail is retried next session.
 fn write_thumb(picture: &Picture, out: &Path, name: &str) -> bool {
     let (w, h) = thumb_size(picture);
     let thumb = picture.resize(w, h);
@@ -962,24 +980,11 @@ mod tests {
         assert!(!first.ready[1].thumb.exists() && !first.ready[2].thumb.exists(), "the rest are not derived yet");
         assert_eq!(cached(&store).len(), 5, "the derived thumb joined; the stale entry survives unpruned");
         assert!(sleep.failed.is_empty() && sleep.prepared == 3, "derivation decodes nothing new");
-    }
-
-    #[test]
-    fn deleting_only_the_thumbnail_remakes_it_without_re_decoding_the_source() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = store(dir.path(), SleepShow::Pictures);
-        picture(&store, "a.png", 10, 10);
-        let mut sleep = Sleep::default();
-        let first = done(sleep.pass(&store, &|_| false));
-        assert_eq!(sleep.prepared, 1);
-        let thumb = first.ready[0].thumb.clone();
-        assert!(thumb.is_file());
-        std::fs::remove_file(&thumb).unwrap();
-        // Ready on the full PNG alone, and the thumb is derived.
-        let again = done(sleep.pass(&store, &|_| false));
-        assert_eq!(again.ready.len(), 1, "readiness needs only the full PNG");
-        assert!(thumb.is_file(), "the thumbnail is remade");
-        assert_eq!(sleep.prepared, 1, "the source was not re-decoded");
+        // A completed pass derives the rest, still without decoding.
+        let finished = done(sleep.pass(&store, &|_| false));
+        assert_eq!(finished.ready.len(), 3, "readiness needs only the full PNG");
+        assert!(first.ready.iter().all(|r| r.thumb.is_file()), "every thumbnail is remade");
+        assert_eq!(sleep.prepared, 3, "the sources were not re-decoded");
     }
 
     #[test]
@@ -1024,7 +1029,7 @@ mod tests {
     }
 
     #[test]
-    fn a_thumbnail_write_failure_leaves_the_picture_ready_and_retries_next_pass() {
+    fn a_thumbnail_write_failure_leaves_the_picture_ready_and_is_retried_next_session() {
         let dir = tempfile::tempdir().unwrap();
         let store = store(dir.path(), SleepShow::Pictures);
         picture(&store, "a.png", 10, 10);
@@ -1047,10 +1052,17 @@ mod tests {
         assert!(sleep.failed.is_empty(), "not failed for the session");
         assert_eq!(sleep.prepared, 1, "not counted as prepared again");
         assert!(!thumb.exists(), "the thumbnail was not written");
+        // A second pass this session does not retry it: clearing the
+        // blockage doesn't help until restart.
         std::fs::remove_dir(&tmp).unwrap();
-        let retried = done(sleep.pass(&store, &|_| false));
-        assert_eq!(retried.ready.len(), 1);
-        assert!(thumb.is_file(), "retried next pass");
+        let again = done(sleep.pass(&store, &|_| false));
+        assert_eq!(again.ready.len(), 1, "still ready, on the full PNG alone");
+        assert_eq!(again.skipped, 0, "not counted as skipped");
+        assert!(!thumb.exists(), "not retried this session");
+        // A fresh session tries again and derives it.
+        let next = done(Sleep::default().pass(&store, &|_| false));
+        assert_eq!(next.ready.len(), 1);
+        assert!(thumb.is_file(), "retried next session");
     }
 
     #[test]

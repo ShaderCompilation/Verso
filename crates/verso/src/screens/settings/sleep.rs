@@ -397,7 +397,11 @@ impl SleepPictureScreen {
     /// Whether `name` is the saved one now, as this screen's badge should
     /// show it.
     fn is_checked(&self, name: &str) -> bool {
-        self.env.store.settings().sleep_picture.as_deref() == Some(name)
+        self.is_checked_with(self.env.store.settings().sleep_picture.as_deref(), name)
+    }
+
+    fn is_checked_with(&self, saved: Option<&str>, name: &str) -> bool {
+        saved == Some(name)
     }
 
     /// The thumbnail for `name` resized to `area`, loaded and resized on
@@ -419,7 +423,15 @@ impl SleepPictureScreen {
     /// thumbnail over it, its name centred under it. A missing or
     /// unloadable thumb leaves the outline and the name. The saved
     /// picture's area is outlined and badged.
-    fn draw_cell(&mut self, cx: &mut DrawCx, i: usize, cell: Rect, pressed: bool) {
+    fn draw_cell(
+        &mut self,
+        cx: &mut DrawCx,
+        i: usize,
+        cell: Rect,
+        pressed: bool,
+        background: SleepBackground,
+        saved: &str,
+    ) {
         let t = cx.theme;
         let name = self.pictures.ready[i].name.clone();
         let thumb = self.pictures.ready[i].thumb.clone();
@@ -427,7 +439,7 @@ impl SleepPictureScreen {
         // The background as the panel shows it at sleep: White and Black
         // flipped on a dark canvas, Transparent the theme's page.
         let flip = if cx.canvas.is_dark() { 0xff } else { 0 };
-        let fill = match self.env.store.settings().sleep_background {
+        let fill = match background {
             SleepBackground::Transparent => PAPER,
             SleepBackground::White => PAPER ^ flip,
             SleepBackground::Black => flip,
@@ -437,7 +449,7 @@ impl SleepPictureScreen {
             Some(picture) => picture.draw(cx.canvas, area),
             None => cx.canvas.stroke_rounded_rect(area, 0.0, picker_outline(t) as f32, INK),
         }
-        if self.is_checked(&name) {
+        if self.is_checked_with(Some(saved), &name) {
             cx.canvas.stroke_rounded_rect(area, 0.0, picker_outline(t) as f32, INK);
             draw_check_badge(cx, area);
         }
@@ -481,8 +493,10 @@ impl Screen for SleepPictureScreen {
             cx.paragraph(&note, style, rect, HAlign::Center);
         } else {
             let pressed = self.grid.pressed();
+            let settings = self.env.store.settings();
+            let saved = settings.sleep_picture.as_deref().unwrap_or("");
             for (i, cell) in self.grid.cells() {
-                self.draw_cell(cx, i, cell, pressed == Some(i));
+                self.draw_cell(cx, i, cell, pressed == Some(i), settings.sleep_background, saved);
             }
         }
         if self.grid.paging().pages() > 1 {
