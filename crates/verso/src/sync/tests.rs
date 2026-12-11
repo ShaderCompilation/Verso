@@ -68,8 +68,8 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty_but_an_unreadable_on
     let stamp = Stamp { size: 10, modified_secs: 1, modified_nanos: 0 };
     let key = |k: &str| Ok(Key(k.into()));
     let (contents, filename) = (Matching::Contents, Matching::Filename);
-    assert_eq!(state.key("b1", &book, &stamp, contents, || key("first"))?.0, "first");
-    assert_eq!(state.key("b1", &book, &stamp, contents, || panic!("cached"))?.0, "first");
+    assert_eq!(state.key("b1", &book, &stamp, contents, || key("first"))?.0.0, "first");
+    assert_eq!(state.key("b1", &book, &stamp, contents, || panic!("cached"))?.0.0, "first");
     state.pushed.insert("b1".into(), 77);
     state.pending.insert("b1".into(), Local { position: Position("/p".into()), progress: 5000, at: 9 });
     state.refuse("b1", remote(300, "PHONE", Some("/a"), Some(0.5)), "login");
@@ -80,13 +80,13 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty_but_an_unreadable_on
     // A changed file gets a new key; a failed one leaves the cache alone.
     let changed = Stamp { modified_secs: 2, ..stamp.clone() };
     assert!(loaded.key("b1", &book, &changed, contents, || Err(std::io::ErrorKind::NotFound.into())).is_err());
-    assert_eq!(loaded.key("b1", &book, &changed, contents, || key("second"))?.0, "second");
-    assert_eq!(loaded.key("b1", &book, &changed, contents, || panic!("cached"))?.0, "second");
+    assert_eq!(loaded.key("b1", &book, &changed, contents, || key("second"))?.0.0, "second");
+    assert_eq!(loaded.key("b1", &book, &changed, contents, || panic!("cached"))?.0.0, "second");
     // Keys follow the matching; a file name one is computed every time (a
     // renamed file keeps its stamp).
     assert_eq!(loaded.known_key("b1", filename), None);
-    assert_eq!(loaded.key("b1", &book, &changed, filename, || key("name"))?.0, "name");
-    assert_eq!(loaded.key("b1", &book, &changed, filename, || key("renamed"))?.0, "renamed");
+    assert_eq!(loaded.key("b1", &book, &changed, filename, || key("name"))?.0.0, "name");
+    assert_eq!(loaded.key("b1", &book, &changed, filename, || key("renamed"))?.0.0, "renamed");
     assert_eq!(
         (loaded.known_key("b1", contents), loaded.known_key("b1", filename)),
         (None, Some(Key("renamed".into())))
@@ -97,7 +97,8 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty_but_an_unreadable_on
     // A new key forgets what was sent and refused under the old one.
     loaded.pushed.insert("b1".into(), 77);
     loaded.refuse("b1", remote(400, "PHONE", Some("/a"), Some(0.5)), "login");
-    assert_eq!(loaded.key("b1", &book, &changed, filename, || key("renamed"))?.0, "renamed");
+    // The same key for the same file changes nothing, so nothing is saved.
+    assert_eq!(loaded.key("b1", &book, &changed, filename, || key("renamed"))?, (Key("renamed".into()), false));
     assert!(loaded.pushed.contains_key("b1") && loaded.refused.contains_key("b1"), "same key");
     loaded.key("b1", &book, &changed, filename, || key("moved"))?;
     assert!(loaded.pushed.is_empty() && loaded.refused.is_empty());
@@ -108,7 +109,7 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty_but_an_unreadable_on
         serde_json::json!({"device_id": "ABC", "keys": {"b1": {"stamp": stamp_json, "key": "k"}}}).to_string(),
     )?;
     let mut old = State::load(&path)?;
-    assert_eq!(old.key("b1", &book, &stamp, contents, || panic!("cached"))?.0, "k");
+    assert_eq!(old.key("b1", &book, &stamp, contents, || panic!("cached"))?.0.0, "k");
 
     // A file from before `refused` loads.
     std::fs::write(&path, r#"{"device_id":"ABC","pushed":{"b1":5}}"#)?;

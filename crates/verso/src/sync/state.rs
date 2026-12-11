@@ -135,7 +135,9 @@ impl State {
     /// or `matching` isn't the cached one's (a changed file gets a new key).
     /// A file name key is always computed: a renamed file keeps its stamp.
     /// A new key forgets the book's `pushed` and `refused`. `compute` is
-    /// `Server::book_key`.
+    /// `Server::book_key`. Returns the key and whether the state changed
+    /// (and needs saving): a file name key computed again for the same file
+    /// changes nothing.
     pub fn key(
         &mut self,
         id: &str,
@@ -143,20 +145,24 @@ impl State {
         stamp: &Stamp,
         matching: Matching,
         compute: impl FnOnce() -> io::Result<Key>,
-    ) -> io::Result<Key> {
+    ) -> io::Result<(Key, bool)> {
         if let Some(cached) =
             self.keys.get(id).filter(|c| c.stamp == *stamp && c.matching == matching && matching == Matching::Contents)
         {
-            return Ok(cached.key.clone());
+            return Ok((cached.key.clone(), false));
         }
         let key = compute()?;
-        if self.keys.get(id).is_some_and(|c| c.key != key || c.matching != matching) {
-            self.pushed.remove(id);
-            self.refused.remove(id);
+        let fresh = CachedKey { stamp: stamp.clone(), key: key.clone(), matching, path: Some(path.to_owned()) };
+        match self.keys.get(id) {
+            Some(cached) if *cached == fresh => return Ok((key, false)),
+            Some(cached) if cached.key != key || cached.matching != matching => {
+                self.pushed.remove(id);
+                self.refused.remove(id);
+            }
+            _ => {}
         }
-        let cached = CachedKey { stamp: stamp.clone(), key: key.clone(), matching, path: Some(path.to_owned()) };
-        self.keys.insert(id.to_owned(), cached);
-        Ok(key)
+        self.keys.insert(id.to_owned(), fresh);
+        Ok((key, true))
     }
 }
 

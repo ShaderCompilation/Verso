@@ -784,7 +784,7 @@ impl Worker {
     }
 
     /// The book's key, computed from the file when its stamp changed. Does not
-    /// save `state`; returns `(key, computed)`.
+    /// save `state`; returns `(key, changed)`, whether `state` needs saving.
     fn ensure_key(&mut self, config: &Config, id: &str, path: &Path) -> Option<(Key, bool)> {
         let stamp = std::fs::metadata(path).and_then(|m| {
             if !m.is_file() {
@@ -801,13 +801,8 @@ impl Worker {
         };
         self.server(config);
         let server = &self.server.as_ref().expect("just built").2;
-        let mut computed = false;
-        let key = self.state.key(id, path, &stamp, config.matching, || {
-            computed = true;
-            server.book_key(path)
-        });
-        match key {
-            Ok(key) => Some((key, computed)),
+        match self.state.key(id, path, &stamp, config.matching, || server.book_key(path)) {
+            Ok(named) => Some(named),
             Err(e) => {
                 log::warn!("sync: naming book {id}: {e}");
                 None
@@ -817,8 +812,8 @@ impl Worker {
 
     /// The book's key, computed from the file when its stamp changed.
     fn key(&mut self, config: &Config, book: &Book) -> Option<Key> {
-        let (key, computed) = self.ensure_key(config, &book.id, &book.path)?;
-        if computed {
+        let (key, changed) = self.ensure_key(config, &book.id, &book.path)?;
+        if changed {
             self.save();
         }
         Some(key)
