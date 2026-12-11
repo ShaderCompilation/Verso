@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use super::keeper::{Core, GRACE};
+use super::keeper::{Core, GRACE, ROUTE_WAIT};
 use super::*;
 
 /// A switch `target` asks for at `now`, run as if it worked.
@@ -318,6 +318,15 @@ fn wait_connected_times_out() {
     radio.routeless.store(2, Ordering::SeqCst);
     assert_eq!(hold.wait_connected(Duration::from_secs(5)), Ok(()));
     assert_eq!(radio.routeless.load(Ordering::SeqCst), 0);
+    // Right after joining, a route still missing when the caller's time is
+    // up means wait longer, not go ahead into "network unreachable".
+    radio.routeless.store(usize::MAX, Ordering::SeqCst);
+    assert_eq!(hold.wait_connected(Duration::from_millis(50)), Err(Wait::TimedOut));
+    // Long enough after joining it's a network without a gateway: no wait.
+    keeper.joined_ago(ROUTE_WAIT);
+    let started = Instant::now();
+    assert_eq!(hold.wait_connected(Duration::from_secs(5)), Ok(()));
+    assert!(started.elapsed() < Duration::from_secs(1), "waited {:?}", started.elapsed());
 }
 
 #[test]

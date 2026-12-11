@@ -24,7 +24,7 @@ mod tests;
 pub struct Key(pub String);
 
 /// A server's record of a book.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Remote {
     /// An XPointer, or `pdf:<page>` for paged formats.
     pub position: Option<Position>,
@@ -35,11 +35,22 @@ pub struct Remote {
     pub device_id: String,
     /// The server's clock, Unix seconds.
     pub timestamp: u64,
+    /// The matching and key the record was read under (`service` sets them).
+    #[serde(default, skip_serializing_if = "is_contents")]
+    pub matching: Matching,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<Key>,
 }
 impl Remote {
     /// Holds nothing to go to.
     pub fn is_empty(&self) -> bool {
         self.position.is_none() && self.percent.is_none()
+    }
+    /// Notes the matching and key it was read under.
+    pub fn read_under(mut self, matching: Matching, key: &Key) -> Self {
+        self.matching = matching;
+        self.key = Some(key.clone());
+        self
     }
 }
 
@@ -62,11 +73,35 @@ pub struct Seen {
     pub device_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
+    /// The record's matching and key. One saved before they were noted
+    /// reads as a file contents one with any key: that was the only
+    /// matching then.
+    #[serde(default, skip_serializing_if = "is_contents")]
+    pub matching: Matching,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<Key>,
 }
 impl Seen {
     pub fn of(remote: &Remote) -> Self {
-        Self { timestamp: remote.timestamp, device_id: remote.device_id.clone(), position: remote.position.clone() }
+        Self {
+            timestamp: remote.timestamp,
+            device_id: remote.device_id.clone(),
+            position: remote.position.clone(),
+            matching: remote.matching,
+            key: remote.key.clone(),
+        }
     }
+    /// Whether it was seen under the record's matching and key: one seen
+    /// under another (after the matching changed or a renamed file got a
+    /// new name key) says nothing about this record. An unknown key
+    /// matches any.
+    fn covers(&self, remote: &Remote) -> bool {
+        self.matching == remote.matching && (self.key.is_none() || remote.key.is_none() || self.key == remote.key)
+    }
+}
+
+fn is_contents(matching: &Matching) -> bool {
+    *matching == Matching::Contents
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -154,6 +189,7 @@ pub fn fresh(remote: &Remote, ours: &str, seen: Option<&Seen>, pushed: u64) -> b
         return false;
     }
     // 2. Newer than what was offered and what we sent.
+    let seen = seen.filter(|s| s.covers(remote));
     let seen_at = seen.map_or(0, |s| s.timestamp);
     if remote.timestamp <= seen_at.max(pushed) {
         return false;
@@ -177,7 +213,7 @@ pub fn may_push(remote: Option<&Remote>, ours: &str, seen: Option<&Seen>, pushed
     match remote {
         None => true,
         Some(r) if r.is_empty() || r.device_id == ours => true,
-        Some(r) => r.timestamp <= seen.map_or(0, |s| s.timestamp).max(pushed),
+        Some(r) => r.timestamp <= seen.filter(|s| s.covers(r)).map_or(0, |s| s.timestamp).max(pushed),
     }
 }
 
@@ -225,6 +261,19 @@ pub enum Preset {
     Koreader,
     /// Another kosync server, at the address as given.
     Other,
+}
+
+/// How books are named on the server, as KOReader's *Document matching
+/// method*. Every device reading a book must use the same one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Matching {
+    /// KOReader's partial MD5 of the file: only byte-identical copies match.
+    #[default]
+    Contents,
+    /// The MD5 of the file's name: copies with the same name match, whatever
+    /// their bytes (Calibre sends each device its own conversion).
+    Filename,
 }
 
 /// The kosync key for a password: its MD5 in lowercase hex. The password
@@ -280,6 +329,7 @@ pub struct Config {
     pub username: String,
     /// The MD5 of the password, in hex.
     pub key: String,
+    pub matching: Matching,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -295,6 +345,7 @@ impl Default for Config {
             address: String::new(),
             username: String::new(),
             key: String::new(),
+            matching: Matching::default(),
         }
     }
 }
@@ -307,13 +358,15 @@ impl Config {
     pub fn sends_automatically(&self) -> bool {
         self.on && self.send == Direction::Automatic
     }
-    /// The server and account, without the directions and options.
+    /// The server, account and book naming, without the directions and
+    /// options.
     pub fn login(&self) -> Login {
         Login {
             preset: self.preset,
             address: self.address.clone(),
             username: self.username.clone(),
             key: self.key.clone(),
+            matching: self.matching,
         }
     }
     /// The address (KOReader's server has its own), username and password
@@ -324,15 +377,17 @@ impl Config {
             && !self.key.is_empty()
     }
 }
-/// The server and account of a [`Config`]: what a 401 stop, the last
-/// result and the remembered refusals belong to. Changing a direction or
-/// an option keeps them.
+/// The server, account and book naming of a [`Config`]: what a 401 stop,
+/// the last result and the remembered refusals belong to. Changing a
+/// direction or an option keeps them; changing the naming points every
+/// book at another server record, so it doesn't.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Login {
     pub preset: Preset,
     pub address: String,
     pub username: String,
     pub key: String,
+    pub matching: Matching,
 }
 impl Login {
     /// A hash of the login, for `sync-state.json`, which keeps no address,
@@ -343,6 +398,11 @@ impl Login {
         for part in [format!("{:?}", self.preset).as_str(), &self.address, &self.username, &self.key] {
             hash.update(part.as_bytes());
             hash.update([0]);
+        }
+        // Only the non-default naming: fingerprints saved before it existed
+        // stay valid.
+        if self.matching != Matching::Contents {
+            hash.update(format!("{:?}", self.matching).as_bytes());
         }
         hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
     }
@@ -370,6 +430,7 @@ impl<'de> Deserialize<'de> for Config {
             address: field(&v, "address").unwrap_or(d.address),
             username: field(&v, "username").unwrap_or(d.username),
             key: field(&v, "key").unwrap_or(d.key),
+            matching: field(&v, "matching").unwrap_or(d.matching),
         })
     }
 }

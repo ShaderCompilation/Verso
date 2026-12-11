@@ -831,7 +831,7 @@ settings-kw-interface = appearance, language, interface
 settings-kw-interface-font = typeface, ui, menus, inter
 settings-kw-progress-sync = sync, bookorbit, koreader, server, kosync, position
 settings-kw-sync-server = sync, bookorbit, koreader, kosync, address, login, password
-settings-kw-sync-options = sync, open, wake, interval, wi-fi, battery
+settings-kw-sync-options = sync, open, wake, interval, wi-fi, battery, match
 settings-kw-about = device, system, model, memory, ram, storage, cpu, firmware, uptime, monitor, version
 settings-what-auto-rotate = auto-rotate
 settings-what-auto-wifi = Automatic Wi-Fi
@@ -1395,6 +1395,12 @@ sync-opt-kw-check-open = sync, check, open, book
 sync-opt-kw-check-wake = sync, check, wake, sleep
 sync-opt-kw-send-every = sync, send, interval, reading, minutes
 sync-opt-kw-wifi = sync, wireless, battery
+sync-opt-match = Match books by
+sync-opt-match-contents = File contents
+sync-opt-match-filename = File name
+sync-opt-match-note = Use the same as your other devices.
+sync-opt-by-filename = by file name
+sync-opt-kw-match = sync, match, document, binary, filename, calibre
 
 ## Dictionaries & Lookup (#19)
 

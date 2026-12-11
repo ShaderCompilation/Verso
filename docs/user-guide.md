@@ -954,6 +954,12 @@ The **Sync options** page sets when the Automatic directions run:
   *20%+* (the default), *30%+* or *Always*. Wi-Fi goes off again about 3
   minutes later. **Sync now** always turns Wi-Fi on. Without Automatic Wi-Fi,
   this option is greyed out and sync uses Wi-Fi only when it's already on.
+- **Match books by** sets how the server tells which book is which: *File
+  contents* (the default) or *File name*. Pick the same as your other devices.
+  In KOReader this is the **Document matching method**, and its *Binary*
+  setting is *File contents*. With *File name*, renaming a book's file makes
+  it a different book on the server: its position goes out under the new
+  name.
 
 When another device read further, Verso shows the same card KOReader's own
 progress check uses: *"Phone: p. 214 · 62% · 2 hours ago"*, with **Stay here**
@@ -973,9 +979,13 @@ read further are skipped and show the card when you next open them. Later taps
 send only what changed. After you switch to another server or account, its
 first **Sync now** sends all your books again.
 
-A book is matched by its content, not its name: the server compares the first
-few kilobytes of the file, so only byte-identical copies of the same book sync
-with each other. On a plain kosync server that's all it takes. BookOrbit syncs
+With *File contents*, the server compares the first few kilobytes of the
+file, so only byte-identical copies of the same book sync with each other. Use
+*File name* when your devices have different copies of a book, such as the ones
+Calibre converts for each device. With *File name*, copies sync when their file
+names are the same, extension included. After you change this setting, the
+next **Sync now** sends all your books again under their new names. On a plain
+kosync server that's all it takes. BookOrbit syncs
 only books uploaded to its own library, so upload the book there too. Verso
 skips a book BookOrbit doesn't have and goes on with the others. Only EPUB,
 PDF, CBZ and CBT books sync.

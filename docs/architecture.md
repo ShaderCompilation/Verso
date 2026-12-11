@@ -265,7 +265,7 @@ support are checked once per run).
                                hide_notes (None follows Settings), hidden_sections (left-out Contents entries,
                                `{position, level}`); progress counts the main text only, raw_progress (written
                                when they differ, else progress is raw) the whole book, for reopening)
-  sync-state.json              Progress sync (rebuildable, written by `verso-sync` only): this device's id, cached book keys by library stamp (kosync partial MD5), pending positions; scoped to `login` (cleared on change): pushed timestamps, `refused` (records that stopped a send), `backfilled`
+  sync-state.json              Progress sync (rebuildable, written by `verso-sync` only): this device's id, cached book keys by library stamp and matching (kosync partial MD5, or a file name MD5 that holds while its file exists), pending positions; scoped to `login`, matching included (cleared on change): pushed timestamps, `refused` (records that stopped a send), `backfilled`. A book's `pushed`/`refused` also clear when its key changes; a `sync_seen` covers only records read under its matching and key
   stats/YYYY.json              Reading sessions of one local year: the source of truth
   stats/books.json, stats/summary.json  Finished-book names/dates (kept after deletion); derived today/week time, so Home never parses a year
                                (stats files newer than the build are ignored and never rewritten)

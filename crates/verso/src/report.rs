@@ -209,7 +209,7 @@ mod tests {
                 "hostname": "my-private-kindle",
                 "translate_provider": "deepl",
                 "deepl_api_key": "12345678-1234-1234-1234-1234567890ab:fx",
-                "progress_sync": {"on": true, "check": "manual", "send": "automatic", "check_on_open": true, "send_every": 15, "wifi": "battery_10", "preset": "other", "address": "http://sync.example.lan:3000", "username": "shelf-owner", "key": "0123456789abcdef0123456789abcdef"},
+                "progress_sync": {"on": true, "check": "manual", "send": "automatic", "check_on_open": true, "send_every": 15, "wifi": "battery_10", "preset": "other", "address": "http://sync.example.lan:3000", "username": "shelf-owner", "key": "0123456789abcdef0123456789abcdef", "matching": "filename"},
                 "orientation": "portrait",
                 "sleep_show": "pictures"
             }"#,
@@ -396,7 +396,7 @@ mod tests {
         assert!(text.contains("deepl_api_key: <redacted>"));
         assert!(
             text.contains(
-                r#"progress_sync: {"on": true, "check": "manual", "send": "automatic", "send_every": 15, "wifi": "battery_10", "preset": "other"} (address, username and key redacted)"#
+                r#"progress_sync: {"on": true, "check": "manual", "send": "automatic", "send_every": 15, "wifi": "battery_10", "preset": "other", "matching": "filename"} (address, username and key redacted)"#
             ),
             "{text}"
         );
