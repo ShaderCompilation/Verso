@@ -155,7 +155,7 @@ impl Books {
         }
         let plain_xml = format == BookFormat::Fb2 && !is_zipped_fb2(&name);
         if (plain_xml || format == BookFormat::Text) && size > library::fb2::XML_LIMIT {
-            return Err(err(413, "FB2 and text files can be at most 64 MB."));
+            return Err(err(413, "FB2 and text files can be at most 256 MB."));
         }
         if format == BookFormat::Text {
             text_shown(&self.store.settings().text_files(), &name, size).map_err(|msg| err(400, &msg))?;

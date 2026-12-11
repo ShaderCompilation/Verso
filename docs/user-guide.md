@@ -842,7 +842,7 @@ when you exit to connect over USB, or after 10 minutes without activity.
 - **Books:** drag and drop EPUB, FB2, PDF, CBZ, CBT, Markdown or text files
   into any folder, or make a new one with **+ New folder**. The library folder with the
   most books is chosen for you to start with. A plain FB2 or a text file can
-  be at most 64 MB, and a text file the Library would hide (see **Text files**
+  be at most 256 MB, and a text file the Library would hide (see **Text files**
   above) is refused with the reason. You can also search books
   (accents don't matter), download them or delete them.
 - **Highlights:** the books you highlighted in, with a search of their own.

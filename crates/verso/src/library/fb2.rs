@@ -24,7 +24,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
 /// The most XML read from an FB2, zipped or not.
-pub const XML_LIMIT: u64 = 64 * 1024 * 1024;
+pub const XML_LIMIT: u64 = 256 * 1024 * 1024;
 /// Deeper nesting than any real book has; a guard against hostile files.
 const DEPTH_LIMIT: usize = 256;
 const BUFFER: usize = 64 * 1024;

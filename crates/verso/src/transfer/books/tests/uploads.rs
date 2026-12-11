@@ -131,12 +131,15 @@ fn fb2_and_text_uploads_check_their_content_and_the_text_files_rule() {
         let book = accepted(name, body);
         assert_eq!((book["title"].as_str(), book["filename"].as_str()), (Some("Сказка о мостах"), Some(saved)));
     }
-    // A plain FB2 or TXT over 64 MB is refused before its body is sent.
+    // A plain FB2 or TXT over 256 MB is refused before its body is sent.
     let over = library::fb2::XML_LIMIT + 1;
     let folder = encode(env.library_dir.to_str().unwrap());
     for name in ["Big.fb2", "Big.txt"] {
         let check = format!("/api/books/check?folder={folder}&name={name}&size={over}");
-        assert_eq!(env.json("GET", &check, b""), (413, json!({ "error": "FB2 and text files can be at most 64 MB." })));
+        assert_eq!(
+            env.json("GET", &check, b""),
+            (413, json!({ "error": "FB2 and text files can be at most 256 MB." }))
+        );
     }
     // Without a book-title, the name without its whole extension.
     let mut untitled = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
