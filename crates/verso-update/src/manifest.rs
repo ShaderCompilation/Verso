@@ -143,6 +143,9 @@ impl Manifest {
             return bad("no components".into());
         }
         let mut ids = HashSet::new();
+        // Every installed path, lowercased: FAT ignores letter case, so paths
+        // that differ only by case are the same file on the Kindle, whichever
+        // components they come from.
         let mut owned = BTreeSet::new();
         for c in &self.components {
             if !is_id(&c.id) {
@@ -163,9 +166,6 @@ impl Manifest {
             if c.files.is_empty() {
                 return bad(format!("component {:?} has no files", c.id));
             }
-            // FAT ignores letter case, so two paths differing only by case
-            // would collide when the update is unpacked on the Kindle.
-            let mut folded = HashSet::new();
             for (i, f) in c.files.iter().enumerate() {
                 if !is_safe_path(&f.path) {
                     return bad(format!("component {:?} has an unsafe path {:?}", c.id, f.path));
@@ -173,30 +173,24 @@ impl Manifest {
                 if i > 0 && c.files[i - 1].path >= f.path {
                     return bad(format!("component {:?}: files aren't sorted or repeat {:?}", c.id, f.path));
                 }
-                if !folded.insert(f.path.to_lowercase()) {
-                    return bad(format!(
-                        "component {:?}: {:?} differs from another file only by letter case",
-                        c.id, f.path
-                    ));
-                }
                 if !is_sha256(&f.sha256) {
                     return bad(format!("component {:?}: bad hash for {:?}", c.id, f.path));
                 }
                 if f.mode != MODE_FILE && f.mode != MODE_EXEC {
                     return bad(format!("component {:?}: mode {:o} for {:?}", c.id, f.mode, f.path));
                 }
-                owned.insert(format!("{}/{}", c.install, f.path));
+                if !owned.insert(format!("{}/{}", c.install, f.path).to_lowercase()) {
+                    return bad(format!(
+                        "component {:?}: {:?} is installed twice (letter case is ignored)",
+                        c.id, f.path
+                    ));
+                }
             }
             if c.hash != component_hash(&c.install, &c.files) {
                 return bad(format!("component {:?}: its hash doesn't match its files", c.id));
             }
         }
-        // A file can't be another file's folder, and two components can't
-        // share a file. (Duplicates within a component are caught above.)
-        let total: usize = self.components.iter().map(|c| c.files.len()).sum();
-        if owned.len() != total {
-            return bad("two components install the same file".into());
-        }
+        // A file can't be another file's folder (ignoring case, as above).
         for path in &owned {
             let mut folder = path.as_str();
             while let Some((parent, _)) = folder.rsplit_once('/') {
@@ -535,17 +529,9 @@ mod tests {
         })
     }
 
-    // KNOWN BUG (real, on unmodified code): `validate` only case-folds within
-    // a single component. The global owned-set and ancestor walk are
-    // case-sensitive, so cross-component case collisions (comp1 `verso/A.ttf`
-    // vs comp2 `verso/a.ttf`) and case-variant file/folder ancestors pass
-    // validation while colliding on FAT. Minimal counterexample (replay: see
-    // the test report): owned `verso/a` (app) and `verso/A/b` (fonts) are
-    // accepted. Remove `#[should_panic]` once ownership is case-folded
-    // globally (manifest.rs `validate`, the `folded` set / `owned` set).
-    // Reproduce: PBT_REPLAY=tpbt1_VFBCVAEAwvbMsF3s8mUIAAQAAAEAAAYAAAIAAAQAAAEAAwYAAAIADAAACAQACAQABAMAAQEBAwIBAgMCAQQEBAMEAQEFAwIFAgMGAWJUnns cargo test -p verso-update validate_rejects_global_case_collisions
+    // On FAT, owned paths that differ only by case are one file, across
+    // components too, and a case-variant ancestor is both file and folder.
     #[tear_pbt::test]
-    #[should_panic(expected = "Minimal counterexample")]
     fn validate_rejects_global_case_collisions() {
         property(manifest_case_gen(), |cx, m| {
             let paths = owned_paths(&m);
@@ -563,8 +549,8 @@ mod tests {
                 prop_assert!(m.validate().is_err(), "case collision/ancestor must be rejected: {paths:?}");
             }
         })
-        // Pinned so the known bug fails deterministically on every seed.
-        .xfail_example(Manifest {
+        // The minimal case the property first found: a case-variant ancestor.
+        .example(Manifest {
             format: FORMAT,
             version: "0.3.0".parse().unwrap(),
             released: "2026-12-01".into(),
@@ -575,7 +561,6 @@ mod tests {
                 component("fonts", "verso", vec![file("A/b", b"b", MODE_FILE)]),
             ],
         })
-        .failure_dir("none")
         .check();
     }
 }
