@@ -2091,6 +2091,14 @@ void verso_cre_render(VersoCreDoc *doc) {
     }
 }
 
+int verso_cre_laid_out(VersoCreDoc *doc) {
+    GUARD(0, { return doc->view->versoLaidOut() ? 1 : 0; })
+}
+
+void verso_cre_set_storage_factor(float factor) {
+    setStorageMaxUncompressedSizeFactor(factor);
+}
+
 int verso_cre_page_count(VersoCreDoc *doc) {
     GUARD(0, { return doc->view->getPageCount(); })
 }

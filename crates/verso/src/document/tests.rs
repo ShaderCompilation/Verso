@@ -446,6 +446,7 @@ fn opens_draws_and_relays_out_a_book() {
     toc_checks(&engine, &layout).unwrap();
     partial_layout_checks(&engine, &layout);
     cache_eviction_checks(&engine, &cache_dir, &layout);
+    cache_overflow_checks(&engine, &cache_dir, &layout);
     font_list_checks();
     // crengine is one per process: the book thread takes this one.
     preview_protocol_checks(engine, worker_paths, &layout);
@@ -531,6 +532,29 @@ fn cache_eviction_checks(engine: &CreEngine, original_cache: &std::path::Path, l
 
     // Restore the test suite's cache before preview_protocol_checks.
     engine.set_cache_for_test(original_cache, 64 << 20).unwrap();
+}
+
+/// A book past crengine's in-memory storage limits (a huge FB2, GitHub #40;
+/// here the limits are scaled down) reopens with its cached layout.
+fn cache_overflow_checks(engine: &CreEngine, original_cache: &std::path::Path, layout: &Layout) {
+    let dir = tempfile::tempdir().unwrap();
+    let book = dir.path().join("overflowing.epub");
+    let sections: Vec<String> = (0..8).map(|i| chapter(i, 40)).collect();
+    write_sections_epub(&book, &sections);
+    engine.set_cache_for_test(&dir.path().join("cache"), 64 << 20).unwrap();
+    engine.set_storage_factor_for_test(0.01);
+    let mut first = engine.open(&book, layout, None).unwrap();
+    first.save_cache().unwrap();
+    let (first_cached, pages) = (first.stats.layout_cached, first.page_count());
+    drop(first);
+    let mut again = engine.open(&book, layout, None).unwrap();
+    let (cached, again_pages) = (again.stats.layout_cached, again.page_count());
+    drop(again);
+    engine.set_storage_factor_for_test(1.0);
+    engine.set_cache_for_test(original_cache, 64 << 20).unwrap();
+    assert!(!first_cached, "the first open lays the book out");
+    assert!(cached, "the reopen lays the book out again");
+    assert_eq!(again_pages, pages);
 }
 
 #[test]

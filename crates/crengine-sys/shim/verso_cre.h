@@ -228,6 +228,12 @@ int verso_cre_load_html(VersoCreDoc *doc, const char *html, int html_len,
 
 /* Lays out the book (if anything changed since the last call). */
 void verso_cre_render(VersoCreDoc *doc);
+/* 1 when the last layout laid the book out, 0 when it reused the cached
+ * layout or the one it had. */
+int verso_cre_laid_out(VersoCreDoc *doc);
+/* Scales crengine's in-memory storage limits for documents opened after the
+ * call (1 by default). For tests. */
+void verso_cre_set_storage_factor(float factor);
 
 int verso_cre_page_count(VersoCreDoc *doc);
 /* 0-based. */

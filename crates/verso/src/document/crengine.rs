@@ -346,6 +346,12 @@ impl CreEngine {
         Ok(())
     }
 
+    /// Scales crengine's in-memory storage limits for books opened after this.
+    #[cfg(test)]
+    pub(crate) fn set_storage_factor_for_test(&self, factor: f32) {
+        unsafe { sys::verso_cre_set_storage_factor(factor) };
+    }
+
     /// The registered font faces, listed once at start: fonts are registered
     /// only then.
     pub fn fonts(&self) -> &[FontFace] {
@@ -455,17 +461,19 @@ impl CreEngine {
         let (t, parsed_cpu) = (Instant::now(), crate::perf::thread_cpu());
         unsafe { sys::verso_cre_render(raw) };
         doc.stats.layout_ms = t.elapsed().as_millis() as u32;
+        doc.stats.layout_cached = unsafe { sys::verso_cre_laid_out(raw) } == 0;
         let layout_cpu = crate::perf::thread_cpu().saturating_sub(parsed_cpu);
         anyhow::ensure!(doc.page_count() > 0, "book has no readable pages");
         let pages = doc.page_count();
         log::info!(
-            "opened {}: parse {} ms, layout {} ms, {} pages, CPU {} + {} ms",
+            "opened {}: parse {} ms, layout {} ms, {} pages, CPU {} + {} ms{}",
             path.display(),
             doc.stats.load_ms,
             doc.stats.layout_ms,
             pages,
             parsed_cpu.saturating_sub(cpu).as_millis(),
             layout_cpu.as_millis(),
+            if doc.stats.layout_cached { ", cached layout" } else { "" },
         );
         Ok(doc)
     }
@@ -478,6 +486,8 @@ pub struct OpenStats {
     pub load_ms: u32,
     /// Laying out all pages.
     pub layout_ms: u32,
+    /// The layout came from the cache file.
+    pub layout_cached: bool,
 }
 
 pub struct CreDocument {

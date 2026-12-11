@@ -698,6 +698,27 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
         "        lUInt32 newCRC = buf.getCRC();",
         "        lUInt32 newCRC = lStr_crc32( 0, buf.buf(), buf.pos() - 4 );",
     ),
+    // A book reopened from its cache reads its node data first, and
+    // loadNodeData() resets every element's font index before the style
+    // storage is read. That fills zeroed style chunks the load then replaces,
+    // so the reset never has an effect, except past the storage's in-memory
+    // limit (about 290,000 nodes, a huge FB2): there compact() swaps the
+    // zeroed chunks into the cache file over the saved styles. The reopen
+    // then finds no styles, its style hash never matches and every open lays
+    // the whole book out again (GitHub #40).
+    ("crengine/src/lvtinydom.cpp", "                setNodeFontIndex( list[i][j]._handle._dataIndex, 0 );\n", ""),
+    // Whether the last Render() laid the book out, or reused the cached layout
+    // (or the one it already had), for Verso's open timings.
+    (
+        "crengine/include/lvdocview.h",
+        "    LVDocViewCallback * getCallback( ) { return m_callback; }",
+        "    LVDocViewCallback * getCallback( ) { return m_callback; }\n    /// Verso: whether the last Render() laid the book out.\n    bool versoLaidOut() const { return m_verso_laid_out; }\n    bool m_verso_laid_out = false;",
+    ),
+    (
+        "crengine/src/lvdocview.cpp",
+        "\t\tif ( did_rerender ) {",
+        "\t\tm_verso_laid_out = did_rerender;\n\t\tif ( did_rerender ) {",
+    ),
     // Background pre-layout must not evict or displace MRU index 0 (the reader's
     // open or last-read book): keep index 0 pinned while keep-top mode is on,
     // inserting/moving other books at index 1 instead.

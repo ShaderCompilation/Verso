@@ -219,6 +219,8 @@ unsafe extern "C" {
         lang: *const c_char,
     ) -> c_int;
     pub fn verso_cre_render(doc: *mut VersoCreDoc);
+    pub fn verso_cre_laid_out(doc: *mut VersoCreDoc) -> c_int;
+    pub fn verso_cre_set_storage_factor(factor: f32);
 
     pub fn verso_cre_page_count(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_current_page(doc: *mut VersoCreDoc) -> c_int;
