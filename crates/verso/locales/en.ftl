@@ -2137,7 +2137,9 @@ text-sheet-word-spacing-cap = WORD SPACING
 text-sheet-word-spacing = Word spacing
 text-sheet-alignment-cap = ALIGNMENT
 text-sheet-paragraphs-cap = PARAGRAPHS
-text-sheet-paragraphs = Paragraphs
+# Under Paragraphs: the gap between paragraphs with Spaced or Both.
+text-sheet-paragraph-spacing = Spacing
+text-sheet-paragraph-spacing-cap = PARAGRAPH SPACING
 text-sheet-hyphenation = Hyphenation
 text-sheet-book-styles = Book styles
 text-sheet-book-margins = Book margins

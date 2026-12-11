@@ -82,7 +82,7 @@ pub fn key(
     let px = t.font_px(dpi as f32);
     let g = p.geometry(layout.width as i32, layout.height as i32, dpi as f32);
     let text = format!(
-        "{}|{font_hash:08x}|{}x{}@{dpi}|{:?}|{:?}|{}|{}|{px}|{}|{}|{}|{:?}|{}|{:?}|{}|{}|{}|{},{},{}|{language}",
+        "{}|{font_hash:08x}|{}x{}@{dpi}|{:?}|{:?}|{}|{}|{px}|{}|{}|{}|{:?}|{}|{}|{:?}|{}|{}|{}|{},{},{}|{language}",
         env!("CARGO_PKG_VERSION"),
         layout.width,
         layout.height,
@@ -95,6 +95,7 @@ pub fn key(
         t.word_spacing,
         t.paragraphs,
         t.spaced_indent,
+        t.paragraph_spacing,
         t.alignment,
         t.hyphenate,
         t.book_styles,
@@ -987,6 +988,7 @@ mod tests {
             Typography { word_spacing: 90, ..t.clone() },
             Typography { paragraphs: super::super::Paragraphs::Spaced, ..t.clone() },
             Typography { spaced_indent: true, ..t.clone() },
+            Typography { paragraph_spacing: 100, ..t.clone() },
             Typography { alignment: super::super::Alignment::Left, ..t.clone() },
             Typography { alignment: super::super::Alignment::Justify, ..t.clone() },
             Typography { hyphenate: false, ..t.clone() },

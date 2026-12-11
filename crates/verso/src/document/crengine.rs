@@ -549,6 +549,7 @@ impl CreDocument {
                 Paragraphs::Spaced if t.spaced_indent => 3,
                 Paragraphs::Spaced => 2,
             },
+            paragraph_spacing: t.paragraph_spacing,
             hyphenate: t.hyphenate as c_int,
             book_styles: t.book_styles as c_int,
             book_margins: t.book_margins as c_int,

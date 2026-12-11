@@ -166,7 +166,7 @@ impl Screen for TextScreen {
                 Paragraphs::Spaced => self.typography.spaced_indent,
             };
             let para_gap = match self.typography.paragraphs {
-                Paragraphs::Spaced => size * 0.6,
+                Paragraphs::Spaced => size * self.typography.paragraph_spacing as f32 / 100.0,
                 Paragraphs::Book | Paragraphs::Indented => 0.0,
             };
             let justify = self.typography.alignment != Alignment::Left;

@@ -32,6 +32,8 @@ typedef struct VersoCreTypography {
     int word_spacing;
     /* 0 the book's, 1 indented without gaps, 2 gaps without indent. */
     int paragraphs;
+    /* With paragraphs 2 and 3, the gap after a paragraph in percent of an em. */
+    int paragraph_spacing;
     int hyphenate;
     /* The book's own CSS. */
     int book_styles;

@@ -80,6 +80,7 @@ pub struct VersoCreTypography {
     pub gamma_index: c_int,
     pub word_spacing: c_int,
     pub paragraphs: c_int,
+    pub paragraph_spacing: c_int,
     pub hyphenate: c_int,
     pub book_styles: c_int,
     pub book_margins: c_int,
@@ -764,6 +765,7 @@ mod tests {
                     gamma_index: 15,
                     word_spacing: 100,
                     paragraphs: 1, // Indent: p { text-indent: 1.2em !important; ... }
+                    paragraph_spacing: 60,
                     hyphenate: 0,
                     book_styles,
                     book_margins,
@@ -805,7 +807,8 @@ mod tests {
 
     /// Only a paragraph that follows another gets the Paragraphs indent, and
     /// no indent (the setting's or the book's) moves a centered or
-    /// right-aligned line. Each paragraph starts with a swatch to measure.
+    /// right-aligned line; Spaced puts `paragraph_spacing` between them.
+    /// Each paragraph starts with a swatch to measure.
     #[test]
     fn paragraph_indent_skips_first_and_centered_paragraphs() {
         let _guard = CRE_LOCK.lock().unwrap();
@@ -843,14 +846,14 @@ mod tests {
         let clang = CString::new("en").unwrap();
         let cface = CString::new("serif").unwrap();
 
-        let left_x = |buf: &[u8], w: i32, h: i32, target: [u8; 3]| -> i32 {
+        // A swatch's top left corner.
+        let corner = |buf: &[u8], w: i32, h: i32, target: [u8; 3]| -> (i32, i32) {
             (0..h)
                 .flat_map(|y| (0..w).map(move |x| (x, y)))
                 .find(|&(x, y)| {
                     let i = ((y * w + x) * 4) as usize;
                     (0..3).all(|c| (buf[i + c] as i32 - target[c] as i32).abs() <= 4)
                 })
-                .map(|(x, _)| x)
                 .unwrap_or_else(|| panic!("missing swatch {target:?}"))
         };
 
@@ -870,8 +873,9 @@ mod tests {
                 ),
                 0
             );
-            // Book, Indent, Spaced, Both.
-            for paragraphs in 0..4 {
+            // Book, Indent, Spaced, Both, then Spaced with wider gaps.
+            let mut spaced_gaps = Vec::new();
+            for (paragraphs, paragraph_spacing) in [(0, 60), (1, 60), (2, 60), (3, 60), (2, 100), (2, 200)] {
                 let typo = VersoCreTypography {
                     face: cface.as_ptr(),
                     px: 20,
@@ -885,6 +889,7 @@ mod tests {
                     gamma_index: 15,
                     word_spacing: 100,
                     paragraphs,
+                    paragraph_spacing,
                     hyphenate: 0,
                     book_styles: 1,
                     book_margins: 1,
@@ -892,7 +897,10 @@ mod tests {
                 assert_eq!(verso_cre_typography(doc, &typo), 0);
                 let mut rgba = vec![0u8; (w * h * 4) as usize];
                 assert_eq!(verso_cre_draw_rgba(doc, rgba.as_mut_ptr(), w, h, w * 4, 0), 0);
-                let x: Vec<i32> = colors.iter().map(|c| left_x(&rgba, w, h, *c)).collect();
+                let (x, y): (Vec<i32>, Vec<i32>) = colors.iter().map(|c| corner(&rgba, w, h, *c)).unzip();
+                if paragraphs == 2 {
+                    spaced_gaps.push(y[1] - y[0]);
+                }
 
                 assert_eq!(x[0], margin, "first paragraph stays flush (paragraphs={paragraphs})");
                 let indents = paragraphs == 1 || paragraphs == 3;
@@ -900,6 +908,7 @@ mod tests {
                 assert_eq!(x[3], x[2], "centered line ignores the indent (paragraphs={paragraphs})");
                 assert_eq!(x[5], x[4], "right-aligned line ignores the indent (paragraphs={paragraphs})");
             }
+            assert!(spaced_gaps.is_sorted() && spaced_gaps[0] < spaced_gaps[2], "gaps grow: {spaced_gaps:?}");
             verso_cre_free(doc);
         }
         let _ = std::fs::remove_dir_all(&dir);

@@ -2384,11 +2384,15 @@ static void apply_typography(VersoCreDoc *doc, const VersoCreTypography *t) {
     if (t->paragraphs == 1)
         css << "\np { text-indent: 0 !important; margin-top: 0 !important; margin-bottom: 0 !important; }"
                "\np + p { text-indent: 1.2em !important; }";
-    else if (t->paragraphs == 2)
-        css << "\np { text-indent: 0 !important; margin-top: 0 !important; margin-bottom: 0.6em !important; }";
-    else if (t->paragraphs == 3)
-        css << "\np { text-indent: 0 !important; margin-top: 0 !important; margin-bottom: 0.6em !important; }"
-               "\np + p { text-indent: 1.2em !important; }";
+    else if (t->paragraphs == 2 || t->paragraphs == 3) {
+        // lString8 has no float output: write percent/100 as "1.05em".
+        int gap = t->paragraph_spacing < 0 ? 0 : t->paragraph_spacing;
+        css << "\np { text-indent: 0 !important; margin-top: 0 !important; margin-bottom: "
+            << lString8::itoa(gap / 100) << "." << lString8::itoa(gap % 100 / 10) << lString8::itoa(gap % 10)
+            << "em !important; }";
+        if (t->paragraphs == 3)
+            css << "\np + p { text-indent: 1.2em !important; }";
+    }
     if (!t->book_margins)
         css << "\nbody { margin: 0 !important; padding: 0 !important; }";
     v->setStyleSheet(css, false);

@@ -72,6 +72,8 @@ struct Number {
     get: fn(&Typography) -> i32,
     set: fn(&mut Typography, i32),
     show: fn(i32, L10n) -> String,
+    /// Whether the setting does anything now; off grays the stepper.
+    enabled: fn(&Typography) -> bool,
 }
 
 pub struct TextSheet {

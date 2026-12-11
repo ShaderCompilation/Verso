@@ -118,6 +118,10 @@ impl TextSheet {
             }
             if let Some(i) = self.paragraphs.on_gesture(g) {
                 (_, t.paragraphs, t.spaced_indent) = PARAGRAPHS[i];
+                // Spacing turns on and off with it.
+                for (_, n) in &mut self.numbers {
+                    n.sync(t, self.l10n);
+                }
             }
             if let Some(on) = self.book_margins.on_gesture(g) {
                 t.book_margins = on;

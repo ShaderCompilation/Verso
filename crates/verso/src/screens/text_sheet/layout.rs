@@ -65,9 +65,20 @@ impl TextSheet {
         };
         let margins_h = body_gap + t.hairline + div_gap + toggle_h;
         let format_h = if wide {
-            top_pad + head_h + head_gap + field_h + body_gap + ctl_h + margins_h + bottom_pad
+            top_pad + head_h + head_gap + field_h + body_gap + field_h + margins_h + bottom_pad
         } else {
-            top_pad + head_h + head_gap + ctl_h + body_gap + field_h + body_gap + field_h + margins_h + bottom_pad
+            top_pad
+                + head_h
+                + head_gap
+                + ctl_h
+                + body_gap
+                + field_h
+                + body_gap
+                + field_h
+                + body_gap
+                + ctl_h
+                + margins_h
+                + bottom_pad
         };
 
         let panel_text = screen.split_bottom(text_h).0;
@@ -136,7 +147,7 @@ impl TextSheet {
 
         // Tab 2 (Format).
         let mut y = panel_format.y + top_pad + head_h + head_gap;
-        let (word_spacing_rect, alignment_rect, paragraphs_rect) = if wide {
+        let (word_spacing_rect, alignment_rect, paragraphs_rect, paragraph_spacing_rect) = if wide {
             let gap = t.mm(3.0);
             let ws_w = ((cw - gap) as f32 / 2.45).round() as i32;
             let align_w = cw - gap - ws_w;
@@ -147,11 +158,13 @@ impl TextSheet {
             let ws_rect = Rect::new(m, cy, ws_w, ctl_h);
             let align_rect = Rect::new(ax, cy, align_w, ctl_h);
             y += field_h + body_gap;
-            let label_w = t.mm(23.0);
-            inline_labels.push((TAB_FORMAT, Rect::new(m, y, label_w, ctl_h), l10n.t("text-sheet-paragraphs")));
-            let para_x = m + label_w + gap;
-            let para_rect = Rect::new(para_x, y, screen.right() - m - para_x, ctl_h);
-            (ws_rect, align_rect, para_rect)
+            // Paragraph spacing under Word spacing, Paragraphs under Alignment.
+            captions.push((TAB_FORMAT, Rect::new(m, y, ws_w, caption_h), l10n.t("text-sheet-paragraph-spacing-cap")));
+            captions.push((TAB_FORMAT, Rect::new(ax, y, align_w, caption_h), l10n.t("text-sheet-paragraphs-cap")));
+            let cy = y + caption_h + caption_gap;
+            let ps_rect = Rect::new(m, cy, ws_w, ctl_h);
+            let para_rect = Rect::new(ax, cy, align_w, ctl_h);
+            (ws_rect, align_rect, para_rect, ps_rect)
         } else {
             let gap = t.mm(3.0);
             let ctl_w = (cw - t.mm(26.0)).min(t.mm(62.0));
@@ -167,9 +180,13 @@ impl TextSheet {
             y += field_h + body_gap;
             captions.push((TAB_FORMAT, Rect::new(m, y, cw, caption_h), l10n.t("text-sheet-paragraphs-cap")));
             let para_rect = Rect::new(m, y + caption_h + caption_gap, cw, ctl_h);
-            (ws_rect, align_rect, para_rect)
+            y += field_h + body_gap;
+            let ps_rect = Rect::new(ws_rect.x, y, ctl_w, ctl_h);
+            let label = l10n.t("text-sheet-paragraph-spacing");
+            inline_labels.push((TAB_FORMAT, Rect::new(m, y, ps_rect.x - m - gap, ctl_h), label));
+            (ws_rect, align_rect, para_rect, ps_rect)
         };
-        let margins_divider = Rect::new(m, paragraphs_rect.bottom() + body_gap, cw, t.hairline);
+        let margins_divider = Rect::new(m, paragraph_spacing_rect.bottom() + body_gap, cw, t.hairline);
         let margins_cell = Rect::new(m, margins_divider.bottom() + div_gap, cw, toggle_h);
         let book_margins = ToggleCell::new(l10n.t("text-sheet-book-margins"), typography.book_margins, margins_cell, t);
 
@@ -183,7 +200,7 @@ impl TextSheet {
                       show: fn(i32, L10n) -> String| {
             let mut stepper = Stepper::new(sign("−"), sign("+"), "");
             stepper.place(rect, side_w);
-            let mut n = Number { label, stepper, steps, get, set, show };
+            let mut n = Number { label, stepper, steps, get, set, show, enabled: |_| true };
             n.sync(typography, l10n);
             (tab, n)
         };
@@ -237,6 +254,20 @@ impl TextSheet {
                 |t, v| t.word_spacing = v,
                 |v, _| format!("{v}%"),
             ),
+            {
+                let (tab, mut n) = number(
+                    TAB_FORMAT,
+                    "Paragraph spacing",
+                    paragraph_spacing_rect,
+                    Typography::PARAGRAPH_SPACING,
+                    |t| t.paragraph_spacing,
+                    |t, v| t.paragraph_spacing = v,
+                    |v, _| format!("{v}%"),
+                );
+                n.enabled = |t| t.paragraphs == Paragraphs::Spaced;
+                n.sync(typography, l10n);
+                (tab, n)
+            },
         ];
 
         let selected = Alignment::ALL.iter().position(|&a| a == typography.alignment).unwrap_or(0);

@@ -2205,7 +2205,6 @@ text-sheet-word-spacing-cap = МЕЖСЛОВНЫЙ
 text-sheet-word-spacing = Пробелы
 text-sheet-alignment-cap = ВЫРАВНИВАНИЕ
 text-sheet-paragraphs-cap = АБЗАЦЫ
-text-sheet-paragraphs = Абзацы
 text-sheet-hyphenation = Переносы
 text-sheet-book-styles = Стили книги
 text-sheet-book-margins = Поля книги

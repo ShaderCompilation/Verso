@@ -156,6 +156,9 @@ pub struct Typography {
     /// rollback ignores it, but an unknown value would reset all of
     /// `typography`.
     pub spaced_indent: bool,
+    /// With `Paragraphs::Spaced`, the gap after a paragraph in percent of an
+    /// em. A field of its own for the same reason as `spaced_indent`.
+    pub paragraph_spacing: i32,
     pub alignment: Alignment,
     pub hyphenate: bool,
     /// The book's own CSS (sizes, indents, colours); off uses only Verso's.
@@ -179,6 +182,7 @@ impl Default for Typography {
             word_spacing: 100,
             paragraphs: Paragraphs::Book,
             spaced_indent: false,
+            paragraph_spacing: 60,
             alignment: Alignment::Book,
             hyphenate: true,
             book_styles: true,
@@ -254,6 +258,7 @@ impl Typography {
     pub const CONTRAST: Steps = Steps::new(-5, 16, 1);
     pub const LINE_SPACING: Steps = Steps::new(90, 200, 5);
     pub const WORD_SPACING: Steps = Steps::new(50, 200, 10);
+    pub const PARAGRAPH_SPACING: Steps = Steps::new(20, 200, 10);
 
     pub fn normalize(&mut self) {
         self.size_pt = self.clamped_size();
@@ -261,6 +266,7 @@ impl Typography {
         self.contrast = Self::CONTRAST.clamp(self.contrast);
         self.line_spacing = Self::LINE_SPACING.clamp(self.line_spacing);
         self.word_spacing = Self::WORD_SPACING.clamp(self.word_spacing);
+        self.paragraph_spacing = Self::PARAGRAPH_SPACING.clamp(self.paragraph_spacing);
     }
     /// The engine's font size in pixels.
     pub fn font_px(&self, dpi: f32) -> i32 {

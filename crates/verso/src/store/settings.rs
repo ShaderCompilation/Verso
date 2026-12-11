@@ -903,6 +903,7 @@ mod tests {
             (settings.typography.size_pt, settings.typography.alignment),
             (11.0, crate::document::Alignment::Book)
         );
+        assert_eq!(settings.typography.paragraph_spacing, 60, "the gap Spaced always had");
         let json = serde_json::to_string(&settings)?;
         assert!(!json.contains("footer") && !json.contains(r#""margins":2"#), "{json}");
         let mut restored: Settings = serde_json::from_str(&json)?;

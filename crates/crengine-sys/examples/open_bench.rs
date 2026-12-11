@@ -65,6 +65,7 @@ fn main() {
             gamma_index: 15,
             word_spacing: 100,
             paragraphs: 0,
+            paragraph_spacing: 60,
             hyphenate: 1,
             book_styles: 1,
             book_margins: 1,

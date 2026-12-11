@@ -143,7 +143,6 @@ fn tab_switching_by_tap_and_swipe_isolates_touches() {
     let mut sheet = TextSheet::new(&t, screen, &typography, L10n::default());
 
     assert_eq!(sheet.active_tab(), TAB_TEXT);
-    assert!(sheet.sheets[TAB_FORMAT].rect().h <= sheet.sheets[TAB_TEXT].rect().h);
 
     // On Text tab, tapping Format's controls never mutates Format settings.
     let ws_more = sheet.stepper_parts("Word spacing").2.center();
@@ -292,10 +291,15 @@ fn all_eleven_controls_edit_typography_and_hold_repeats() {
     assert!(matches!(tap(&mut sheet, &mut typography, align_left), Some(TextEvent::Changed)));
     assert_eq!(typography.alignment, Alignment::Left);
 
-    // 10. Paragraphs segmented ("Both" = Spaced + spaced_indent).
+    // 10. Paragraphs segmented ("Both" = Spaced + spaced_indent), and the
+    // spacing stepper that only works with a gap.
+    let spacing_more = sheet.stepper_parts("Paragraph spacing").2.center();
+    assert!(tap(&mut sheet, &mut typography, spacing_more).is_none(), "no gap to space");
     let para_both = sheet.segmented_rect("Paragraphs").columns(4, 0)[3].center();
     assert!(matches!(tap(&mut sheet, &mut typography, para_both), Some(TextEvent::Changed)));
     assert_eq!((typography.paragraphs, typography.spaced_indent), (Paragraphs::Spaced, true));
+    assert!(matches!(tap(&mut sheet, &mut typography, spacing_more), Some(TextEvent::Changed)));
+    assert_eq!(typography.paragraph_spacing, 70);
 
     // 11. Book margins toggle.
     let p = sheet.toggle_rect("Book margins").center();

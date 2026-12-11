@@ -1,4 +1,5 @@
 //! [smaller] value [larger], in a pill outline. Holding a side repeats.
+//! A disabled stepper is gray and ignores touches, a held press included.
 
 use std::time::{Duration, Instant};
 
@@ -33,6 +34,8 @@ pub struct Stepper {
     pub value: String,
     pub can_less: bool,
     pub can_more: bool,
+    /// Off: gray, and touches do nothing.
+    pub enabled: bool,
     rect: Rect,
     side_w: i32,
     pressed: Option<Step>,
@@ -47,6 +50,7 @@ impl Stepper {
             value: value.into(),
             can_less: true,
             can_more: true,
+            enabled: true,
             rect: Rect::default(),
             side_w: 0,
             pressed: None,
@@ -65,7 +69,7 @@ impl Stepper {
     }
 
     pub fn pressed(&self) -> Option<Step> {
-        self.pressed
+        self.pressed.filter(|_| self.enabled)
     }
 
     /// The smaller side, the value and the larger side.
@@ -82,7 +86,9 @@ impl Stepper {
 
     fn side_at(&self, p: Point) -> Option<Step> {
         let (less, _, more) = self.sides();
-        if less.contains(p) && self.can_less {
+        if !self.enabled {
+            None
+        } else if less.contains(p) && self.can_less {
             Some(Step::Less)
         } else if more.contains(p) && self.can_more {
             Some(Step::More)
@@ -92,6 +98,12 @@ impl Stepper {
     }
 
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<Step> {
+        if !self.enabled {
+            // A press that was under way must not outlive being disabled.
+            self.pressed = None;
+            self.repeat_at = None;
+            return None;
+        }
         match *g {
             Gesture::Down(p) => {
                 self.pressed = self.side_at(p);
@@ -117,11 +129,16 @@ impl Stepper {
 
     /// When `on_tick` wants to be called (while a side is held).
     pub fn deadline(&self) -> Option<Instant> {
-        self.repeat_at
+        self.repeat_at.filter(|_| self.enabled)
     }
 
     pub fn on_tick(&mut self, now: Instant) -> Option<Step> {
         let at = self.repeat_at?;
+        if !self.enabled {
+            self.pressed = None;
+            self.repeat_at = None;
+            return None;
+        }
         if now < at {
             return None;
         }
@@ -147,12 +164,12 @@ impl Stepper {
         for (side, step, label, enabled) in
             [(less, Step::Less, &self.less, self.can_less), (more, Step::More, &self.more, self.can_more)]
         {
-            let fg = if self.pressed == Some(step) {
+            let fg = if self.pressed() == Some(step) {
                 let pill = side.inset(inset);
                 cx.canvas.fill_rounded_rect(pill, pill.h as f32 / 2.0, INK_FILL);
                 cx.hint(side, RefreshMode::Fast);
                 PAPER
-            } else if enabled {
+            } else if enabled && self.enabled {
                 INK
             } else {
                 INK3
@@ -164,8 +181,9 @@ impl Stepper {
             |x: i32| Rect::new(x - t.hairline / 2, self.rect.y + div_inset, t.hairline, self.rect.h - 2 * div_inset);
         cx.fill(divider(less.right()), LINE);
         cx.fill(divider(more.x), LINE);
-        cx.line(&self.value, t.button, middle, HAlign::Center);
-        cx.canvas.stroke_rounded_rect(self.rect, radius, t.border as f32, INK);
+        let (value, outline) = if self.enabled { (t.button, INK) } else { (t.button.gray(INK3), LINE) };
+        cx.line(&self.value, value, middle, HAlign::Center);
+        cx.canvas.stroke_rounded_rect(self.rect, radius, t.border as f32, outline);
     }
 }
 
@@ -220,6 +238,24 @@ mod tests {
         let p = Point::new(20, 50);
         s.on_gesture(&Gesture::Down(p));
         assert_eq!(s.on_gesture(&Gesture::Tap(p)), None);
+    }
+
+    #[test]
+    fn a_disabled_stepper_ignores_taps_and_drops_a_held_press() {
+        let mut s = stepper();
+        let p = Point::new(580, 50);
+        s.enabled = false;
+        s.on_gesture(&Gesture::Down(p));
+        assert_eq!(s.on_gesture(&Gesture::Tap(p)), None);
+        s.enabled = true;
+        s.on_gesture(&Gesture::Down(p));
+        assert_eq!(s.on_gesture(&Gesture::LongPress(p)), Some(Step::More));
+        let next = s.deadline().expect("repeating");
+        s.enabled = false;
+        assert_eq!((s.deadline(), s.pressed()), (None, None));
+        assert_eq!(s.on_tick(next), None);
+        s.enabled = true;
+        assert_eq!(s.on_tick(next + REPEAT), None, "the press doesn't come back");
     }
 
     #[test]
