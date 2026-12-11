@@ -217,16 +217,11 @@ fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
     }
 }
 
-/// KNOWN BUG (property hunt): `clean_label` is documented idempotent, but a
-/// control char dropped after `strip_label_prefix` can reassemble a "Page "/"p. "
-/// prefix: "Pa\x00ge 12" cleans to "Page 12", which cleans again to "12".
-/// Fix (not done here): strip the prefix again after dropping control chars, or
-/// treat control chars as whitespace when checking the prefix boundary.
-/// `runs` is raised and the token pool weighted toward prefix fragments +
-/// control chars so the bug shape is found on essentially every seed (at the
-/// default 100 runs detection was unreliable: 1 hit in a measured batch of 6).
+/// `clean_label` runs at build and again at display, so it must be
+/// idempotent. The token pool is weighted toward prefix fragments and control
+/// chars, and `runs` raised, because a dropped control char that joins a
+/// "Page "/"p. " prefix is a narrow shape ("Pa\x00ge 12").
 #[tear_pbt::test(runs = 500)]
-#[should_panic(expected = "Minimal counterexample")]
 fn clean_label_is_idempotent_and_well_formed() {
     use tear_pbt::prelude::*;
 
@@ -259,10 +254,8 @@ fn clean_label_is_idempotent_and_well_formed() {
         prop_assert_eq!(trimmed, once.as_str(), "edge whitespace in {once:?} from {raw:?}");
         prop_assert!(!once.contains("  "), "multi-space run in {once:?} from {raw:?}");
     })
-    // Pinned so the known bug fails deterministically on every seed; random
-    // detection at 500 runs was still unreliable.
-    .xfail_example("page\0 Pa".to_string())
-    .failure_dir("none")
+    // The minimal case the property found, checked on every run.
+    .example("page\0 Pa".to_string())
     .check();
 }
 

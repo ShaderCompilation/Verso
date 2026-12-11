@@ -605,7 +605,11 @@ fn clean_label(raw: &str) -> String {
     let mut out = String::new();
     let mut count = 0;
     let mut in_space = false;
-    for ch in strip_label_prefix(raw).chars() {
+    // Control characters are dropped before the prefix is stripped: dropping
+    // them after could join a new prefix ("Pa\0ge 12"), and cleaning twice
+    // (at build and at display) would then disagree.
+    let kept: String = bound_raw_label(raw).chars().filter(|&c| c.is_whitespace() || !c.is_control()).collect();
+    for ch in strip_label_prefix(&kept).chars() {
         if ch.is_whitespace() {
             in_space = !out.is_empty();
         } else if !ch.is_control() {
