@@ -630,11 +630,12 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
         }
     }
     // Selected shows the named picture where pictures show at all, and
-    // leaves LAST unwritten; an empty list or one that doesn't load (the
-    // list below also lacks the named b.png) falls back to the cover.
+    // leaves LAST unwritten; an empty list, one without the named b.png,
+    // and one whose named picture doesn't load all fall back to the cover.
     // Present the InOrder table's last pick first, as a real sleep would,
     // so its pending name isn't written from under Selected.
     books.after_sleep_present();
+    let bad_b = Ready { name: "b.png".into(), path: bad.path.clone() };
     for (setting, expected) in table {
         show_selected(&mut books, setting, &ready);
         books.reader = None;
@@ -644,7 +645,7 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
         assert_eq!([home, reading], expected.map(|cell| if cell == "a" { "b" } else { cell }), "{setting:?}");
         books.after_sleep_present();
         assert!(!cache.join(sleep::LAST).exists(), "LAST is not written for Selected");
-        for list in [&[][..], std::slice::from_ref(&bad)] {
+        for list in [&[][..], std::slice::from_ref(&bad), std::slice::from_ref(&bad_b)] {
             show_selected(&mut books, setting, list);
             books.reader = None;
             assert_eq!(shown(&mut books), "cover", "{setting:?}");
