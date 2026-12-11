@@ -645,6 +645,16 @@ fn copy_dir(from: &Path, to: &Path) {
 
 /// Small fixes to crengine: (file, text to find, replacement).
 const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
+    // HarfBuzz light shaping caches each character's width by (previous,
+    // character, next). crengine's hash for that key folds into the same
+    // low bits for every previous character, so lookups walk long chains on
+    // real prose; it doubled layout time on a large Russian FB2 (#40). Mix
+    // the whole key instead; the widths, and so the layout, don't change.
+    (
+        "crengine/src/lvfntman.cpp",
+        "    lUInt32 hash = getHash( (lUInt64)triplet.Char\n                        + (((lUInt64)triplet.prevChar)<<16)\n                        + (((lUInt64)triplet.nextChar)<<32) );\n    return hash;",
+        "    // Verso: the original sum lost prevChar (and most of nextChar) in the\n    // low bits that pick a bucket, so triplets chained by (Char, nextChar).\n    lUInt64 h = (lUInt64)triplet.Char | ((lUInt64)triplet.prevChar << 21)\n              | ((lUInt64)triplet.nextChar << 42);\n    h ^= h >> 33;\n    h *= 0xff51afd7ed558ccdULL;\n    h ^= h >> 33;\n    h *= 0xc4ceb9fe1a85ec53ULL;\n    h ^= h >> 33;\n    return (lUInt32)h;",
+    ),
     // Verso registers fonts from a list of their faces written on an earlier
     // start, so it doesn't open every font file each time (93 took 0.4–1.3 s
     // on the Kindle). Registering only some fonts instead would change
