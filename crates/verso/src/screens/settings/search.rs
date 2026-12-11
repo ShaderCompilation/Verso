@@ -575,6 +575,29 @@ mod tests {
         assert!(names("ifi").is_empty() && names("").is_empty());
     }
 
+    /// The Pictures page's Picture row indexes the picker as a page, never
+    /// as a row — reachable even while the row is disabled (Shuffle, or
+    /// Book cover). Order, Fit and Background are rows of the Pictures
+    /// page now.
+    #[test]
+    fn the_sleep_picture_picker_is_a_page_entry_not_a_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        let t = Theme::for_dpi(300);
+        // Book cover and Shuffle: the row is disabled, the page is found.
+        let index = index(&t, SCREEN, &env(&store));
+        assert!(found(&index, "Sleep picture").contains(&(PageId::SleepPicture, None)));
+        assert!(!found(&index, "Picture").contains(&(PageId::SleepOptions, Some("picture"))));
+        assert!(found(&index, "photo").contains(&(PageId::SleepPicture, None)), "by its keywords");
+        assert!(found(&index, "Pictures").contains(&(PageId::SleepOptions, None)), "the Pictures page");
+        // Selected: still a page entry, not a row.
+        store.update_settings(|s| s.sleep_order = crate::store::SleepOrder::Selected).unwrap();
+        let index = super::index(&t, SCREEN, &env(&store));
+        assert!(found(&index, "Sleep picture").contains(&(PageId::SleepPicture, None)));
+        assert!(!found(&index, "Picture").contains(&(PageId::SleepOptions, Some("picture"))));
+        assert!(found(&index, "single").contains(&(PageId::SleepOptions, Some("order"))), "Order's own entry");
+    }
+
     /// Rows their page hides now aren't found.
     #[test]
     fn hidden_rows_are_not_found() {

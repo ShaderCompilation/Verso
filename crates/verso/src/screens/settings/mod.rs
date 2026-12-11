@@ -67,6 +67,8 @@ pub enum PageId {
     Advanced,
     DarkMode,
     SleepScreen,
+    SleepOptions,
+    SleepPicture,
     Language,
     Translate,
     LibraryFolders,
@@ -103,7 +105,7 @@ impl PageId {
     ];
 
     /// The categories, then the deeper pages.
-    pub const ALL: [PageId; 30] = [
+    pub const ALL: [PageId; 32] = [
         Self::Reading,
         Self::Display,
         Self::Library,
@@ -114,6 +116,8 @@ impl PageId {
         Self::Advanced,
         Self::DarkMode,
         Self::SleepScreen,
+        Self::SleepOptions,
+        Self::SleepPicture,
         Self::Language,
         Self::Translate,
         Self::LibraryFolders,
@@ -154,6 +158,8 @@ impl PageId {
             Self::Advanced => "Advanced",
             Self::DarkMode => "Dark mode",
             Self::SleepScreen => "Sleep screen",
+            Self::SleepOptions => "Pictures",
+            Self::SleepPicture => "Sleep picture",
             Self::Language => "Language",
             Self::Translate => "Translate",
             Self::LibraryFolders => "Library folders",
@@ -193,6 +199,8 @@ impl PageId {
             Self::Advanced => "settings-page-advanced",
             Self::DarkMode => "settings-page-dark-mode",
             Self::SleepScreen => "settings-page-sleep-screen",
+            Self::SleepOptions => "settings-page-sleep-options",
+            Self::SleepPicture => "settings-page-sleep-picture",
             Self::Language => "settings-page-language",
             Self::Translate => "settings-page-translate",
             Self::LibraryFolders => "settings-page-library-folders",
@@ -245,7 +253,7 @@ impl PageId {
             Self::Help => Icon::Info,
             Self::Advanced => Icon::Settings,
             Self::DarkMode => Icon::Moon,
-            Self::SleepScreen => Icon::Portrait,
+            Self::SleepScreen | Self::SleepOptions | Self::SleepPicture => Icon::Portrait,
             Self::Translate | Self::Language => Icon::Globe,
             Self::TopDrawer | Self::Interface | Self::KeyboardLayouts => Icon::Menu,
             Self::Highlights => Icon::Highlighter,
@@ -256,6 +264,8 @@ impl PageId {
     /// The page with the link to this one; None for the list's categories.
     pub fn parent(self) -> Option<PageId> {
         match self {
+            Self::SleepPicture => Some(Self::SleepOptions),
+            Self::SleepOptions => Some(Self::SleepScreen),
             Self::SleepScreen | Self::Interface => Some(Self::Display),
             Self::DarkMode | Self::TopDrawer | Self::InterfaceFont | Self::KeyboardLayouts | Self::Language => {
                 Some(Self::Interface)
@@ -293,6 +303,8 @@ impl PageId {
             Self::Help => "settings-kw-help",
             Self::DarkMode => "settings-kw-dark-mode",
             Self::SleepScreen => "settings-kw-sleep-screen",
+            Self::SleepOptions => "settings-kw-sleep-options",
+            Self::SleepPicture => "settings-kw-sleep-picture",
             Self::Language => "settings-kw-language",
             Self::Translate => "settings-kw-translate",
             Self::TopDrawer => "settings-kw-top-drawer",
@@ -330,6 +342,8 @@ impl PageId {
             Self::Advanced => "advanced",
             Self::DarkMode => "dark-mode",
             Self::SleepScreen => "sleep-screen",
+            Self::SleepOptions => "sleep-options",
+            Self::SleepPicture => "sleep-picture",
             Self::Language => "language",
             Self::Translate => "translate",
             Self::LibraryFolders => "library-folders",
@@ -373,6 +387,8 @@ impl PageId {
             Self::DarkMode if !s.dark_mode => l10n.t("switch-off").into_owned(),
             Self::DarkMode => dark_mode::dark_summary(&s, store.has_eclipse_waveforms(), l10n).into_owned(),
             Self::SleepScreen => sleep::sleep_summary(&s, l10n).into_owned(),
+            Self::SleepOptions => sleep::options_summary(&s, l10n),
+            Self::SleepPicture => sleep::sleep_picture_value(&s, l10n).into_owned(),
             Self::Language => l10n.name().to_owned(),
             Self::Translate => translate::translate_summary(&s, l10n),
             Self::LibraryFolders => library::folders_summary(store.library_folders().len(), l10n),
@@ -423,7 +439,9 @@ impl PageId {
             Self::Help => page!(help::HelpPage::new(env.clone())),
             Self::Advanced => page!(advanced::AdvancedPage::new(store)),
             Self::DarkMode => page!(dark_mode::DarkModePage::new(store)),
-            Self::SleepScreen => page!(sleep::SleepPage::new(store)),
+            Self::SleepScreen => page!(sleep::SleepPage::new(env.clone())),
+            Self::SleepOptions => page!(sleep::SleepOptionsPage::new(env.clone())),
+            Self::SleepPicture => Box::new(sleep::SleepPictureScreen::new(t, screen, env.clone())),
             Self::Language => Box::new(display::LanguageScreen::new(t, screen, env.clone())),
             Self::Translate => page!(translate::TranslatePage::new(t, screen, store, env.waker.clone())),
             Self::LibraryFolders => Box::new(library::FoldersScreen::new(t, screen, store, env.waker.clone())),
@@ -462,7 +480,8 @@ impl PageId {
             Self::Help => help::HelpPage::new(env.clone()).sections(),
             Self::Advanced => advanced::AdvancedPage::new(store).sections(),
             Self::DarkMode => dark_mode::DarkModePage::new(store).sections(),
-            Self::SleepScreen => sleep::SleepPage::new(store).sections(),
+            Self::SleepScreen => sleep::SleepPage::new(env.clone()).sections(),
+            Self::SleepOptions => sleep::SleepOptionsPage::new(env.clone()).sections(),
             Self::Translate => translate::TranslatePage::new(t, screen, store, env.waker.clone()).sections(),
             Self::Home => library::HomePage::new(store).sections(),
             Self::Covers => library::CoversPage::new(store).sections(),
@@ -481,6 +500,7 @@ impl PageId {
             | Self::Text
             | Self::PageLayout
             | Self::InterfaceFont
+            | Self::SleepPicture
             | Self::Language => Vec::new(),
         }
     }

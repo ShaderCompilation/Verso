@@ -3,7 +3,10 @@
 Display → Sleep screen) with one picture ready, and the sleep screen showing
 that picture, filled and fitted (Home shows through Fit's bars), a
 transparent picture over Home and on white (its own folder, state/clear),
-and an open book's cover, fitted and filling the screen.
+an open book's cover, fitted and filling the screen, the Sleep screen page
+(it now links to its Pictures subpage), the subpage at Order=Selected with
+its Picture set, and its picker open (its own folder, state/picker, with a
+second picture ready so the check reads).
 
 Run `cargo build` first. Output and disposable state stay under
 screenshots/sleep-pictures; the sleep folder is state/sleep, beside each
@@ -19,6 +22,12 @@ OUT = sim.out_dir('sleep-pictures', clean=True)
 DEVICE = 'pw6'
 # Where Display's Sleep screen row is in portrait.
 SLEEP_ROW = (636, 1170)
+# Where the Sleep page's Pictures link row is in portrait: below the top
+# bar, Show's note and the cover switch.
+PICTURES_ROW = (636, 705)
+# Where the Pictures page's Picture row is in portrait (under Order): below
+# the top bar and Order's segments.
+PICTURE_ROW = (636, 480)
 
 
 def transparent_png(path, w=600, h=800):
@@ -71,4 +80,17 @@ if __name__ == '__main__':
     book = ['--settle', *s.tap(188, 470), '--settle', '--sleep']
     capture('cover-fit', book, {}, library=books)
     capture('cover-fill', book, {'sleep_cover_fit': 'fill'}, library=books)
+    # Selected, with a picture pinned: the Sleep page linking to the
+    # Pictures subpage, the subpage, then the picker open. Its own folder
+    # holds a second picture, so the check reads on one of two.
+    picker_folder = OUT / 'state' / 'picker'
+    (picker_folder / 'sleep').mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(sim.FIXTURES / 'markdown-cover.png', picker_folder / 'sleep' / 'cover.png')
+    shutil.copyfile(sim.FIXTURES / 'markdown-cover.png', picker_folder / 'sleep' / 'zebra.png')
+    selected = {**pictures, 'sleep_order': 'selected', 'sleep_picture': 'cover.png'}
+    sleep = [*display, *s.tap(*SLEEP_ROW), '--settle']
+    subpage = [*sleep, *s.tap(*PICTURES_ROW), '--settle']
+    capture('page-selected', sleep, selected, picker_folder)
+    capture('options-selected', subpage, selected, picker_folder)
+    capture('picker', [*subpage, *s.tap(*PICTURE_ROW), '--settle'], selected, picker_folder)
     print('captured', sorted(p.name for p in OUT.glob('*.png')))

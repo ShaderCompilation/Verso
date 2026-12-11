@@ -124,10 +124,19 @@ fn every_page_fits_every_screen() {
             errors.extend(fit(&t, screen, &sync, progress_sync::SyncOptionsPage::new(sync.clone())));
             sync.update_settings(|s| s.progress_sync = Default::default()).unwrap();
             errors.extend(fit(&t, screen, &store, dark_mode::DarkModePage::new(store.clone())));
-            let mut sleep = sleep::SleepPage::new(store.clone());
+            // Selected, with a long RTL name in the Picture row: the longest
+            // untrusted string on the page.
+            store
+                .update_settings(|s| {
+                    s.sleep_order = crate::store::SleepOrder::Selected;
+                    s.sleep_picture = Some("صورة-ذات-اسم-عربي-طويل-جداً-للاختبار-في-صف-الصورة-المحددة.png".into());
+                })
+                .unwrap();
+            let mut sleep = sleep::SleepPage::new(super::screen::tests::env(&store));
             let ready = Ready { name: "a.png".into(), path: PathBuf::new() };
             sleep.pictures = Arc::new(Pictures { ready: vec![ready; 1000], skipped: 1000 });
             errors.extend(fit(&t, screen, &store, sleep));
+            errors.extend(fit(&t, screen, &store, sleep::SleepOptionsPage::new(super::screen::tests::env(&store))));
             for key in [key.clone(), None] {
                 store
                     .update_settings(|s| (s.translate_provider, s.deepl_api_key) = (TranslateProvider::DeepL, key))
@@ -215,6 +224,15 @@ fn every_page_opens_from_its_row_and_back_returns() {
     let mut display = SettingsPage::new(&t, screen, store.clone(), display::DisplayPage::new(env.clone()));
     opens(&mut display, "interface", PageId::Interface, &t, screen);
     opens(&mut display, "sleep", PageId::SleepScreen, &t, screen);
+    // The Sleep page's Pictures row opens its subpage; the Pictures page's
+    // Picture row pushes the picker (Pictures + Selected enable it).
+    let mut sleep = SettingsPage::new(&t, screen, store.clone(), sleep::SleepPage::new(env.clone()));
+    opens(&mut sleep, "pictures", PageId::SleepOptions, &t, screen);
+    store
+        .update_settings(|s| (s.sleep_show, s.sleep_order) = (SleepShow::Pictures, crate::store::SleepOrder::Selected))
+        .unwrap();
+    let mut options = SettingsPage::new(&t, screen, store.clone(), sleep::SleepOptionsPage::new(env.clone()));
+    opens(&mut options, "picture", PageId::SleepPicture, &t, screen);
     let mut interface = SettingsPage::new(&t, screen, store.clone(), interface::InterfacePage::new(env.clone()));
     opens(&mut interface, "ui_font", PageId::InterfaceFont, &t, screen);
     opens(&mut interface, "dark_mode", PageId::DarkMode, &t, screen);
@@ -267,6 +285,14 @@ fn settings_screens_turn_with_the_screen() {
     assert_eq!(simulator_stack("settings/text"), Some(stack_of(&[PageId::Reading, PageId::Text])));
     assert_eq!(simulator_stack("settings/page-layout"), Some(stack_of(&[PageId::Reading, PageId::PageLayout])));
     assert_eq!(simulator_stack("settings/tap-zones"), Some(stack_of(&[PageId::Reading, PageId::TapZones])));
+    assert_eq!(
+        simulator_stack("settings/sleep-options"),
+        Some(stack_of(&[PageId::Display, PageId::SleepScreen, PageId::SleepOptions]))
+    );
+    assert_eq!(
+        simulator_stack("settings/sleep-picture"),
+        Some(stack_of(&[PageId::Display, PageId::SleepScreen, PageId::SleepOptions, PageId::SleepPicture]))
+    );
     assert_eq!(simulator_stack("settings"), Some(vec![SettingsScreen::List]));
     assert_eq!(simulator_stack("settings/search"), Some(vec![SettingsScreen::List, SettingsScreen::Search("".into())]));
     assert_eq!(simulator_stack("settings/nowhere"), None);
@@ -326,6 +352,7 @@ fn summaries_follow_the_settings() {
     // shows on its parent's link.
     store.update_settings(|s| (s.page_flash, s.dark_mode) = (0, true)).unwrap();
     assert_eq!(PageId::Display.summary(&store), "Portrait · no full refresh · dark mode");
+    assert_eq!(PageId::SleepOptions.summary(&store), "Shuffle · Fill · Transparent");
     assert_eq!(PageId::DarkMode.summary(&store), "Balanced");
     assert_eq!(PageId::Advanced.summary(&store), "Light text shaping · hanging punctuation");
     assert_eq!(PageId::Covers.summary(&store), "Stacked covers · series numbers");
