@@ -15,6 +15,7 @@ use crate::annotations::{self, Collection, Kind};
 use crate::library::LibraryIndex;
 use crate::library::collections::{Collections, normalize};
 use crate::platform::Waker;
+use crate::platform::storage::on_storage;
 use crate::stats::store::Finish;
 use crate::store::{BookState, Store};
 use std::collections::{HashMap, HashSet};
@@ -140,7 +141,8 @@ pub fn scan(
         .filter_map(|b| Some((b, super::metadata_path(&b.path)?)))
         .collect();
     let times: HashMap<PathBuf, u64> = match super::history(history, cancelled) {
-        Ok(times) => times.into_iter().map(|(path, time)| (normalize(&path), time)).collect(),
+        // KOReader may name files through `/mnt/base-us`; the index has `/mnt/us`.
+        Ok(times) => times.into_iter().map(|(path, time)| (on_storage(&normalize(&path)), time)).collect(),
         Err(_) if cancelled() => return None,
         Err(e) => {
             log::warn!("reading KOReader history {}: {e:#}", history.display());
