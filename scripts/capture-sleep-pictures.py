@@ -6,7 +6,7 @@ transparent picture over Home and on white (its own folder, state/clear),
 an open book's cover, fitted and filling the screen, the Sleep screen page
 (it now links to its Pictures subpage), the subpage at Order=Selected with
 its Picture set, and its picker open as a grid of thumbnails (its own
-folder, state/picker, with-distinctly patterned pictures so the cells read:
+folder, state/picker, with distinctly patterned pictures so the cells read:
 a book cover, a disc, stripes and a cross, the cover checked).
 
 Run `cargo build` first. Output and disposable state stay under

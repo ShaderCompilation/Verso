@@ -326,6 +326,10 @@ struct ThumbKey {
 
 /// The name band under a cell's picture, and the gap above it.
 const NAME_BAND_MM: f32 = 3.4;
+/// The space between the top bar's rule and the grid, as the Library's
+/// header keeps under its top bar (`LIBRARY_HEADER_TOP_MM`): flush, the
+/// cells' top edges would sit on the rule.
+const GRID_TOP_MM: f32 = 2.2;
 const NAME_GAP_MM: f32 = 0.8;
 
 impl SleepPictureScreen {
@@ -348,7 +352,8 @@ impl SleepPictureScreen {
     fn reload(&mut self, t: &Theme) {
         let below = self.screen.split_top(t.top_bar).1;
         let pager_h = t.button_h + t.margin;
-        let area = Rect::new(below.x + t.margin, below.y, below.w - 2 * t.margin, below.h - pager_h);
+        let top = t.mm(GRID_TOP_MM);
+        let area = Rect::new(below.x + t.margin, below.y + top, below.w - 2 * t.margin, below.h - top - pager_h);
         let (cols, rows) = picker_dims(self.screen, area, self.panel_aspect(), t);
         let page = self.grid.page;
         self.grid = Grid::new(self.pictures.ready.len(), cols, rows);
@@ -370,6 +375,23 @@ impl SleepPictureScreen {
         } else {
             (self.screen.w, self.screen.h)
         }
+    }
+
+    /// A cell's picture area and name band: the picture at the panel's
+    /// aspect in the cell's top-left, as big as the grid's base cell
+    /// allows (as `grid_cover_rect` sizes library covers, so every area
+    /// on a page is the same size and thumbs are never stretched), the
+    /// name under it in one line.
+    fn cell_parts(&self, cell: Rect, t: &Theme) -> (Rect, Rect) {
+        let band = t.mm(NAME_BAND_MM);
+        let gap = t.mm(NAME_GAP_MM);
+        let (aw, ah) = self.panel_aspect();
+        let (w, h) = self.grid.base_cell_size();
+        let picture_h = (h - band - gap).min(w * ah / aw.max(1)).max(1);
+        let picture_w = (picture_h * aw / ah.max(1)).clamp(1, w.max(1));
+        let picture = Rect::new(cell.x, cell.y, picture_w, picture_h);
+        let name = Rect::new(cell.x, picture.bottom() + gap, cell.w, band);
+        (picture, name)
     }
 
     /// Whether `name` is the saved one now, as this screen's badge should
@@ -401,7 +423,7 @@ impl SleepPictureScreen {
         let t = cx.theme;
         let name = self.pictures.ready[i].name.clone();
         let thumb = self.pictures.ready[i].thumb.clone();
-        let (area, name_rect) = cell_parts(cell, t);
+        let (area, name_rect) = self.cell_parts(cell, t);
         // The background as the panel shows it at sleep: White and Black
         // flipped on a dark canvas, Transparent the theme's page.
         let flip = if cx.canvas.is_dark() { 0xff } else { 0 };
@@ -551,17 +573,6 @@ fn picker_gap_x(cols: usize, t: &Theme) -> i32 {
         4 | 5 => t.mm(3.4),
         _ => t.mm(2.6),
     }
-}
-
-/// A cell's picture area and name band: the picture at the cell's top,
-/// the name under it in one line.
-fn cell_parts(cell: Rect, t: &Theme) -> (Rect, Rect) {
-    let band = t.mm(NAME_BAND_MM);
-    let gap = t.mm(NAME_GAP_MM);
-    let picture_h = (cell.h - band - gap).max(1);
-    let picture = Rect::new(cell.x, cell.y, cell.w, picture_h);
-    let name = Rect::new(cell.x, cell.y + picture_h + gap, cell.w, band);
-    (picture, name)
 }
 
 /// Crisp 2 px picture outline at 300 dpi (1 px at 167 dpi), as library
@@ -802,11 +813,6 @@ mod tests {
         assert_eq!(PageId::SleepPicture.summary(&store), "cat.png");
     }
 
-    /// A tap in the middle of `rect`: what it did, and its toast.
-    fn tap_gesture(s: &mut dyn Screen, t: &Theme, screen: Rect, rect: Rect) -> (Action, Option<String>) {
-        tap(s, t, screen, rect)
-    }
-
     /// Saves and pops: the Pictures page then shows the name as its
     /// row value, Order staying Selected.
     #[test]
@@ -818,7 +824,7 @@ mod tests {
         let mut page = SettingsPage::new(&t, screen, store.clone(), SleepOptionsPage::new(env(&store)));
         draw(&mut page, &t, screen);
         let picture_rect = page.control("picture");
-        let (Action::Push(picker), _) = tap_gesture(&mut page, &t, screen, picture_rect) else {
+        let (Action::Push(picker), _) = tap(&mut page, &t, screen, picture_rect) else {
             panic!("Picture opens the picker")
         };
         assert_eq!(picker.name(), "Sleep picture");
@@ -1018,7 +1024,7 @@ mod tests {
         picker.pictures = ready(&["cat.png"]);
         picker.reload(&t);
         let cell = picker.grid.cell_rect(0).unwrap();
-        let (area, name_rect) = cell_parts(cell, &t);
+        let (area, name_rect) = picker.cell_parts(cell, &t);
         let canvas = draw(&mut picker, &t, screen);
         assert_eq!(picker.thumbs.len(), 1, "the failure is cached");
         let key = picker.thumbs.keys().next().unwrap().clone();
@@ -1067,7 +1073,7 @@ mod tests {
             });
             picker.reload(&t);
             let cell = picker.grid.cell_rect(0).unwrap();
-            let (area, _) = cell_parts(cell, &t);
+            let (area, name_rect) = picker.cell_parts(cell, &t);
             let (mut canvas, mut text, mut icons, mut hints) =
                 (Canvas::new(screen.w as u32, screen.h as u32), TextRenderer::new(), IconRenderer::default(), vec![]);
             canvas.fill(PAPER);
@@ -1076,7 +1082,7 @@ mod tests {
                 let mut cx = DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints);
                 picker.draw(&mut cx);
             }
-            (canvas, area, cell)
+            (canvas, area, name_rect)
         };
         // (background, dark, bar) as the canvas holds them, against the
         // theme page, which the screen fills with PAPER in both modes:
@@ -1093,7 +1099,7 @@ mod tests {
             (SleepBackground::Transparent, false, PAPER),
             (SleepBackground::Transparent, true, PAPER),
         ] {
-            let (canvas, area, cell) = make(background, dark);
+            let (canvas, area, name_rect) = make(background, dark);
             let at = |x: i32, y: i32| canvas.gray_data()[y as usize * screen.w as usize + x as usize];
             // The bar pixel, well inside the top bar (below the padding
             // the fit leaves and clear of the checked outline), and the
@@ -1103,7 +1109,6 @@ mod tests {
             // The page in the name band's gap under the picture: the
             // gap between cells holds the theme page, whatever the
             // background draws in the area.
-            let (_, name_rect) = cell_parts(cell, &t);
             assert_eq!(at(name_rect.x + 2, name_rect.y - 1), PAPER, "{background:?} dark {dark}: the page");
             // The picture itself shows through the bar's blend unchanged
             // (dithered to the panel's grays, so within a step).
@@ -1143,14 +1148,20 @@ mod tests {
             let bottom = if picker.grid.paging().pages() > 1 { content.bottom() - pager_h } else { content.bottom() };
             for (i, cell) in picker.grid.cells() {
                 assert!(cell.x >= 0 && cell.right() <= w, "{w}x{h} cell {i} {cell:?}");
-                assert!(cell.y >= content.y && cell.bottom() <= bottom, "{w}x{h} cell {i} {cell:?}");
+                // Clear of the top bar's rule, which is drawn under the bar.
+                assert!(cell.y >= content.y + t.border && cell.bottom() <= bottom, "{w}x{h} cell {i} {cell:?}");
                 assert!(i < picker.pictures.ready.len());
             }
             assert!(picker.pager.rect().bottom() <= content.bottom(), "{w}x{h}");
             // The long name clips to its band: the drawn line never leaves it.
             let cell = picker.grid.cell_rect(0).unwrap();
-            let (_, name_rect) = cell_parts(cell, &t);
+            let (area, name_rect) = picker.cell_parts(cell, &t);
             assert!(name_rect.bottom() <= cell.bottom(), "{w}x{h} name band {name_rect:?}");
+            // The picture area keeps the panel's aspect, so thumbs aren't
+            // stretched (within a pixel of rounding), inside its cell.
+            let (aw, ah) = picker.panel_aspect();
+            assert!((area.w * ah - area.h * aw).abs() <= aw.max(ah), "{w}x{h} area {area:?} not {aw}:{ah}");
+            assert!(area.right() <= cell.right() && area.bottom() <= cell.bottom(), "{w}x{h} {area:?} in {cell:?}");
         }
     }
 
