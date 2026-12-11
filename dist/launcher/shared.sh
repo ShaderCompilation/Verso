@@ -584,7 +584,8 @@ run_verso() {
     done
     trap 'exit 1' INT TERM HUP
     if [ -n "${WATCHER}" ]; then
-        kill "${WATCHER}" 2>/dev/null
+        # It ends once Verso has started, and its PID may be another's now.
+        launcher_alive "${WATCHER}" && kill "${WATCHER}" 2>/dev/null
         wait "${WATCHER}" 2>/dev/null
         WATCHER=""
     fi

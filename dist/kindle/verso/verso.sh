@@ -15,8 +15,9 @@
 # For scripts/test-launcher.sh only: VERSO_STORAGE_ROOT replaces /mnt/us,
 # VERSO_TMP replaces /tmp, VERSO_FB replaces /dev/fb0 (VERSO_FB_SYSFS its
 # /sys/class/graphics folder), VERSO_LAUNCHER_BIN holds fake Kindle commands
-# and counting file tools, and VERSO_PRETTYVERSION replaces
-# /etc/prettyversion.txt (the firmware version); shared.sh lists its own.
+# and counting file tools, VERSO_PRETTYVERSION replaces
+# /etc/prettyversion.txt (the firmware version) and VERSO_UPSTART_DIR
+# replaces /etc/upstart (the jobs that exist); shared.sh lists its own.
 
 export PATH="/usr/sbin:/usr/bin:/sbin:/bin:${PATH}"
 if [ -n "${VERSO_LAUNCHER_BIN}" ]; then
@@ -59,6 +60,40 @@ SCREENSAVER_MARKER="${TMP}/verso-screensaver-unloaded"
 PAGE_KEYS_MARKER="${TMP}/verso-page-keys"
 PAGE_KEYS="fsrkeypadEnable fsrkeypadPrevEnable fsrkeypadNextEnable"
 
+# Amazon's background jobs the reader doesn't need while Verso runs: store
+# helpers, the KFX renderer, sync, the indexer, metrics and audio. Pausing
+# them would free no memory (Kindles have no swap); stopping them frees about
+# 124 MB on a PW6. The first nine are KOReader's list; minerva_service takes
+# platformmetricsd and minervaproxy with it. A job counts only if its .conf
+# is in UPSTART_DIR and upstart says it's start/running; restore starts again
+# only what a launcher stopped (SERVICES_MARKER), and only names on this list.
+# statusbar is stopped with the drawing (stop_drawing). Never add:
+# - juno-acs-helper: its start emits acs_helper_ready, which starts
+#   clickstream_logging (usage logging) even when it was off.
+# - otav3, otaupd (firmware updates): often stopped on purpose on jailbroken
+#   Kindles; starting them could bring an update that removes the jailbreak.
+# - contentpackd (Amazon's font packs: a font going away invalidates every
+#   cached .cr3), demd (lab126 depends on it), dynconfig, kb, poll_daemons,
+#   the ace_* chain, and everything Verso or this launcher uses: powerd,
+#   appmgrd, lipcd, dbus, Wi-Fi, Bluetooth, volumd, mtp, blanket and X.
+SERVICES="webreader kfxreader kfxview todo tmd rcm archive scanner fastmetrics minerva_service minervad \
+playermgr playermgr_limit phd progressivedownloads whisperstore acedropboxd battstressd ttsorchestrator \
+stackdumpd perfd"
+UPSTART_DIR="${VERSO_UPSTART_DIR:-/etc/upstart}"
+# What a launcher stopped, one name per line, each written before its stop;
+# under /tmp, as a reboot starts every job anyway. A killed launcher's is
+# picked up by the next launch.
+SERVICES_MARKER="${TMP}/verso-services-stopped"
+# The Kindle Store, stopped too unless Stop the Kindle Store (Settings →
+# Advanced, on by default) is off: only an explicit false in settings.json
+# keeps it, so a missing key or file means on, as Verso reads it. Its respawn script reboots the Kindle on the 6th start in a row
+# after a run under 10 s, timed from STORED_BEGIN, so only a store that has
+# run 10 s or more is stopped. Restore starts it again whatever the setting
+# says now, so a marker from a launch with the setting on still does.
+STORE_JOB=stored
+STORED_BEGIN="${TMP}/stored_begin_time"
+STATUSBAR_MARKER="${TMP}/verso-statusbar-stopped"
+
 # /mnt/us is a FUSE filesystem: run from a copy in /tmp.
 run_from_tmp "$@"
 
@@ -92,6 +127,7 @@ PILLOW_DISABLED=no
 TITLE_BAR_HEIGHT=""
 VERSO_PID=""
 WATCHER=""
+STOPPER=""
 export VERSO_SYSTEM_ACK="${TMP}/verso-system-$$"
 
 # Only the launcher changes the UI's running state. Versions up to
@@ -225,6 +261,8 @@ restore() {
     trap '' INT TERM HUP USR1 USR2
     trap - EXIT
     [ -n "${WATCHER}" ] && kill "${WATCHER}" 2>/dev/null
+    # The stopper may have ended long ago and its PID gone to another process.
+    launcher_alive "${STOPPER}" && kill "${STOPPER}" 2>/dev/null
     log "restoring the Kindle UI"
     resume_drawing
     restore_page_keys
@@ -236,6 +274,11 @@ restore() {
     fi
     [ "${PILLOW_DISABLED}" = yes ] && lipc-set-prop com.lab126.pillow disableEnablePillow enable
     lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home
+    # After awesome is back, and not waiting, so Home doesn't wait for it.
+    if [ -f "${STATUSBAR_MARKER}" ]; then
+        start -n statusbar >/dev/null 2>>"${LOG}" || log "couldn't start Amazon's statusbar again"
+        rm -f "${STATUSBAR_MARKER}"
+    fi
     # After awesome is back: it applies the change.
     if [ -n "${TITLE_BAR_HEIGHT}" ]; then
         if "${TITLE_BAR_TOOL}" restore "${TITLE_BAR_HEIGHT}" >>"${LOG}" 2>&1; then
@@ -265,6 +308,7 @@ restore() {
         log "closed port ${TRANSFER_PORT}, left open by Wi-Fi transfer"
     fi
     restore_wifi
+    restore_services
     log "done"
     # Last: a pending USB insertion may unmount /mnt/us immediately. Finish
     # all app storage access before handing it back to volumd.
@@ -272,13 +316,121 @@ restore() {
     release_lock
 }
 
+# job_state JOB: upstart's status line for JOB; nothing where the job
+# doesn't exist here.
+job_state() {
+    [ -f "${UPSTART_DIR}/$1.conf" ] && status "$1" 2>/dev/null
+}
+
+# job_running JOB: the job exists here and upstart says it runs ("JOB
+# start/running, process N"). A job starting or stopping doesn't count;
+# one starting is logged.
+job_running() {
+    state="$(job_state "$1")"
+    case "${state}" in
+        *" start/running"*) return 0 ;;
+        *" start/"*) log "left Amazon's $1 alone: ${state}" ;;
+    esac
+    return 1
+}
+
+# stop_job JOB: notes the job in the marker, then stops it without waiting
+# (a hung job mustn't hold restore).
+stop_job() {
+    echo "$1" >>"${SERVICES_MARKER}"
+    if stop -n "$1" >/dev/null 2>>"${LOG}"; then
+        stopped="${stopped} $1"
+    else
+        log "couldn't stop Amazon's $1"
+    fi
+}
+
+# The stopper, in the background: once Verso has started (or after 30 s), so
+# it doesn't compete with its start and this launch's settings are saved,
+# stops each running job of SERVICES, and STORE_JOB when the setting is on
+# and the store has run 10 s or more; nothing if Verso has quit by then. No rm, mv, cp, mkdir or sync: a power
+# loss here must not count as a launcher step.
+stop_services() {
+    trap - EXIT INT TERM HUP USR1 USR2
+    i=0
+    while [ ! -f "${STARTED}" ] && [ "${i}" -lt 30 ]; do
+        sleep 1
+        i=$((i + 1))
+    done
+    # Verso quit already: restore is starting what this would stop.
+    if ! pidof verso >/dev/null 2>&1; then
+        log "not stopping Amazon's services: Verso has exited"
+        return 0
+    fi
+    stopped=""
+    for job in ${SERVICES}; do
+        job_running "${job}" && stop_job "${job}"
+    done
+    if ! grep -q '"stop_kindle_store"[[:space:]]*:[[:space:]]*false' "${APP_DIR}/data/settings.json" 2>/dev/null &&
+        job_running "${STORE_JOB}"; then
+        # No begin time counts as a start just now.
+        began="$(stat -c %Y "${STORED_BEGIN}" 2>/dev/null)"
+        case "${began}" in
+            '' | *[!0-9]*)
+                log "left Amazon's ${STORE_JOB} running: it started at an unknown time"
+                ;;
+            *)
+                if [ $(($(date +%s) - began)) -ge 10 ]; then
+                    stop_job "${STORE_JOB}"
+                else
+                    log "left Amazon's ${STORE_JOB} running: it started less than 10 s ago"
+                fi
+                ;;
+        esac
+    fi
+    log "stopped Amazon's services:${stopped:- none}"
+}
+
+# Starts again, without waiting, each job of SERVICES or STORE_JOB that a
+# launcher stopped (this one, or one that was killed).
+restore_services() {
+    [ -f "${SERVICES_MARKER}" ] || return 0
+    started=""
+    for job in $(sort -u "${SERVICES_MARKER}"); do
+        case " ${SERVICES} ${STORE_JOB} " in
+            *" ${job} "*) ;;
+            *)
+                log "not starting ${job}: not one of the services Verso stops"
+                continue
+                ;;
+        esac
+        if start -n "${job}" >/dev/null 2>>"${LOG}"; then
+            started="${started} ${job}"
+        else
+            log "couldn't start Amazon's ${job} again"
+        fi
+    done
+    rm -f "${SERVICES_MARKER}"
+    [ -n "${started}" ] && log "started Amazon's services again:${started}"
+}
+
 # Stops the Kindle UI drawing over Verso (pillow is disabled separately).
 # Each flag is set *before* acting, so an interruption can't skip its undo.
 stop_drawing() {
     AWESOME_STOPPED=yes
     killall -STOP awesome 2>/dev/null || true  # window manager: stops the UI drawing over us
-    STATUS_STOPPED=yes
-    killall -STOP JunoStatusBarDriver 2>/dev/null || true  # the clock has its own process on PW6
+    # Amazon's status bar draws over Verso. Where its job doesn't exist, its
+    # process (the clock, on PW6) is paused instead. Once stopped, a passcode
+    # unlock leaves it stopped: restore starts it. Unlike the other jobs, it's
+    # stopped while still starting too (just after boot), or it would draw
+    # over Verso all session.
+    case "$(job_state statusbar)" in
+        *" start/"*)
+            : >"${STATUSBAR_MARKER}"
+            stop -n statusbar >/dev/null 2>>"${LOG}" || log "couldn't stop Amazon's statusbar"
+            ;;
+        *)
+            if [ ! -f "${STATUSBAR_MARKER}" ]; then
+                STATUS_STOPPED=yes
+                killall -STOP JunoStatusBarDriver 2>/dev/null || true
+            fi
+            ;;
+    esac
     # Amazon's screensaver lives in blanket, not awesome, and repaints its
     # sleep screen (a book cover with Display cover on) over Verso's when the
     # Kindle hibernates, about an hour into sleep. Kindles with Special
@@ -483,6 +635,10 @@ stop_drawing
 enable_page_keys
 VOLUMD_STOPPED=yes
 killall -STOP volumd 2>/dev/null  # USB: keeps /mnt/us mounted if a cable is plugged in
+# Once per launch: Verso restarting in run_loop doesn't stop or start them.
+rm -f "${STARTED}"
+stop_services &
+STOPPER=$!
 
 # Update files move only while USB can't take the storage away. Each launch
 # tries to finish the job again; until one does, the files may be half one

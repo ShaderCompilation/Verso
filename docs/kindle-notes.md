@@ -129,8 +129,8 @@ behaviour on other models is **(to verify)**.
 
 ## 4. Launcher and Amazon UI coexistence
 
-[verso.sh](../dist/kindle/verso/verso.sh) runs alongside Amazon's framework
-rather than stopping it:
+[verso.sh](../dist/kindle/verso/verso.sh) pauses Amazon's framework (`awesome`, `pillow`, the status bar) and
+stops its background upstart jobs, but leaves `cvm` and `KPPMainApp` running:
 
 - **Self-copy and lock:** copies itself to `/tmp/verso-launcher-$$.sh` and
   `exec`s it so overwriting `/mnt/us/verso/verso.sh` (FUSE) during a deploy or
@@ -144,16 +144,33 @@ rather than stopping it:
   from a `/tmp` copy; the real height is noted in `/tmp/verso-title-bar-height`,
   so a bar left under 10 px by a killed launch isn't taken as it): its clock is an X window `cvm` draws every minute, paused
   `awesome` or not, and `awesome` must still run to apply the resize (KOReader
-  skips 5.12.4+: UI lockups on exit); then `SIGSTOP` `awesome`,
-  `JunoStatusBarDriver` (a separate `com.lab126.gtkstatusbar` X window on PW6
+  skips 5.12.4+: UI lockups on exit); then `SIGSTOP` `awesome`; stop the
+  `statusbar` job (`stop -n`, marker `/tmp/verso-statusbar-stopped` written first), or
+  `SIGSTOP` `JunoStatusBarDriver` where the job doesn't exist (a separate `com.lab126.gtkstatusbar` X window on PW6
   **(measured)**; `/proc/comm` truncates it to `JunoStatusBarDr`) and `volumd`
-  (keeps `/mnt/us` mounted if USB is plugged in).
+  (keeps `/mnt/us` mounted if USB is plugged in). A background stopper then waits for
+  `/tmp/verso-started` (30 s cap) and `stop -n`s each *running* job of the
+  `SERVICES` allowlist (KFX, `webreader`, store helpers, metrics, `phd`, audio,
+  `stackdumpd`; about 124 MB RSS on the PW6) that has a `/etc/upstart/<job>.conf`,
+  noting each name in `/tmp/verso-services-stopped` before stopping it (it runs
+  no `rm`/`mv`/`sync`). Never stopped, with reasons in the launcher's
+  comment: `juno-acs-helper` (its start fires `clickstream_logging`),
+  `otav3`/`otaupd` (starting them could bring an update that removes the
+  jailbreak) and `contentpackd` (fonts). `stored` is stopped unless Settings →
+  Advanced turns it off (an explicit `false` in `settings.json`): its `respawn_script` reboots on the 6th start in a row that lived
+  under 10 s, so it is stopped only if `/tmp/stored_begin_time` is 10 s old.
+  **(measured, PW2 5.12.2.2 emulator)** upstart 0.6.6 has `start -n`/`stop -n`;
+  5.12 lacks `statusbar`, `minerva*`, `playermgr*`, `progressivedownloads`,
+  `whisperstore`, `acedropboxd`, `battstressd`, `ttsorchestrator` and
+  `perfd`, so firmware differs and each job is checked.
 - **Restore order** (ignores signals): put back the framebuffer grayscale flag
   and rotation a crashed Verso left (`/tmp/verso-fb-grayscale`,
   `/tmp/verso-fb-rotate`), `SIGCONT` `JunoStatusBarDriver` and
   `awesome`, restore `/tmp/verso-fb.dump`, re-enable `pillow`, start
-  `app://com.lab126.booklet.home`, restore the title bar (a failed restore keeps the note for the next launch), clear stray
-  `preventScreenSaver` or port-80 firewall markers, finish log writes, **then
+  `app://com.lab126.booklet.home`, `start -n statusbar` (after `awesome`, so Home never waits for it), restore the title bar (a failed restore keeps the note for the next launch), clear stray
+  `preventScreenSaver` or port-80 firewall markers, restore Wi-Fi, `start -n` each
+  allowlisted name in `/tmp/verso-services-stopped` (a marker left by a killed
+  launcher is used the same way), finish log writes, **then
   `SIGCONT volumd` last** (a pending USB plug may unmount `/mnt/us` at once).
 - **Sleep screen:** Verso draws its own and `awesome` stays paused: resuming it
   for Amazon's screensaver (until 0.1.0-beta.16) flashed Amazon's UI, and Home
@@ -168,7 +185,7 @@ rather than stopping it:
   Amazon's dialog, which can't show while `awesome` is paused, `pillow` is
   off and touch is grabbed (a wake looked frozen). Verso notes the open book in
   `/tmp/verso-reopen` and exits `89`; the launcher undoes the framebuffer
-  changes, resumes `awesome`/status bar, enables `pillow` (no Home, no screen
+  changes, resumes `awesome` (a stopped `statusbar` job stays stopped until restore), enables `pillow` (no Home, no screen
   dump), waits for `outOfScreenSaver`, pauses again and restarts Verso.
   `lipc-wait-event <source> <name>` prints only the event's arguments and
   exits `0` on the event, `255` on a `-s` timeout.
