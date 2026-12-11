@@ -270,10 +270,12 @@ fn the_page_goal_steps_on_its_grid_from_off_to_a_thousand() {
         (55, Less),
         (7, More),
         (7, Less),
+        (1, Less),
+        (2, Less),
     ];
     assert_eq!(
         steps.map(|(goal, step)| stepped_goal(GoalKind::Pages, goal, step)),
-        [5, 10, 60, 70, 250, 200, 1000, 950, 0, 60, 50, 10, 5]
+        [5, 10, 60, 70, 250, 200, 1000, 950, 0, 60, 50, 10, 5, 0, 0]
     );
     assert_eq!(
         [0, 1, 50, 1000].map(|p| goal_label(GoalKind::Pages, p, L10n::default())),
@@ -683,14 +685,7 @@ fn the_chart_and_calendar_follow_a_page_goal_and_stay_in_time_without_one() {
         today: false,
         future: false,
     };
-    let cell = |s: super::calendar::CellState| {
-        let text = if s.pages_goal {
-            l10n.fmt("stats-compact-pages", &[("pages", super::short_pages(s.pages, l10n).into())])
-        } else {
-            super::calendar::cell_time(s.secs, l10n)
-        };
-        (text, s.shade)
-    };
+    let cell = |s: super::calendar::CellState| (super::calendar::cell_value(&s, l10n), s.shade);
     assert_eq!(cell(state(30 * 60, 25, page_goal)), ("25p".into(), 1), "pages under the goal shade light");
     assert_eq!(cell(state(60 * 60, 0, page_goal)), ("0p".into(), 1), "read with no pages still shows 0p");
     assert_eq!(cell(state(30 * 60, 25, Goal::default())), ("30m".into(), 2), "no goal: time and its shades");

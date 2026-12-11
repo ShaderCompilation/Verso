@@ -176,10 +176,23 @@ fn home_bottom_cards_fit_their_text_and_reading_stats_opens() -> anyhow::Result<
             let goal_pages_short = l10n.fmt(
                 "home-stats-goal-pages-short",
                 &[
-                    ("count", 999_usize.into()),
+                    ("count", 1000_usize.into()),
                     ("done", crate::screens::stats::grouped(999, l10n).into()),
                     ("goal", crate::screens::stats::grouped(1000, l10n).into()),
                 ],
+            );
+            // A week in pages, in its short form ("1,000 pages this week"
+            // doesn't fit a 6" Kindle upright).
+            let week_pages = l10n.fmt(
+                "home-stats-pages-week",
+                &[(
+                    "amount",
+                    l10n.fmt(
+                        "stats-compact-pages",
+                        &[("pages", crate::screens::stats::short_pages(9_999, l10n).into())],
+                    )
+                    .into(),
+                )],
             );
             let goal_met = l10n.fmt(
                 "home-stats-goal-met",
@@ -194,6 +207,7 @@ fn home_bottom_cards_fit_their_text_and_reading_stats_opens() -> anyhow::Result<
                 goal_min_today,
                 goal_min_short,
                 goal_pages_short,
+                week_pages,
                 goal_met,
                 l10n.t("home-stats-goal-met-short").into_owned(),
             ] {
@@ -252,6 +266,8 @@ fn the_stats_card_rolls_over_to_the_week_and_reads_again_on_waking() -> anyhow::
     let met_pages = StatsSummary { today_pages: Some(50), ..summary.clone() };
     assert_eq!(goal_text(&met_pages, "2026-12-01", pages_goal).0, "Goal met · 50 pages today");
     assert_eq!(goal_text(&met_pages, "2026-12-01", pages_goal).1, "Goal met today");
+    let one_page = StatsSummary { today_pages: Some(1), ..summary.clone() };
+    assert_eq!(goal_text(&one_page, "2026-12-01", pages_goal).0, "1 / 50 pages today", "the noun follows the goal");
     let unread_pages = StatsSummary { today_pages: Some(0), ..summary.clone() };
     assert_eq!(
         goal_text(&unread_pages, "2026-12-01", pages_goal).0,
@@ -259,6 +275,7 @@ fn the_stats_card_rolls_over_to_the_week_and_reads_again_on_waking() -> anyhow::
         "read by time, no pages yet"
     );
     assert_eq!(goal_text(&summary, "2026-12-02", pages_goal).0, "250 pages this week", "this week in pages");
+    assert_eq!(goal_text(&summary, "2026-12-02", pages_goal).1, "250p this week", "its short form");
     assert_eq!(goal_text(&summary, "2026-12-07", pages_goal).0, "None this week", "a new week");
     // A page goal set, but the summary has no pages yet (written before pages
     // were kept): time, as with no goal.

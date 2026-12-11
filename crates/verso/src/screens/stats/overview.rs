@@ -386,24 +386,18 @@ impl Overview {
                         &[("done", short_mins(done, l10n).into()), ("goal", short_mins(goal.target, l10n).into())],
                     ),
                 ),
-                Measure::Pages => (
-                    l10n.fmt(
+                Measure::Pages => {
+                    // The noun follows the goal: "1 / 50 pages".
+                    let text = l10n.fmt(
                         "stats-goal-pages-today-progress",
                         &[
-                            ("count", done.into()),
+                            ("count", goal.target.into()),
                             ("done", grouped(done, l10n).into()),
                             ("goal", grouped(goal.target, l10n).into()),
                         ],
-                    ),
-                    l10n.fmt(
-                        "stats-goal-pages-today-progress",
-                        &[
-                            ("count", done.into()),
-                            ("done", grouped(done, l10n).into()),
-                            ("goal", grouped(goal.target, l10n).into()),
-                        ],
-                    ),
-                ),
+                    );
+                    (text.clone(), text)
+                }
             };
             let semibold = t.small.weight(Weight::SemiBold);
             // Where the line is narrow, short units come first, then what's
@@ -542,8 +536,7 @@ pub(super) fn stepped_goal(kind: GoalKind, goal: u32, step: Step) -> u32 {
         (GoalKind::Time, Step::More) => (goal / GOAL_STEP * GOAL_STEP + GOAL_STEP).min(MAX_DAILY_GOAL_MINS),
         (GoalKind::Pages, Step::Less) => {
             let step_at = |at: u32| match at {
-                0..=1 => 0,
-                2..=50 => 5,
+                0..=50 => 5,
                 51..=200 => 10,
                 _ => 50,
             };
@@ -718,7 +711,11 @@ impl Chart {
             ),
             Measure::Pages => l10n.fmt(
                 "stats-chart-pages-goal",
-                &[("days", days_read.as_str().into()), ("goal", short_pages(goal, l10n).into())],
+                &[
+                    ("days", days_read.as_str().into()),
+                    ("count", goal.into()),
+                    ("goal", short_pages(goal, l10n).into()),
+                ],
             ),
         });
         let room = header.w - t.mm(2.0) - cx.text.width(&title.to_uppercase(), t.section).ceil() as i32;
@@ -870,7 +867,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui:
     // The longest a page goal's progress can run: 999 of 1,000 pages.
     let pages_text = l10n.fmt(
         "stats-goal-pages-today-progress",
-        &[("count", 999_usize.into()), ("done", grouped(999, l10n).into()), ("goal", grouped(1000, l10n).into())],
+        &[("count", 1000_usize.into()), ("done", grouped(999, l10n).into()), ("goal", grouped(1000, l10n).into())],
     );
     let today = today.max(text.width(&pages_text, semibold));
     let line = Rect { w: o.l.pill.x - o.l.goal.x - t.mm(1.0), ..o.l.goal };
@@ -907,7 +904,6 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui:
     // overview part.
     let meta_w =
         [meta_pages, meta_time, meta_read].iter().map(|m| text.width(m, t.caption).ceil() as i32).max().unwrap_or(0);
-    parts.push(Parts::new("Reading stats chart meta pages", panel, []).title(o.l.chart, meta_w));
     parts.push(Parts::new("Reading stats chart meta", panel, []).title(o.l.chart, meta_w));
     // The widest short page value a bar can carry.
     let bar_pages = text.width(&super::short_pages(9_999, l10n), z.bar_value).ceil() as i32;

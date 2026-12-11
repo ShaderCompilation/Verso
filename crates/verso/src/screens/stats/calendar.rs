@@ -532,11 +532,7 @@ fn draw_cell(cx: &mut DrawCx, r: Rect, day: Day, s: CellState, picked: bool, z: 
     let y = r.y + (r.h - block) / 2;
     cx.line(&number, style, Rect::new(r.x, y, r.w, day_h), HAlign::Center);
     if shows_value {
-        let value = if s.pages_goal {
-            cx.l10n.fmt("stats-compact-pages", &[("pages", short_pages(s.pages, cx.l10n).into())])
-        } else {
-            cell_time(s.secs, cx.l10n)
-        };
+        let value = cell_value(&s, cx.l10n);
         cx.line(&value, z.mins.gray(fg), Rect::new(r.x, y + day_h + gap, r.w, mins_h), HAlign::Center);
     }
     if s.today {
@@ -547,8 +543,18 @@ fn draw_cell(cx: &mut DrawCx, r: Rect, day: Day, s: CellState, picked: bool, z: 
     }
 }
 
+/// A read day's value: short pages under a page goal (`25p`, `0p`), else
+/// its time.
+pub(super) fn cell_value(s: &CellState, l10n: L10n) -> String {
+    if s.pages_goal {
+        l10n.fmt("stats-compact-pages", &[("pages", short_pages(s.pages, l10n).into())])
+    } else {
+        cell_time(s.secs, l10n)
+    }
+}
+
 /// `35m`, `1h05`, `2h`, `<1m`.
-pub(super) fn cell_time(secs: u64, l10n: L10n) -> String {
+fn cell_time(secs: u64, l10n: L10n) -> String {
     let mins = crate::stats::aggregate::mins(secs);
     match (mins / 60, mins % 60) {
         (0, 0) => l10n.t("stats-under-min-short").into_owned(),

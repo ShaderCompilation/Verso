@@ -703,7 +703,7 @@ pub(super) fn stats_subtitles(
     goal: Goal,
     l10n: L10n,
 ) -> (String, String) {
-    use crate::screens::stats::short_duration;
+    use crate::screens::stats::{short_duration, short_pages};
     use crate::stats::Day;
     let Some(summary) = summary else {
         let text = l10n.t("home-stats-none-yet").into_owned();
@@ -729,16 +729,15 @@ pub(super) fn stats_subtitles(
         return goal_texts(summary, goal, l10n);
     }
     if read_week {
-        let text = if by_pages {
-            pages_text(summary.week_pages.unwrap_or(0), l10n)
-        } else {
-            short_duration(summary.week_secs, l10n)
-        };
-        let text = if by_pages {
-            l10n.fmt("home-stats-pages-week", &[("amount", text.into())])
-        } else {
-            l10n.fmt("home-stats-week", &[("duration", text.into())])
-        };
+        if by_pages {
+            // "1,000 pages this week" is too wide for a 6" Kindle upright:
+            // the short form counts in compact pages, "1,000p this week".
+            let pages = summary.week_pages.unwrap_or(0);
+            let week = |amount: String| l10n.fmt("home-stats-pages-week", &[("amount", amount.into())]);
+            let compact = l10n.fmt("stats-compact-pages", &[("pages", short_pages(pages, l10n).into())]);
+            return (week(pages_text(pages, l10n)), week(compact));
+        }
+        let text = l10n.fmt("home-stats-week", &[("duration", short_duration(summary.week_secs, l10n).into())]);
         return (text.clone(), text);
     }
     let text = l10n.t("home-stats-none-week").into_owned();
@@ -778,7 +777,8 @@ fn goal_texts(summary: &crate::stats::store::StatsSummary, goal: Goal, l10n: L10
                 l10n.fmt(
                     id,
                     &[
-                        ("count", done_pages.into()),
+                        // The noun follows the goal: "1 / 50 pages today".
+                        ("count", goal.target.into()),
                         ("done", grouped(done_pages, l10n).into()),
                         ("goal", grouped(goal.target, l10n).into()),
                     ],
