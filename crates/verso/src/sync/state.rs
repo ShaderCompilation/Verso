@@ -1,6 +1,6 @@
 //! `<data>/sync-state.json`, owned by the sync thread alone: this device's
 //! id, each book's key by library stamp and [`Matching`], the server's timestamp of our last
-//! push per book, the positions still to send, and the server records that
+//! push per book, the positions still to send with each book's details, and the server records that
 //! stopped one of our sends (`refused`, answered from memory when an open or
 //! wake doesn't reach the server; `service` drops them). `pushed`, `refused`
 //! and `backfilled` (the first *Sync now*'s backfill ran) belong to `login`
@@ -10,7 +10,7 @@
 //! rebuilt, so a missing or broken file loads empty (a broken one set aside
 //! as `.bad`) with a new device id; load it once and keep it. One that can't
 //! be read isn't replaced: the worker reads it again before each job.
-use super::{Key, Local, Matching, Remote};
+use super::{Details, Key, Local, Matching, Remote};
 use crate::library::Stamp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -35,6 +35,10 @@ pub struct State {
     pub pushed: BTreeMap<String, u64>,
     /// Positions not sent yet, by book id: the newest only.
     pub pending: BTreeMap<String, Local>,
+    /// The [`Details`] of books in `pending`, by book id, as they were when
+    /// queued.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub details: BTreeMap<String, Details>,
     /// The server's record that stopped our last send, by book id: the
     /// newest per book, at most [`MAX_REFUSED`] books. Loaded entry by
     /// entry: one that doesn't parse (a field added by a later build) is

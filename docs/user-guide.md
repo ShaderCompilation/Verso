@@ -927,6 +927,13 @@ On the **Server** page:
   creates one. The password is saved only as a hash, never itself. **Test
   connection** checks the address and login without syncing. If the server
   says the login is wrong, automatic sync waits until you change it.
+- **Send book details** is off by default. When it's on, each position Verso
+  sends also carries the book's title, author, language and file name. This is
+  the same information KOReader sends with its **Send document metadata**
+  option. Servers that use it, such as CrossPoint Sync, can then show the
+  book's name instead of a code. Servers that don't use it ignore it. With it
+  off, Verso sends only the code that matches the book, your place in it, how
+  far through it you are, and the device's name and random code.
 
 You can also paste the address, username and password from a phone or computer
 in the **Sync** section of the Wi-Fi transfer web app's **Settings** tab,

@@ -61,7 +61,12 @@ impl Reader {
         if !config.on || !crate::sync::syncable(path) {
             return;
         }
-        let book = Book { id: self.id.clone(), path: path.to_path_buf(), seen: saved.sync_seen.clone() };
+        let book = Book {
+            id: self.id.clone(),
+            path: path.to_path_buf(),
+            seen: saved.sync_seen.clone(),
+            details: self.sync_details.clone(),
+        };
         let sync = self.store.sync();
         sync.set_open(book.clone(), self.bars.opened);
         self.sync = State { book: Some(book), pull_due: Some(Trigger::Open), ..State::default() };

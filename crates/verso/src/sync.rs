@@ -23,6 +23,30 @@ mod tests;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Key(pub String);
 
+/// What a server may learn about a book besides its key, with
+/// [`Config::send_details`] on: KOReader's and CrossPoint's `metadata`, which
+/// lets a server name the book and link copies of it. Empty fields are left
+/// out.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Details {
+    pub filename: String,
+    pub title: String,
+    pub authors: String,
+    /// The book's language tag (`dc:language`).
+    pub language: String,
+}
+impl Details {
+    pub fn of(path: &Path, metadata: &crate::library::Metadata) -> Self {
+        Self {
+            filename: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            title: metadata.title.clone(),
+            authors: metadata.authors.clone(),
+            language: metadata.language.clone(),
+        }
+    }
+}
+
 /// A server's record of a book.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Remote {
@@ -149,8 +173,9 @@ pub trait Server: Send + Sync {
     /// How this server names a book; cached per file stamp (`state`).
     fn book_key(&self, path: &Path) -> io::Result<Key>;
     fn pull(&self, key: &Key) -> Result<Option<Remote>, SyncError>;
-    /// Sends a position; returns the server's timestamp for it.
-    fn push(&self, key: &Key, local: &Local) -> Result<u64, SyncError>;
+    /// Sends a position, with the book's details when given; returns the
+    /// server's timestamp for it.
+    fn push(&self, key: &Key, local: &Local, details: Option<&Details>) -> Result<u64, SyncError>;
     /// *Test connection*.
     fn check(&self) -> Result<(), SyncError>;
 }
@@ -331,6 +356,8 @@ pub struct Config {
     /// The MD5 of the password, in hex.
     pub key: String,
     pub matching: Matching,
+    /// Sends each book's [`Details`] with its position.
+    pub send_details: bool,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -347,6 +374,7 @@ impl Default for Config {
             username: String::new(),
             key: String::new(),
             matching: Matching::default(),
+            send_details: false,
         }
     }
 }
@@ -432,6 +460,7 @@ impl<'de> Deserialize<'de> for Config {
             username: field(&v, "username").unwrap_or(d.username),
             key: field(&v, "key").unwrap_or(d.key),
             matching: field(&v, "matching").unwrap_or(d.matching),
+            send_details: field(&v, "send_details").unwrap_or(d.send_details),
         })
     }
 }

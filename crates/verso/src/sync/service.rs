@@ -5,7 +5,10 @@
 //! - A push is queued in `pending` first (the newest position per book), then
 //!   sent when a request may go out. Every send reads the server's record
 //!   first and drops the push when [`may_push`] says another device read
-//!   further since; the next open offers that position instead.
+//!   further since; the next open offers that position instead. A send
+//!   with the book's details to a key that had no record reads the record
+//!   back: a server may link the key to another copy's record and keep that
+//!   one, which is then remembered like a refusal (below) and not as ours.
 //! - Pending positions go out with the open book first, then newest first.
 //!   A `PUT` the server rejects with 404 or 422 (a book BookOrbit doesn't
 //!   have) drops only that book; the rest still go, nothing backs off, and
@@ -55,7 +58,7 @@
 //!
 //! The address, username and key never go into the log.
 use super::state::State;
-use super::{Config, Key, Local, Login, Preset, Remote, Seen, Server, SyncError, WifiRule, fresh, may_push};
+use super::{Config, Details, Key, Local, Login, Preset, Remote, Seen, Server, SyncError, WifiRule, fresh, may_push};
 use crate::lock::MutexExt;
 use crate::platform::wifi::{self, Hold, Keeper, Link};
 use crate::platform::{Battery, Waker};
@@ -107,6 +110,7 @@ pub struct Book {
     pub path: PathBuf,
     /// `BookState::sync_seen` as the reader knows it.
     pub seen: Option<Seen>,
+    pub details: Details,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -196,6 +200,7 @@ pub(crate) struct OpenedBook {
     pub id: String,
     pub path: PathBuf,
     pub local: Local,
+    pub details: Details,
 }
 
 /// What the service asks of the rest of Verso; tests replace it.
@@ -217,7 +222,7 @@ pub(crate) struct Hooks {
 }
 
 enum Message {
-    Job(Job),
+    Job(Box<Job>),
     /// Answers once every job before it has run.
     #[cfg(test)]
     Ping(mpsc::Sender<()>),
@@ -310,7 +315,7 @@ impl Service {
 
     /// Sends `job`; false when the thread isn't running.
     pub fn send(&self, job: Job) -> bool {
-        lock(&self.jobs).as_ref().is_some_and(|tx| tx.send(Message::Job(job)).is_ok())
+        lock(&self.jobs).as_ref().is_some_and(|tx| tx.send(Message::Job(Box::new(job))).is_ok())
     }
 
     /// Called when a reply is ready to take.
@@ -570,6 +575,7 @@ pub(crate) fn opened_books(store: &crate::store::Store) -> Option<Vec<OpenedBook
             continue;
         }
         opened.push(OpenedBook {
+            details: Details::of(&book.path, &book.metadata),
             id: book.id,
             path: book.path,
             // The percentage of the whole text, as the reader pushes it, not
@@ -621,10 +627,10 @@ impl Worker {
                 None => self.check_due.map(|_| Instant::now()),
             };
             let message = match retry {
-                Some(until) if until <= Instant::now() => Message::Job(self.retry()),
+                Some(until) if until <= Instant::now() => Message::Job(Box::new(self.retry())),
                 Some(until) => match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
                     Ok(message) => message,
-                    Err(mpsc::RecvTimeoutError::Timeout) => Message::Job(self.retry()),
+                    Err(mpsc::RecvTimeoutError::Timeout) => Message::Job(Box::new(self.retry())),
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 },
                 None => match rx.recv() {
@@ -633,7 +639,7 @@ impl Worker {
                 },
             };
             match message {
-                Message::Job(job) => self.job(job),
+                Message::Job(job) => self.job(*job),
                 #[cfg(test)]
                 Message::Ping(done) => {
                     let _ = done.send(());
@@ -897,6 +903,7 @@ impl Worker {
                 continue;
             }
             if !pending {
+                self.state.details.insert(book.id.clone(), book.details);
                 self.state.pending.insert(book.id, book.local);
             }
             queued += 1;
@@ -914,6 +921,7 @@ impl Worker {
             return false;
         }
         self.state.pending.insert(book.id.clone(), local);
+        self.state.details.insert(book.id.clone(), book.details.clone());
         self.save();
         true
     }
@@ -957,6 +965,7 @@ impl Worker {
             let Some(key) = key else {
                 log::warn!("sync: book {id} can't be named; dropping its position");
                 self.state.pending.remove(&id);
+                self.state.details.remove(&id);
                 unsaved += 1;
                 if unsaved >= SAVE_BATCH {
                     self.save();
@@ -1027,7 +1036,7 @@ impl Worker {
         let pushed = self.state.pushed.get(id).copied().unwrap_or(0);
         self.in_time()?;
         let remote = self.server(config).pull(key)?.map(|r| r.read_under(config.matching, key));
-        let outcome = match remote {
+        let outcome = match remote.clone() {
             Some(remote) if !may_push(Some(&remote), &device_id, seen, pushed) => {
                 log::info!("sync: book {id} was read further on another device; not sending");
                 self.state.refuse(id, remote, &config.login().fingerprint());
@@ -1035,11 +1044,31 @@ impl Worker {
             }
             _ => {
                 self.in_time()?;
-                match self.server(config).push(key, &local) {
+                let details = self.state.details.get(id).filter(|_| config.send_details).cloned();
+                // With details, a server that had no record under this key
+                // may link it to another copy's record (CrossPoint Sync, by
+                // file name) and keep that one if it's further on, still
+                // answering with a timestamp.
+                let may_link = details.is_some() && remote.as_ref().is_none_or(Remote::is_empty);
+                match self.server(config).push(key, &local, details.as_ref()) {
                     Ok(timestamp) => {
-                        log::info!("sync: sent book {id}");
-                        self.state.pushed.insert(id.to_owned(), timestamp);
-                        self.state.refused.remove(id);
+                        let kept = if may_link {
+                            self.in_time()?;
+                            self.server(config).pull(key)?.map(|r| r.read_under(config.matching, key))
+                        } else {
+                            None
+                        };
+                        match kept.filter(|r| !r.is_empty() && r.device_id != device_id) {
+                            Some(kept) => {
+                                log::info!("sync: book {id} was linked to a copy read further; not sent");
+                                self.state.refuse(id, kept, &config.login().fingerprint());
+                            }
+                            None => {
+                                log::info!("sync: sent book {id}");
+                                self.state.pushed.insert(id.to_owned(), timestamp);
+                                self.state.refused.remove(id);
+                            }
+                        }
                         SendOutcome::Done
                     }
                     Err(e @ SyncError::Status(404 | 422)) => {
@@ -1051,6 +1080,7 @@ impl Worker {
             }
         };
         self.state.pending.remove(id);
+        self.state.details.remove(id);
         Ok(outcome)
     }
 

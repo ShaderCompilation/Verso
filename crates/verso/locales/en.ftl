@@ -833,7 +833,7 @@ settings-kw-text-files = txt, plain text, readme
 settings-kw-interface = appearance, language, interface
 settings-kw-interface-font = typeface, ui, menus, inter
 settings-kw-progress-sync = sync, bookorbit, koreader, server, kosync, position
-settings-kw-sync-server = sync, bookorbit, koreader, kosync, address, login, password
+settings-kw-sync-server = sync, bookorbit, koreader, kosync, address, login, password, details, title, metadata
 settings-kw-sync-options = sync, open, wake, interval, wi-fi, battery, match
 settings-kw-about = device, system, model, memory, ram, storage, cpu, firmware, uptime, monitor, version
 settings-what-auto-rotate = auto-rotate
@@ -1370,6 +1370,9 @@ sync-server-kw-preset = bookorbit, koreader, kosync
 sync-server-kw-address = server, url
 sync-server-kw-login = login, account, user name
 sync-server-kw-test = check, login
+sync-send-details = Send book details
+sync-send-details-note = Sends each book's title, author, language and file name with its position, so the server can name it.
+sync-server-kw-details = sync, metadata, title, author, file name
 sync-opt-minutes =
     { $count ->
         [one] { $count } min

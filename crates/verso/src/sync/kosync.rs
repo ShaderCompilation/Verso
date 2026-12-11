@@ -6,9 +6,10 @@
 //! the username and the password's MD5 in `x-auth-user` and `x-auth-key`.
 //! A record's `progress` is an XPointer, or for paged formats KOReader's
 //! 1-based page number as text, which maps to Verso's 0-based `pdf:<page>`.
-//! Only an `http://` address gets a client that allows plain HTTP; any
-//! other refuses it, redirects included.
-use super::{Config, Key, Local, Matching, Preset, Remote, Server, SyncError};
+//! A push may carry the book's `metadata` ([`Details`]). Only an `http://`
+//! address gets a client that allows plain HTTP; any other refuses it,
+//! redirects included.
+use super::{Config, Details, Key, Local, Matching, Preset, Remote, Server, SyncError};
 use crate::document::{Position, pdf};
 use crate::net::{Answer, Client, FetchError};
 use md5::{Digest, Md5};
@@ -104,14 +105,17 @@ impl Server for Kosync {
         }
     }
 
-    fn push(&self, key: &Key, local: &Local) -> Result<u64, SyncError> {
-        let body = serde_json::json!({
+    fn push(&self, key: &Key, local: &Local, details: Option<&Details>) -> Result<u64, SyncError> {
+        let mut body = serde_json::json!({
             "document": key.0,
             "progress": progress(&local.position),
             "percentage": f64::from(local.progress) / 10_000.0,
             "device": DEVICE,
             "device_id": self.device_id,
         });
+        if let Some(metadata) = details.and_then(metadata) {
+            body["metadata"] = metadata;
+        }
         let url = format!("{}/syncs/progress", self.base);
         let answer =
             self.client.put_json(&url, &self.headers(), body.to_string().as_bytes(), MAX_REPLY).map_err(fetch_error)?;
@@ -185,6 +189,24 @@ fn remote(body: &[u8]) -> Result<Option<Remote>, SyncError> {
         timestamp,
         ..Default::default()
     }))
+}
+
+/// KOReader's `metadata` (filename, title, authors) plus CrossPoint's
+/// `language`, without the empty fields; None when all are empty. Servers
+/// that don't know it ignore it.
+fn metadata(details: &Details) -> Option<Value> {
+    let fields = [
+        ("filename", &details.filename),
+        ("title", &details.title),
+        ("authors", &details.authors),
+        ("language", &details.language),
+    ];
+    let object: serde_json::Map<String, Value> = fields
+        .into_iter()
+        .filter(|(_, v)| !v.trim().is_empty())
+        .map(|(k, v)| (k.to_owned(), Value::String(v.clone())))
+        .collect();
+    (!object.is_empty()).then_some(Value::Object(object))
 }
 
 fn status_error(answer: &Answer) -> SyncError {

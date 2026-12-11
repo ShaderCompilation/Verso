@@ -144,6 +144,8 @@ pub struct Reader {
     page_progression: Option<crate::library::PageProgression>,
     /// The book file, for language detection and the next book in its folder.
     book_path: Option<std::path::PathBuf>,
+    /// The book as progress sync may name it to the server.
+    sync_details: crate::sync::Details,
     /// When to open the dictionaries' indexes in the background: a moment
     /// after the first page is on screen, once per open book.
     dictionary_prepare_at: Option<Instant>,
@@ -479,6 +481,7 @@ impl Reader {
             language: BookLanguage::default(),
             page_progression: None,
             book_path: None,
+            sync_details: crate::sync::Details::default(),
             dictionary_prepare_at: None,
             search: Session::default(),
             search_bar: None,
@@ -635,6 +638,7 @@ impl Reader {
         self.page_progression = book.metadata.page_progression;
         self.language.title = book.metadata.title.clone();
         self.book_path = Some(book.path.clone());
+        self.sync_details = crate::sync::Details::of(&book.path, &book.metadata);
         if book.annotation_id.is_empty() {
             book.annotation_id = book.id.clone();
         }

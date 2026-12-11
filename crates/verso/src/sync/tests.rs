@@ -290,12 +290,13 @@ fn config_reads_field_by_field() -> anyhow::Result<()> {
     let read = |json: &str| serde_json::from_str::<Config>(json);
     let full = r#"{"on":true,"check":"manual","send":"automatic","check_on_open":false,"check_on_wake":true,
         "send_every":15,"wifi":"battery_30","preset":"other","address":"http://pc:3000","username":"me","key":"k",
-        "matching":"filename"}"#;
+        "matching":"filename","send_details":true}"#;
     let config = read(full)?;
     assert_eq!(
         (config.on, config.check, config.check_on_open, config.send_every, config.wifi, config.username.as_str()),
         (true, Direction::Manual, false, 15, WifiRule::Battery30, "me")
     );
+    assert!(config.send_details);
     assert_eq!(serde_json::to_value(&config)?, serde_json::from_str::<serde_json::Value>(full)?);
     // A newer build's value resets only itself, as does an interval not
     // offered; anything but an object is the default. The old `mode` is

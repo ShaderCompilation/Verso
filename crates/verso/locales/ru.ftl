@@ -871,7 +871,7 @@ settings-kw-text-files = текст, txt
 settings-kw-interface = интерфейс, язык, оформление
 settings-kw-interface-font = шрифт, интерфейс, меню
 settings-kw-progress-sync = синхронизация, сервер, позиция, прогресс
-settings-kw-sync-server = сервер, синхронизация, логин, пароль, адрес
+settings-kw-sync-server = сервер, синхронизация, логин, пароль, адрес, название, метаданные
 settings-kw-sync-options = синхронизация, интервал, wi-fi, батарея, пробуждение, сопоставление
 settings-kw-about = устройство, память, версия, модель, процессор
 settings-what-auto-rotate = автоповорот
@@ -1403,6 +1403,9 @@ sync-server-kw-preset = сервер, bookorbit, koreader
 sync-server-kw-address = адрес, сервер
 sync-server-kw-login = логин, пароль, аккаунт
 sync-server-kw-test = проверка, подключение
+sync-send-details = Отправлять сведения о книге
+sync-send-details-note = Вместе с позицией отправляет название, автора, язык и имя файла книги, чтобы сервер мог её назвать.
+sync-server-kw-details = метаданные, название, автор, имя файла
 sync-opt-minutes =
     { $count ->
         [one] { $count } мин

@@ -21,7 +21,10 @@ fn a_push_sends_the_login_and_the_record() {
         "PUT" => json(200, r#"{"document":"abc","timestamp":1700}"#),
         _ => Reply::Status(404),
     });
-    assert_eq!(kosync(&server).push(&Key("abc".into()), &local("/body/DocFragment[3]/p[2]/text().0", 6234)), Ok(1700));
+    assert_eq!(
+        kosync(&server).push(&Key("abc".into()), &local("/body/DocFragment[3]/p[2]/text().0", 6234), None),
+        Ok(1700)
+    );
     let put = server.request(0);
     assert_eq!((put.method.as_str(), put.path.as_str()), ("PUT", "/syncs/progress"));
     let headers = ["x-auth-user", "x-auth-key", "accept", "content-type"].map(|h| put.header(h).unwrap_or_default());
@@ -37,13 +40,24 @@ fn a_push_sends_the_login_and_the_record() {
     assert_eq!(body, want);
 }
 
+/// Book details go in a KOReader-style `metadata` object, leaving out blank fields.
+#[test]
+fn a_push_with_details_sends_their_non_empty_fields() {
+    let server = Server::answering(|_| json(200, r#"{"timestamp":1}"#));
+    let details =
+        Details { filename: "Dune.epub".into(), title: "Dune".into(), authors: " ".into(), language: "en".into() };
+    kosync(&server).push(&Key("abc".into()), &local("/a", 100), Some(&details)).unwrap();
+    let body: Value = serde_json::from_str(&server.request(0).body).unwrap();
+    assert_eq!(body["metadata"], serde_json::json!({"filename": "Dune.epub", "title": "Dune", "language": "en"}));
+}
+
 #[test]
 fn a_push_without_a_timestamp_reads_it_back() {
     let server = Server::answering(|r| match r.method.as_str() {
         "PUT" => json(202, ""),
         _ => json(200, r#"{"progress":"/a","percentage":0.1,"device":"Verso","device_id":"KINDLE","timestamp":42}"#),
     });
-    assert_eq!(kosync(&server).push(&Key("abc".into()), &local("/a", 1000)), Ok(42));
+    assert_eq!(kosync(&server).push(&Key("abc".into()), &local("/a", 1000), None), Ok(42));
     assert_eq!(server.paths(), ["/syncs/progress", "/syncs/progress/abc"]);
 }
 
@@ -95,7 +109,7 @@ fn paged_positions_are_koreader_pages() {
     });
     let k = kosync(&server);
     // Verso's page 4 (0-based, any part of it) is KOReader's page 5.
-    k.push(&Key("a".into()), &local("pdf:4.2", 500)).unwrap();
+    k.push(&Key("a".into()), &local("pdf:4.2", 500), None).unwrap();
     let body: Value = serde_json::from_str(&server.request(0).body).unwrap();
     assert_eq!(body["progress"], "5");
     let position = |key: &str| k.pull(&Key(key.into())).unwrap().unwrap().position.map(|p| p.0);

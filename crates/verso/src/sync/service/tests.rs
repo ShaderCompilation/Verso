@@ -15,6 +15,11 @@ pub(crate) struct Fake {
     clock: Mutex<u64>,
     /// The request timeout each server was built with.
     bounds: Mutex<Vec<Option<Duration>>>,
+    /// The book details each `PUT` carried.
+    details: Mutex<Vec<Option<Details>>>,
+    /// A record a `PUT` with details links its key to, kept over ours (as
+    /// CrossPoint Sync keeps a copy read further).
+    linked: Mutex<Option<Remote>>,
 }
 impl Fake {
     pub(crate) fn requests(&self) -> Vec<String> {
@@ -39,8 +44,9 @@ impl Server for Handle {
         self.0.answer(format!("GET {}", key.0))?;
         Ok(lock(&self.0.records).get(&key.0).cloned())
     }
-    fn push(&self, key: &Key, local: &Local) -> Result<u64, SyncError> {
+    fn push(&self, key: &Key, local: &Local, details: Option<&Details>) -> Result<u64, SyncError> {
         self.0.answer(format!("PUT {} {}", key.0, local.position.0))?;
+        lock(&self.0.details).push(details.cloned());
         if let Some(err) = lock(&self.0.push_errors).get(&key.0).cloned() {
             return Err(err);
         }
@@ -57,7 +63,8 @@ impl Server for Handle {
             timestamp,
             ..Default::default()
         };
-        lock(&self.0.records).insert(key.0.clone(), remote);
+        let linked = lock(&self.0.linked).clone().filter(|_| details.is_some());
+        lock(&self.0.records).insert(key.0.clone(), linked.unwrap_or(remote));
         Ok(timestamp)
     }
     fn check(&self) -> Result<(), SyncError> {
@@ -99,7 +106,7 @@ fn setup_then(direction: Option<Direction>, reach: Box<Reach>, before: impl FnOn
     state.save(&State::path(&data)).unwrap();
     let path = data.join("a.epub");
     std::fs::write(&path, b"a book").unwrap();
-    let book = Book { id: "a".into(), path, seen: None };
+    let book = Book { id: "a".into(), path, seen: None, details: Details::default() };
     let fake = Arc::new(Fake::default());
     let config = Arc::new(Mutex::new(Config {
         on: direction.is_some(),
@@ -182,6 +189,44 @@ fn a_newer_remote_from_another_device_blocks_the_push() {
     t.push("/body/p[1]");
     assert_eq!(t.fake.requests(), ["GET a.epub"], "read, and not overwritten");
     assert!(t.state().pending.is_empty(), "dropped from pending: the next open offers the phone's position");
+}
+
+/// A push carries the book's details only with Send book details on, and
+/// they leave the state file with the sent position.
+#[test]
+fn book_details_go_with_a_push_only_when_switched_on() {
+    let mut t = setup(Some(Direction::Automatic));
+    t.book.details = Details { title: "Dune".into(), ..Details::default() };
+    t.push("/body/p[1]");
+    lock(&t.config).send_details = true;
+    t.push("/body/p[2]");
+    assert_eq!(*lock(&t.fake.details), [None, Some(t.book.details.clone())]);
+    assert!(t.state().details.is_empty(), "dropped once sent");
+    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]", "GET a.epub", "PUT a.epub /body/p[2]"]);
+}
+
+/// A push with details to a key without a record reads it back: a server
+/// that linked the key to a copy read further on another device and kept
+/// that copy's record has the record remembered as a refusal, not our
+/// timestamp as pushed, so the next open still offers it.
+#[test]
+fn a_push_linked_to_a_copy_read_further_keeps_offering_it() {
+    let mut t = setup(Some(Direction::Automatic));
+    t.book.details = Details { filename: "a.epub".into(), ..Details::default() };
+    lock(&t.config).send_details = true;
+    let phone = Remote {
+        position: Some(Position("/body/p[9]".into())),
+        device_id: "PHONE".into(),
+        timestamp: 500,
+        ..Default::default()
+    };
+    *lock(&t.fake.linked) = Some(phone);
+    t.push("/body/p[1]");
+    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]", "GET a.epub"]);
+    let state = t.state();
+    let refused = state.refused.get("a").map(|r| (r.device_id.as_str(), r.timestamp));
+    assert_eq!((state.pushed.get("a"), refused), (None, Some(("PHONE", 500))));
+    assert!(state.pending.is_empty());
 }
 
 /// A state file that can't be read is read again before each job; until
@@ -727,7 +772,12 @@ fn without_a_login_nothing_reaches_or_queues_and_asks_answer_no_login() {
 }
 
 fn opened(id: &str, path: PathBuf, pos: &str, at: u64) -> OpenedBook {
-    OpenedBook { id: id.into(), path, local: Local { position: Position(pos.into()), progress: 2500, at } }
+    OpenedBook {
+        id: id.into(),
+        path,
+        local: Local { position: Position(pos.into()), progress: 2500, at },
+        details: Details::default(),
+    }
 }
 
 /// First Sync now backfills opened syncable books not already pending or
@@ -750,7 +800,7 @@ fn sync_now_backfills_once_per_login_skips_unreadable_and_respects_may_push() {
     t.push("/body/p[1]");
     lock(&t.config).send = Direction::Manual;
     t.service.send(Job::Push {
-        book: Book { id: "b".into(), path: b_path.clone(), seen: None },
+        book: Book { id: "b".into(), path: b_path.clone(), seen: None, details: Details::default() },
         local: Local { position: Position("/body/p[pending]".into()), progress: 4000, at: 50 },
         trigger: Trigger::Close,
         battery: None,
@@ -980,7 +1030,7 @@ fn flush_sends_open_book_first_then_newest_at_first_tie_broken_by_id() {
         ];
         for (id, path, at) in books {
             t.service.send(Job::Push {
-                book: Book { id: id.into(), path, seen: None },
+                book: Book { id: id.into(), path, seen: None, details: Details::default() },
                 local: Local { position: Position(format!("/{id}")), progress: 1000, at },
                 trigger: Trigger::Close,
                 battery: None,
