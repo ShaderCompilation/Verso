@@ -2,17 +2,21 @@
 //! order, how covers and pictures fit and what shows through pictures,
 //! with the pictures ready and skipped.
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::geom::Rect;
+use crate::gfx::{HAlign, Icon, Weight};
 use crate::i18n::L10n;
 use crate::library::sleep;
+use crate::platform::RefreshMode;
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::store::{Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, Store};
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{PAPER, Theme};
+use crate::ui::theme::{INK, INK_FILL, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{List, ListEvent, Pager, PagerEvent, Row as ListRow, TopBar};
+use crate::ui::widgets::{Grid, GridEvent, Pager, PagerEvent, TopBar};
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, SettingsScreen, save};
@@ -287,20 +291,42 @@ impl Page for SleepOptionsPage {
     }
 }
 
-/// The picker the Picture row opens: the ready pictures, in the order the
-/// worker published them, with a check on the saved one. A plain screen
-/// like Language, not a page: it edits no setting but the one it saves, and
-/// reads only the worker's latest published list — no folder listing,
-/// statting, decoding or worker start on the UI thread.
+/// The picker the Picture row opens: a grid of the ready pictures'
+/// thumbnails, their file names under them and a check on the saved one,
+/// in the order the worker published them. A plain screen like Language,
+/// not a page: it edits no setting but the one it saves, and reads only
+/// the worker's latest published list — no folder listing, statting or
+/// worker start on the UI thread. The one exception to no decoding: a
+/// page of thumbnails — the small files the pass wrote beside the full
+/// pictures, resized to their cells — is loaded here in `draw`, as
+/// library covers are. The photos themselves are never decoded here.
 pub(super) struct SleepPictureScreen {
     env: Env,
     screen: Rect,
     top: TopBar,
-    list: List,
+    grid: Grid,
     pager: Pager,
+    /// Decoded thumbnails for the page on show, by name and cell size; a
+    /// failed load is cached as `None`, so redraws don't re-open the file.
+    /// Holds the current page only: a page turn or a new published pass
+    /// clears it.
+    thumbs: HashMap<ThumbKey, Option<sleep::Picture>>,
     /// The worker's latest published pass.
     pub(super) pictures: Arc<sleep::Pictures>,
 }
+
+/// A cached thumbnail's key: its picture's name and the size it was
+/// resized to.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ThumbKey {
+    name: String,
+    w: u32,
+    h: u32,
+}
+
+/// The name band under a cell's picture, and the gap above it.
+const NAME_BAND_MM: f32 = 3.4;
+const NAME_GAP_MM: f32 = 0.8;
 
 impl SleepPictureScreen {
     pub(super) fn new(t: &Theme, screen: Rect, env: Env) -> Self {
@@ -308,61 +334,98 @@ impl SleepPictureScreen {
         let mut top = TopBar::new(PageId::SleepPicture.title(env.store.l10n()), true);
         top.show_battery = true;
         top.place(screen, t);
-        let mut this = Self { env, screen, top, list: List::new(Vec::new()), pager: Pager::new(1), pictures };
+        let mut this =
+            Self { env, screen, top, grid: Grid::new(0, 1, 1), pager: Pager::new(1), thumbs: HashMap::new(), pictures };
         this.reload(t);
         this
     }
 
-    /// The list as the store and the latest published pass have it now:
-    /// the ready names, a check on the saved one (a check traced by its
-    /// name, at most one). With none ready, one note row nothing happens to.
+    /// The grid and pager as the store and the latest published pass have
+    /// them now: a cell per ready picture, keeping the page (clamped by
+    /// `Grid::place` when the grid is placed). The thumbnail cache is
+    /// left alone: a failed save's reload keeps it, and a new pass
+    /// clears it in `on_background`.
     fn reload(&mut self, t: &Theme) {
-        let l10n = self.env.store.l10n();
-        let chosen = self.env.store.settings().sleep_picture;
-        let rows: Vec<ListRow> = if self.pictures.ready.is_empty() {
-            let folder = sleep_folder_note(l10n);
-            let note = l10n.fmt("sleep-picture-empty", &[("folder", folder.as_ref().into())]);
-            vec![ListRow::new(note).inert()]
-        } else {
-            let mut checked = false;
-            self.pictures
-                .ready
-                .iter()
-                .map(|ready| {
-                    let row = ListRow::new(crate::gfx::isolate_bidi(&ready.name).into_owned());
-                    if !checked && chosen.as_deref() == Some(ready.name.as_str()) {
-                        checked = true;
-                        row.check()
-                    } else {
-                        row
-                    }
-                })
-                .collect()
-        };
-        let page = self.list.page;
-        self.list = List::new(rows);
-        self.list.page = page;
         let below = self.screen.split_top(t.top_bar).1;
         let pager_h = t.button_h + t.margin;
-        let (list_rect, pager_rect) = (
-            Rect { h: below.h - pager_h, ..below },
-            Rect::new(below.x + t.margin, below.bottom() - pager_h, below.w - 2 * t.margin, t.button_h),
-        );
-        self.list.place(list_rect, t.row, t.margin);
+        let area = Rect::new(below.x + t.margin, below.y, below.w - 2 * t.margin, below.h - pager_h);
+        let (cols, rows) = picker_dims(self.screen, area, self.panel_aspect(), t);
+        let page = self.grid.page;
+        self.grid = Grid::new(self.pictures.ready.len(), cols, rows);
+        self.grid.page = page;
+        self.grid.place(area, picker_gap_x(cols, t), t.mm(2.0));
+        let pager_rect = Rect::new(below.x + t.margin, below.bottom() - pager_h, below.w - 2 * t.margin, t.button_h);
         self.pager.place(pager_rect, t);
-        self.pager.set(self.list.page, self.list.paging().pages());
+        self.pager.set(self.grid.page, self.grid.paging().pages());
     }
 
-    /// Whether the row for `i` is a tappable picture: the note row of an
-    /// empty list isn't one.
-    fn pickable(&self, i: usize) -> bool {
-        i < self.pictures.ready.len()
+    /// The panel's portrait aspect, for the picture areas: the store's
+    /// panel, or the screen stood up when it isn't known.
+    fn panel_aspect(&self) -> (i32, i32) {
+        let (w, h) = self.env.store.panel();
+        if w > 0 && h > 0 {
+            (w as i32, h as i32)
+        } else if self.screen.w > self.screen.h {
+            (self.screen.h, self.screen.w)
+        } else {
+            (self.screen.w, self.screen.h)
+        }
     }
 
-    /// Whether `name` is the saved one now, as this screen's check should
+    /// Whether `name` is the saved one now, as this screen's badge should
     /// show it.
     fn is_checked(&self, name: &str) -> bool {
         self.env.store.settings().sleep_picture.as_deref() == Some(name)
+    }
+
+    /// The thumbnail for `name` resized to `area`, loaded and resized on
+    /// first sight and cached after (a failed load as `None`): a page of
+    /// thumbs at most, decoded in `draw`.
+    fn thumb(&mut self, name: &str, path: &Path, area: Rect) -> Option<&sleep::Picture> {
+        let key = ThumbKey { name: name.to_owned(), w: area.w.max(1) as u32, h: area.h.max(1) as u32 };
+        if self.thumbs.contains_key(&key) {
+            return self.thumbs.get(&key).and_then(Option::as_ref);
+        }
+        let loaded = sleep::load_thumb(path, self.env.store.color_mode()).ok();
+        let sized = loaded
+            .map(|picture| if picture.dimensions() == (key.w, key.h) { picture } else { picture.resize(key.w, key.h) });
+        self.thumbs.insert(key.clone(), sized);
+        self.thumbs.get(&key).and_then(Option::as_ref)
+    }
+
+    /// One cell: the picture area filled with the sleep background, the
+    /// thumbnail over it, its name centred under it. A missing or
+    /// unloadable thumb leaves the outline and the name. The saved
+    /// picture's area is outlined and badged.
+    fn draw_cell(&mut self, cx: &mut DrawCx, i: usize, cell: Rect, pressed: bool) {
+        let t = cx.theme;
+        let name = self.pictures.ready[i].name.clone();
+        let thumb = self.pictures.ready[i].thumb.clone();
+        let (area, name_rect) = cell_parts(cell, t);
+        // The background as the panel shows it at sleep: White and Black
+        // flipped on a dark canvas, Transparent the theme's page.
+        let flip = if cx.canvas.is_dark() { 0xff } else { 0 };
+        let fill = match self.env.store.settings().sleep_background {
+            SleepBackground::Transparent => PAPER,
+            SleepBackground::White => PAPER ^ flip,
+            SleepBackground::Black => flip,
+        };
+        cx.fill(area, fill);
+        match self.thumb(&name, &thumb, area) {
+            Some(picture) => picture.draw(cx.canvas, area),
+            None => cx.canvas.stroke_rounded_rect(area, 0.0, picker_outline(t) as f32, INK),
+        }
+        if self.is_checked(&name) {
+            cx.canvas.stroke_rounded_rect(area, 0.0, picker_outline(t) as f32, INK);
+            draw_check_badge(cx, area);
+        }
+        if pressed {
+            cx.canvas.stroke_rounded_rect(area, 0.0, (2 * t.border) as f32, INK);
+            cx.hint(area, RefreshMode::Fast);
+        } else {
+            cx.hint(area, RefreshMode::Ui);
+        }
+        cx.line(&crate::gfx::isolate_bidi(&name), t.small.weight(Weight::SemiBold), name_rect, HAlign::Center);
     }
 }
 
@@ -382,8 +445,25 @@ impl Screen for SleepPictureScreen {
     fn draw(&mut self, cx: &mut DrawCx) {
         cx.fill(self.screen, PAPER);
         self.top.draw(cx);
-        self.list.draw(cx);
-        if self.list.paging().pages() > 1 {
+        if self.pictures.ready.is_empty() {
+            // Nothing ready: the note, centred where the grid goes.
+            let t = cx.theme;
+            let l10n = self.env.store.l10n();
+            let folder = sleep_folder_note(l10n);
+            let note = l10n.fmt("sleep-picture-empty", &[("folder", folder.as_ref().into())]);
+            let style = t.small.gray(INK2);
+            let area = self.grid.rect();
+            let (_, h) = cx.text.measure(&note, style, Some(area.w as f32));
+            let h = h.ceil() as i32;
+            let rect = Rect::new(area.x, area.y + (area.h - h) / 2, area.w, h);
+            cx.paragraph(&note, style, rect, HAlign::Center);
+        } else {
+            let pressed = self.grid.pressed();
+            for (i, cell) in self.grid.cells() {
+                self.draw_cell(cx, i, cell, pressed == Some(i));
+            }
+        }
+        if self.grid.paging().pages() > 1 {
             self.pager.draw(cx);
         }
     }
@@ -396,49 +476,113 @@ impl Screen for SleepPictureScreen {
         if self.top.on_gesture(&g) {
             return Action::Pop;
         }
-        if self.list.paging().pages() > 1
+        if self.grid.paging().pages() > 1
             && let Some(PagerEvent::Changed(p)) = self.pager.on_gesture(&g)
         {
-            self.list.page = p;
-            self.pager.set(p, self.list.paging().pages());
+            self.grid.page = p;
+            self.pager.set(p, self.grid.paging().pages());
+            self.thumbs.clear();
             cx.redraw();
             return Action::None;
         }
-        let before = self.list.visual_state();
-        let event = self.list.on_gesture(&g);
-        if event.is_some() || self.list.visual_state() != before {
+        let before = self.grid.pressed();
+        let event = self.grid.on_gesture(&g);
+        if event.is_some() || self.grid.pressed() != before {
             cx.redraw();
         }
-        if let Some(ListEvent::Tapped(i)) = event
-            && self.pickable(i)
-        {
-            let name = self.pictures.ready[i].name.as_str();
-            if self.is_checked(name) {
+        if let Some(GridEvent::Tapped(i)) = event {
+            let name = self.pictures.ready[i].name.clone();
+            if self.is_checked(&name) {
                 return Action::Pop;
             }
-            let name = name.to_owned();
             if save(&self.env.store, cx, "settings-what-sleep-screen", |s| s.sleep_picture = Some(name)) {
                 return Action::Pop;
             }
             // The save failed: the toast has been shown, and the check
-            // redraws from what is stored.
+            // redraws from what is stored. The thumb cache stays.
             self.reload(cx.theme);
         }
         Action::None
     }
 
     /// A pass published new pictures (a pass finishing, files added over
-    /// Wi-Fi while this is open): the rows follow, keeping the page.
+    /// Wi-Fi while this is open): the cells follow, keeping the page
+    /// (clamped), and the page's thumbnails go with the old list.
     fn on_background(&mut self, cx: &mut EventCx) {
         if let Some(worker) = self.env.store.running_library_worker() {
             let pictures = worker.sleep_pictures();
             if !Arc::ptr_eq(&pictures, &self.pictures) {
                 self.pictures = pictures;
+                self.thumbs.clear();
                 self.reload(cx.theme);
                 cx.redraw();
             }
         }
     }
+}
+
+/// The picker's grid dimensions over `area` on `screen`, following the
+/// library grid's (`library_grid_dims`): cells of about 24.5 mm in
+/// portrait at 100 mm or wider, 3 × 3 narrower, about 22 mm in landscape;
+/// the rows fill the height at the panel's aspect, with a name band under
+/// each picture.
+fn picker_dims(screen: Rect, area: Rect, aspect: (i32, i32), t: &Theme) -> (usize, usize) {
+    let landscape = screen.w > screen.h;
+    let content_w = area.w;
+    let (cols, min_rows) = if landscape {
+        ((content_w / t.mm(22.0)).clamp(6, 8) as usize, 2)
+    } else if screen.w < t.mm(100.0) {
+        (3, 3)
+    } else {
+        ((content_w / t.mm(24.5)).clamp(4, 8) as usize, 3)
+    };
+    let gap_y = t.mm(2.0);
+    let cell_w = (content_w - picker_gap_x(cols, t) * (cols as i32 - 1)) / cols as i32;
+    let picture_h = (cell_w * aspect.1 / aspect.0.max(1)).max(1);
+    let cell_h = picture_h + t.mm(NAME_GAP_MM) + t.mm(NAME_BAND_MM) + gap_y;
+    let rows = (((area.h + cell_h / 2) / cell_h.max(1)) as usize).max(min_rows);
+    (cols, rows)
+}
+
+/// The gap between the picker's columns, as the library grid's.
+fn picker_gap_x(cols: usize, t: &Theme) -> i32 {
+    match cols {
+        3 => t.mm(2.8),
+        4 | 5 => t.mm(3.4),
+        _ => t.mm(2.6),
+    }
+}
+
+/// A cell's picture area and name band: the picture at the cell's top,
+/// the name under it in one line.
+fn cell_parts(cell: Rect, t: &Theme) -> (Rect, Rect) {
+    let band = t.mm(NAME_BAND_MM);
+    let gap = t.mm(NAME_GAP_MM);
+    let picture_h = (cell.h - band - gap).max(1);
+    let picture = Rect::new(cell.x, cell.y, cell.w, picture_h);
+    let name = Rect::new(cell.x, cell.y + picture_h + gap, cell.w, band);
+    (picture, name)
+}
+
+/// Crisp 2 px picture outline at 300 dpi (1 px at 167 dpi), as library
+/// covers'.
+fn picker_outline(t: &Theme) -> i32 {
+    t.mm(0.17).max(1)
+}
+
+/// A solid check circle in the bottom-right corner of the chosen
+/// picture's area, with a paper ring so it shows on dark pictures
+/// (modelled on the finished-book badge in `cover_draw.rs`).
+fn draw_check_badge(cx: &mut DrawCx, area: Rect) {
+    let t = cx.theme;
+    let size = t.mm(4.0);
+    let inset = t.mm(1.0);
+    let badge = Rect::new(area.right() - inset - size, area.bottom() - inset - size, size, size);
+    let r = size as f32 / 2.0;
+    let (x, y) = (badge.x as f32 + r, badge.y as f32 + r);
+    cx.canvas.fill_circle(x, y, r + (2 * t.border) as f32, PAPER);
+    cx.canvas.fill_circle(x, y, r, INK_FILL);
+    cx.icon(Icon::Check, badge, t.mm(2.4), PAPER);
 }
 
 /// A row's choices.
@@ -476,7 +620,6 @@ mod tests {
     use crate::platform::Waker;
     use crate::ui::fit::SCREENS;
     use crate::ui::theme::Theme;
-    use crate::ui::widgets::list::Accessory;
 
     /// Show's choice and its note, on the Sleep screen page.
     fn state(page: &SleepPage) -> (Option<usize>, String) {
@@ -659,8 +802,13 @@ mod tests {
         assert_eq!(PageId::SleepPicture.summary(&store), "cat.png");
     }
 
-    /// A tap on an unchecked picker row saves the name and pops; the
-    /// Pictures page then shows it as the row value, Order staying Selected.
+    /// A tap in the middle of `rect`: what it did, and its toast.
+    fn tap_gesture(s: &mut dyn Screen, t: &Theme, screen: Rect, rect: Rect) -> (Action, Option<String>) {
+        tap(s, t, screen, rect)
+    }
+
+    /// Saves and pops: the Pictures page then shows the name as its
+    /// row value, Order staying Selected.
     #[test]
     fn tapping_an_unchecked_picture_saves_it_and_pops() {
         let dir = tempfile::tempdir().unwrap();
@@ -670,7 +818,7 @@ mod tests {
         let mut page = SettingsPage::new(&t, screen, store.clone(), SleepOptionsPage::new(env(&store)));
         draw(&mut page, &t, screen);
         let picture_rect = page.control("picture");
-        let (Action::Push(picker), _) = tap(&mut page, &t, screen, picture_rect) else {
+        let (Action::Push(picker), _) = tap_gesture(&mut page, &t, screen, picture_rect) else {
             panic!("Picture opens the picker")
         };
         assert_eq!(picker.name(), "Sleep picture");
@@ -680,7 +828,7 @@ mod tests {
         picker.pictures = ready(&["cat.png", "dog.png"]);
         picker.reload(&t);
         draw(&mut picker, &t, screen);
-        let dog = picker.list.row_rect(1);
+        let dog = picker.grid.cell_rect(1).unwrap();
         assert!(matches!(tap(&mut picker, &t, screen, dog).0, Action::Pop), "saving pops");
         assert_eq!(store.settings().sleep_picture.as_deref(), Some("dog.png"));
         assert_eq!(store.settings().sleep_order, SleepOrder::Selected);
@@ -688,7 +836,9 @@ mod tests {
         assert_eq!(PageId::SleepOptions.summary(&store), "dog.png · Fill · Transparent");
     }
 
-    /// Tapping the checked row pops without saving.
+    /// Tapping the checked cell pops without saving. The outline and
+    /// badge follow the stored name; a saved name no ready picture has
+    /// leaves no badge.
     #[test]
     fn tapping_the_checked_picture_pops_without_saving() {
         let dir = tempfile::tempdir().unwrap();
@@ -704,16 +854,19 @@ mod tests {
         let mut picker = SleepPictureScreen::new(&t, screen, env(&store));
         picker.pictures = ready(&["cat.png", "dog.png"]);
         picker.reload(&t);
-        assert_eq!(picker.list.rows[0].accessory, Accessory::Check);
-        assert_eq!(picker.list.rows[1].accessory, Accessory::None);
+        assert!(picker.is_checked("cat.png") && !picker.is_checked("dog.png"));
         draw(&mut picker, &t, screen);
-        let cat = picker.list.row_rect(0);
+        let cat = picker.grid.cell_rect(0).unwrap();
         assert!(matches!(tap(&mut picker, &t, screen, cat).0, Action::Pop));
         assert_eq!(store.settings().sleep_picture.as_deref(), Some("cat.png"), "unchanged");
+        // A stale saved name badges nothing ready.
+        store.update_settings(|s| s.sleep_picture = Some("gone.png".into())).unwrap();
+        assert!(picker.grid.cells().iter().all(|&(i, _)| !picker.is_checked(&picker.pictures.ready[i].name)));
     }
 
-    /// A failed save keeps the picker open, the check redrawn from the
-    /// stored settings, and the toast shown.
+    /// A failed save keeps the picker open with the check redrawn from
+    /// the stored settings, the toast shown, and the thumbnail cache
+    /// intact: the failures already cached are not re-opened.
     #[test]
     fn a_failed_save_keeps_the_picker_open_with_the_stored_check() {
         let dir = tempfile::tempdir().unwrap();
@@ -733,17 +886,23 @@ mod tests {
         picker.pictures = ready(&["cat.png", "dog.png"]);
         picker.reload(&t);
         draw(&mut picker, &t, screen);
-        let dog = picker.list.row_rect(1);
+        assert!(!picker.thumbs.is_empty(), "the thumbs are cached from the draw");
+        let before: Vec<_> = picker.thumbs.keys().cloned().collect();
+        let dog = picker.grid.cell_rect(1).unwrap();
         let (action, toast) = tap(&mut picker, &t, screen, dog);
         assert!(matches!(action, Action::None), "the picker stays open");
         assert_eq!(toast.as_deref(), Some("Couldn't save sleep screen"));
         assert_eq!(store.settings().sleep_picture.as_deref(), Some("cat.png"), "stored unchanged");
-        assert_eq!(picker.list.rows[0].accessory, Accessory::Check, "the check follows what is stored");
-        assert_eq!(picker.list.rows[1].accessory, Accessory::None);
+        assert!(picker.is_checked("cat.png") && !picker.is_checked("dog.png"), "the check follows what is stored");
+        assert_eq!(
+            picker.thumbs.keys().cloned().collect::<Vec<_>>(),
+            before,
+            "a failed save's reload doesn't clear the cache"
+        );
     }
 
-    /// No running worker: the picker opens empty, without panicking, and
-    /// its one note row does nothing.
+    /// No running worker: the picker opens empty, without panicking,
+    /// draws the empty note, and taps do nothing but Back.
     #[test]
     fn no_running_worker_opens_an_empty_picker() {
         let dir = tempfile::tempdir().unwrap();
@@ -752,19 +911,19 @@ mod tests {
         assert!(store.running_library_worker().is_none());
         let mut picker = SleepPictureScreen::new(&t, screen, env(&store));
         assert!(picker.pictures.ready.is_empty());
-        assert!(picker.list.rows.iter().all(|r| r.inert), "one note row, nothing tappable");
-        let note = picker.list.rows[0].label.clone();
-        assert!(note.starts_with("No pictures ready yet."), "{note}");
-        assert!(note.contains(&sleep_folder_note(L10n::default()).into_owned()), "{note}");
-        draw(&mut picker, &t, screen);
-        let row = picker.list.row_rect(0);
-        assert!(matches!(tap(&mut picker, &t, screen, row).0, Action::None), "the note does nothing");
+        assert!(picker.grid.cells().is_empty());
+        let canvas = draw(&mut picker, &t, screen);
+        assert!(canvas.gray_data().iter().any(|&p| p < PAPER), "the empty note was drawn");
+        let area = picker.grid.rect();
+        let middle = Rect::new(area.center().x - 1, area.center().y - 1, 2, 2);
+        assert!(matches!(tap(&mut picker, &t, screen, middle).0, Action::None), "a tap does nothing");
         assert!(matches!(tap(&mut picker, &t, screen, back(&t)).0, Action::Pop), "Back still pops");
     }
 
-    /// A background pass publishing a new picture refreshes the list;
-    /// one dropping the checked name clears the check while the saved
-    /// name is unchanged.
+    /// A background pass publishing a new picture refreshes the grid
+    /// (page kept, clamped when the list shrinks, thumbs cleared); one
+    /// dropping the checked name clears the badge while the saved name
+    /// is unchanged.
     #[test]
     fn a_background_pass_refreshes_the_picker() {
         let dir = tempfile::tempdir().unwrap();
@@ -780,29 +939,182 @@ mod tests {
         let worker = store.library_worker(Waker::new(|| {}));
         worker.set_sleep_pictures((*ready(&["cat.png"])).clone());
         let mut picker = SleepPictureScreen::new(&t, screen, env(&store));
-        assert_eq!(picker.list.rows.len(), 1);
-        // A pass publishes a second picture: it joins the list.
+        assert_eq!(picker.grid.count, 1);
+        draw(&mut picker, &t, screen);
+        assert!(!picker.thumbs.is_empty());
+        // A pass publishes a second picture: it joins the grid, and the
+        // page's thumbnails go with the old list.
         worker.set_sleep_pictures((*ready(&["cat.png", "dog.png"])).clone());
         let mut redraw = false;
         with_cx(&t, screen, &mut redraw, |cx| picker.on_background(cx));
         assert!(redraw, "the refresh redraws");
         assert_eq!(picker.pictures.ready.len(), 2);
-        assert_eq!(picker.list.rows.len(), 2);
-        assert_eq!(picker.list.rows[0].accessory, Accessory::Check);
-        // A pass drops the checked name: the check goes, the name stays.
+        assert_eq!(picker.grid.count, 2);
+        assert!(picker.is_checked("cat.png"));
+        assert!(picker.thumbs.is_empty(), "a new pass clears the thumb cache");
+        // The page is kept across a refresh…
+        let many: Vec<String> = (0..60).map(|i| format!("p{i}.png")).collect();
+        let names: Vec<&str> = many.iter().map(String::as_str).collect();
+        worker.set_sleep_pictures((*ready(&names)).clone());
+        with_cx(&t, screen, &mut redraw, |cx| picker.on_background(cx));
+        assert!(picker.grid.paging().pages() > 1);
+        picker.grid.page = 1;
+        picker.pager.set(1, picker.grid.paging().pages());
+        worker.set_sleep_pictures((*ready(&names)).clone());
+        with_cx(&t, screen, &mut redraw, |cx| picker.on_background(cx));
+        assert_eq!(picker.grid.page, 1, "the page is kept");
+        // …and clamped when the list shrinks past it.
         worker.set_sleep_pictures((*ready(&["dog.png"])).clone());
         with_cx(&t, screen, &mut redraw, |cx| picker.on_background(cx));
-        assert_eq!(picker.list.rows.len(), 1);
-        assert_eq!(picker.list.rows[0].label, "dog.png");
-        assert_eq!(picker.list.rows[0].accessory, Accessory::None, "no check on what is gone");
+        assert_eq!(picker.grid.page, 0, "the page is clamped");
+        assert_eq!(picker.grid.count, 1);
+        assert_eq!(picker.pictures.ready[0].name, "dog.png");
+        assert!(!picker.is_checked("dog.png"), "no badge on what is gone");
         assert_eq!(store.settings().sleep_picture.as_deref(), Some("cat.png"), "the saved name is unchanged");
         assert_eq!(PageId::SleepPicture.summary(&store), "cat.png", "…and still shown as a hint");
     }
 
+    /// The pager turns the grid's page — and clears the thumbnails, so
+    /// the new page's are loaded afresh — and stops at the ends.
+    #[test]
+    fn the_pager_turns_the_grid_page() {
+        use crate::geom::Point;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+        let mut picker = SleepPictureScreen::new(&t, screen, env(&store));
+        let many: Vec<String> = (0..60).map(|i| format!("p{i}.png")).collect();
+        let names: Vec<&str> = many.iter().map(String::as_str).collect();
+        picker.pictures = ready(&names);
+        picker.reload(&t);
+        assert!(picker.grid.paging().pages() > 1);
+        draw(&mut picker, &t, screen);
+        assert!(!picker.thumbs.is_empty(), "page 0's thumbs are cached");
+        let next = picker.pager.rect();
+        let next = Point::new(next.right() - t.target / 2, next.center().y);
+        let mut redraw = false;
+        with_cx(&t, screen, &mut redraw, |cx| {
+            picker.on_gesture(Gesture::Down(next), cx);
+            picker.on_gesture(Gesture::Tap(next), cx);
+        });
+        assert!(redraw);
+        assert_eq!(picker.grid.page, 1);
+        assert_eq!(picker.pager.page, 1);
+        assert!(picker.thumbs.is_empty(), "a page turn clears the cache");
+        draw(&mut picker, &t, screen);
+        assert!(picker.thumbs.iter().all(|(k, _)| many.contains(&k.name)), "only the new page's thumbs");
+    }
+
+    /// A cell whose thumb fails to load (the tests' thumbs are empty
+    /// paths, so nothing loads) draws its outline and name only — never
+    /// a block — and the failure is cached, so a redraw doesn't re-open
+    /// the file.
+    #[test]
+    fn a_cell_whose_thumb_fails_to_load_draws_outline_and_name_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+        let mut picker = SleepPictureScreen::new(&t, screen, env(&store));
+        picker.pictures = ready(&["cat.png"]);
+        picker.reload(&t);
+        let cell = picker.grid.cell_rect(0).unwrap();
+        let (area, name_rect) = cell_parts(cell, &t);
+        let canvas = draw(&mut picker, &t, screen);
+        assert_eq!(picker.thumbs.len(), 1, "the failure is cached");
+        let key = picker.thumbs.keys().next().unwrap().clone();
+        assert!(picker.thumbs.get(&key).is_some_and(Option::is_none));
+        let again = draw(&mut picker, &t, screen);
+        assert_eq!(picker.thumbs.len(), 1, "a redraw re-opens nothing");
+        assert_eq!(canvas.gray_data(), again.gray_data(), "the same outline cell");
+        // The area is paper with an ink outline, the name under it inked.
+        let at = |x: i32, y: i32| canvas.gray_data()[y as usize * screen.w as usize + x as usize];
+        assert_eq!(at(area.x, area.y), INK, "the top-left corner is the outline");
+        assert_eq!(at(area.center().x, area.center().y), PAPER, "no block inside");
+        assert!(
+            (name_rect.y..name_rect.bottom()).any(|y| (name_rect.x..name_rect.right()).any(|x| at(x, y) < PAPER)),
+            "the name is drawn"
+        );
+    }
+
+    /// A see-through thumb's bars show the chosen background, as the
+    /// panel shows it at sleep: White and Black in light and dark mode,
+    /// Transparent the theme's page colour.
+    #[test]
+    fn a_see_through_thumbs_bar_shows_the_chosen_background() {
+        use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let (t, screen) = (Theme::for_dpi(167), Rect::new(0, 0, 600, 800));
+        // The thumb: Fit's bars over and under a gray picture (a quarter
+        // of it see-through, its colour already on black).
+        let thumb_path = dir.path().join("thumb.png");
+        let rgba = image::RgbaImage::from_fn(60, 80, |_, y| {
+            if !(20..60).contains(&y) { image::Rgba([0, 0, 0, 0]) } else { image::Rgba([100, 100, 100, 255]) }
+        });
+        rgba.save(&thumb_path).unwrap();
+        let make = |background: SleepBackground, dark: bool| {
+            store
+                .update_settings(|s| {
+                    s.sleep_show = SleepShow::Pictures;
+                    s.sleep_order = SleepOrder::Selected;
+                    s.sleep_background = background;
+                })
+                .unwrap();
+            let mut picker = SleepPictureScreen::new(&t, screen, env(&store));
+            picker.pictures = Arc::new(sleep::Pictures {
+                ready: vec![sleep::Ready { name: "cat.png".into(), path: PathBuf::new(), thumb: thumb_path.clone() }],
+                skipped: 0,
+            });
+            picker.reload(&t);
+            let cell = picker.grid.cell_rect(0).unwrap();
+            let (area, _) = cell_parts(cell, &t);
+            let (mut canvas, mut text, mut icons, mut hints) =
+                (Canvas::new(screen.w as u32, screen.h as u32), TextRenderer::new(), IconRenderer::default(), vec![]);
+            canvas.fill(PAPER);
+            canvas.set_dark(dark);
+            {
+                let mut cx = DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints);
+                picker.draw(&mut cx);
+            }
+            (canvas, area, cell)
+        };
+        // (background, dark, bar) as the canvas holds them, against the
+        // theme page, which the screen fills with PAPER in both modes:
+        // White fills PAPER flipped on a dark canvas (so the panel shows
+        // white in both), Black the flip itself, Transparent PAPER
+        // itself, so the bar matches the page around the cell only
+        // there. On the panel (flipped back on dark) White is white and
+        // Black black in both modes.
+        for (background, dark, bar) in [
+            (SleepBackground::White, false, PAPER),
+            (SleepBackground::White, true, 0),
+            (SleepBackground::Black, false, 0),
+            (SleepBackground::Black, true, PAPER),
+            (SleepBackground::Transparent, false, PAPER),
+            (SleepBackground::Transparent, true, PAPER),
+        ] {
+            let (canvas, area, cell) = make(background, dark);
+            let at = |x: i32, y: i32| canvas.gray_data()[y as usize * screen.w as usize + x as usize];
+            // The bar pixel, well inside the top bar (below the padding
+            // the fit leaves and clear of the checked outline), and the
+            // page above the cell, as the canvas holds them.
+            let bar_y = area.y + t.mm(3.0);
+            assert_eq!(at(area.x + 2, bar_y), bar, "{background:?} dark {dark}: the bar");
+            // The page in the name band's gap under the picture: the
+            // gap between cells holds the theme page, whatever the
+            // background draws in the area.
+            let (_, name_rect) = cell_parts(cell, &t);
+            assert_eq!(at(name_rect.x + 2, name_rect.y - 1), PAPER, "{background:?} dark {dark}: the page");
+            // The picture itself shows through the bar's blend unchanged
+            // (dithered to the panel's grays, so within a step).
+            let shown = at(area.center().x, area.center().y) ^ if dark { 0xff } else { 0 };
+            assert!((100i32 - shown as i32).abs() <= 17, "{background:?} dark {dark}: the picture shows {shown}");
+        }
+    }
+
     /// The picker drawn at each `SCREENS` size with a long checked name:
-    /// its rows fit, nothing runs off the bottom or past the right edge.
-    /// (The Pictures page's own fit sweep covers the page in
-    /// `settings/tests.rs`; a link value is capped at draw there.)
+    /// its cells fit, nothing runs off the bottom or past the right edge,
+    /// and the pager strip is reserved.
     #[test]
     fn the_picker_fits_every_screen_with_a_long_checked_name() {
         let dir = tempfile::tempdir().unwrap();
@@ -825,17 +1137,20 @@ mod tests {
             picker.pictures = Arc::new(pictures);
             picker.reload(&t);
             draw(&mut picker, &t, screen);
-            assert_eq!(picker.list.rows[0].label, crate::gfx::isolate_bidi(long).into_owned());
-            assert_eq!(picker.list.rows[0].accessory, Accessory::Check, "{w}x{h}");
+            assert!(picker.is_checked(long), "{w}x{h}");
             let content = screen.split_top(t.top_bar).1;
             let pager_h = t.button_h + t.margin;
-            let bottom = if picker.list.paging().pages() > 1 { content.bottom() - pager_h } else { content.bottom() };
-            for (i, _) in picker.list.paging().range(picker.list.page).enumerate() {
-                let row = picker.list.row_rect(i);
-                assert!(row.x >= 0 && row.right() <= w, "{w}x{h} row {i} {row:?}");
-                assert!(row.y >= content.y && row.bottom() <= bottom, "{w}x{h} row {i} {row:?}");
+            let bottom = if picker.grid.paging().pages() > 1 { content.bottom() - pager_h } else { content.bottom() };
+            for (i, cell) in picker.grid.cells() {
+                assert!(cell.x >= 0 && cell.right() <= w, "{w}x{h} cell {i} {cell:?}");
+                assert!(cell.y >= content.y && cell.bottom() <= bottom, "{w}x{h} cell {i} {cell:?}");
+                assert!(i < picker.pictures.ready.len());
             }
             assert!(picker.pager.rect().bottom() <= content.bottom(), "{w}x{h}");
+            // The long name clips to its band: the drawn line never leaves it.
+            let cell = picker.grid.cell_rect(0).unwrap();
+            let (_, name_rect) = cell_parts(cell, &t);
+            assert!(name_rect.bottom() <= cell.bottom(), "{w}x{h} name band {name_rect:?}");
         }
     }
 

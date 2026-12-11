@@ -677,7 +677,6 @@ pub fn load(path: &Path, width: u32, height: u32, color: ColorMode) -> Result<Pi
 /// raw RGBA size plus 64 KB (a noisy colour photo written with fast
 /// compression can come near the raw size). Unlike [`load`] there is no
 /// exact-size assert: the stored size is what the picker resizes from.
-#[cfg_attr(not(test), allow(dead_code))] // the grid picker (Phase 3) reads through this
 pub fn load_thumb(path: &Path, color: ColorMode) -> Result<Picture> {
     load_png(path, THUMB_WIDTH, THUMB_HEIGHT, THUMB_WIDTH as u64 * THUMB_HEIGHT as u64 * 4 + (64 << 10), color)
 }
