@@ -1235,6 +1235,9 @@ fn folder_paths(settings: Settings, override_folders: Option<std::ffi::OsString>
     for folder in folders {
         let folder =
             if folder.is_relative() { std::env::current_dir().unwrap_or_default().join(folder) } else { folder };
+        // Saved through KOReader's home folder as `/mnt/base-us/…` before
+        // that was respelled: the same folder as `/mnt/us/…`.
+        let folder = crate::platform::storage::on_storage(&folder);
         if !resolved.contains(&folder) {
             resolved.push(folder);
         }

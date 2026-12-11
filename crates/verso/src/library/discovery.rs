@@ -13,6 +13,7 @@ use super::collections::normalize;
 use super::format::{BookFormat, TextFiles};
 use crate::annotations::lua;
 use crate::platform::Waker;
+use crate::platform::storage::on_storage;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -56,12 +57,15 @@ pub struct Sources {
     pub text_files: TextFiles,
 }
 
-/// KOReader's home folder, read as data. None when KOReader has no
-/// settings file or no `home_dir` in it.
+/// KOReader's home folder, read as data and spelled under the storage
+/// (`/mnt/base-us/…` as `/mnt/us/…`) so it matches the folder the walk
+/// finds. None when KOReader has no settings file or no `home_dir` in it.
 pub fn koreader_home(settings: &Path, cancelled: &dyn Fn() -> bool) -> Option<PathBuf> {
     let bytes = std::fs::read(settings).ok()?;
     match lua::fields_cancellable(&bytes, &["home_dir"], cancelled) {
-        Ok(fields) => fields.get("home_dir")?.string().filter(|s| !s.is_empty()).map(|s| normalize(Path::new(s))),
+        Ok(fields) => {
+            fields.get("home_dir")?.string().filter(|s| !s.is_empty()).map(|s| on_storage(&normalize(Path::new(s))))
+        }
         Err(e) => {
             log::warn!("reading KOReader's home folder from {}: {e:#}", settings.display());
             None

@@ -14,6 +14,10 @@ pub struct DevicePaths {
     /// shown relative to it. On the desktop `$VERSO_STORAGE` plays it when
     /// set; None otherwise.
     pub storage: Option<PathBuf>,
+    /// The same storage under another mount (`/mnt/base-us`, the ext4
+    /// partition under the Kindle's FUSE `/mnt/us`). KOReader can name
+    /// folders through it; [`on_storage`] spells them under `storage`.
+    pub storage_alias: Option<PathBuf>,
     /// The root that release components install relative to; None in the
     /// simulator and in unit tests (also those built for the Kindle, which
     /// must not touch its real state).
@@ -101,6 +105,7 @@ pub(crate) fn kobo(onboard: &Path) -> DevicePaths {
     let verso = adds.join("verso");
     DevicePaths {
         storage: Some(onboard.into()),
+        storage_alias: None,
         install_root: Some(adds.clone()),
         library_folders: vec![onboard.into()],
         // Its apps keep to dot folders, which the scan skips anyway.
@@ -146,6 +151,7 @@ fn device() -> DevicePaths {
     let us = Path::new("/mnt/us");
     DevicePaths {
         storage: Some(us.into()),
+        storage_alias: Some("/mnt/base-us".into()),
         install_root: (!cfg!(test)).then(|| us.into()),
         library_folders: vec![us.join("documents")],
         app_folders: &KINDLE_APP_FOLDERS,
@@ -182,6 +188,7 @@ fn device() -> DevicePaths {
     DevicePaths {
         library_folders: vec![storage.as_ref().map_or_else(|| repo.join("testbooks"), |s| s.join("documents"))],
         storage,
+        storage_alias: None,
         install_root: None,
         // `$VERSO_STORAGE` plays the Kindle's storage.
         app_folders: &KINDLE_APP_FOLDERS,
@@ -209,6 +216,22 @@ fn device() -> DevicePaths {
         // Inside Verso's own folders, not loose in the XDG data folder.
         sleep: data_home.join("verso/sleep"),
         sleep_cache: std::env::temp_dir().join("verso-cache/sleep"),
+    }
+}
+
+/// `path` spelled under the storage (`DevicePaths::storage`) when it names
+/// a place through `storage_alias`, so one folder has one path: two
+/// spellings would list it twice and scan its books twice.
+pub fn on_storage(path: &Path) -> PathBuf {
+    let p = paths();
+    respelled(path, p.storage.as_deref(), p.storage_alias.as_deref())
+}
+
+fn respelled(path: &Path, storage: Option<&Path>, alias: Option<&Path>) -> PathBuf {
+    match (storage, alias.and_then(|alias| path.strip_prefix(alias).ok())) {
+        (Some(storage), Some(rest)) if rest.as_os_str().is_empty() => storage.to_path_buf(),
+        (Some(storage), Some(rest)) => storage.join(rest),
+        _ => path.to_path_buf(),
     }
 }
 
@@ -240,6 +263,21 @@ pub fn sync_storage(dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_storage_alias_is_spelled_under_the_storage() {
+        let (us, base) = (Some(Path::new("/mnt/us")), Some(Path::new("/mnt/base-us")));
+        for (path, expected) in [
+            ("/mnt/base-us/FB2", "/mnt/us/FB2"),
+            ("/mnt/base-us", "/mnt/us"),
+            ("/mnt/us/FB2", "/mnt/us/FB2"),
+            // Whole components only.
+            ("/mnt/base-usb/FB2", "/mnt/base-usb/FB2"),
+        ] {
+            assert_eq!(respelled(Path::new(path), us, base), Path::new(expected), "{path}");
+        }
+        assert_eq!(respelled(Path::new("/mnt/base-us/FB2"), us, None), Path::new("/mnt/base-us/FB2"));
+    }
 
     #[test]
     fn kobo_keeps_verso_in_its_app_folder_and_reads_books_from_all_storage() {

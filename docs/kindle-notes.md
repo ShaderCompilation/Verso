@@ -261,6 +261,9 @@ rather than stopping it:
   a crash), and `verso-mdns` manages UDP 5353 on `wlan0`. Older kernels lack
   `conntrack` (`-m state` instead) and older `iptables` lacks `-C` (exit 2);
   `verso_mdns::iptables` falls back for both.
+- **`/mnt/us` is FUSE (`fsp`) over the ext4 `/mnt/base-us`:** other apps
+  (KOReader's `home_dir`) may name a folder through either; respell with
+  `platform::storage::on_storage` before comparing paths.
 - **Dropbear keys workaround (measured):** `/mnt/us` (FUSE `0777`), `/tmp` and
   `/tmp/root` all fail Dropbear's strict ancestor permission check, so Verso
   copies `verso/ssh/authorized_keys` into a `0700` `/tmp/verso-ssh` and runs
