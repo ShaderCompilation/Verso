@@ -49,7 +49,7 @@ pub(super) fn fb2_txt_checks(engine: &CreEngine, layout: &Layout, cache_dir: &st
             [(1, "Глава первая"), (1, "Глава вторая"), (2, "Часть первая"), (2, "Часть вторая"), (1, "Примечания")];
         assert_eq!(toc, expected.map(|(l, t)| (l, t.to_owned())), "{}", path.display());
         let mut notes = Vec::new();
-        for page in 0..3 {
+        for page in 0..5 {
             doc.go_to_page(page);
             for (id, _) in doc.page_links(page) {
                 notes.extend(doc.link(page, id)?.and_then(|l| l.note).map(|n| (n.label, n.html)));
@@ -60,6 +60,19 @@ pub(super) fn fb2_txt_checks(engine: &CreEngine, layout: &Layout, cache_dir: &st
             "the notes body opens the footnote sheet: {notes:?}"
         );
     }
+
+    // FB2 books get crengine's fb2.css, not epub.css: html5.css hides
+    // `title` and `style`, which in FB2 are headings and inline text.
+    let styled = dir.path().join("styled.fb2");
+    std::fs::write(
+        &styled,
+        r#"<?xml version="1.0" encoding="utf-8"?><FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><book-title>Styled</book-title></title-info></description><body><section><title><p>Heading</p></title><p>Before <style name="x">inline</style> after.</p></section></body></FictionBook>"#,
+    )?;
+    let mut doc = engine.open(&styled, layout, None)?;
+    for word in ["Heading", "inline"] {
+        assert_eq!(search_all(&mut doc, word, std::time::Duration::from_secs(1)).0.len(), 1, "{word} is drawn");
+    }
+    drop(doc);
 
     let mut prose = engine.open(&fixtures.join("prose.txt"), layout, None)?;
     assert!(prose.page_count() > 10);

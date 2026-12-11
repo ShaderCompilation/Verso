@@ -13,10 +13,6 @@ use anyhow::{Context, Result, bail};
 use crengine_sys as sys;
 
 const MARKDOWN_CSS: &str = include_str!("markdown.css");
-/// crengine flags every FB2 `<body>` after the first with `NonLinear`, but
-/// Verso loads `epub.css` rather than `fb2.css`; this turns that attribute
-/// into the non-linear flow hint for FB2 books only.
-const FB2_CSS: &str = "body[NonLinear] { -cr-hint: non-linear; }\n";
 
 use super::{
     Alignment, Document, FontFace, Layout, Link, Metadata, Note, Opening, PageInfo, PageList, PageMap, PageMapEntry,
@@ -395,22 +391,22 @@ impl CreEngine {
             counted: false,
             contrast: 0,
         };
-        let css = cstr(&self.paths.engine_data.join("epub.css"))?;
+        // FB2 needs its own sheet: epub.css imports html5.css, which hides
+        // `title` and `style` (FB2 headings and inline text). fb2.css also
+        // marks every `<body>` after the first non-linear (the notes).
+        let css_path =
+            self.paths.engine_data.join(if format == Some(BookFormat::Fb2) { "fb2.css" } else { "epub.css" });
+        let css = cstr(&css_path)?;
         let face = CString::new(self.paths.font_face.as_str())?;
         let [l, t, r, b] = layout.margins.map(|m| m as c_int);
         unsafe {
             if sys::verso_cre_set_stylesheet_file(raw, css.as_ptr()) != 0 {
-                log::warn!("could not load {}", self.paths.engine_data.join("epub.css").display());
+                log::warn!("could not load {}", css_path.display());
             }
             if markdown.is_some() {
                 let md_css = CString::new(MARKDOWN_CSS)?;
                 if sys::verso_cre_append_stylesheet(raw, md_css.as_ptr()) != 0 {
                     log::warn!("could not append Markdown stylesheet");
-                }
-            } else if format == Some(BookFormat::Fb2) {
-                let fb2_css = CString::new(FB2_CSS)?;
-                if sys::verso_cre_append_stylesheet(raw, fb2_css.as_ptr()) != 0 {
-                    log::warn!("could not append FB2 stylesheet");
                 }
             }
             sys::verso_cre_set_shaping(
