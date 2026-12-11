@@ -359,7 +359,7 @@ fn closing_the_text_sheet_lays_out_in_full_at_once_and_quietly() {
     };
     type Final = fn(Page) -> Page;
     let cases: [(Final, Option<RefreshMode>); 3] =
-        [(|p| p, None), (darker, Some(RefreshMode::Ui)), (images, Some(RefreshMode::Full))];
+        [(|p| p, None), (darker, Some(RefreshMode::Ui)), (images, Some(RefreshMode::Clean))];
     for (k, (finish, mode)) in cases.into_iter().enumerate() {
         let generation = 2 * k as u64;
         r.text(&theme);

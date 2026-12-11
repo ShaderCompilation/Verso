@@ -468,8 +468,11 @@ impl Reader {
         let mode = if unchanged {
             // Only the bars change: `FrameDiff` finds them.
             None
-        } else if finalized && page.images || layout_changed && !finalized && !self.trying_text() {
+        } else if layout_changed && !finalized && !self.trying_text() {
             Some(RefreshMode::Full)
+        } else if finalized && page.images {
+            // Like a turn onto an image page: dark mode follows `dark_pictures`.
+            Some(RefreshMode::Clean)
         } else if layout_changed {
             // Trying text settings, and the layout after: calm, no flash.
             Some(RefreshMode::Ui)
