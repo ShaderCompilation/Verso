@@ -42,6 +42,7 @@ impl Books {
         self.refresh(cx.theme);
         self.sync_scanning_dots(cx.now);
         self.save_navigation();
+        self.page_changed |= self.list();
         self.refresh_grid(cx, old_grid);
         log::info!("collection switch {:?}: prepared in {:?}", self.navigation.folder, started.elapsed());
     }

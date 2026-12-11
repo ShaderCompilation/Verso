@@ -85,9 +85,7 @@ impl App {
             None => crate::screens::settings::open_list(&self.theme, bounds, &env),
             Some(id) => id.open(&self.theme, bounds, &env),
         };
-        self.cover_top();
-        self.stack.push(screen);
-        self.needs_redraw = true;
+        self.apply(crate::screens::Action::Push(screen));
     }
 
     /// Opens the Top Drawer over the top screen, unless a prompt is up.
@@ -340,7 +338,7 @@ impl App {
                 let Some(services) = &self.services else { return };
                 let (store, waker) = (services.store.clone(), services.waker.clone());
                 let screen = Box::new(crate::screens::transfer::TransferScreen::new(&self.theme, bounds, store, waker));
-                self.stack.push(screen);
+                self.apply(crate::screens::Action::Push(screen));
             }
         }
     }

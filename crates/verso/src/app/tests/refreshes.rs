@@ -224,6 +224,64 @@ fn stack_changes_invalidate_without_a_screen_request() {
     assert!(!app.frame().is_empty());
 }
 
+/// `screen_flash` flashes the whole screen on every Nth screen change: a
+/// push, a pop or a list's page. A screen that paces its own flashes (the
+/// reader) doesn't count, and a large flash of its own starts the count over.
+#[test]
+fn screen_changes_flash_every_screen_flash() {
+    struct Paged {
+        shade: u8,
+        paces: bool,
+        page: Rc<Cell<bool>>,
+    }
+    impl Screen for Paged {
+        fn draw(&mut self, cx: &mut DrawCx) {
+            cx.canvas.fill(self.shade);
+        }
+        fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
+            Action::None
+        }
+        fn paces_flashes(&self) -> bool {
+            self.paces
+        }
+        fn take_page_change(&mut self) -> bool {
+            self.page.take()
+        }
+    }
+    let mut d = super::drawer_app(false, false);
+    let page = Rc::new(Cell::new(false));
+    let screen = |shade, paces| Box::new(Paged { shade, paces, page: page.clone() });
+    let full = |app: &mut App| app.frame().iter().any(|u| u.mode == RefreshMode::Full && u.rect == app.canvas.bounds());
+    let change = |app: &mut App, action: Action| {
+        app.apply(action);
+        full(app)
+    };
+    // Off by default.
+    assert!(!change(&mut d.app, Action::Push(screen(200, false))));
+    assert!(!change(&mut d.app, Action::Pop));
+
+    d.store.update_settings(|s| s.screen_flash = 3).unwrap();
+    assert!(!change(&mut d.app, Action::Push(screen(200, false))));
+    page.set(true);
+    d.app.needs_redraw = true;
+    assert!(!full(&mut d.app), "a list's page counts as the second");
+    assert!(change(&mut d.app, Action::OpenSettings(None)), "the third flashes; Settings counts like any push");
+
+    // A large flash (library covers) starts the count over.
+    assert!(!change(&mut d.app, Action::Push(screen(180, false))));
+    assert!(!change(&mut d.app, Action::Pop));
+    d.app.forced.push(Update { rect: Rect::new(0, 100, 600, 600), mode: RefreshMode::Clean });
+    assert!(!change(&mut d.app, Action::Push(screen(160, false))));
+    assert!(!change(&mut d.app, Action::Pop));
+    assert!(!change(&mut d.app, Action::Push(screen(140, false))));
+    assert!(change(&mut d.app, Action::Push(screen(120, false))));
+
+    // The reader paces its own: changes onto it don't count.
+    for shade in [100, 90, 80] {
+        assert!(!change(&mut d.app, Action::Push(screen(shade, true))));
+    }
+}
+
 #[test]
 fn dark_refresh_action_queues_platform_update_without_flashing() {
     struct VariantScreen(DarkRefresh);

@@ -135,6 +135,12 @@ impl Screen for Books {
     fn keeps_canvas(&self) -> bool {
         self.reader.as_ref().is_some_and(Screen::keeps_canvas)
     }
+    fn paces_flashes(&self) -> bool {
+        self.reader.is_some()
+    }
+    fn take_page_change(&mut self) -> bool {
+        std::mem::take(&mut self.page_changed)
+    }
     fn take_reader(&mut self) -> Option<KeptReader> {
         let (reader, path) = (self.reader.take()?, self.reader_path.take()?);
         Some(KeptReader { reader, path })

@@ -30,6 +30,10 @@ pub struct Settings {
     /// Page turns between full flashes that clear ghosting; 0 never flashes
     /// periodically (chapter starts and pictures still do).
     pub page_flash: u32,
+    /// Screen changes outside the reader (a screen opened or closed, a page
+    /// of a list) between full flashes; 0 never flashes. Settings → Display
+    /// → Full refresh, with `page_flash`.
+    pub screen_flash: u32,
     pub tap_zones: TapZones,
     /// A tap in the top-right corner of a page toggles its bookmark.
     /// Settings → Reading.
@@ -255,6 +259,7 @@ impl Default for Settings {
             library_folder: None,
             library_folders: None,
             page_flash: DEFAULT_PAGE_FLASH,
+            screen_flash: 0,
             tap_zones: TapZones::Standard,
             bookmark_corner: true,
             reading_mark: true,

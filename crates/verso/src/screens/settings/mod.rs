@@ -1,6 +1,6 @@
 //! Settings: a list of eight categories (`list`), each a page of its own,
 //! with deeper pages under some (Text, Page layout, Page numbers, Tap zones, Highlights,
-//! Progress sync, Interface, Dark mode, Sleep screen, Top Drawer, Interface font, Keyboard layouts,
+//! Progress sync, Full refresh, Interface, Dark mode, Sleep screen, Top Drawer, Interface font, Keyboard layouts,
 //! Translate, Library folders, Home, Progress bars, Text files, About this Kindle, titled for the device). A page is data (`model`): sections of rows built from
 //! the stored settings, laid out (`layout`) and shown by
 //! `SettingsPage` (`screen`). Every page is an ordinary screen on the app
@@ -29,6 +29,7 @@ mod model;
 mod page_layout;
 mod progress_sync;
 mod reading;
+mod refresh;
 mod report;
 mod screen;
 mod search;
@@ -89,6 +90,7 @@ pub enum PageId {
     SyncServer,
     ProgressSyncOptions,
     About,
+    Refresh,
 }
 
 impl PageId {
@@ -105,7 +107,7 @@ impl PageId {
     ];
 
     /// The categories, then the deeper pages.
-    pub const ALL: [PageId; 32] = [
+    pub const ALL: [PageId; 33] = [
         Self::Reading,
         Self::Display,
         Self::Library,
@@ -138,6 +140,7 @@ impl PageId {
         Self::SyncServer,
         Self::ProgressSyncOptions,
         Self::About,
+        Self::Refresh,
     ];
 
     /// Fixed English page name for logs, screen stacks, and diagnostics.
@@ -179,6 +182,7 @@ impl PageId {
             Self::ProgressSync => "Progress sync",
             Self::SyncServer => "Server",
             Self::ProgressSyncOptions => "Sync options",
+            Self::Refresh => "Full refresh",
         }
     }
 
@@ -220,6 +224,7 @@ impl PageId {
             Self::ProgressSync => "settings-page-progress-sync",
             Self::SyncServer => "settings-page-sync-server",
             Self::ProgressSyncOptions => "settings-page-sync-options",
+            Self::Refresh => "settings-page-refresh",
         };
         l10n.t(key)
     }
@@ -243,7 +248,7 @@ impl PageId {
             Self::Reading | Self::Pages | Self::TapZones => Icon::BookOpen,
             Self::Text | Self::InterfaceFont => Icon::TextSize,
             Self::PageLayout => Icon::Layout,
-            Self::Display => Icon::Sun,
+            Self::Display | Self::Refresh => Icon::Sun,
             Self::Library | Self::LibraryFolders | Self::Covers | Self::ProgressBars | Self::TextFiles => Icon::Folder,
             Self::Home => Icon::Home,
             Self::Lookup => Icon::TextSize,
@@ -266,7 +271,7 @@ impl PageId {
         match self {
             Self::SleepPicture => Some(Self::SleepOptions),
             Self::SleepOptions => Some(Self::SleepScreen),
-            Self::SleepScreen | Self::Interface => Some(Self::Display),
+            Self::SleepScreen | Self::Interface | Self::Refresh => Some(Self::Display),
             Self::DarkMode | Self::TopDrawer | Self::InterfaceFont | Self::KeyboardLayouts | Self::Language => {
                 Some(Self::Interface)
             }
@@ -335,6 +340,7 @@ impl PageId {
             Self::SyncServer => "settings-kw-sync-server",
             Self::ProgressSyncOptions => "settings-kw-sync-options",
             Self::About => "settings-kw-about",
+            Self::Refresh => "settings-kw-refresh",
             Self::Reading | Self::Advanced => return Vec::new(),
         };
         l10n.keywords(key)
@@ -375,6 +381,7 @@ impl PageId {
             Self::SyncServer => "sync-server",
             Self::ProgressSyncOptions => "sync-options",
             Self::About => "about",
+            Self::Refresh => "refresh",
         }
     }
 
@@ -419,6 +426,7 @@ impl PageId {
             Self::ProgressSync => progress_sync::summary(&s, l10n),
             Self::SyncServer => progress_sync::server_summary(&s, l10n),
             Self::ProgressSyncOptions => progress_sync::options_summary(&s, l10n),
+            Self::Refresh => refresh::summary(&s, l10n),
         }
     }
 
@@ -472,6 +480,7 @@ impl PageId {
             Self::ProgressSync => page!(progress_sync::ProgressSyncPage::new(env.clone())),
             Self::SyncServer => page!(progress_sync::SyncServerPage::new(screen, env.clone())),
             Self::ProgressSyncOptions => page!(progress_sync::SyncOptionsPage::new(store)),
+            Self::Refresh => page!(refresh::RefreshPage::new(store)),
         }
     }
 
@@ -506,6 +515,7 @@ impl PageId {
             Self::ProgressSync => progress_sync::ProgressSyncPage::new(env.clone()).sections(),
             Self::SyncServer => progress_sync::SyncServerPage::new(screen, env.clone()).sections(),
             Self::ProgressSyncOptions => progress_sync::SyncOptionsPage::new(store).sections(),
+            Self::Refresh => refresh::RefreshPage::new(store).sections(),
             Self::LibraryFolders
             | Self::TopDrawer
             | Self::Text

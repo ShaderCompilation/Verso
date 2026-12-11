@@ -149,6 +149,18 @@ pub trait Screen {
         false
     }
 
+    /// True for a screen with its own flash cadence (the reader's
+    /// `page_flash`): the app's `screen_flash` count skips it.
+    fn paces_flashes(&self) -> bool {
+        false
+    }
+
+    /// True once after the screen showed another page of a list without a
+    /// flash, which counts towards `screen_flash` like a screen change.
+    fn take_page_change(&mut self) -> bool {
+        false
+    }
+
     /// True while a drawing shows the current battery reading, so a battery
     /// change redraws. The Top Drawer shows it on its own.
     fn shows_live_battery(&self) -> bool {

@@ -701,12 +701,19 @@ books reopen instantly.
   screen pages instead. Front matter before the first numbered page leaves
   the page number blank rather than mixing in screen pages. PDFs and comics
   always show screen pages.
-- **Full page refresh** (**Settings → Display → Full page refresh**) sets how
-  often the whole screen flashes as you turn pages, which clears ghosting:
-  *Every page*, *Every 6*, *Every 12* or *Never* (default). Chapter starts and
-  images always flash, and when you flip pages quickly, the regular flashes
-  wait until you stop. Dark mode has its own refresh settings, described under
-  **Display** in section 11.
+- **Full refresh** (**Settings → Display → Full refresh**) sets how often
+  the whole screen flashes to clear ghosting. A flash takes a moment, so
+  more flashes mean cleaner screens but slower changes.
+  - **Book pages** counts the pages you turn: *Every page*, *Every 3*,
+    *Every 6*, *Every 12* or *Never* (default). Chapter starts and images
+    always flash. When you flip pages quickly, the regular flashes wait until
+    you stop.
+  - **Menus and library** counts each screen you open or close, such as a
+    Settings page, and each page of a list: *Every screen*, *Every 3*,
+    *Every 6*, *Every 12* or *Never* (default). Library covers already flash
+    when their page changes.
+  - Dark mode has its own refresh settings for book pages, described under
+    **Display** in section 11.
 - **Text shaping** (**Settings → Advanced**) takes effect the next time you
   open a book:
   - *Light* (default): even letter spacing, without ligatures. Books in
@@ -1176,11 +1183,11 @@ tap Back to return to the results.
 
 Two pages are worth a note:
 
-- **Display** has orientation, full page refresh, [Sleep screen](#sleep-screen)
+- **Display** has orientation, full refresh, [Sleep screen](#sleep-screen)
   and **Interface**. Interface has the interface font, **Dark mode**, the
   [Top Drawer](#top-drawer) tiles, the keyboard layouts and, below them,
-  **Language**. Text sheets never
-  flash in dark mode, which has its own page, with an on/off switch and these settings:
+  **Language**. Dark mode has its own page, with an on/off switch and these
+  settings:
   - **Preset:** *Fewer flashes*, *Balanced* (default) or *Less ghosting*. *Less
     ghosting* gives cleaner page updates, with more flicker, on screens that
     support it. A preset sets the next three rows; if you change them yourself,

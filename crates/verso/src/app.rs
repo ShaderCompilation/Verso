@@ -83,6 +83,10 @@ pub struct App {
     /// The canvas a screen keeps (`keeps_canvas`) was drawn over by an
     /// overlay or the sleep screen, so it no longer shows the kept frame.
     kept_dirty: bool,
+    /// A screen opened or closed since the last frame (`Settings::screen_flash`).
+    screen_changed: bool,
+    /// Screen changes since the last large flash, outside the reader.
+    screen_changes: u32,
     touch_down: bool,
     needs_redraw: bool,
     asleep: bool,
@@ -173,6 +177,8 @@ impl App {
             forced: Vec::new(),
             fast_debt: Vec::new(),
             kept_dirty: false,
+            screen_changed: false,
+            screen_changes: 0,
             touch_down: false,
             needs_redraw: true,
             asleep: false,
@@ -659,6 +665,7 @@ impl App {
             forced.extend(self.fast_debt.drain(..).map(|rect| Update { rect, mode: RefreshMode::Ui }));
         }
         let bounds = self.canvas.bounds();
+        self.pace_screen_flash(&mut forced, bounds);
         let keeps = self.stack.last().is_some_and(|s| s.keeps_canvas());
         let overlays = self.drawer.is_some()
             || !self.notices.is_empty()
@@ -756,6 +763,36 @@ impl App {
         self.remember_fast_debt(&updates);
         log::trace!("frame: drawn in {drawn:?}, diffed in {diffed:?}, {} update(s)", updates.len());
         updates
+    }
+
+    /// Counts a screen opened or closed, or a list's page shown without a
+    /// flash, and flashes the whole screen on every `screen_flash`th
+    /// (`Settings::screen_flash`; 0 never). A frame that already flashes
+    /// most of the screen (library covers, a wake) starts the count over.
+    /// The reader keeps its own count (`Screen::paces_flashes`).
+    fn pace_screen_flash(&mut self, forced: &mut Vec<Update>, bounds: Rect) {
+        let page = self.stack.last_mut().is_some_and(|s| s.take_page_change());
+        let changed = std::mem::take(&mut self.screen_changed) || page;
+        let area = |r: Rect| i64::from(r.w) * i64::from(r.h);
+        if forced.iter().any(|u| u.mode >= RefreshMode::Clean && 2 * area(u.rect) >= area(bounds)) {
+            self.screen_changes = 0;
+            return;
+        }
+        if !changed || self.stack.last().is_some_and(|s| s.paces_flashes()) {
+            return;
+        }
+        let every = self.services.as_ref().map_or(0, |s| s.store.settings().screen_flash);
+        if every == 0 {
+            return;
+        }
+        self.screen_changes += 1;
+        if self.screen_changes >= every {
+            self.screen_changes = 0;
+            // As `refresh_all(Full)`: the flash covers every queued refresh.
+            forced.clear();
+            self.fast_debt.clear();
+            forced.push(Update { rect: bounds, mode: RefreshMode::Full });
+        }
     }
 
     /// `Fast` updates leave debt that gets a `Ui` pass once the finger lifts.
@@ -1377,11 +1414,13 @@ impl App {
                 self.cover_top();
                 self.stack.push(screen);
                 self.needs_redraw = true;
+                self.screen_changed = true;
             }
             Action::PushAll(screens) => {
                 self.cover_top();
                 self.stack.extend(screens);
                 self.needs_redraw = true;
+                self.screen_changed = true;
             }
             Action::Pop => {
                 self.needs_redraw = true;
@@ -1389,6 +1428,7 @@ impl App {
                     self.request_exit();
                 } else {
                     self.stack.pop();
+                    self.screen_changed = true;
                     self.with_screen(|screen, cx| {
                         screen.on_return(cx);
                         Action::None

@@ -275,6 +275,9 @@ pub struct Books {
     navigation: Navigation,
     /// Navigation changed since it was last sent to the writer; see `persist_navigation`.
     navigation_unsaved: bool,
+    /// A page of the List view or a folder shown without a flash since the
+    /// app last asked (`Screen::take_page_change`).
+    page_changed: bool,
     /// Sort or view changed since they were last sent to the writer; see `persist_navigation`.
     choices_unsaved: bool,
     navigation_writer: NavigationWriter,
@@ -510,6 +513,7 @@ impl Books {
             tiles: Vec::new(),
             navigation,
             navigation_unsaved: false,
+            page_changed: false,
             choices_unsaved: false,
             navigation_writer,
             navigation_error: None,

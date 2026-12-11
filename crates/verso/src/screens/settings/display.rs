@@ -1,5 +1,5 @@
 //! Settings → Display: orientation (the rotation picker, and Auto-rotate's
-//! four modes on Kindles with a motion sensor), the full page refresh, Page turn animation
+//! four modes on Kindles with a motion sensor), the link to Full refresh, Page turn animation
 //! (on Kindles whose display can), and the Interface
 //! (font, Dark mode, Top Drawer) and Sleep screen pages.
 use crate::geom::{Point, Rect};
@@ -17,17 +17,6 @@ use crate::ui::widgets::{List, ListEvent, Pager, PagerEvent, RotationPicker, Row
 use super::layout::{LABEL_MM, NOTE_GAP_MM};
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, SettingsScreen, join, save};
-
-/// Full-flash intervals offered (0 = never).
-const FLASH_CHOICES: [u32; 4] = [1, 6, 12, 0];
-
-/// The offered choice closest to `every`, for hand-edited settings.
-fn flash_choice(every: u32) -> usize {
-    if every == 0 {
-        return FLASH_CHOICES.len() - 1;
-    }
-    (0..FLASH_CHOICES.len() - 1).min_by_key(|&i| FLASH_CHOICES[i].abs_diff(every)).unwrap_or(1)
-}
 
 pub(super) fn summary(s: &Settings, store: &Store) -> String {
     let l10n = store.l10n();
@@ -47,14 +36,9 @@ pub(super) fn summary(s: &Settings, store: &Store) -> String {
         };
         l10n.t(key)
     };
-    let refresh = match FLASH_CHOICES[flash_choice(s.page_flash)] {
-        0 => l10n.t("display-summary-no-refresh").into_owned(),
-        1 => l10n.t("display-summary-refresh-every-page").into_owned(),
-        n => l10n.count("display-summary-refresh-every-pages", n as usize),
-    };
     join(&[
         Some(orientation.into_owned()),
-        Some(refresh),
+        Some(super::refresh::pages_summary(s, l10n)),
         s.dark_mode.then(|| l10n.t("display-summary-dark").into_owned()),
     ])
 }
@@ -112,19 +96,9 @@ impl Page for DisplayPage {
             );
         }
         let mut refresh = vec![
-            Row::choice(
-                "flash",
-                l10n.t("display-full-refresh"),
-                [
-                    l10n.t("display-refresh-every-page"),
-                    l10n.t("dark-refresh-every-6"),
-                    l10n.t("dark-refresh-every-12"),
-                    l10n.t("dark-refresh-never"),
-                ],
-                Some(flash_choice(s.page_flash)),
-            )
-            .note(l10n.t("display-full-refresh-note"))
-            .keywords(l10n.keywords("display-kw-flash")),
+            Row::link("refresh", PageId::Refresh.title(l10n))
+                .value(PageId::Refresh.summary(store))
+                .opens(PageId::Refresh),
         ];
         if store.has_page_animation() {
             refresh.push(
@@ -148,9 +122,6 @@ impl Page for DisplayPage {
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         let store = &self.env.store;
         match (id, event) {
-            ("flash", RowEvent::Choose(i)) => {
-                save(store, cx, "settings-what-page-refresh", |s| s.page_flash = FLASH_CHOICES[i]);
-            }
             ("page_animation", RowEvent::Switch(on)) => {
                 save(store, cx, "settings-what-page-animation", |s| s.page_animation = on);
             }
@@ -167,6 +138,9 @@ impl Page for DisplayPage {
             }
             ("interface", RowEvent::Tap) => {
                 return Action::Push(PageId::Interface.open(cx.theme, cx.screen, &self.env));
+            }
+            ("refresh", RowEvent::Tap) => {
+                return Action::Push(PageId::Refresh.open(cx.theme, cx.screen, &self.env));
             }
             ("sleep", RowEvent::Tap) => return Action::Push(PageId::SleepScreen.open(cx.theme, cx.screen, &self.env)),
             _ => {}

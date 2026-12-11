@@ -1018,7 +1018,6 @@ display-summary-refresh-every-pages =
 display-summary-dark = тёмная тема
 display-orientation = Ориентация
 display-auto-rotate-note = «Книжный» и «Альбомный» поворачиваются только на 180°.
-display-full-refresh = Полное обновление экрана
 display-refresh-every-page = Каждая
 display-full-refresh-note = Убирает шлейфы. Главы и картинки обновляются всегда.
 display-page-animation = Анимация перелистывания

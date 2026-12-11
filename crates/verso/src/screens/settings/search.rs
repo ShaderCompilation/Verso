@@ -591,7 +591,7 @@ mod tests {
         }
         assert!(names("bars").contains(&"Page layout"));
         assert_eq!(names("stardict"), ["Dictionaries"]);
-        assert_eq!(names("ghosting")[0], "Full page refresh");
+        assert_eq!(names("ghosting")[0], "Full refresh");
         assert_eq!(names("terminal"), ["SSH server"]);
         assert_eq!(names("screensaver")[0], "Sleep screen");
         assert_eq!(names("drawer"), ["Top Drawer"]);
@@ -600,7 +600,9 @@ mod tests {
             names("flash"),
             [
                 "Flash chapter starts in dark mode",
-                "Full page refresh",
+                "Full refresh",
+                "Full refresh of book pages",
+                "Full refresh of menus and library",
                 "Full refresh in dark mode",
                 "Pictures and covers in dark mode"
             ]

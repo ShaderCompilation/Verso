@@ -459,6 +459,7 @@ impl Books {
         self.load_page_states();
         self.prioritize();
         self.save_navigation();
+        self.page_changed |= self.list();
         self.refresh_grid(cx, self.grid.rect());
     }
     /// The jump sheet's letter markers for a listing: on each page, the first

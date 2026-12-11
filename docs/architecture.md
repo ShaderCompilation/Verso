@@ -239,8 +239,13 @@ drops queued refreshes and fast debt.
   (default `0` = never). Pages with images request `Clean` and TOC chapter
   starts `Full`; both reset the counter. In dark mode
   (`EventCx::dark`) `dark_page_flash` replaces `page_flash` when set, chapter
-  starts flash only with `dark_chapter_flash`. Library text sheets page with `Ui`, never a flash, in either mode. Rapid turns (`< 400 ms` apart)
+  starts flash only with `dark_chapter_flash`. Rapid turns (`< 400 ms` apart)
   defer periodic flashes up to `2 × page_flash` turns.
+- **Screen cadence (`App::pace_screen_flash`):** outside the reader
+  (`Screen::paces_flashes`), every `screen_flash`th push, pop or unflashed
+  list page (`Screen::take_page_change`) becomes a whole-screen `Full`; a
+  forced `Clean`/`Full` over half the screen restarts the count. Library
+  List pages are otherwise `Ui`, in either mode.
 
 ---
 

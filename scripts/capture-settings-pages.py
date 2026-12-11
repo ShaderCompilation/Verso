@@ -2,7 +2,8 @@
 """Settings captures: the list and every page on pw6 in portrait (each page
 opened with `--screen settings/<page>`, over the list and its parents), the
 list and Reading on a 6" Basic in landscape, where they stand in two
-columns, Dark mode in landscape and with a hand-made mix (Custom), the
+columns, Dark mode in landscape and with a hand-made mix (Custom), Full refresh
+with both counts set on a 6" Basic, the
 Top Drawer editor with 8 tiles shown and paged on a 6" Basic in landscape, and
 Translate with DeepL without and with a key, and typing a key. Keyboard
 layouts with two on. Progress sync Off (in PAGES) and On with checking
@@ -20,7 +21,7 @@ import sim
 OUT = sim.out_dir('settings-pages', clean=True)
 
 PAGES = ['reading', 'display', 'library', 'dictionaries', 'wifi', 'updates', 'help', 'advanced',
-         'dark-mode', 'sleep-screen', 'translate', 'library-folders', 'home', 'top-drawer', 'keyboard-layouts', 'progress-sync', 'interface', 'about']
+         'dark-mode', 'sleep-screen', 'translate', 'library-folders', 'home', 'top-drawer', 'keyboard-layouts', 'progress-sync', 'interface', 'about', 'refresh']
 # About's readings, fixed so captures match on any machine: a 256 MB Kindle
 # on a kernel with no MemAvailable (hence the `(est.)` suffix), the longest
 # firmware shape a Kindle reports, and a 3.2 GB card. The value goes in
@@ -72,6 +73,7 @@ if __name__ == '__main__':
     capture('list-basic-167-landscape', None, 'basic-167', 'landscape')
     capture('reading-basic-167-landscape', 'reading', 'basic-167', 'landscape')
     capture('dark-mode-landscape', 'dark-mode', orientation='landscape')
+    capture('refresh-basic-167', 'refresh', 'basic-167', settings={'page_flash': 6, 'screen_flash': 3})
     capture('top-drawer-full', 'top-drawer', settings=FULL_DRAWER)
     capture('top-drawer-basic-167-landscape', 'top-drawer', 'basic-167', 'landscape', NEW_DRAWER)
     capture('dark-mode-custom', 'dark-mode', settings={'dark_mode': True, 'dark_page_flash': 24,

@@ -805,6 +805,7 @@ settings-page-interface-font = Interface font
 settings-page-progress-sync = Progress sync
 settings-page-sync-server = Server
 settings-page-sync-options = Sync options
+settings-page-refresh = Full refresh
 settings-short-lookup = Dictionaries
 settings-short-updates = Updates
 settings-short-about = About
@@ -838,6 +839,7 @@ settings-kw-interface-font = typeface, ui, menus, inter
 settings-kw-progress-sync = sync, bookorbit, koreader, server, kosync, position
 settings-kw-sync-server = sync, bookorbit, koreader, kosync, address, login, password, details, title, metadata
 settings-kw-sync-options = sync, open, wake, interval, wi-fi, battery, match
+settings-kw-refresh = ghosting, flash, refresh, e-ink
 settings-kw-about = device, system, model, memory, ram, storage, cpu, firmware, uptime, monitor, version
 settings-what-auto-rotate = auto-rotate
 settings-what-auto-wifi = Automatic Wi-Fi
@@ -865,6 +867,7 @@ settings-what-double-tap = double-tap
 settings-what-page-layout = page layout
 settings-what-page-numbers = page numbers
 settings-what-page-refresh = page refresh
+settings-what-screen-refresh = menu refresh
 settings-what-progress-bars = progress bars
 settings-what-progress-sync = progress sync
 settings-what-provider = translation provider
@@ -988,9 +991,20 @@ display-summary-refresh-every-pages =
 display-summary-dark = dark mode
 display-orientation = Orientation
 display-auto-rotate-note = Portrait and Landscape keep that shape and only turn upside down.
-display-full-refresh = Full page refresh
 display-refresh-every-page = Every page
 display-full-refresh-note = Clears ghosting. Chapters and pictures always flash.
+refresh-pages = Book pages
+refresh-pages-search = Full refresh of book pages
+refresh-screens = Menus and library
+refresh-screens-search = Full refresh of menus and library
+refresh-screens-note = Counts each screen you open or close, and each page of a list. Library covers already flash.
+refresh-every-screen = Every screen
+refresh-every-3 = Every 3
+refresh-summary-screens =
+    { $count ->
+        [one] menus every screen
+       *[other] menus every { $count } screens
+    }
 display-page-animation = Page turn animation
 display-page-animation-note = A swipe across the page as it turns.
 display-kw-orientation = rotate, landscape, portrait
