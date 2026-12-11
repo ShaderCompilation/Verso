@@ -256,7 +256,7 @@ pub(super) fn markdown_checks(engine: &CreEngine, layout: &Layout, cache_dir: &s
     for i in 0..45 {
         md_body.push_str(&format!("Filler paragraph {i} pushing the anchor link onto a later page.\n\n"));
     }
-    md_body.push_str("Jump [back to marker](#fnref-1).\n\n[^a]: Note body.\n");
+    md_body.push_str("Jump [back to marker](#fnref-1) or [to a heading](#six).\n\n[^a]: Note body.\n");
     std::fs::write(&md_path, &md_body)?;
 
     let mut doc = engine.open(&md_path, layout, None)?;
@@ -281,25 +281,26 @@ pub(super) fn markdown_checks(engine: &CreEngine, layout: &Layout, cache_dir: &s
     }
     assert!(saw_green, "relative green.png image must decode and draw");
 
-    // Follow the internal `#fnref-1` jump link from the later page back to page 0.
-    let mut jumped = false;
+    // Follow the internal `#fnref-1` and `#six` links from the later page to
+    // the marker and the heading: a link to a heading's id is a jump, not a
+    // footnote.
+    let six = toc.iter().find(|e| e.title == "Six").expect("Six in Contents").page;
+    let mut landed = Vec::new();
     for p in 1..doc.page_count() {
         doc.go_to_page(p);
-        for (id, _) in doc.page_links(p) {
+        // A link that wraps has a rectangle per line.
+        let mut ids: Vec<_> = doc.page_links(p).into_iter().map(|(id, _)| id).collect();
+        ids.dedup();
+        for id in ids {
             if let Some(link) = doc.link(p, id)?
                 && link.note.is_none()
             {
                 doc.go_to_position(&link.target)?;
-                assert_eq!(doc.current_page(), 0, "#fnref-1 should jump back to page 0");
-                jumped = true;
-                break;
+                landed.push(doc.current_page());
             }
         }
-        if jumped {
-            break;
-        }
     }
-    assert!(jumped, "expected internal #anchor jump link to resolve");
+    assert_eq!(landed, [0, six], "expected both internal #anchor links to resolve as jumps");
     drop(doc);
 
     // 6. .cr3 cache hit on reopen and invalidation after editing the .md file.

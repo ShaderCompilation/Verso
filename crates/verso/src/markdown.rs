@@ -6,7 +6,8 @@
 //! or unparseable), extracts [`Metadata`] / synopses / plain-text language
 //! samples, validates relative `cover:` paths inside the document's parent
 //! directory, and renders CommonMark + GFM + footnotes into deterministic XHTML
-//! for crengine.
+//! for crengine. Headings get GitHub-style ids ([`HeadingIds`]), so a
+//! `[text](#section)` link jumps there as it does on GitHub.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
@@ -864,9 +865,16 @@ const MAX_FOOTNOTE_EVENTS: usize = 1 << 18;
 fn render_body(body: &str, base_dir: Option<&Path>) -> String {
     let mut defs = footnote_definitions(body);
     let mut tracker = FootnoteTracker::new(&defs);
+    let mut ids = HeadingIds::default();
 
     let mut out = String::with_capacity(body.len() + body.len() / 4);
-    render_events(without_footnote_definitions(Parser::new_ext(body, GFM_OPTIONS)), &mut tracker, base_dir, &mut out);
+    render_events(
+        without_footnote_definitions(Parser::new_ext(body, GFM_OPTIONS)),
+        &mut tracker,
+        &mut ids,
+        base_dir,
+        &mut out,
+    );
 
     // Render referenced footnote definitions in order of first reference (a loop
     // handles footnotes referencing other footnotes). Unreferenced and duplicate
@@ -879,7 +887,7 @@ fn render_body(body: &str, base_dir: Option<&Path>) -> String {
         let num = cursor + 1;
         cursor += 1;
         let events = std::mem::take(&mut defs[def_idx].events);
-        write_footnote_aside(num, events, &mut tracker, base_dir, &mut endnotes);
+        write_footnote_aside(num, events, &mut tracker, &mut ids, base_dir, &mut endnotes);
     }
 
     if !endnotes.is_empty() {
@@ -894,12 +902,13 @@ fn write_footnote_aside<'a>(
     num: usize,
     events: Vec<Event<'a>>,
     tracker: &mut FootnoteTracker,
+    ids: &mut HeadingIds,
     base_dir: Option<&Path>,
     out: &mut String,
 ) {
     use std::fmt::Write;
     let _ = writeln!(out, "<aside id=\"fn-{num}\" role=\"doc-footnote\">");
-    render_events(events.into_iter(), tracker, base_dir, out);
+    render_events(events.into_iter(), tracker, ids, base_dir, out);
     out.push_str("</aside>\n");
 }
 
@@ -1003,6 +1012,7 @@ struct TableContext {
 fn render_events<'a>(
     events: impl Iterator<Item = Event<'a>>,
     footnotes: &mut FootnoteTracker,
+    ids: &mut HeadingIds,
     base_dir: Option<&Path>,
     out: &mut String,
 ) {
@@ -1016,6 +1026,12 @@ fn render_events<'a>(
                 Tag::Heading { level, .. } => {
                     out.push('<');
                     out.push_str(heading_tag(*level));
+                    let id = ids.heading(&heading_text(&mut events));
+                    if !id.is_empty() {
+                        out.push_str(" id=\"");
+                        escape_attr(out, &id);
+                        out.push('"');
+                    }
                     out.push('>');
                 }
                 Tag::BlockQuote(_) => out.push_str("<blockquote>\n"),
@@ -1213,6 +1229,81 @@ fn render_events<'a>(
             }
         }
     }
+}
+
+/// The text of the heading just started, read ahead up to its end without
+/// taking the events: image alt text is left out, as GitHub does.
+fn heading_text<'a, I: Iterator<Item = Event<'a>>>(events: &mut Lookahead<'a, I>) -> String {
+    let mut text = String::new();
+    let mut image_depth = 0usize;
+    let mut n = 0;
+    while let Some(event) = events.peek(n) {
+        n += 1;
+        match event {
+            Event::End(TagEnd::Heading(_)) => break,
+            Event::Start(Tag::Image { .. }) => image_depth += 1,
+            Event::End(TagEnd::Image) => image_depth = image_depth.saturating_sub(1),
+            Event::Text(t) | Event::Code(t) if image_depth == 0 => text.push_str(t),
+            Event::SoftBreak | Event::HardBreak if image_depth == 0 => text.push(' '),
+            _ => {}
+        }
+    }
+    text
+}
+
+/// GitHub-style heading ids, so `[Downloads](#downloads)` works here as on
+/// GitHub: the text lowercased, everything but letters, digits, marks, `-`,
+/// `_` and spaces dropped, each space a `-`. A repeat gets `-1`, `-2`, …
+/// (github-slugger's rule, which also steps past a heading that already took
+/// `foo-1`). A slug shaped like a footnote's id (`fn-N`, `fnref-N`,
+/// `fnref-N-M`) gets `-heading` added, so a heading never takes a note's
+/// target; numbering it instead would keep `fnref-N-M` footnote-shaped.
+#[derive(Default)]
+struct HeadingIds {
+    seen: HashMap<String, usize>,
+}
+
+impl HeadingIds {
+    /// The id for a heading with `text`, or empty when nothing is left of it.
+    fn heading(&mut self, text: &str) -> String {
+        let mut slug = slug(text);
+        if slug.is_empty() {
+            return slug;
+        }
+        if is_footnote_id(&slug) {
+            slug.push_str("-heading");
+        }
+        let mut id = slug.clone();
+        while self.seen.contains_key(&id) {
+            let count = self.seen.entry(slug.clone()).or_insert(0);
+            *count += 1;
+            id = format!("{slug}-{count}");
+        }
+        self.seen.insert(id.clone(), 0);
+        id
+    }
+}
+
+fn slug(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .filter_map(|c| match c {
+            ' ' => Some('-'),
+            '-' | '_' => Some(c),
+            c if c.is_alphanumeric() || unicode_normalization::char::is_combining_mark(c) => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether `id` has the shape of an id the footnotes use.
+fn is_footnote_id(id: &str) -> bool {
+    let numbers = |rest: &str, most: usize| {
+        let parts: Vec<&str> = rest.split('-').collect();
+        parts.len() <= most && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    };
+    id.strip_prefix("fn-").is_some_and(|rest| numbers(rest, 1))
+        || id.strip_prefix("fnref-").is_some_and(|rest| numbers(rest, 2))
 }
 
 /// Takes an image's events up to its end, returning their text.
@@ -1612,6 +1703,49 @@ Body
         let unref_html = to_xhtml(unref_only, "fn").xhtml;
         assert!(!unref_html.contains("doc-endnotes"));
         assert!(!unref_html.contains("id=\"fn-"));
+    }
+
+    #[test]
+    fn headings_get_github_style_ids() {
+        let md = "# Hello, World!\n\n## 11. Settings, sleep screen\n\n## Café *crème* `x_y`\n\n\
+                  ## Ünïcode ![logo](a.png) Привет 日本\n\n## Hello, World\n\n## hello-world-1\n\n## Hello World\n\n\
+                  ## fn 1\n\n## fnref 1\n\n## !!!\n\n## a - b\n\nNote[^n].\n\n[^n]: ### In a note\n";
+        let html = to_xhtml(md, "ids").xhtml;
+        let ids: Vec<&str> =
+            html.match_indices(" id=\"").map(|(i, _)| html[i + 5..].split('"').next().unwrap()).collect();
+        assert_eq!(
+            ids,
+            [
+                "hello-world",
+                "11-settings-sleep-screen",
+                "café-crème-x_y",
+                "ünïcode--привет-日本",
+                "hello-world-1",
+                // github-slugger steps past an id a heading already took.
+                "hello-world-1-1",
+                "hello-world-2",
+                // Footnote-shaped ids are left to the footnotes.
+                "fn-1-heading",
+                "fnref-1-heading",
+                "a---b",
+                "fnref-1",
+                "fn-1",
+                "in-a-note",
+            ],
+            "{html}"
+        );
+        assert!(html.contains("<h2>!!!</h2>"), "no id when nothing is left: {html}");
+    }
+
+    #[test]
+    fn user_guide_links_reach_its_headings() {
+        let html = to_xhtml(include_str!("../../../docs/user-guide.md"), "guide").xhtml;
+        let targets: Vec<&str> =
+            html.match_indices("href=\"#").map(|(i, _)| html[i + 7..].split('"').next().unwrap()).collect();
+        assert!(!targets.is_empty());
+        for target in targets {
+            assert!(html.contains(&format!(" id=\"{target}\"")), "no heading for #{target}");
+        }
     }
 
     #[test]
