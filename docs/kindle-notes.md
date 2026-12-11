@@ -243,8 +243,9 @@ rather than stopping it:
   `com.lab126.wifid enable` (reversed when disabling), then polls `wifid` up to
   2 s because it applies asynchronously. From airplane mode an address takes
   5–9 s and the default route can follow it, so a request in between gets
-  "network unreachable" (one network). `wlan0`'s IP is read via `getifaddrs` so
-  gateway-less networks work. After wake Wi-Fi takes ~50–60 s to reconnect.
+  "network unreachable" (one network). After a wake on a PW6, the route
+  followed the address by more than 3 s. `wlan0`'s IP is read via
+  `getifaddrs` so gateway-less networks work. After wake Wi-Fi takes ~50–60 s to reconnect.
   `wifid enable 0` alone doesn't stay off while `wirelessEnable` is 1 (back on
   within 1 s), and `wirelessEnable 1` alone sets `wifid enable` back to 1
   **(all measured)**.

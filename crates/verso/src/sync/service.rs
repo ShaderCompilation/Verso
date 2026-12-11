@@ -32,7 +32,9 @@
 //!   `check_on_wake`) is on.
 //! - Network errors back off (1, 5, 15 min, or the server's longer
 //!   `Retry-After`, at most an hour)
-//!   and keep `pending`; the thread retries a flush when the back-off ends.
+//!   and keep `pending`; when the back-off ends the thread retries a flush,
+//!   or the open book's check if its open or wake check failed (with the
+//!   flush's sends).
 //!   A 401 stops automatic sync until the login changes. *Sync now* tries
 //!   regardless of both.
 //! - Whether a request may go out, and whether to hold Wi-Fi for it, is the
@@ -91,7 +93,8 @@ pub enum Trigger {
     Reading,
     /// Wi-Fi joined a network.
     Joined,
-    /// The back-off ended with positions still to send.
+    /// The back-off ended with positions still to send, or with the open
+    /// book's check still due.
     Retry,
     /// *Sync now*.
     SyncNow,
@@ -215,6 +218,9 @@ enum Message {
     /// Answers once every job before it has run.
     #[cfg(test)]
     Ping(mpsc::Sender<()>),
+    /// The back-off ends now.
+    #[cfg(test)]
+    Retry,
 }
 
 #[derive(Default)]
@@ -281,6 +287,7 @@ impl Service {
                 server: None,
                 deadline: None,
                 backoff: Backoff::default(),
+                check_due: None,
                 stopped: None,
                 shared: thread_shared,
             }
@@ -396,6 +403,14 @@ impl Service {
     #[cfg(test)]
     pub(crate) fn set_status(&self, status: Status) {
         lock(&self.shared).status = status;
+    }
+
+    /// Ends the back-off as its timer would.
+    #[cfg(test)]
+    pub(crate) fn end_backoff(&self) {
+        if let Some(jobs) = lock(&self.jobs).as_ref() {
+            let _ = jobs.send(Message::Retry);
+        }
     }
 
     /// Waits until every job sent before has run.
@@ -569,6 +584,10 @@ struct Worker {
     /// Sleep's send: requests stop at this moment.
     deadline: Option<Instant>,
     backoff: Backoff,
+    /// The open generation whose open or wake check didn't reach the server
+    /// (a network error or the back-off): the back-off's end checks again
+    /// while that open lasts.
+    check_due: Option<u64>,
     /// The login a 401 answered.
     stopped: Option<Login>,
     shared: Arc<Mutex<Shared>>,
@@ -577,15 +596,18 @@ struct Worker {
 impl Worker {
     fn run(mut self, rx: mpsc::Receiver<Message>) {
         loop {
-            // A back-off with positions still to send retries by itself.
-            let retry = self.backoff.until.filter(|_| !self.state.pending.is_empty());
+            // A back-off with positions still to send or a check due
+            // retries by itself. A check still due after the back-off
+            // ended early (a successful Test connection) runs now.
+            let retry = match self.backoff.until {
+                Some(until) => (!self.state.pending.is_empty() || self.check_due.is_some()).then_some(until),
+                None => self.check_due.map(|_| Instant::now()),
+            };
             let message = match retry {
+                Some(until) if until <= Instant::now() => Message::Job(self.retry()),
                 Some(until) => match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
                     Ok(message) => message,
-                    Err(mpsc::RecvTimeoutError::Timeout) => {
-                        self.backoff.until = None;
-                        Message::Job(Job::Flush { trigger: Trigger::Retry, battery: None })
-                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => Message::Job(self.retry()),
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 },
                 None => match rx.recv() {
@@ -599,7 +621,27 @@ impl Worker {
                 Message::Ping(done) => {
                     let _ = done.send(());
                 }
+                #[cfg(test)]
+                Message::Retry => {
+                    let job = self.retry();
+                    self.job(job);
+                }
             }
+        }
+    }
+
+    /// The job for the back-off's end: the open book's check when one is
+    /// due for this open (it sends what is pending too), otherwise a flush.
+    /// Neither holds Wi-Fi: the network the failed request joined is
+    /// usually still up.
+    fn retry(&mut self) -> Job {
+        self.backoff.until = None;
+        let open = lock(&self.shared).open.clone();
+        match (self.check_due.take(), open) {
+            (Some(due), Some((book, generation))) if due == generation => {
+                Job::Pull { book, generation, trigger: Trigger::Retry, battery: None }
+            }
+            _ => Job::Flush { trigger: Trigger::Retry, battery: None },
         }
     }
 
@@ -639,12 +681,20 @@ impl Worker {
                 };
                 let checks = toggle && self.checks(&config);
                 // A wake sends what is pending under the same hold, checking
-                // or not: a sleep with Wi-Fi off left it waiting. Nothing
-                // pending holds no Wi-Fi.
-                let sends = trigger == Trigger::Wake && self.sends(&config) && !self.state.pending.is_empty();
+                // or not: a sleep with Wi-Fi off left it waiting, as does a
+                // retry's. Nothing pending holds no Wi-Fi.
+                let sends = matches!(trigger, Trigger::Wake | Trigger::Retry)
+                    && self.sends(&config)
+                    && !self.state.pending.is_empty();
+                let blocked = self.backoff.blocked(Instant::now());
+                // A check the back-off stops waits for its end. A trigger
+                // that doesn't check keeps one already due.
+                if checks {
+                    self.check_due = blocked.then_some(generation);
+                }
                 // Reach only for a request: a pull answered from memory
                 // holds no Wi-Fi.
-                let wants = (checks || sends) && !self.backoff.blocked(Instant::now());
+                let wants = (checks || sends) && !blocked;
                 let Some(_hold) = wants.then(|| (self.hooks.reach)(trigger, battery, config.wifi).ok()).flatten()
                 else {
                     self.remembered(&book, generation);
@@ -652,7 +702,14 @@ impl Worker {
                 };
                 let replied = match checks.then(|| self.pull(&config, &book, generation)) {
                     Some(Ok(replied)) => replied,
-                    Some(Err(_)) => {
+                    Some(Err(e)) => {
+                        // Right after a wake the network may not carry
+                        // traffic yet: check again when the back-off ends.
+                        if self.backoff.until.is_some()
+                            && matches!(e, SyncError::Network(_) | SyncError::TooManyRequests { .. })
+                        {
+                            self.check_due = Some(generation);
+                        }
                         self.remembered(&book, generation);
                         return;
                     }
@@ -974,6 +1031,9 @@ impl Worker {
         let result = self.in_time().and_then(|()| self.server(config).pull(&key));
         self.outcome(config, result.as_ref().map(|_| ()).map_err(Clone::clone));
         let remote = result?;
+        if self.check_due == Some(generation) {
+            self.check_due = None;
+        }
         // The server is authoritative: what it has now, even nothing,
         // supersedes the record it had when it stopped our send.
         if self.state.refused.get(&book.id).is_some_and(|old| remote.as_ref() != Some(old)) {

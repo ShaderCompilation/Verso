@@ -480,6 +480,63 @@ fn test_connection_sets_and_lifts_the_stop_and_the_back_off() {
     );
 }
 
+/// A wake whose check can't reach the server, as when the network doesn't
+/// carry traffic yet, checks again when the back-off ends, sending what is
+/// pending too, but only while that open lasts.
+#[test]
+fn a_failed_wake_check_is_retried_while_the_book_is_open() {
+    let t = setup(Some(Direction::Automatic));
+    t.service.set_open(t.book.clone(), 1);
+    *lock(&t.fake.error) = Some(SyncError::Network("network unreachable".into()));
+    t.push_for("/body/p[1]", Trigger::Sleep);
+    t.pull(Trigger::Wake);
+    t.service.take_replies();
+    *lock(&t.fake.error) = None;
+    let before = t.fake.requests().len();
+    t.service.end_backoff();
+    t.service.wait_idle();
+    assert_eq!(t.fake.requests()[before..], ["GET a.epub", "GET a.epub", "PUT a.epub /body/p[1]"], "check, then send");
+    assert!(
+        matches!(&t.service.take_replies()[..], [Reply::Pulled { generation: 1, .. }]),
+        "the reader gets its check"
+    );
+    // A closed book's check isn't due any more.
+    *lock(&t.fake.error) = Some(SyncError::Network("network unreachable".into()));
+    t.pull(Trigger::Wake);
+    t.service.closed(1);
+    *lock(&t.fake.error) = None;
+    let before = t.fake.requests().len();
+    t.service.end_backoff();
+    t.service.wait_idle();
+    assert_eq!(t.fake.requests().len(), before, "nothing to check or send");
+}
+
+/// A due check outlives a wake that doesn't check, and runs at once when a
+/// successful Test connection ends the back-off early.
+#[test]
+fn a_due_check_survives_a_wake_without_checks_and_an_early_end_of_the_back_off() {
+    let t = setup(Some(Direction::Automatic));
+    lock(&t.config).check_on_wake = false;
+    t.service.set_open(t.book.clone(), 1);
+    *lock(&t.fake.error) = Some(SyncError::Network("network unreachable".into()));
+    t.pull(Trigger::Open);
+    t.pull(Trigger::Wake);
+    *lock(&t.fake.error) = None;
+    let before = t.fake.requests().len();
+    t.service.end_backoff();
+    t.service.wait_idle();
+    assert_eq!(t.fake.requests()[before..], ["GET a.epub"], "the open's check, after the wake");
+
+    *lock(&t.fake.error) = Some(SyncError::Network("network unreachable".into()));
+    t.pull(Trigger::Open);
+    *lock(&t.fake.error) = None;
+    let before = t.fake.requests().len();
+    let check = t.service.ask(Asker::Settings, Ask::Check);
+    t.service.wait_idle();
+    assert_eq!(t.fake.requests()[before..], ["check", "GET a.epub"], "checked without waiting");
+    assert_eq!(t.service.answer(check), Some(Ok(())));
+}
+
 /// Each asker takes only its own answer, a rebuilt page finds its question
 /// again, Off answers too, and answers nobody takes don't pile up.
 #[test]
