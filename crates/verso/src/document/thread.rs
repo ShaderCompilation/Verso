@@ -115,10 +115,11 @@ pub enum Command {
     },
     /// Hides one highlight record from painted pages (while adjusting its
     /// range), or clears the hide when `id` is None; pages rendered afterwards
-    /// carry `revision`.
+    /// carry `revision`, or keep the current one when None (a check is
+    /// running: its end sets the revision).
     Hide {
         id: Option<String>,
-        revision: u64,
+        revision: Option<u64>,
     },
     /// A page's opening words for a new page bookmark; replies with `Reply::Opening`.
     Opening(OpeningRequest),
@@ -777,7 +778,9 @@ impl EngineLoop {
             }
             Command::Hide { id, revision } => {
                 self.hidden_annotation = id;
-                self.annotation_revision = revision;
+                if let Some(revision) = revision {
+                    self.annotation_revision = revision;
+                }
             }
             Command::Search { request, query } => {
                 self.search = None;

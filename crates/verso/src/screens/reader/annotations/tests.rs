@@ -685,6 +685,11 @@ fn editing_a_highlight_range_keeps_metadata_and_skips_unchanged() {
     assert!(state.pending && !state.quiet);
     assert!(matches!(sent.pop(), Some(Command::Resolve { preview: false, .. })));
     assert_eq!(
+        state.set_range_with(1, grown.clone(), "q".into(), "c".into(), 1, &mut |c| sent.push(c)),
+        Ok(false),
+        "an unchanged range ends quietly while a save is in flight"
+    );
+    assert_eq!(
         state.set_range_with(0, grown.clone(), "q".into(), "c".into(), 1, &mut |c| sent.push(c)),
         Err(not_ready(L10n::default()))
     );

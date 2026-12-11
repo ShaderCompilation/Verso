@@ -401,7 +401,7 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
 }
 #[test]
-fn hiding_a_highlight_updates_revision_and_evicts_only_its_pages() {
+fn hiding_a_highlight_takes_a_revision_and_evicts_highlighted_pages() {
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("reader-hide");
     let book = crate::library::selection_tests::book(1);
@@ -434,41 +434,54 @@ fn hiding_a_highlight_updates_revision_and_evicts_only_its_pages() {
         p.annotations = vec![(highlight, vec![Rect::new(0, 0, 10, 10)])];
         Arc::new(p)
     };
-    let p0 = page_with(0, 1, 0);
-    let p1 = page_with(1, 1, 1);
-    let p2 = page_with(2, 1, 0);
-    r.cache.insert(p0.clone(), (0, 0));
-    r.cache.insert(p1, (0, 0));
-    r.cache.insert(p2, (0, 0));
-    r.shown = Some(p0);
-    r.target = 0;
+    // Page 0 has no highlights, page 1 (shown) holds h0, page 2 only h1.
+    let mut p0 = (*test_page(generation, 0)).clone();
+    p0.annotation_revision = 1;
+    let p1 = page_with(1, 1, 0);
+    r.cache.insert(Arc::new(p0), (1, 0));
+    r.cache.insert(p1.clone(), (1, 0));
+    r.cache.insert(page_with(2, 1, 1), (1, 0));
+    assert!((0..3).all(|n| r.cache.get(n, 0).is_some()));
+    r.shown = Some(p1);
+    r.target = 1;
     r.pages = 4;
     let _ = commands.try_iter().count();
 
     r.hide_annotation(Some("h0".into()), true);
     assert_eq!((r.annotations.revision, r.annotations.painted), (2, 2));
-    assert!(r.cache.get(0, 0).is_none() && r.cache.get(2, 0).is_none(), "pages holding h0 are evicted");
-    assert!(r.cache.get(1, 0).is_some(), "pages holding only another highlight stay cached");
+    // A page kept under the old revision would ignore taps on its highlights.
+    assert!(r.cache.get(1, 0).is_none() && r.cache.get(2, 0).is_none(), "every page holding a highlight is evicted");
+    assert!(r.cache.get(0, 0).is_some(), "pages without highlights stay cached");
     let sent: Vec<_> = commands.try_iter().collect();
-    assert!(matches!(sent.first(), Some(Command::Hide { id: Some(id), revision: 2 }) if id == "h0"));
-    assert!(sent.iter().any(|c| matches!(c, Command::Page { number: 0, prefetch: false, .. })));
+    assert!(matches!(sent.first(), Some(Command::Hide { id: Some(id), revision: Some(2) }) if id == "h0"));
+    assert!(sent.iter().any(|c| matches!(c, Command::Page { number: 1, prefetch: false, .. })));
+    assert!(sent.iter().any(|c| matches!(c, Command::Page { number: 2, prefetch: true, .. })), "neighbour prefetched");
 
-    let repainted = page_with(0, 2, 0);
     let mut needs_redraw = false;
     test_cx(&theme, |cx| {
-        r.receive(Reply::Page(repainted), cx);
+        r.receive(Reply::Page(page_with(1, 2, 0)), cx);
         needs_redraw = *cx.needs_redraw;
     });
     assert_eq!(r.shown.as_ref().map(|p| p.annotation_revision), Some(2), "reply under new revision is accepted");
-    assert!(r.cache.get(0, 0).is_some());
+    assert!(r.cache.get(1, 0).is_some());
     assert!(needs_redraw && !r.annotations.paint_pending);
 
     r.hide_annotation(None, true);
     assert_eq!((r.annotations.revision, r.annotations.painted), (3, 3));
-    assert!(r.cache.get(0, 0).is_none() && r.cache.get(1, 0).is_some());
+    assert!(r.cache.get(1, 0).is_none() && r.cache.get(0, 0).is_some());
     let sent: Vec<_> = commands.try_iter().collect();
-    assert!(matches!(sent.first(), Some(Command::Hide { id: None, revision: 3 })));
-    assert!(sent.iter().any(|c| matches!(c, Command::Page { number: 0, prefetch: false, .. })));
+    assert!(matches!(sent.first(), Some(Command::Hide { id: None, revision: Some(3) })));
+    assert!(sent.iter().any(|c| matches!(c, Command::Page { number: 1, prefetch: false, .. })));
+
+    // While a check runs, the revision stays (its reply must stay current)
+    // and the cache is left to `Reply::Resolved`.
+    r.cache.insert(page_with(1, 3, 0), (1, 0));
+    r.annotations.resolving = true;
+    r.hide_annotation(Some("h0".into()), true);
+    assert_eq!((r.annotations.revision, r.annotations.painted), (3, 3));
+    assert!(r.cache.get(1, 0).is_some());
+    let sent: Vec<_> = commands.try_iter().collect();
+    assert!(matches!(sent.as_slice(), [Command::Hide { id: Some(id), revision: None }] if id == "h0"));
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
 }
 

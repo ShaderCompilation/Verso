@@ -243,7 +243,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     assert_eq!(numbers(&both), vec![0, 1]);
     assert_eq!(rects(&both).len(), picked[0].rects.len() + picked[1].rects.len());
 
-    worker.send(Command::Hide { id: Some("h0".into()), revision: 2 });
+    worker.send(Command::Hide { id: Some("h0".into()), revision: Some(2) });
     let hidden = page0();
     assert_eq!(hidden.annotation_revision, 2);
     assert_eq!(numbers(&hidden), vec![0, 1], "other highlight keeps its number");
@@ -259,7 +259,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     assert_eq!(numbers(&after_resolve), vec![0, 1]);
     assert_eq!(rects(&after_resolve), picked[1].rects, "hide survives a resolution");
 
-    worker.send(Command::Hide { id: None, revision: 4 });
+    worker.send(Command::Hide { id: None, revision: Some(4) });
     let shown_again = page0();
     assert_eq!(shown_again.annotation_revision, 4);
     assert_eq!(rects(&shown_again).len(), picked[0].rects.len() + picked[1].rects.len());

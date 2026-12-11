@@ -99,15 +99,17 @@ impl State {
         generation: u64,
         send: &mut dyn FnMut(Command),
     ) -> Result<bool, Cow<'static, str>> {
+        let highlight = |a: &&Annotation| a.kind == Kind::Highlight;
+        // An unchanged Save ends quietly, even while a save is in flight.
+        if self.collection.records.get(index).filter(highlight).is_some_and(|a| a.range == range) {
+            return Ok(false);
+        }
         if !self.can_save() {
             return Err(not_ready(self.l10n));
         }
-        let Some(old) = self.collection.records.get(index).filter(|a| a.kind == Kind::Highlight) else {
+        let Some(old) = self.collection.records.get(index).filter(highlight) else {
             return Err(self.l10n.t("notes-highlight-missing"));
         };
-        if old.range == range {
-            return Ok(false);
-        }
         let fingerprint = self.fingerprint();
         let (id, new) = (old.id.clone(), old.with_range(range, quotation, chapter, &fingerprint));
         self.collection.replace(&id, new);

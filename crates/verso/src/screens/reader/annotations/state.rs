@@ -42,11 +42,6 @@ impl State {
             .nth(number)
             .map(|(i, _)| i)
     }
-    /// The number among highlights (`Page::annotations`) of record `id`.
-    #[allow(dead_code)] // Called by Reader::hide_annotation (used in Phase 2).
-    pub fn highlight_number(&self, id: &str) -> Option<usize> {
-        self.collection.records.iter().filter(|a| a.kind == Kind::Highlight).position(|a| a.id == id)
-    }
     /// Whether a page rendered under `revision` paints the current records'
     /// highlights. Never while a resolution runs: their numbers may change.
     pub fn paints_current(&self, revision: u64) -> bool {
