@@ -144,7 +144,6 @@ impl Books {
             let (subtitle, short) = stats_subtitles(summary.as_ref(), crate::stats::Day::today(), goal, self.l10n);
             self.home_view.stats_subtitle = subtitle;
             self.home_view.stats_subtitle_short = short;
-            self.goal = goal;
         }
     }
     pub(super) fn home_status(&self) -> (Option<HomeMessage>, String) {
@@ -757,10 +756,15 @@ fn goal_texts(summary: &crate::stats::store::StatsSummary, goal: Goal, l10n: L10
             l10n.t("home-stats-goal-met-short").into_owned(),
         )
     };
+    let today = crate::stats::Totals {
+        secs: summary.today_secs,
+        pages: summary.today_pages.unwrap_or(0),
+        ..Default::default()
+    };
     match goal.measure {
         Measure::Time => {
             let done_mins = crate::stats::aggregate::mins(summary.today_secs);
-            if done_mins >= goal.target {
+            if goal.met(&today) {
                 return met(short_duration(summary.today_secs, l10n));
             }
             let done = short_mins(done_mins, l10n);
@@ -770,7 +774,7 @@ fn goal_texts(summary: &crate::stats::store::StatsSummary, goal: Goal, l10n: L10
         }
         Measure::Pages => {
             let done_pages = summary.today_pages.unwrap_or(0);
-            if done_pages >= goal.target {
+            if goal.met(&today) {
                 return met(pages_text(done_pages, l10n));
             }
             let build = |id: &str| {

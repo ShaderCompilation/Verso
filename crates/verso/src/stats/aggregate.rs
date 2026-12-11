@@ -98,7 +98,6 @@ impl Goal {
     }
 
     /// Whether `totals` reached this goal's target in its measure.
-    #[allow(dead_code)] // screens use it once the page goal shows (Phases 2-4)
     pub fn met(self, totals: &Totals) -> bool {
         self.target > 0 && self.measure.amount(totals) >= self.target
     }

@@ -306,6 +306,42 @@ fn the_stats_card_rolls_over_to_the_week_and_reads_again_on_waking() -> anyhow::
 }
 
 #[test]
+fn the_stats_card_follows_a_goal_changed_in_settings_on_return() -> anyhow::Result<()> {
+    use crate::stats::Day;
+    let (store, root) = collection_fixture("stats-card-goal")?;
+    let today = Day::today().unwrap();
+    let written = crate::stats::store::StatsSummary {
+        version: 1,
+        date: today.to_string(),
+        today_secs: 20 * 60,
+        today_pages: Some(20),
+        week_start: today.monday().to_string(),
+        week_secs: 20 * 60,
+        week_pages: Some(20),
+    };
+    std::fs::create_dir_all(crate::stats::store::dir(&root))?;
+    crate::store::atomic(&crate::stats::store::dir(&root).join("summary.json"), &written)?;
+    store.update_settings(|s| {
+        s.daily_reading_goal_mins = 30;
+        s.daily_reading_goal_pages = 50;
+    })?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books =
+        Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
+    assert_eq!(books.home_view.stats_subtitle, "20m / 30m today", "with the minutes goal");
+    // The goal kind is switched under Home (Reading Stats was open over it):
+    // coming back rebuilds the subtitle from the settings as they now stand.
+    store.update_settings(|s| s.daily_goal_kind = crate::store::GoalKind::Pages)?;
+    with_cx(&t, screen, |cx| books.on_return(cx));
+    assert_eq!(books.home_view.stats_subtitle, "20 / 50 pages today", "with the page goal");
+    assert_eq!(books.home_view.stats_subtitle_short, "20/50 pages");
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("home-states")?;
     let t = Theme::for_dpi(300);

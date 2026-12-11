@@ -365,13 +365,11 @@ impl Overview {
             let bar_h = t.mm(1.6);
             let gap = t.mm(1.1);
             let y = r.center().y - (line_h + gap + bar_h) / 2;
-            let rest = format!(
-                " · {}",
-                match goal.target.saturating_sub(done) {
-                    0 => l10n.t("stats-goal-met").into_owned(),
-                    left => goal_left(goal.measure, left, l10n),
-                }
-            );
+            let rest = if goal.met(&today) {
+                format!(" · {}", l10n.t("stats-goal-met"))
+            } else {
+                format!(" · {}", goal_left(goal.measure, goal.target.saturating_sub(done), l10n))
+            };
             let (long, short) = match goal.measure {
                 Measure::Time => (
                     l10n.fmt(
@@ -905,10 +903,17 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui:
     let meta_w =
         [meta_pages, meta_time, meta_read].iter().map(|m| text.width(m, t.caption).ceil() as i32).max().unwrap_or(0);
     parts.push(Parts::new("Reading stats chart meta", panel, []).title(o.l.chart, meta_w));
-    // The widest short page value a bar can carry.
+    // The widest short page value a bar can carry, against one Month-span
+    // column (the narrowest): a value wider than its column overlaps its
+    // neighbours' and is dropped, current bar first — a silent loss. The
+    // current bar's own value is drawn centred on its column widened by
+    // 1 px either side, so that much is taken as fitting.
     let bar_pages = text.width(&super::short_pages(9_999, l10n), z.bar_value).ceil() as i32;
     let bar_kpages = text.width(&super::short_pages(10_000, l10n), z.bar_value).ceil() as i32;
-    parts
-        .push(Parts::new("Reading stats chart bar pages value", panel, []).title(o.l.chart, bar_pages.max(bar_kpages)));
+    let month_gap = t.mm(1.8);
+    let month_col = o.l.chart.column(6, month_gap, 0);
+    parts.push(
+        Parts::new("Reading stats chart bar pages value", panel, []).title(month_col, bar_pages.max(bar_kpages) - 2),
+    );
     parts
 }

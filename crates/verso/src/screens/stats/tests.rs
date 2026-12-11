@@ -633,7 +633,7 @@ fn short_page_values_group_below_ten_thousand_and_abbreviate_above() {
     use super::short_pages;
     let values: Vec<_> =
         [0, 1, 980, 1_250, 9_999, 10_000, 3_400, 12_345].iter().map(|&n| short_pages(n, L10n::default())).collect();
-    assert_eq!(values, ["0", "1", "980", "1,250", "9,999", "10.0k", "3,400", "12.3k"]);
+    assert_eq!(values, ["0", "1", "980", "1,250", "9,999", "10k", "3,400", "12.3k"]);
 }
 
 #[test]

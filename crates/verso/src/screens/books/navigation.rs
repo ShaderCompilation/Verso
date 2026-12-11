@@ -88,16 +88,6 @@ impl Books {
             self.progress = progress::Look::of(&settings);
             cx.redraw();
         }
-        // The goal the stats card reads against may have moved under it
-        // (Reading Stats was open over Home): rebuild its subtitle.
-        let goal = crate::stats::aggregate::Goal::from_settings(&settings);
-        if goal != self.goal {
-            self.goal = goal;
-            self.reload_stats_card();
-            if self.is_home() {
-                cx.redraw();
-            }
-        }
         if settings.home_recent_books != self.home_recent_books
             || settings.home_reading_stats != self.home_reading_stats
         {
