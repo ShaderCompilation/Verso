@@ -71,6 +71,31 @@ fn deleting_a_native_dictionary_removes_its_files_cache_and_set_entries() {
 }
 
 #[test]
+fn a_failed_file_removal_leaves_the_dictionary_listed_to_delete_again() {
+    let f = Fixture::new();
+    install(&f.join("dictionaries/n.ifo"), "Native", "word");
+    // A directory where the .idx file belongs can't be removed as a file.
+    // The .ifo goes last, so the dictionary stays listed (with an error)
+    // instead of vanishing with hidden leftovers behind.
+    fs::remove_file(f.join("dictionaries/n.idx")).unwrap();
+    fs::create_dir(f.join("dictionaries/n.idx")).unwrap();
+    let refused = wait_client(&f.worker, f.worker.delete(DEFAULT, "n.ifo"));
+    assert!(refused.change_error.is_some(), "{:?}", refused.change_error);
+    assert!(f.join("dictionaries/n.ifo").is_file(), "the .ifo stays, so the dictionary stays listed");
+    assert!(
+        refused.dictionaries.iter().any(|d| d.id == "n.ifo"),
+        "still listed after the failed delete: {:?}",
+        refused.dictionaries
+    );
+    // Clearing the blocker lets the same delete finish.
+    fs::remove_dir(f.join("dictionaries/n.idx")).unwrap();
+    fs::write(f.join("dictionaries/n.idx"), b"").unwrap();
+    let reply = wait_client(&f.worker, f.worker.delete(DEFAULT, "n.ifo"));
+    assert!(reply.change_error.is_none(), "{:?}", reply.change_error);
+    assert!(reply.dictionaries.iter().all(|d| d.id != "n.ifo"), "{:?}", reply.dictionaries);
+}
+
+#[test]
 fn source_problems_are_warnings_next_to_working_lookups() {
     let f = Fixture::new();
     install(&f.join("dictionaries/n.ifo"), "Native", "word");

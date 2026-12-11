@@ -460,12 +460,9 @@ impl Dictionaries {
         let Some(id) = request.param("id").filter(|s| !s.is_empty()) else {
             return err(400, "Missing dictionary id.");
         };
-        // The display name for the activity log, read before it goes. A
-        // failed read only loses the name; the worker still answers the delete.
-        let name = self.dictionary_name(&id).unwrap_or_else(|| id.clone());
         let service = Service::shared(&self.store);
         match service.delete(&id) {
-            Ok(()) => {
+            Ok(name) => {
                 self.changed.store(true, Ordering::SeqCst);
                 log::info!("web app: deleted dictionary {name} ({id})");
                 self.activity.push(Activity::Deleted { name });
@@ -478,13 +475,6 @@ impl Dictionaries {
             ),
             Err(DeleteError::Failed(error)) => err(500, &error),
         }
-    }
-
-    /// A dictionary's display name from the catalog, for the activity log.
-    fn dictionary_name(&self, id: &str) -> Option<String> {
-        let folders = self.store.dictionary_folders();
-        let catalog = discover_catalog(&self.store.dictionary_dir(), &folders.folders, &[], &|| true).ok()?;
-        catalog.dictionaries.into_iter().find(|d| d.id == id).map(|d| d.name)
     }
 
     fn reserve(&self, needed: u64) -> Result<Reservation, Response> {
