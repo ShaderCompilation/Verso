@@ -66,6 +66,9 @@ month-genitive-12 = December
 date-release = { $day } { $month } { $year }
 clock-date = { $day } { $month } { $year }
 clock-date-short = { $day } { $month }
+# The 12-hour clock in the reader's bars; $time is the hour and minutes (2:41).
+clock-am = { $time } AM
+clock-pm = { $time } PM
 clock-since-today = today at { $time }
 clock-since-yesterday = yesterday at { $time }
 clock-since-month-day = on { $day } { $month }

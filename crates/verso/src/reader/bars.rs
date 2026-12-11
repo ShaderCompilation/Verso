@@ -161,7 +161,7 @@ impl BarData<'_> {
                 ItemText::short(self.l10n.fmt("reader-bar-time-left-book", &[("time", self.time_left(false)?.into())]))
             }
             BarItem::Clock24 => ItemText::short(self.clock?.h24()),
-            BarItem::Clock12 => ItemText::short(self.clock?.h12()),
+            BarItem::Clock12 => ItemText::short(self.clock?.h12(self.l10n)),
             BarItem::Battery => {
                 let battery = self.battery?;
                 ItemText { battery: Some(battery), ..ItemText::short(format!("{}%", battery.percent)) }

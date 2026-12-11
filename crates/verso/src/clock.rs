@@ -30,13 +30,14 @@ impl LocalTime {
     pub fn h24(self) -> String {
         format!("{:02}:{:02}", self.hour, self.minute)
     }
-    /// `2:41 PM`, `12:05 AM`.
-    pub fn h12(self) -> String {
+    /// `2:41 PM`, `12:05 AM`, worded by `l10n`.
+    pub fn h12(self, l10n: crate::i18n::L10n) -> String {
         let hour = match self.hour % 12 {
             0 => 12,
             h => h,
         };
-        format!("{hour}:{:02} {}", self.minute, if self.hour < 12 { "AM" } else { "PM" })
+        let time = format!("{hour}:{:02}", self.minute);
+        l10n.fmt(if self.hour < 12 { "clock-am" } else { "clock-pm" }, &[("time", time.into())])
     }
 }
 
@@ -319,14 +320,15 @@ mod tests {
     #[test]
     fn formats_both_clocks() {
         let at = |hour, minute| LocalTime { hour, minute };
+        let en = crate::i18n::L10n::english();
         assert_eq!(at(14, 41).h24(), "14:41");
         assert_eq!(at(9, 5).h24(), "09:05");
         assert_eq!(at(0, 0).h24(), "00:00");
-        assert_eq!(at(14, 41).h12(), "2:41 PM");
-        assert_eq!(at(0, 5).h12(), "12:05 AM");
-        assert_eq!(at(12, 0).h12(), "12:00 PM");
-        assert_eq!(at(11, 59).h12(), "11:59 AM");
-        assert_eq!(at(23, 9).h12(), "11:09 PM");
+        assert_eq!(at(14, 41).h12(en), "2:41 PM");
+        assert_eq!(at(0, 5).h12(en), "12:05 AM");
+        assert_eq!(at(12, 0).h12(en), "12:00 PM");
+        assert_eq!(at(11, 59).h12(en), "11:59 AM");
+        assert_eq!(at(23, 9).h12(en), "11:09 PM");
     }
 
     #[test]
