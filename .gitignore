@@ -8,6 +8,7 @@
 /notes
 .claude/
 .agents
+/.commandcode/settings.json
 /.ignore
 /.zed/
 __pycache__/
