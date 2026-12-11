@@ -11,6 +11,8 @@
 pub mod export;
 pub mod import;
 pub mod lua;
+#[cfg(test)]
+mod model_tests;
 pub mod worker;
 use crate::{
     document::TextRange,

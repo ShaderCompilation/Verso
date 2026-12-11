@@ -1021,4 +1021,88 @@ mod tests {
         let err = cyc_index.find(&w254, &|| true).unwrap_err();
         assert!(err.to_string().contains("Cyclic"), "{err}");
     }
+
+    // ---- Tear properties: corruption robustness of the cache file ----
+
+    /// A small built cache used as the corruption base: a few dictionary
+    /// entries and one synonym, built by the real builder.
+    fn corrupt_base(dir: &Path) -> (Vec<u8>, usize) {
+        let words = [("run", "x"), ("Apple", "A fruit."), ("кот", "кот")];
+        let (ifo, info, data_len) = write_fixture(dir, &words, &[("ran", 0)], false);
+        let mut index = Index::open(&ifo, &dir.join("cache"), &info, || Ok(data_len), &|| true, &|| {}).unwrap();
+        assert_eq!(index.find("ran", &|| true).unwrap(), [("run".to_owned(), 0, 1)]);
+        let (cache_file, _) = cache_location(&ifo, &dir.join("cache")).unwrap();
+        (fs::read(cache_file).unwrap(), index.buckets)
+    }
+
+    /// Truncations at every offset, single-byte mutations and cyclic chains
+    /// in a built cache never panic or hang (with `panic = "abort"` a panic
+    /// closes the app): `find` and `record` return `Ok` or `Err` only. A
+    /// hang would stall this test rather than fail it, so the base index is
+    /// kept tiny; and every `find` is bounded anyway by the chain guards
+    /// (cyclic `next`, `MAX_CHAIN`).
+    #[tear_pbt::test]
+    fn corrupt_index_never_panics() {
+        use tear_pbt::prelude::*;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (base, buckets) = corrupt_base(dir.path());
+        let header = header_len(buckets) as usize;
+        let mode = r#gen::constant_from([0u8, 1, 2, 3]);
+        let case = r#gen::tuple((
+            mode,
+            r#gen::usize_range(0..=600usize),
+            r#gen::u8_range(0..=255u8),
+            r#gen::usize_range(0..=600usize),
+        ));
+
+        property(case, |_cx, (mode, a, b, c)| {
+            let bytes: Vec<u8> = match mode {
+                // Truncate at `a` (whole file .. empty).
+                0 => base[..a % (base.len() + 1)].to_vec(),
+                // One mutated byte.
+                1 => {
+                    let mut v = base.clone();
+                    let at = a % v.len();
+                    v[at] = b;
+                    v
+                }
+                // A cyclic chain: the first record's `next` points to itself.
+                2 => {
+                    let mut v = base.clone();
+                    v[header..header + 8].copy_from_slice(&(header as u64).to_le_bytes());
+                    v
+                }
+                // Every bucket head, record offsets/lengths and words nulled:
+                // reads must fail cleanly rather than wander.
+                _ => {
+                    let mut v = base.clone();
+                    for slot in v[64..header].iter_mut() {
+                        *slot = 0;
+                    }
+                    for word in v[header..].iter_mut() {
+                        *word = 0;
+                    }
+                    v
+                }
+            };
+            let _ = c; // offsets are taken mod the file length; `c` keeps the generator's shape
+
+            let path = dir.path().join("corrupt.index");
+            fs::write(&path, &bytes).unwrap();
+            let file = File::open(&path).unwrap();
+            let len = file.metadata().unwrap().len();
+            let mut index = Index { file, len, buckets };
+
+            // `record` at the first record (and past the end) is Ok or Err.
+            let _ = record(&index.file, index.len, header as u64, header as u64);
+            let _ = record(&index.file, index.len, header as u64, index.len);
+            for _ in 0..3 {
+                // Bounded pulls: whatever these return, they must return.
+                let _ = index.find("run", &|| true);
+                let _ = index.find("missing", &|| true);
+            }
+        })
+        .check();
+    }
 }

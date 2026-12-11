@@ -99,3 +99,141 @@ pub fn companion(base: &Path, plain: &str, compressed: &str) -> Result<(PathBuf,
     ensure!(file.is_file(), "Missing .{plain} or .{compressed} file");
     Ok((file, true))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write as _;
+
+    /// Mutants of a valid `.ifo` are refused with `Err`, never a panic, and
+    /// the same bytes gzipped as `.ifo.gz` parse identically. Each variant
+    /// breaks one rule: the header, the version, the offset width, a missing
+    /// required field, a bad count, or a field type outside ASCII letters.
+    #[tear_pbt::test]
+    fn ifo_mutants_are_refused_not_panic() {
+        use tear_pbt::prelude::*;
+
+        let mutant = r#gen::constant_from([
+            "bad-header",
+            "bad-version",
+            "wide-242",
+            "bad-bits",
+            "no-wordcount",
+            "no-bookname",
+            "no-idxsize",
+            "empty-bookname",
+            "bad-wordcount",
+            "bad-synwordcount",
+            "syn-nofile",
+            "types-digit",
+            "duplicate-version",
+            "empty",
+            "oversized-gz",
+        ]);
+        let version = r#gen::constant_from(["2.4.2", "3.0.0"]);
+        let case = r#gen::tuple((mutant, version, r#gen::bool(), r#gen::u32_range(0..=3u32)));
+
+        property(case, |cx, (mutant, version, has_syn_file, wordcount)| {
+            cx.collect(mutant);
+            let dir = tempfile::tempdir().unwrap();
+            let base = dir.path().join("dict");
+            let mut text = String::from("StarDict's dict ifo file\n");
+            text += &format!("version={version}\n");
+            if mutant != "no-bookname" {
+                text += "bookname=Test\n";
+            }
+            if mutant != "no-wordcount" {
+                text += &format!("wordcount={wordcount}\n");
+            }
+            if has_syn_file {
+                text += "synwordcount=2\n";
+            }
+            if mutant != "no-idxsize" {
+                text += "idxfilesize=100\n";
+            }
+            match mutant {
+                "bad-bits" => text += "idxoffsetbits=16\n",
+                "wide-242" => text += "idxoffsetbits=64\n",
+                _ => {}
+            }
+            if mutant == "types-digit" {
+                text += "sametypesequence=m1\n";
+            }
+            match mutant {
+                "bad-header" => text = text.replacen("StarDict's dict ifo file", "StarDict dict ifo", 1),
+                "bad-version" => text = text.replacen(&format!("version={version}"), "version=x", 1),
+                "empty-bookname" => text = text.replacen("bookname=Test", "bookname=", 1),
+                "bad-wordcount" => text = text.replacen(&format!("wordcount={wordcount}"), "wordcount=x", 1),
+                "bad-synwordcount" => text += "synwordcount=x\n",
+                "syn-nofile" => text += "synwordcount=2\n",
+                "duplicate-version" => text += "version=9.9.9\n",
+                "empty" => text.clear(),
+                _ => {}
+            }
+            let path = sibling(&base, "ifo");
+            if mutant == "oversized-gz" {
+                // Valid text, but the decompressed size passes the 64 KiB cap.
+                let big = format!("{text}{}", "x".repeat(70_000));
+                let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+                encoder.write_all(big.as_bytes()).unwrap();
+                std::fs::write(sibling(&base, "ifo.gz"), encoder.finish().unwrap()).unwrap();
+                prop_assert!(Info::read(&sibling(&base, "ifo.gz")).is_err(), "oversized .ifo.gz refused");
+                return;
+            }
+            std::fs::write(&path, &text).unwrap();
+            if has_syn_file && mutant != "syn-nofile" {
+                std::fs::write(sibling(&base, "syn"), [0u8; 5]).unwrap();
+            }
+            let result = Info::read(&path);
+            // 64-bit offsets are legal under 3.0.0 only; `duplicate-version`
+            // appends `version=9.9.9`, which the BTreeMap keeps (last key
+            // wins), so it is refused as well.
+            let expect_ok = mutant == "wide-242" && version == "3.0.0";
+            prop_assert_eq!(result.is_ok(), expect_ok, "mutant {mutant} (version {version}) acceptance");
+            if let Ok(info) = &result {
+                prop_assert!(info.wide, "64-bit offsets under 3.0.0 are wide");
+            }
+            // Arbitrary bytes are refused too (no valid header among them).
+            let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            encoder.write_all(text.as_bytes()).unwrap();
+            std::fs::write(sibling(&base, "ifo.gz"), encoder.finish().unwrap()).unwrap();
+            let gz = Info::read(&sibling(&base, "ifo.gz"));
+            prop_assert_eq!(gz.is_ok(), result.is_ok(), "plain and .ifo.gz agree");
+            if let (Ok(plain), Ok(zipped)) = (result, gz) {
+                prop_assert_eq!(
+                    (plain.name, plain.count, plain.syn_count, plain.index_size, plain.wide, plain.types),
+                    (zipped.name, zipped.count, zipped.syn_count, zipped.index_size, zipped.wide, zipped.types),
+                    "identical Info"
+                );
+            }
+        })
+        .check();
+    }
+
+    /// Arbitrary bytes (as `.ifo` and as `.ifo.gz`) are `Err`, never a panic.
+    #[tear_pbt::test]
+    fn ifo_arbitrary_bytes_never_panics() {
+        use tear_pbt::prelude::*;
+
+        let case = r#gen::tuple((r#gen::bytes_len(0..=512usize), r#gen::usize_range(0..=512usize)));
+
+        property(case, |_cx, (fuzz, cut)| {
+            let dir = tempfile::tempdir().unwrap();
+            let base = dir.path().join("dict");
+            std::fs::write(sibling(&base, "ifo"), &fuzz).unwrap();
+            let _ = Info::read(&sibling(&base, "ifo"));
+            let at = cut % (fuzz.len() + 1);
+            std::fs::write(sibling(&base, "ifo"), &fuzz[..at]).unwrap();
+            let _ = Info::read(&sibling(&base, "ifo"));
+            // A truncated valid gzip member is corrupt, not a panic.
+            let valid = b"StarDict's dict ifo file\nversion=3.0.0\nbookname=T\nwordcount=1\nidxfilesize=9\n";
+            let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            encoder.write_all(valid).unwrap();
+            let gz = encoder.finish().unwrap();
+            let cut = cut % gz.len(); // strictly inside: never the whole member
+            std::fs::write(sibling(&base, "ifo.gz"), &gz[..cut]).unwrap();
+            prop_assert!(Info::read(&sibling(&base, "ifo.gz")).is_err(), "truncated .ifo.gz refused");
+        })
+        .check();
+    }
+}

@@ -1,5 +1,5 @@
 /target
-/.tear-failures/
+**/.tear-failures/
 /.zig-cache
 *.swp
 .DS_Store

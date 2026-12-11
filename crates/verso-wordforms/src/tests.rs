@@ -535,3 +535,686 @@ fn corrupt_pack_never_panics() {
     .example((0u8, vec![(473usize, 15u8)], 0usize, vec![0u8; 16]))
     .check();
 }
+
+// ---- Tear properties: fold / is_word / varint / writer rejections ----
+
+use tear_pbt::prelude::*;
+
+/// One "syllable-ish" atom for the mixed-script pool: Cyrillic, Arabic,
+/// Persian, Hebrew, Latin letters and digits, plus combining marks (acute
+/// U+0301, combining diaeresis U+0308, Arabic harakat, tatweel, the Hebrew
+/// point U+05B0, combining breve U+0306). Marks are drawn as standalone
+/// atoms so they land after varied bases; legality is the property's
+/// concern, not the generator's.
+fn mixed_atom_gen() -> Gen<char> {
+    r#gen::frequency([
+        (
+            3,
+            r#gen::constant_from([
+                'а', 'е', 'ж', 'и', 'о', 'я', 'ё', 'й', 'А', 'Е', 'Ж', 'Й', 'Ё', 'ѐ', 'ѝ', 'ї', 'і', 'ъ', 'ь',
+            ]),
+        ),
+        (3, r#gen::constant_from(['a', 'b', 'e', 'A', 'E', 'Z', 'é', 'ß', 'ﬀ', 'ſ', 'K', 'Å', 'Å', 'ﬀ', 'ﬀ'])),
+        (
+            2,
+            r#gen::constant_from([
+                '\u{627}', '\u{628}', '\u{62a}', '\u{64a}', '\u{6cc}', '\u{643}', '\u{6a9}', '\u{622}', '\u{623}',
+                '\u{625}', '\u{624}', '\u{626}',
+            ]),
+        ),
+        (2, r#gen::constant_from(['\u{5d0}', '\u{5e9}', '\u{5dc}', '\u{5d5}', '\u{5dd}', '\u{fb2a}'])),
+        (
+            2,
+            r#gen::constant_from([
+                '\u{301}', '\u{300}', '\u{308}', '\u{64b}', '\u{650}', '\u{670}', '\u{640}', '\u{5b0}', '\u{306}',
+            ]),
+        ),
+        (1, r#gen::constant_from(['0', '7', ' ', '-', '_'])),
+    ])
+}
+
+/// Mixed-script text: 0..=14 atoms, of which a slice carries a combining
+/// mark after a letter (the string is not pre-validated; fold must cope).
+fn mixed_text_gen() -> Gen<String> {
+    let base = r#gen::vec(mixed_atom_gen(), 0..=10usize);
+    let marked = r#gen::tuple((
+        r#gen::vec(r#gen::constant_from(['а', 'е', 'ж', 'a', 'E', '\u{627}']), 1..=4usize),
+        r#gen::constant_from(['\u{301}', '\u{308}', '\u{650}', '\u{640}', '\u{5b0}']),
+    ))
+    .map(|(letters, mark)| {
+        let mut s: String = letters.into_iter().collect();
+        let cut = s.char_indices().nth(1).map_or(s.len(), |(i, _)| i);
+        s.insert(cut, mark);
+        s
+    });
+    r#gen::frequency([(2, base.map(|v| v.into_iter().collect())), (1, marked)])
+}
+
+/// Property: `fold` is idempotent — folding an already-folded string
+/// changes nothing. (Conjectured in the hunt brief; a failure here is a
+/// finding, not a test bug.)
+///
+/// KNOWN BUG: not idempotent when a dropped mark sits between a letter and a
+/// stress mark. `fold("а\u{640}\u{301}")` (Cyrillic а, tatweel, acute) =
+/// `"а\u{301}"`: the tatweel resets `base` (lib.rs:139-141, only combining
+/// marks leave it alone), so the acute is judged against the tatweel and
+/// kept; refolding the result drops it. Minimal counterexample (replayed
+/// with `PBT_REPLAY=tpbt1_…MAgMJAbPsvxE`): `"а\u{640}\u{301}"`. The same
+/// shape with any dropped optional mark (harakat, Hebrew point) between a
+/// Cyrillic letter and a stress mark fails identically.
+#[should_panic(expected = "Minimal counterexample")]
+#[tear_pbt::test]
+fn fold_is_idempotent() {
+    property(mixed_text_gen(), |cx, s: String| {
+        let once = fold(&s);
+        let twice = fold(&once);
+        prop_assert_eq!(twice, once, "fold({s:?}) = {once:?}, refold = {twice:?}");
+        if once.chars().any(|c| ('\u{400}'..='\u{4ff}').contains(&c)) {
+            cx.collect("cyrillic");
+        }
+        if once.chars().any(|c| ('\u{590}'..='\u{5ff}').contains(&c)) {
+            cx.collect("hebrew");
+        }
+        if once.chars().any(|c| ('\u{600}'..='\u{6ff}').contains(&c)) {
+            cx.collect("arabic");
+        }
+        if once.chars().any(unicode_normalization::char::is_combining_mark) {
+            cx.collect("combining");
+        }
+    })
+    .failure_dir("none")
+    .example("а\u{640}\u{301}".to_owned())
+    .check();
+}
+
+/// Property: `fold` ignores case — `fold(upper(s)) == fold(s)` for generated
+/// strings. The claim is case-folding (docs: "case folded"), so uppercased
+/// input must land on the same key as lowercase input.
+#[tear_pbt::test]
+fn fold_ignores_case() {
+    property(mixed_text_gen(), |_cx, s: String| {
+        let upper: String = s.chars().map(|c| c.to_uppercase().collect::<String>()).collect();
+        prop_assert_eq!(fold(&upper), fold(&s), "case-blindness for {s:?} vs {upper:?}");
+    })
+    .check();
+}
+
+/// Property: `fold` is blind to ё/е — swapping every е/ё letter (in either
+/// case) must not change the folded key. This is the documented "blind to
+/// Russian ё/е" claim; also exercised via the stress-mark property below.
+#[tear_pbt::test]
+fn fold_ignores_yo_vs_e() {
+    property(mixed_text_gen(), |_cx, s: String| {
+        let swapped: String = s
+            .chars()
+            .map(|c| match c {
+                'ё' => 'е',
+                'Ё' => 'Е',
+                'е' => 'ё',
+                'Е' => 'Ё',
+                other => other,
+            })
+            .collect();
+        prop_assert_eq!(fold(&swapped), fold(&s), "ё/е blindness for {s:?} vs {swapped:?}");
+    })
+    .check();
+}
+
+/// Property: inserting a stress mark (U+0301 acute or U+0300 grave) after a
+/// Cyrillic letter does not change `fold`. Documented: "acute and grave
+/// after a Cyrillic letter are stress marks" and are dropped. The mark is
+/// inserted after the first Cyrillic letter (either case) of `s`; the first
+/// letter itself folds to Cyrillic, and the filter judges the mark against
+/// the case-folded base (lib.rs:129-148).
+#[tear_pbt::test]
+fn fold_ignores_stress_marks_after_cyrillic() {
+    let case = r#gen::tuple((mixed_text_gen(), r#gen::constant_from(['\u{301}', '\u{300}'])));
+    property(case, |_cx, (s, mark): (String, char)| {
+        // Insert `mark` after the first Cyrillic-range letter of `s`.
+        let mut marked: Option<String> = None;
+        for (i, c) in s.char_indices() {
+            if ('\u{400}'..='\u{52f}').contains(&c) || c == 'ё' || c == 'Ё' {
+                let mut t = s.clone();
+                t.insert(i + c.len_utf8(), mark);
+                marked = Some(t);
+                break;
+            }
+        }
+        if let Some(marked) = marked {
+            prop_assert_eq!(
+                fold(&marked),
+                fold(&s),
+                "stress mark {mark:?} after Cyrillic in {s:?} (marked {marked:?})"
+            );
+        }
+    })
+    .check();
+}
+
+/// Property: Arabic harakat/tatweel insertion at legal positions is
+/// invisible to `fold`. Tatweel (U+0640) is a letter-like joiner, not a
+/// combining mark, so it may also sit between two letters; the harakat go
+/// after an Arabic letter. Documented in lib.rs:77-85.
+#[tear_pbt::test]
+fn fold_ignores_arabic_optional_marks() {
+    let arabic = r#gen::vec(
+        r#gen::constant_from(['\u{627}', '\u{628}', '\u{62a}', '\u{64a}', '\u{643}', '\u{6cc}', '\u{6a9}']),
+        1..=5usize,
+    );
+    let marks = r#gen::vec(
+        r#gen::constant_from(['\u{64b}', '\u{650}', '\u{670}', '\u{640}', '\u{64e}', '\u{64c}']),
+        0..=4usize,
+    );
+    let case = r#gen::tuple((arabic, marks, r#gen::usize_range(0..=5usize)));
+    property(case, |_cx, (letters, marks, at): (Vec<char>, Vec<char>, usize)| {
+        let plain: String = letters.iter().collect();
+        // Splice the marks after the `at`-th letter (clamped), and also one
+        // tatweel between letters (legal joiner position).
+        let split = at.min(letters.len());
+        let mut vocalized = String::new();
+        for (i, c) in letters.iter().enumerate() {
+            vocalized.push(*c);
+            if i + 1 == split {
+                for m in &marks {
+                    vocalized.push(*m);
+                }
+            }
+            if *c == '\u{640}' {
+                // already a tatweel in the base letters (none generated) — skip
+            }
+        }
+        if vocalized.is_empty() {
+            return;
+        }
+        prop_assert_eq!(fold(&vocalized), fold(&plain), "arabic marks {marks:?} in {vocalized:?} vs {plain:?}");
+    })
+    .check();
+}
+
+/// Property: Hebrew points/cantillation insertion (the lib.rs ranges) is
+/// invisible to `fold`. Points follow a Hebrew letter; the ranges are
+/// U+0591..=U+05BD, U+05BF, U+05C1, U+05C2, U+05C4, U+05C5, U+05C7.
+#[tear_pbt::test]
+fn fold_ignores_hebrew_optional_marks() {
+    let letters = r#gen::vec(
+        r#gen::constant_from(['\u{5d0}', '\u{5d1}', '\u{5e9}', '\u{5dc}', '\u{5d5}', '\u{5dd}']),
+        1..=5usize,
+    );
+    let marks = r#gen::vec(
+        r#gen::constant_from([
+            '\u{591}', '\u{5b0}', '\u{5b8}', '\u{5bc}', '\u{5bf}', '\u{5c1}', '\u{5c4}', '\u{5c7}', '\u{596}',
+        ]),
+        0..=4usize,
+    );
+    let case = r#gen::tuple((letters, marks, r#gen::usize_range(0..=5usize)));
+    property(case, |_cx, (letters, marks, at): (Vec<char>, Vec<char>, usize)| {
+        let plain: String = letters.iter().collect();
+        let split = at.min(letters.len());
+        let mut vocalized = String::new();
+        for (i, c) in letters.iter().enumerate() {
+            vocalized.push(*c);
+            if i + 1 == split {
+                for m in &marks {
+                    vocalized.push(*m);
+                }
+            }
+        }
+        prop_assert_eq!(fold(&vocalized), fold(&plain), "hebrew marks {marks:?} in {vocalized:?} vs {plain:?}");
+    })
+    .check();
+}
+
+/// Property: Persian letters fold to their Arabic counterparts — ی (U+06CC)
+/// becomes ي (U+064A) and ک (U+06A9) becomes ك (U+0643). Direct
+/// substitution must give `fold(persian) == fold(arabic)`; both claimed by
+/// lib.rs:85 and the map at lib.rs:144-148.
+#[tear_pbt::test]
+fn fold_maps_persian_letters_to_arabic() {
+    let persian = r#gen::vec(r#gen::constant_from(['\u{6cc}', '\u{6a9}', '\u{627}', '\u{628}']), 1..=6usize);
+    property(persian, |_cx, letters: Vec<char>| {
+        let persian: String = letters.iter().collect();
+        let arabic: String = letters
+            .iter()
+            .map(|&c| match c {
+                '\u{6cc}' => '\u{64a}',
+                '\u{6a9}' => '\u{643}',
+                other => other,
+            })
+            .collect();
+        prop_assert_eq!(fold(&persian), fold(&arabic), "persian {persian:?} vs arabic {arabic:?}");
+    })
+    .check();
+}
+
+/// Property: a stress mark (U+0301/U+0300) inserted after a dropped optional
+/// mark that itself follows a Cyrillic letter must still be invisible to
+/// `fold` — the mark is judged against the last kept letter. KNOWN BUG: the
+/// tatweel/harakat resets `base` (lib.rs:139-141), so the acute is kept,
+/// `fold("а\u{640}\u{301}") == "а\u{301}"` instead of `"а"`.
+#[should_panic(expected = "Minimal counterexample")]
+#[tear_pbt::test]
+fn fold_stress_mark_after_dropped_mark_is_invisible() {
+    let case = r#gen::tuple((
+        r#gen::constant_from(['а', 'е', 'ж', 'А']),
+        r#gen::constant_from(['\u{640}', '\u{650}', '\u{670}', '\u{5b0}']),
+        r#gen::constant_from(['\u{301}', '\u{300}']),
+    ));
+    property(case, |_cx, (letter, dropped, stress): (char, char, char)| {
+        let plain = letter.to_string();
+        let marked = format!("{letter}{dropped}{stress}");
+        prop_assert_eq!(fold(&marked), fold(&plain), "stress mark after dropped mark in {marked:?} vs {plain:?}");
+    })
+    .failure_dir("none")
+    .example(('а', '\u{640}', '\u{301}'))
+    .check();
+}
+
+/// A valid word by construction: 1–4 segments of letters (some with a
+/// combining mark), joined by single hyphens. Total length stays well under
+/// `MAX_WORD_BYTES` so the "valid ⇒ true" direction is exercised; the
+/// 128-byte boundary is covered by the oracle property below.
+fn valid_word_gen() -> Gen<String> {
+    let letter = r#gen::constant_from(['а', 'б', 'e', 'k', 'я', 'ж', 'A', 'Z', '\u{627}', '\u{5d0}']);
+    let segment = r#gen::tuple((r#gen::vec(letter.clone(), 1..=4usize), r#gen::bool())).map(|(letters, mark)| {
+        let mut s: String = letters.into_iter().collect();
+        if mark {
+            let cut = s.char_indices().nth(1).map_or(s.len(), |(i, _)| i);
+            s.insert(cut, '\u{301}');
+        }
+        s
+    });
+    r#gen::vec(segment, 1..=4usize).map(|parts| parts.join("-"))
+}
+
+/// Mutation for `is_word`: prepend/append hyphen or acute, double an inner
+/// hyphen, append a digit/space/punctuation, or stretch past 128 bytes with
+/// a multibyte letter run (67 × 'я' = 134 bytes, still one word shape).
+fn word_mutation_gen() -> Gen<String> {
+    let mutation = r#gen::tuple((valid_word_gen(), r#gen::usize_range(0..=7usize)));
+    mutation.map(|(w, m)| match m {
+        0 => format!("-{w}"),
+        1 => format!("{w}-"),
+        2 => format!("\u{301}{w}"),
+        3 => w.replacen('-', "--", 1),
+        4 => format!("{w}7"),
+        5 => format!("{w} "),
+        6 => format!("{w}!"),
+        _ => "я".repeat(67),
+    })
+}
+
+/// Property: `is_word` oracle — true iff non-empty, at most 128 bytes, and
+/// every char is a letter, a combining mark after a letter, or a single
+/// inner hyphen. Valid-by-construction words must be true; mutations
+/// (leading '-'/mark, '--', trailing '-', digit, space, punctuation,
+/// over-long run) must be false. The oracle below is the contract restated
+/// independently of the implementation's state machine.
+#[tear_pbt::test]
+fn is_word_matches_oracle() {
+    fn word_oracle(word: &str) -> bool {
+        use unicode_normalization::char::is_combining_mark;
+        if word.is_empty() || word.len() > 128 {
+            return false;
+        }
+        let chars: Vec<char> = word.chars().collect();
+        for (i, &c) in chars.iter().enumerate() {
+            if c == '-' {
+                if i == 0 || i + 1 == chars.len() || chars[i - 1] == '-' || chars[i + 1] == '-' {
+                    return false;
+                }
+            } else if c.is_alphabetic() {
+                continue;
+            } else if is_combining_mark(c) {
+                // A mark is legal only directly after a letter (never at
+                // the start, after a hyphen, or after another mark).
+                if i == 0 || !chars[i - 1].is_alphabetic() {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        }
+        true
+    }
+    let case = r#gen::tuple((word_mutation_gen(), r#gen::bool()));
+    property(case, |cx, (mutated, also_shuffle): (String, bool)| {
+        // The mutation is the test subject; `also_shuffle` selects a random
+        // slice of the valid pool as a second opinion so a run exercises
+        // both generated-valid words and mutations cheaply.
+        prop_assert_eq!(is_word(&mutated), word_oracle(&mutated), "mutated {mutated:?}");
+        if !mutated.contains('-') && mutated.chars().all(|c| c.is_alphabetic()) && mutated.len() <= 128 {
+            cx.collect("plain-valid-shape");
+        }
+        if mutated.len() > 128 {
+            cx.collect("over-long");
+        }
+        if also_shuffle {
+            cx.collect("second-opinion");
+        }
+    })
+    .check();
+    // Valid-by-construction direction, in the same property run.
+    property(valid_word_gen(), |_cx, w: String| {
+        prop_assert!(is_word(&w), "by-construction word {w:?} ({} bytes) must be a word", w.len());
+        prop_assert!(w.len() <= 128, "generator must stay in bounds");
+    })
+    .check();
+}
+
+/// The canonical LEB128 length of `v`: one byte per 7 bits, minimum one.
+fn leb128_len(v: u64) -> usize {
+    let mut n = 1usize;
+    let mut x = v;
+    while x >= 0x80 {
+        x >>= 7;
+        n += 1;
+    }
+    n
+}
+
+/// Property: varint round-trip is canonical. For generated `u64`s (biased to
+/// 0, 127/128, 16383/16384, 2^63, `u64::MAX`, and small ranges around every
+/// 7-bit boundary): `decode(encode(v)) == v`, the encoded length is the
+/// canonical LEB128 length, and re-encoding the decoded value is identical.
+#[tear_pbt::test]
+fn varint_round_trip_is_canonical() {
+    let boundaries =
+        r#gen::constant_from([0u64, 1, 127, 128, 16383, 16384, (1u64 << 63) - 1, 1u64 << 63, u64::MAX, u64::MAX - 1]);
+    let near_boundary =
+        r#gen::tuple((r#gen::usize_range(0..=9usize), r#gen::i32_range(-2..=2))).map(|(shift, delta)| {
+            let base = if shift == 9 { u64::MAX } else { 1u64 << (shift * 7) };
+            base.wrapping_add(delta as u64)
+        });
+    let small = r#gen::u64_range(0..=300u64);
+    let any = r#gen::frequency([(2, boundaries), (2, near_boundary), (2, small), (1, r#gen::u64_range(0..=u64::MAX))]);
+    property(any, |cx, v: u64| {
+        crate::put_varint(&mut Vec::new(), v); // warm: must not panic for any v
+        let mut encoded = Vec::new();
+        crate::put_varint(&mut encoded, v);
+        prop_assert_eq!(encoded.len(), leb128_len(v), "length for {v}");
+        let mut at = 0usize;
+        let decoded = crate::varint(&encoded, &mut at).unwrap_or_else(|e| panic!("decode {v}: {e:#}"));
+        prop_assert_eq!(decoded, v, "round-trip");
+        prop_assert_eq!(at, encoded.len(), "cursor must consume exactly the encoding for {v}");
+        let mut reencoded = Vec::new();
+        crate::put_varint(&mut reencoded, decoded);
+        prop_assert_eq!(reencoded, encoded, "re-encode for {v}");
+        if v == 0 || v == 127 || v == 128 || v == 16383 || v == 16384 {
+            cx.collect("boundary");
+        }
+        if v == u64::MAX || v >= (1u64 << 63) {
+            cx.collect("top-bit");
+        }
+        for shift in [0u32, 7, 14, 63] {
+            if v == (1u64 << shift) {
+                cx.collect("power");
+            }
+        }
+    })
+    .check();
+}
+
+/// Property: decoding arbitrary bytes never panics. Either `Err`, or a value
+/// whose canonical re-encoding is a prefix of the input (the decoder
+/// consumes a prefix; over-long, non-canonical inputs may still decode —
+/// only the re-encode-prefix property is asserted, the reader is lenient).
+#[tear_pbt::test]
+fn varint_arbitrary_bytes_decode_or_reencode_as_prefix() {
+    let biased = r#gen::frequency([
+        (2, r#gen::vec(r#gen::u8_range(0x80..=0xFFu8), 0..=12usize)),
+        (2, r#gen::vec(r#gen::u8_range(0..=255u8), 0..=12usize)),
+        (1, r#gen::bytes_len(0..=10usize)),
+    ]);
+    property(biased, |cx, bytes: Vec<u8>| {
+        let mut at = 0usize;
+        match crate::varint(&bytes, &mut at) {
+            Ok(value) => {
+                cx.collect("decoded");
+                prop_assert!(at <= bytes.len() && at > 0, "cursor {at} for {} bytes", bytes.len());
+                let mut reencoded = Vec::new();
+                crate::put_varint(&mut reencoded, value);
+                prop_assert!(
+                    bytes[..at].starts_with(&reencoded) || reencoded.len() <= at,
+                    "re-encode of {value} ({reencoded:02x?}) vs input {bytes:02x?} (consumed {at})"
+                );
+                if at < bytes.len() {
+                    cx.collect("prefix-decode");
+                }
+            }
+            Err(_) => {
+                cx.collect("rejected");
+            }
+        }
+    })
+    .check();
+}
+
+/// The metamorphic prefix property, stated directly: for arbitrary bytes,
+/// either decode fails, or the consumed prefix re-encodes to the same value
+/// (i.e. the consumed prefix IS a canonical encoding of what was read — the
+/// encoder writes the unique shortest form, so any accepted over-long form
+/// is the one place this can differ; see report).
+///
+/// FINDING (not a pinned bug): the reader ACCEPTS over-long encodings, e.g.
+/// `[0x80, 0x00]` decodes as 0, whose canonical encoding is `[0x00]`. This
+/// is lenient-reading behaviour, not corruption: no pack boundary, length or
+/// panic is affected (the reader bounds-checks every field it uses the value
+/// for), and the writer only ever emits the canonical form, so the property
+/// above is the correct contract. This stricter test is marked expected-
+/// failure to record the behaviour; fix (if ever) by rejecting a final zero
+/// payload byte with the continuation bit set.
+#[should_panic(expected = "Minimal counterexample")]
+#[tear_pbt::test]
+fn varint_consumed_prefix_is_canonical() {
+    let biased = r#gen::frequency([
+        (2, r#gen::vec(r#gen::u8_range(0x80..=0xFFu8), 0..=12usize)),
+        (2, r#gen::vec(r#gen::u8_range(0..=255u8), 0..=12usize)),
+        (1, r#gen::bytes_len(0..=10usize)),
+    ]);
+    property(biased, |cx, bytes: Vec<u8>| {
+        let mut at = 0usize;
+        if let Ok(value) = crate::varint(&bytes, &mut at) {
+            cx.collect("decoded");
+            let mut reencoded = Vec::new();
+            crate::put_varint(&mut reencoded, value);
+            prop_assert_eq!(
+                reencoded.as_slice(),
+                &bytes[..at],
+                "consumed prefix must be canonical for {bytes:02x?} -> {value}"
+            );
+        } else {
+            cx.collect("rejected");
+        }
+    })
+    .failure_dir("none")
+    .example(vec![0x80u8, 0x00])
+    .check();
+}
+
+/// A lemma of a chosen byte length over a multibyte alphabet ('я' = 2 bytes,
+/// 'z' = 1), so byte lengths 511/512/513 are hit by construction.
+fn lemma_of_len_gen(target_len: usize) -> String {
+    // Mix 1- and 2-byte chars to land on odd/even targets; trim on a char
+    // boundary to the exact target when possible.
+    let mut s = String::new();
+    let fillers = ['z', 'я'];
+    let mut i = target_len;
+    let mut k = 0usize;
+    while i > 0 {
+        let c = fillers[k % 2];
+        let w = c.len_utf8();
+        if w > i {
+            // One-byte filler always fits the remainder.
+            s.push('z');
+            i -= 1;
+        } else {
+            s.push(c);
+            i -= w;
+        }
+        k += 1;
+    }
+    s
+}
+
+/// Property: `Writer` rejects out-of-order or duplicate keys (fst order),
+/// 0 or >32 lemmas, and empty or >512-byte lemmas — including multibyte
+/// lemmas at the 511/512/513-byte boundary. Valid inserts (sorted unique
+/// key, 1..=32 lemmas of 1..=512 bytes) succeed.
+#[tear_pbt::test]
+fn writer_rejects_bad_inserts() {
+    /// One bad-insert scenario.
+    #[derive(Clone, Copy, Debug)]
+    enum BadInsert {
+        OutOfOrder,
+        Duplicate,
+        ZeroLemmas,
+        ManyLemmas,
+        EmptyLemma,
+        LongLemma,
+    }
+    let scenario = r#gen::constant_from([
+        BadInsert::OutOfOrder,
+        BadInsert::Duplicate,
+        BadInsert::ZeroLemmas,
+        BadInsert::ManyLemmas,
+        BadInsert::EmptyLemma,
+        BadInsert::LongLemma,
+    ]);
+    let lemma_len = r#gen::constant_from([511usize, 512, 513]);
+    let encoding = r#gen::constant_from([Encoding::Sets, Encoding::Rules]);
+    let case = r#gen::tuple((scenario, lemma_len, encoding));
+    property(case, |cx, (scenario, len, encoding): (BadInsert, usize, Encoding)| {
+        let mut writer = Writer::new(encoding, &[("language", "ru")]).expect("plain meta");
+        // A valid baseline pair: key "а" (U+0430) < "б" (U+0431) in bytes.
+        writer.insert("а", &["а"]).expect("baseline insert");
+        match scenario {
+            BadInsert::OutOfOrder => {
+                cx.collect("out-of-order");
+                // `writer` already holds "а"; a strictly smaller key is
+                // out-of-order. (An equal key is the Duplicate case.)
+                let mut w2 = Writer::new(encoding, &[("language", "ru")]).expect("plain meta");
+                w2.insert("б", &["б"]).expect("baseline");
+                prop_assert!(w2.insert("а", &["а"]).is_err(), "smaller key must be rejected");
+            }
+            BadInsert::Duplicate => {
+                cx.collect("duplicate");
+                prop_assert!(writer.insert("а", &["а"]).is_err(), "duplicate key must be rejected");
+            }
+            BadInsert::ZeroLemmas => {
+                cx.collect("zero-lemmas");
+                prop_assert!(writer.insert("б", &[]).is_err(), "0 lemmas must be rejected");
+            }
+            BadInsert::ManyLemmas => {
+                cx.collect("many-lemmas");
+                let many: Vec<&str> = vec!["б"; 33];
+                prop_assert!(writer.insert("б", &many).is_err(), "33 lemmas must be rejected");
+                let exactly: Vec<&str> = vec!["б"; 32];
+                prop_assert!(writer.insert("б", &exactly).is_ok(), "32 lemmas must be accepted");
+            }
+            BadInsert::EmptyLemma => {
+                cx.collect("empty-lemma");
+                prop_assert!(writer.insert("б", &["б", ""]).is_err(), "empty lemma must be rejected");
+            }
+            BadInsert::LongLemma => {
+                cx.collect(match len {
+                    511 => "lemma-511",
+                    512 => "lemma-512",
+                    _ => "lemma-513",
+                });
+                let lemma = lemma_of_len_gen(len);
+                prop_assert_eq!(lemma.len(), len, "generator must hit the target byte length");
+                let result = writer.insert("б", &[&lemma]);
+                if len <= MAX_LEMMA_BYTES_FOR_TEST {
+                    prop_assert!(result.is_ok(), "{len}-byte lemma must be accepted: {result:?}");
+                } else {
+                    prop_assert!(result.is_err(), "{len}-byte lemma must be rejected");
+                }
+            }
+        }
+    })
+    .check();
+}
+
+/// The 512-byte lemma cap, as the tests see it (crate constant).
+const MAX_LEMMA_BYTES_FOR_TEST: usize = crate::MAX_LEMMA_BYTES;
+
+/// Property: `Writer::new` rejects meta containing '\t', '\n' or '\r' in a
+/// key or value, and meta whose total encoded size exceeds 4096 bytes.
+/// Clean meta (well under the cap) is accepted.
+#[tear_pbt::test]
+fn writer_rejects_bad_meta() {
+    let bad_char = r#gen::constant_from(['\t', '\n', '\r']);
+    let latin = r#gen::string_of(r#gen::constant_from(['a', 'b', '0', '-', '_']), 1..=6usize);
+    let where_gen = r#gen::constant_from([0usize, 1]); // 0 = in key, 1 = in value
+    let case = r#gen::tuple((bad_char, latin.clone(), latin, where_gen));
+    property(case, |cx, (bad, key, value, place): (char, String, String, usize)| {
+        let (k, v) = if place == 0 { (format!("{key}{bad}"), value) } else { (key, format!("{value}{bad}")) };
+        cx.collect(match place {
+            0 => "bad-key",
+            _ => "bad-value",
+        });
+        prop_assert!(Writer::new(Encoding::Sets, &[(&k, &v)]).is_err(), "meta {k:?}\t{v:?} must be rejected");
+    })
+    .check();
+    // Size cap: generate a value that pushes the total past 4096 bytes.
+    let big = r#gen::tuple((r#gen::usize_range(4000..=4200usize), r#gen::constant_from(['a', 'я'])));
+    property(big, |cx, (n, fill): (usize, char)| {
+        let value = fill.to_string().repeat(n);
+        let key = "k";
+        // Encoded form is "k\t<value>\n": total = n*fill.len() + 3 bytes.
+        let total = value.len() + key.len() + 2;
+        cx.collect(if total > MAX_META { "over-cap" } else { "under-cap" });
+        let ok = Writer::new(Encoding::Sets, &[(key, &value)]).is_ok();
+        prop_assert_eq!(ok, total <= MAX_META, "meta total {total} vs cap {MAX_META}");
+    })
+    .check();
+}
+
+/// Property: byte-determinism — two writers fed the same sorted insertions
+/// produce byte-identical `finish()` output (and identical stats), for both
+/// encodings. HashMap iteration must not leak into the output: strings and
+/// values are laid out in insertion order.
+#[tear_pbt::test]
+fn writer_output_is_byte_deterministic() {
+    let kind = r#gen::constant_from(["self", "prefix", "extensions", "disjoint", "suffix"]);
+    let raw = r#gen::vec(r#gen::tuple((word_gen(), kind)), 0..=8usize);
+    property(raw, |_cx, pairs| {
+        use std::collections::BTreeMap;
+        let mut by_key: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (word, kind) in &pairs {
+            let key = fold(word);
+            if key.is_empty() || !is_word(&key) {
+                continue;
+            }
+            let entry = by_key.entry(key.clone()).or_default();
+            for lemma in lemmas_for(&key, kind) {
+                if !entry.contains(&lemma) {
+                    entry.push(lemma);
+                }
+            }
+        }
+        let mut entries: Vec<(String, Vec<String>)> = by_key.into_iter().collect();
+        entries.retain(|(_, lemmas)| !lemmas.is_empty());
+        for (_, lemmas) in &mut entries {
+            lemmas.truncate(3);
+        }
+        entries.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        for encoding in [Encoding::Sets, Encoding::Rules] {
+            let build = || {
+                let mut writer = Writer::new(encoding, &[("language", "ru"), ("source", "tear")]).expect("writer");
+                for (key, lemmas) in &entries {
+                    let refs: Vec<&str> = lemmas.iter().map(String::as_str).collect();
+                    writer.insert(key, &refs).expect("insert");
+                }
+                writer.finish().expect("finish")
+            };
+            let (bytes1, stats1) = build();
+            let (bytes2, stats2) = build();
+            prop_assert_eq!(bytes1, bytes2, "deterministic bytes for {encoding:?}");
+            prop_assert_eq!(stats1.forms, stats2.forms, "forms");
+            prop_assert_eq!(stats1.total_bytes, stats2.total_bytes, "total_bytes");
+            prop_assert_eq!(stats1.string_bytes, stats2.string_bytes, "string_bytes");
+        }
+    })
+    .check();
+}

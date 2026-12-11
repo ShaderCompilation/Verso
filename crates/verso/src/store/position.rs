@@ -1140,4 +1140,842 @@ mod tests {
         assert_eq!((state.position.0.as_str(), state.finished, state.stats.is_none()), ("page-9", false, true));
         Ok(())
     }
+
+    // ---- Model test over generated command traces (tear-pbt) ----
+    //
+    // A trace is a generated `Vec<Shape>` driven through the real `Writer`
+    // against a fake `Backend` that fails attempt k (`fail_at[k]`). A pure
+    // simulation of the writer loop (coalesce / pending / failed /
+    // failed_status / write_stats / retry) predicts the backend event
+    // sequence and every Flush/Choice acknowledgement (result and the
+    // attempt count it was observed at). Determinism: a blocker Save is
+    // submitted first and the driver waits until the worker is inside the
+    // fake backend, queues the whole trace behind it, then releases gated
+    // calls one at a time — so coalescing always sees the full queue.
+    use crate::stats::{Dated, Day, Totals};
+    use std::time::Duration;
+
+    #[derive(Clone, Debug, PartialEq)]
+    enum Shape {
+        Blocker,
+        Save { page: usize, sections: Option<Vec<HiddenSection>>, raw: Option<u32> },
+        Status(Status),
+        Language(DetectedLanguage),
+        Seen(crate::koreader::Seen),
+        SyncSeen(crate::sync::Seen),
+        PdfView(PdfView),
+        HideNotes(bool),
+        HiddenSections(Vec<HiddenSection>),
+        ReadingMark(Option<ReadingMark>),
+        Seed(ReadingSpeed),
+        Stats(Sitting),
+        Title(Title),
+        Choice(Choice),
+        Flush,
+        Stop,
+    }
+
+    fn blocker_presented() -> Presented {
+        Presented {
+            position: Position("blocker".into()),
+            page: usize::MAX,
+            progress: 0,
+            raw_progress: None,
+            hidden_sections: None,
+            speed: None,
+            at: 0,
+        }
+    }
+    fn to_presented(page: usize, sections: Option<Vec<HiddenSection>>, raw: Option<u32>) -> Presented {
+        Presented {
+            position: Position(format!("page-{page}")),
+            page,
+            progress: 1000 + page as u32 * 10,
+            raw_progress: raw,
+            hidden_sections: sections,
+            speed: None,
+            at: 42,
+        }
+    }
+    fn presented_of(shape: &Shape) -> Option<Presented> {
+        match shape {
+            Shape::Blocker => Some(blocker_presented()),
+            Shape::Save { page, sections, raw } => Some(to_presented(*page, sections.clone(), *raw)),
+            _ => None,
+        }
+    }
+
+    fn fmt_sections(ss: &[HiddenSection]) -> String {
+        ss.iter().map(|s| format!("{}:{}", s.position, s.level)).collect::<Vec<_>>().join(",")
+    }
+    fn fmt_save(p: &Presented) -> String {
+        format!(
+            "save:{}:hs={}",
+            p.page,
+            match &p.hidden_sections {
+                None => "-".to_string(),
+                Some(ss) => fmt_sections(ss),
+            }
+        )
+    }
+    fn fmt_status(s: Status) -> String {
+        format!("status:{s:?}")
+    }
+    fn fmt_lang(d: &DetectedLanguage) -> String {
+        format!("lang:{}:{}:{}", d.code, d.reliable, d.version)
+    }
+    fn fmt_seen(s: &crate::koreader::Seen) -> String {
+        format!("seen:{}:{}", s.modified, s.position.0)
+    }
+    fn fmt_sync_seen(s: &crate::sync::Seen) -> String {
+        format!("syncseen:{}:{}:{:?}", s.timestamp, s.device_id, s.position.as_ref().map(|p| p.0.clone()))
+    }
+    fn fmt_pdf(v: &PdfView) -> String {
+        format!("pdf:{:?}:{}:{}", v.view, v.crop, v.contrast)
+    }
+    fn fmt_choice(c: &Choice) -> String {
+        match c {
+            Choice::DictionarySet(set) => format!("choice:dict:{set}"),
+            Choice::WikipediaLanguage(code) => format!("choice:wiki:{code}"),
+        }
+    }
+    fn fmt_hide(h: bool) -> String {
+        format!("hide:{h}")
+    }
+    fn fmt_sections_cmd(ss: &[HiddenSection]) -> String {
+        format!("sections:[{}]", fmt_sections(ss))
+    }
+    fn fmt_mark(m: Option<&ReadingMark>) -> String {
+        match m {
+            None => "mark:none".to_string(),
+            Some(m) => format!("mark:{:?}:{}:{}", m.side, m.y_bp, m.page_position.0),
+        }
+    }
+    fn fmt_seed(s: &ReadingSpeed) -> String {
+        format!("seed:{}:{}", s.chars_per_sec.to_bits(), s.samples)
+    }
+    fn fmt_stats(ss: &[Sitting]) -> String {
+        format!(
+            "stats:[{}]",
+            ss.iter().map(|s| format!("{}={}:{}", s.key, s.totals.secs, s.totals.pages)).collect::<Vec<_>>().join(",")
+        )
+    }
+    fn fmt_title(t: &Title) -> String {
+        format!("title:{}|{}", t.title, t.authors)
+    }
+
+    fn fail_at_get(fail_at: &[bool], attempt: &mut usize) -> bool {
+        let f = fail_at.get(*attempt).copied().unwrap_or(false);
+        *attempt += 1;
+        f
+    }
+
+    /// Fake backend: logs every call, gates Result-returning calls on a
+    /// channel (entered/release), fails attempt k when `fail_at[k]`.
+    /// `choice` is ungated and always succeeds: the harness driver is the
+    /// only sender, and gating it would deadlock against a synchronous
+    /// `save_choice`; its failure forwarding is a one-liner in the worker.
+    struct ModelFake {
+        gate: Option<mpsc::Receiver<()>>,
+        entered: Option<mpsc::Sender<usize>>,
+        events: Arc<Mutex<Vec<String>>>,
+        fail_at: Vec<bool>,
+        attempt: usize,
+        /// Set on panic/abort so a gated call never blocks the join in
+        /// `Writer::drop` forever.
+        abort: Arc<std::sync::atomic::AtomicBool>,
+    }
+    /// Sets `abort` when dropped (including during unwinding), so the fake
+    /// backend's gate opens and the worker can drain and exit.
+    struct AbortGuard(Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for AbortGuard {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    impl ModelFake {
+        fn gated(&mut self, ev: String) -> Result<()> {
+            self.events.lock().unwrap().push(ev);
+            let idx = self.attempt;
+            self.attempt += 1;
+            if self.gate.is_some() {
+                if let Some(entered) = &self.entered {
+                    let _ = entered.send(idx);
+                }
+                if let Some(gate) = &mut self.gate {
+                    loop {
+                        if self.abort.load(std::sync::atomic::Ordering::SeqCst) {
+                            break;
+                        }
+                        match gate.recv_timeout(Duration::from_millis(10)) {
+                            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                            Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        }
+                    }
+                }
+            }
+            if self.fail_at.get(idx).copied().unwrap_or(false) {
+                anyhow::bail!("injected backend failure");
+            }
+            Ok(())
+        }
+    }
+    impl Backend for ModelFake {
+        fn save(&mut self, p: &Presented) -> Result<()> {
+            self.gated(fmt_save(p))
+        }
+        fn status(&mut self, s: Status) -> Result<()> {
+            self.gated(fmt_status(s))
+        }
+        fn language(&mut self, d: &DetectedLanguage) -> Result<()> {
+            self.gated(fmt_lang(d))
+        }
+        fn seen(&mut self, s: &crate::koreader::Seen) -> Result<()> {
+            self.gated(fmt_seen(s))
+        }
+        fn sync_seen(&mut self, s: &crate::sync::Seen) -> Result<()> {
+            self.gated(fmt_sync_seen(s))
+        }
+        fn pdf_view(&mut self, v: &PdfView) -> Result<()> {
+            self.gated(fmt_pdf(v))
+        }
+        fn stats(&mut self, ss: &[Sitting]) -> Result<()> {
+            self.gated(fmt_stats(ss))
+        }
+        fn seed(&mut self, s: &ReadingSpeed) -> Result<()> {
+            self.gated(fmt_seed(s))
+        }
+        fn choice(&mut self, c: &Choice) -> Result<()> {
+            self.events.lock().unwrap().push(fmt_choice(c));
+            Ok(())
+        }
+        fn hide_notes(&mut self, h: bool) -> Result<()> {
+            self.gated(fmt_hide(h))
+        }
+        fn hidden_sections(&mut self, ss: &[HiddenSection]) -> Result<()> {
+            self.gated(fmt_sections_cmd(ss))
+        }
+        fn reading_mark(&mut self, m: Option<&ReadingMark>) -> Result<()> {
+            self.gated(fmt_mark(m))
+        }
+        fn title(&mut self, t: Title) {
+            self.events.lock().unwrap().push(fmt_title(&t));
+        }
+        fn flush_home(&mut self) {
+            self.events.lock().unwrap().push("flush_home".into());
+        }
+    }
+
+    /// The writer loop, simulated. `stream[0]` is the blocker save, which
+    /// the harness guarantees is never coalesced (the trace is submitted
+    /// only after the worker is inside the blocker's backend call), so it
+    /// is dispatched without coalescing.
+    fn simulate(stream: &[Shape], fail_at: &[bool]) -> (Vec<String>, Vec<(usize, bool, usize)>) {
+        fn m_write_stats(
+            events: &mut Vec<String>,
+            failed: &mut Vec<Sitting>,
+            sittings: Vec<Sitting>,
+            attempt: &mut usize,
+            fail_at: &[bool],
+        ) {
+            failed.retain(|f| !sittings.iter().any(|s| s.key == f.key));
+            failed.extend(sittings);
+            if failed.is_empty() {
+                return;
+            }
+            events.push(fmt_stats(failed));
+            if !fail_at_get(fail_at, attempt) {
+                failed.clear();
+            }
+        }
+        fn m_retry(
+            events: &mut Vec<String>,
+            failed: &mut Option<Presented>,
+            failed_status: &mut Option<Status>,
+            attempt: &mut usize,
+            fail_at: &[bool],
+        ) -> bool {
+            let mut ok = true;
+            if let Some(p) = failed.clone() {
+                events.push(fmt_save(&p));
+                if fail_at_get(fail_at, attempt) {
+                    ok = false;
+                } else {
+                    *failed = None;
+                }
+            }
+            if let Some(s) = *failed_status {
+                events.push(fmt_status(s));
+                if fail_at_get(fail_at, attempt) {
+                    ok = false;
+                } else {
+                    *failed_status = None;
+                }
+            }
+            ok
+        }
+        enum MCmd {
+            Save(Presented),
+            Other(usize, Shape),
+        }
+        let mut events: Vec<String> = Vec::new();
+        let mut acks: Vec<(usize, bool, usize)> = Vec::new();
+        let mut attempt = 0usize;
+        let mut failed: Option<Presented> = None;
+        let mut failed_status: Option<Status> = None;
+        let mut failed_stats: Vec<Sitting> = Vec::new();
+        let mut pending: Option<(usize, Shape)> = None;
+        let mut stopped = false;
+        // The blocker: attempt 0, never coalesced into the trace.
+        if let Some(p) = presented_of(&stream[0]) {
+            events.push(fmt_save(&p));
+            let f = fail_at_get(fail_at, &mut attempt);
+            failed = f.then_some(p);
+        }
+        let mut cursor = 1usize;
+        while !stopped {
+            let (idx, shape) = match pending.take() {
+                Some(p) => p,
+                None => {
+                    if cursor >= stream.len() {
+                        break;
+                    }
+                    let it = (cursor, stream[cursor].clone());
+                    cursor += 1;
+                    it
+                }
+            };
+            // Coalesce consecutive saves, inheriting a dropped save's
+            // hidden_sections when the kept one has none.
+            let cmd = match presented_of(&shape) {
+                Some(first) => {
+                    let mut cur = MCmd::Save(first);
+                    loop {
+                        if cursor >= stream.len() {
+                            break;
+                        }
+                        let nxt = stream[cursor].clone();
+                        let nidx = cursor;
+                        cursor += 1;
+                        match presented_of(&nxt) {
+                            Some(mut np) => {
+                                if np.hidden_sections.is_none()
+                                    && let MCmd::Save(cp) = &mut cur
+                                {
+                                    np.hidden_sections = cp.hidden_sections.take();
+                                }
+                                cur = MCmd::Save(np);
+                            }
+                            None => {
+                                pending = Some((nidx, nxt));
+                                break;
+                            }
+                        }
+                    }
+                    cur
+                }
+                None => MCmd::Other(idx, shape),
+            };
+            match cmd {
+                MCmd::Save(p) => {
+                    events.push(fmt_save(&p));
+                    let f = fail_at_get(fail_at, &mut attempt);
+                    failed = f.then_some(p);
+                }
+                MCmd::Other(idx, shape) => match shape {
+                    Shape::Status(s) => {
+                        events.push(fmt_status(s));
+                        let f = fail_at_get(fail_at, &mut attempt);
+                        failed_status = f.then_some(s);
+                    }
+                    Shape::Flush => {
+                        m_write_stats(&mut events, &mut failed_stats, Vec::new(), &mut attempt, fail_at);
+                        let ok = m_retry(&mut events, &mut failed, &mut failed_status, &mut attempt, fail_at);
+                        acks.push((idx, ok, attempt));
+                        if ok {
+                            events.push("flush_home".into());
+                        }
+                    }
+                    Shape::Choice(c) => {
+                        events.push(fmt_choice(&c));
+                        acks.push((idx, true, attempt));
+                    }
+                    Shape::Stats(s) => m_write_stats(&mut events, &mut failed_stats, vec![s], &mut attempt, fail_at),
+                    Shape::Title(t) => events.push(fmt_title(&t)),
+                    Shape::HiddenSections(ss) => {
+                        if let Some(p) = &mut failed {
+                            p.hidden_sections = None;
+                        }
+                        events.push(fmt_sections_cmd(&ss));
+                        let _ = fail_at_get(fail_at, &mut attempt);
+                    }
+                    Shape::Stop => {
+                        m_write_stats(&mut events, &mut failed_stats, Vec::new(), &mut attempt, fail_at);
+                        let _ = m_retry(&mut events, &mut failed, &mut failed_status, &mut attempt, fail_at);
+                        if failed.is_none() {
+                            events.push("flush_home".into());
+                        }
+                        stopped = true;
+                    }
+                    other => {
+                        let ev = match &other {
+                            Shape::Language(d) => fmt_lang(d),
+                            Shape::Seen(s) => fmt_seen(s),
+                            Shape::SyncSeen(s) => fmt_sync_seen(s),
+                            Shape::PdfView(v) => fmt_pdf(v),
+                            Shape::HideNotes(h) => fmt_hide(*h),
+                            Shape::ReadingMark(m) => fmt_mark(m.as_ref()),
+                            Shape::Seed(s) => fmt_seed(s),
+                            _ => unreachable!("non-save non-special shape {other:?}"),
+                        };
+                        events.push(ev);
+                        let _ = fail_at_get(fail_at, &mut attempt);
+                    }
+                },
+            }
+        }
+        if !stopped {
+            // The harness drops the Writer: its Stop runs the same arm.
+            m_write_stats(&mut events, &mut failed_stats, Vec::new(), &mut attempt, fail_at);
+            let _ = m_retry(&mut events, &mut failed, &mut failed_status, &mut attempt, fail_at);
+            if failed.is_none() {
+                events.push("flush_home".into());
+            }
+        }
+        (events, acks)
+    }
+
+    fn collect_acks(
+        pending: &mut Vec<(usize, mpsc::Receiver<Result<()>>)>,
+        observed: &mut Vec<(usize, bool, usize)>,
+        released: usize,
+    ) {
+        let mut i = 0;
+        while i < pending.len() {
+            match pending[i].1.try_recv() {
+                Ok(res) => {
+                    let (idx, _) = pending.remove(i);
+                    observed.push((idx, res.is_ok(), released));
+                }
+                Err(mpsc::TryRecvError::Empty) => i += 1,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    panic!("ack channel for command {} disconnected (worker died?)", pending[i].0)
+                }
+            }
+        }
+    }
+
+    fn submit_shape(writer: &Writer, idx: usize, shape: &Shape, ack_rx: &mut Vec<(usize, mpsc::Receiver<Result<()>>)>) {
+        match shape {
+            Shape::Save { page, sections, raw } => {
+                writer.save(to_presented(*page, sections.clone(), *raw)).unwrap();
+            }
+            Shape::Blocker => unreachable!("blocker is submitted separately"),
+            Shape::Status(s) => writer.status(*s),
+            Shape::Language(d) => writer.save_language(d.clone()),
+            Shape::Seen(s) => writer.save_seen(s.clone()),
+            Shape::SyncSeen(s) => writer.save_sync_seen(s.clone()),
+            Shape::PdfView(v) => writer.save_pdf_view(v.clone()),
+            Shape::HideNotes(h) => writer.save_hide_notes(*h),
+            Shape::HiddenSections(ss) => writer.save_hidden_sections(ss.clone()),
+            Shape::ReadingMark(m) => writer.save_reading_mark(m.clone()),
+            Shape::Seed(s) => writer.seed(*s),
+            Shape::Stats(s) => writer.stats(vec![s.clone()]),
+            Shape::Title(t) => writer.stats_title(t.clone()),
+            Shape::Choice(c) => {
+                let (done, rx) = mpsc::channel();
+                writer.tx.send(Command::Choice(c.clone(), done)).unwrap();
+                ack_rx.push((idx, rx));
+            }
+            Shape::Flush => {
+                let (done, rx) = mpsc::channel();
+                writer.tx.send(Command::Flush(done)).unwrap();
+                ack_rx.push((idx, rx));
+            }
+            Shape::Stop => {
+                writer.tx.send(Command::Stop).unwrap();
+            }
+        }
+    }
+
+    /// Drives `stream` (blocker first) through the real Writer and returns
+    /// (backend events, acks as (stream index, ok, releases at ack)).
+    fn run_fifo(
+        stream: &[Shape],
+        fail_at: &[bool],
+        expected_acks: usize,
+        has_stop: bool,
+    ) -> (Vec<String>, Vec<(usize, bool, usize)>) {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let (entered_tx, entered_rx) = mpsc::channel::<usize>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let abort = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let backend = ModelFake {
+            gate: Some(release_rx),
+            entered: Some(entered_tx),
+            events: events.clone(),
+            fail_at: fail_at.to_vec(),
+            attempt: 0,
+            abort: abort.clone(),
+        };
+        let writer = Writer::start_backend(Waker::new(|| {}), backend);
+        // On any early exit (panic included) the gate opens so dropping
+        // the Writer can drain and join instead of deadlocking.
+        let _abort_guard = AbortGuard(abort);
+        writer.save(presented_of(&stream[0]).unwrap()).unwrap();
+        entered_rx.recv_timeout(Duration::from_secs(5)).expect("worker never entered the blocker save");
+        let mut ack_rx: Vec<(usize, mpsc::Receiver<Result<()>>)> = Vec::new();
+        for (idx, shape) in stream.iter().enumerate().skip(1) {
+            submit_shape(&writer, idx, shape, &mut ack_rx);
+        }
+        // The blocker entered above; release it now that the whole trace
+        // is queued behind it.
+        release_tx.send(()).unwrap();
+        let mut observed: Vec<(usize, bool, usize)> = Vec::new();
+        let mut released = 1usize;
+        let mut spins = 0usize;
+        let mut disconnected = false;
+        loop {
+            collect_acks(&mut ack_rx, &mut observed, released);
+            if !has_stop && observed.len() >= expected_acks {
+                break;
+            }
+            match entered_rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(n) => {
+                    // A Choice/Flush ack precedes the next entered call
+                    // causally; drain it before releasing so `after`
+                    // counts are deterministic.
+                    collect_acks(&mut ack_rx, &mut observed, released);
+                    assert_eq!(n, released, "entered attempt out of sequence: stream={stream:?} fail_at={fail_at:?}");
+                    released += 1;
+                    release_tx.send(()).unwrap();
+                    spins = 0;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    spins += 1;
+                    assert!(
+                        spins < 200,
+                        "worker stalled: stream={stream:?} fail_at={fail_at:?} observed={observed:?} events={:?}",
+                        events.lock().unwrap()
+                    );
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    disconnected = true;
+                    break;
+                }
+            }
+        }
+        // Acks sent just before the worker exited (Choice/Flush ahead of
+        // Stop) may not have been drained yet; drain with the release
+        // count the worker had reached when it sent them.
+        collect_acks(&mut ack_rx, &mut observed, released);
+        let _ = disconnected;
+        // Dropping sends Stop, whose retries are gated calls: release
+        // from this thread while the dropper joins. The abort flag (set
+        // by the guard on any other exit path) also unblocks the gate,
+        // so this loop always terminates.
+        let dropper = std::thread::spawn(move || drop(writer));
+        let mut spins = 0usize;
+        loop {
+            if dropper.is_finished() {
+                break;
+            }
+            match entered_rx.recv_timeout(Duration::from_millis(20)) {
+                Ok(_) => {
+                    let _ = release_tx.send(());
+                    spins = 0;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    spins += 1;
+                    // Nudge the gate in case the worker is waiting and
+                    // its `entered` is already consumed or not needed.
+                    let _ = release_tx.send(());
+                    assert!(
+                        spins < 500 || dropper.is_finished(),
+                        "worker stalled at Stop: stream={stream:?} fail_at={fail_at:?}"
+                    );
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    // The worker exited (entered senders gone). It may
+                    // need no further releases; wait for the dropper.
+                    if dropper.is_finished() {
+                        break;
+                    }
+                    spins += 1;
+                    assert!(
+                        spins < 500,
+                        "worker stalled at Stop (disconnected): stream={stream:?} fail_at={fail_at:?}"
+                    );
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+        dropper.join().unwrap();
+        let ev = events.lock().unwrap().clone();
+        observed.sort_by_key(|a| a.0);
+        (ev, observed)
+    }
+
+    fn shape_gen() -> tear_pbt::prelude::Gen<Shape> {
+        use tear_pbt::prelude::*;
+        let sec = |position: &str, level: usize| HiddenSection { position: position.into(), level };
+        let (a, b, c) = (sec("a", 1), sec("b", 2), sec("c", 1));
+        let hs_opt = r#gen::frequency([
+            (3, r#gen::constant(None)),
+            (2, r#gen::constant(Some(vec![a.clone()]))),
+            (1, r#gen::constant(Some(vec![a.clone(), b.clone()]))),
+        ]);
+        let save = r#gen::tuple((
+            r#gen::usize_range(0..=7usize),
+            hs_opt,
+            r#gen::constant_from([None, Some(0u32), Some(500), Some(1234)]),
+        ))
+        .map(|(page, sections, raw)| Shape::Save { page, sections, raw });
+        let status = r#gen::constant_from([
+            Status::Finished(500),
+            Status::Finished(600),
+            Status::Unfinished(500),
+            Status::Rereading,
+            Status::Resumed(500),
+        ])
+        .map(Shape::Status);
+        let language = r#gen::constant_from([
+            DetectedLanguage { code: "de".into(), reliable: true, version: 1 },
+            DetectedLanguage { code: "fr".into(), reliable: false, version: 1 },
+            DetectedLanguage { code: String::new(), reliable: false, version: 2 },
+        ])
+        .map(Shape::Language);
+        let seen = r#gen::constant_from([
+            crate::koreader::Seen { modified: 1, position: Position("k1".into()) },
+            crate::koreader::Seen { modified: 2, position: Position("k2".into()) },
+        ])
+        .map(Shape::Seen);
+        let sync_seen = r#gen::constant_from([
+            crate::sync::Seen {
+                timestamp: 1,
+                device_id: "PHONE".into(),
+                position: Some(Position("s1".into())),
+                ..Default::default()
+            },
+            crate::sync::Seen { timestamp: 2, device_id: "TAB".into(), position: None, ..Default::default() },
+        ])
+        .map(Shape::SyncSeen);
+        let pdf = r#gen::tuple((
+            r#gen::constant_from([
+                crate::document::pdf::View::Page,
+                crate::document::pdf::View::Width,
+                crate::document::pdf::View::Columns,
+            ]),
+            r#gen::constant_from([true, false]),
+            r#gen::i32_range(-2..=2),
+        ))
+        .map(|(view, crop, contrast)| Shape::PdfView(PdfView { view, crop, contrast, boxes: None }));
+        let hide = r#gen::constant_from([true, false]).map(Shape::HideNotes);
+        let sections_cmd =
+            r#gen::constant_from([vec![], vec![a.clone()], vec![a, b], vec![c]]).map(Shape::HiddenSections);
+        let mark = r#gen::constant_from([
+            None,
+            Some(ReadingMark {
+                side: super::super::MarginSide::Left,
+                y_bp: 5000,
+                page_position: Position("page-1".into()),
+            }),
+            Some(ReadingMark {
+                side: super::super::MarginSide::Right,
+                y_bp: 2500,
+                page_position: Position("page-2".into()),
+            }),
+        ])
+        .map(Shape::ReadingMark);
+        let seed = r#gen::constant_from([
+            ReadingSpeed { chars_per_sec: 12.5, samples: 3 },
+            ReadingSpeed { chars_per_sec: 20.0, samples: 50 },
+            ReadingSpeed { chars_per_sec: 0.0, samples: 0 },
+        ])
+        .map(Shape::Seed);
+        let day = Day::parse("2026-11-24").unwrap();
+        let day_start = day.start(0) + 3600;
+        let stats = r#gen::tuple((r#gen::constant_from([0u64, 1]), r#gen::usize_range(0..=12usize), r#gen::bool()))
+            .map(move |(key, secs, dated)| {
+                let secs = secs as u64 * 60;
+                Shape::Stats(Sitting {
+                    key,
+                    dated: dated.then_some(Dated { day, start: day_start, end: day_start + secs, tz_offset_mins: 0 }),
+                    totals: Totals { secs, pages: secs / 60, chars: 0, timed_secs: 0 },
+                })
+            });
+        let title = r#gen::constant_from([
+            Title { title: "Emma".into(), authors: "Jane Austen".into() },
+            Title { title: String::new(), authors: String::new() },
+        ])
+        .map(Shape::Title);
+        let choice = r#gen::constant_from([
+            Choice::DictionarySet("english".into()),
+            Choice::DictionarySet("french".into()),
+            Choice::WikipediaLanguage("de".into()),
+        ])
+        .map(Shape::Choice);
+        r#gen::frequency([
+            (3, save),
+            (1, status),
+            (1, language),
+            (1, seen),
+            (1, sync_seen),
+            (1, pdf),
+            (1, hide),
+            (1, sections_cmd),
+            (1, mark),
+            (1, seed),
+            (2, stats),
+            (1, title),
+            (1, choice),
+            (2, r#gen::constant(Shape::Flush)),
+        ])
+    }
+
+    fn trace_gen(allow_stop: bool) -> tear_pbt::prelude::Gen<Vec<Shape>> {
+        use tear_pbt::prelude::*;
+        if allow_stop {
+            r#gen::tuple((r#gen::vec(shape_gen(), 0..=11usize), r#gen::bool())).map(|(mut v, stop)| {
+                if stop {
+                    v.push(Shape::Stop);
+                }
+                v
+            })
+        } else {
+            r#gen::vec(shape_gen(), 0..=12usize)
+        }
+    }
+
+    /// Generated command traces through the real Writer against a fake
+    /// backend failing attempt k: backend events and Flush/Choice acks
+    /// must match the simulated FIFO exactly (coalescing keeps only the
+    /// newest save of a run and inherits its hidden_sections iff its own
+    /// is None; non-save commands run exactly once in submission order;
+    /// Flush acks only after pre-barrier retries and errs iff the latest
+    /// failed save/status still fails; stats never fail a Flush).
+    #[tear_pbt::test]
+    fn position_writer_matches_fifo_model() {
+        use tear_pbt::prelude::*;
+        let sec = |position: &str, level: usize| HiddenSection { position: position.into(), level };
+        let inputs = r#gen::tuple((trace_gen(true), r#gen::vec(r#gen::bool_with_prob(0.35), 0..=40usize)));
+        let save =
+            |page: usize, sections: Option<Vec<HiddenSection>>, raw: Option<u32>| Shape::Save { page, sections, raw };
+        tear_pbt::property(inputs, |cx, (trace, fail_at)| {
+            let _ = cx;
+            let has_stop = matches!(trace.last(), Some(Shape::Stop));
+            let mut stream: Vec<Shape> = vec![Shape::Blocker];
+            stream.extend(trace.iter().cloned());
+            if !has_stop {
+                stream.push(Shape::Flush);
+            }
+            let (exp_events, exp_acks) = simulate(&stream, &fail_at);
+            let (obs_events, obs_acks) = run_fifo(&stream, &fail_at, exp_acks.len(), has_stop);
+            prop_assert_eq!(obs_events, exp_events, "backend events differ\n stream={stream:?}\n fail_at={fail_at:?}");
+            prop_assert_eq!(
+                obs_acks,
+                exp_acks,
+                "acks differ (idx, ok, attempts-at-ack)\n stream={stream:?}\n fail_at={fail_at:?}"
+            );
+        })
+        // Pinned regressions: coalescing inheritance, and a failed save
+        // superseded before Flush (no replay).
+        .example((
+            vec![
+                save(1, Some(vec![sec("a", 1)]), None),
+                save(2, None, Some(500)),
+                Shape::Status(Status::Finished(500)),
+                Shape::Flush,
+            ],
+            vec![],
+        ))
+        .example((
+            vec![
+                save(1, None, None),
+                Shape::Language(DetectedLanguage { code: "de".into(), reliable: true, version: 1 }),
+                save(2, None, None),
+                Shape::Flush,
+            ],
+            vec![false, true, true, false],
+        ))
+        .check();
+    }
+
+    /// Guide-book isolation: arbitrary command sequences for
+    /// `crate::guide::ID` through the real StoreBackend change nothing on
+    /// disk except the guide's own record.
+    #[tear_pbt::test(runs = 50)]
+    fn guide_commands_change_nothing_but_the_guide_record() {
+        use std::collections::BTreeMap;
+        use tear_pbt::prelude::*;
+        tear_pbt::property(trace_gen(false), |cx, trace| {
+            let _ = cx;
+            fn snapshot(root: &std::path::Path, guide_path: &std::path::Path) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
+                fn walk(dir: &std::path::Path, out: &mut BTreeMap<std::path::PathBuf, Vec<u8>>) {
+                    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                        let path = entry.path();
+                        if path.is_dir() {
+                            walk(&path, out);
+                        } else {
+                            out.insert(path.clone(), std::fs::read(&path).unwrap());
+                        }
+                    }
+                }
+                let mut out = BTreeMap::new();
+                if root.exists() {
+                    walk(root, &mut out);
+                }
+                out.remove(guide_path);
+                out
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().to_path_buf();
+            let store = Store::at(root.clone());
+            store
+                .save_book(
+                    "other-book",
+                    &BookState { position: Position("other".into()), page: 3, progress: 300, ..Default::default() },
+                )
+                .unwrap();
+            store.save_reading_speed(&ReadingSpeed { chars_per_sec: 9.0, samples: 7 }).unwrap();
+            std::fs::create_dir_all(root.join("stats")).unwrap();
+            for name in ["2026.json", "books.json", "summary.json"] {
+                std::fs::write(root.join("stats").join(name), b"sentinel").unwrap();
+            }
+            let guide_path = store.book_path(crate::guide::ID);
+            let before = snapshot(&root, &guide_path);
+            let writer = Writer::new(store.clone(), crate::guide::ID.into(), Waker::new(|| {}));
+            for shape in &trace {
+                match shape {
+                    Shape::Save { page, sections, raw } => {
+                        writer.save(to_presented(*page, sections.clone(), *raw)).unwrap();
+                    }
+                    Shape::Status(s) => writer.status(*s),
+                    Shape::Language(d) => writer.save_language(d.clone()),
+                    Shape::Seen(s) => writer.save_seen(s.clone()),
+                    Shape::SyncSeen(s) => writer.save_sync_seen(s.clone()),
+                    Shape::PdfView(v) => writer.save_pdf_view(v.clone()),
+                    Shape::HideNotes(h) => writer.save_hide_notes(*h),
+                    Shape::HiddenSections(ss) => writer.save_hidden_sections(ss.clone()),
+                    Shape::ReadingMark(m) => writer.save_reading_mark(m.clone()),
+                    Shape::Seed(s) => writer.seed(*s),
+                    Shape::Stats(s) => writer.stats(vec![s.clone()]),
+                    Shape::Title(t) => writer.stats_title(t.clone()),
+                    Shape::Choice(c) => {
+                        writer.save_choice(c.clone()).unwrap();
+                    }
+                    Shape::Flush => writer.flush().unwrap(),
+                    Shape::Blocker | Shape::Stop => unreachable!("not generated here"),
+                }
+            }
+            writer.flush().unwrap();
+            drop(writer);
+            let after = snapshot(&root, &guide_path);
+            prop_assert_eq!(before, after, "guide trace touched other files\n trace={trace:?}");
+            let g = store.book(crate::guide::ID);
+            prop_assert!(!g.finished, "guide finished by a status command\n trace={trace:?}");
+            prop_assert!(g.stats.is_none(), "guide gained statistics\n trace={trace:?}");
+        })
+        .check();
+    }
 }

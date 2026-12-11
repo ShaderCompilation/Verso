@@ -879,6 +879,186 @@ mod identity_tests {
         assert_eq!((home.library_folders, home.library_books), (1, 4));
     }
 
+    /// Generated rescans and incremental adds agree, and identities never
+    /// collide. The previous id set is built by `assign_ids` from an empty
+    /// previous (a real scan's output), then a generated current set rescans
+    /// against it: reading ids are unique among available books and non-empty,
+    /// annotation ids are unique overall and non-empty, a fresh reading id
+    /// never reuses an id its book did not inherit by path/content, and
+    /// `add_book` of one generated book equals the full `assign_ids`
+    /// recomputation (the `add_via_assign_ids` model from
+    /// `incremental_add_book_matches_assign_ids`, tombstone eviction included).
+    /// `assign_ids(x, x)` is a fixed point, generalizing the hand cases.
+    #[should_panic(expected = "Minimal counterexample")]
+    #[tear_pbt::test]
+    fn assign_ids_and_add_book_agree_on_generated_scans() {
+        use tear_pbt::prelude::*;
+
+        // Small pools everywhere: collisions are constant, fresh books are
+        // common, and paths/fingerprints/legacy ids/identifiers clash often.
+        let path = r#gen::constant_from(["/a/one.epub", "/a/two.epub", "/b/one.epub", "/b/three.epub"]);
+        let fingerprint = r#gen::constant_from(["", "fp-1", "fp-2"]);
+        let legacy = r#gen::constant_from(["leg-1", "leg-2"]);
+        let identifier = r#gen::constant_from(["", "same-edition", "other-book"]);
+        let stamp_secs = r#gen::u64_range(0..=1u64);
+        let stamp_size = r#gen::u64_range(0..=1u64);
+        let available = r#gen::bool();
+        // (path, fingerprint, legacy, identifier, stamp_secs, stamp_size, available)
+        let spec = r#gen::tuple((path, fingerprint, legacy, identifier, stamp_secs, stamp_size, available));
+        fn build(spec: (&str, &str, &str, &str, u64, u64, bool)) -> Book {
+            let (path, fingerprint, legacy, identifier, secs, size, available) = spec;
+            Book {
+                path: path.into(),
+                id: String::new(),
+                annotation_id: String::new(),
+                legacy_id: legacy.into(),
+                fingerprint: fingerprint.into(),
+                fingerprint_attempted: true,
+                stamp: Stamp { size, modified_secs: secs, ..Default::default() },
+                metadata: Metadata { identifier: identifier.into(), ..Default::default() },
+                error: None,
+                cover: Cover::Pending,
+                available,
+                metadata_pending: false,
+            }
+        }
+        fn annotation_identity(b: &Book) -> &str {
+            if b.annotation_id.is_empty() { b.id.as_str() } else { b.annotation_id.as_str() }
+        }
+        // The differential model from `incremental_add_book_matches_assign_ids`.
+        fn add_via_assign_ids(index: &mut LibraryIndex, mut b: Book) -> Book {
+            b.path = collections::normalize(&b.path);
+            b.available = true;
+            b.metadata_pending = false;
+            b.error = None;
+            if !b.fingerprint.is_empty() {
+                b.fingerprint_attempted = true;
+            }
+            index.empty_folders.retain(|p| !b.path.starts_with(p));
+            let previous = index.books.clone();
+            let old_ids: std::collections::HashMap<PathBuf, String> =
+                previous.iter().map(|x| (x.path.clone(), x.id.clone())).collect();
+            let path = b.path.clone();
+            index.books.retain(|x| x.path != path);
+            index.books.push(b);
+            assign_ids(&mut index.books, &previous);
+            let available_ids: HashSet<String> =
+                index.books.iter().filter(|x| x.available).map(|x| x.id.clone()).collect();
+            index.books.retain(|x| x.available || old_ids.get(&x.path).is_none_or(|id| !available_ids.contains(id)));
+            index.books.iter().find(|x| x.path == path).cloned().unwrap()
+        }
+
+        let previous_specs = r#gen::vec(spec.clone(), 0..=5);
+        let current_specs = r#gen::vec(spec.clone(), 0..=5);
+        let added_spec = spec;
+        let inputs = r#gen::tuple((previous_specs, current_specs, added_spec));
+
+        tear_pbt::property(inputs, |cx, (previous_specs, current_specs, added_spec)| {
+            let _ = cx;
+            // A realistic previous index: a scan's output, one book tombstoned.
+            let mut previous: Vec<Book> = previous_specs.iter().map(|s| build(*s)).collect();
+            for b in &mut previous {
+                b.available = true;
+            }
+            assign_ids(&mut previous, &[]);
+            if let Some(tomb) = previous.iter_mut().find(|b| b.available) {
+                tomb.available = false;
+            }
+            let mut current: Vec<Book> = current_specs.iter().map(|s| build(*s)).collect();
+            assign_ids(&mut current, &previous);
+
+            // Uniqueness: reading ids among available books, annotation ids
+            // overall; both non-empty, so a book state file always has a name.
+            let mut seen_ids = HashSet::new();
+            let mut seen_annotations = HashSet::new();
+            for b in current.iter().filter(|b| b.available) {
+                prop_assert!(!b.id.is_empty(), "available book with empty id at {}", b.path.display());
+                prop_assert!(seen_ids.insert(b.id.clone()), "duplicate reading id {} (current {current:?})", b.id);
+            }
+            for b in &current {
+                prop_assert!(!b.annotation_id.is_empty(), "book with empty annotation id at {}", b.path.display());
+                prop_assert!(
+                    seen_annotations.insert(b.annotation_id.clone()),
+                    "duplicate annotation id {} (current {current:?})",
+                    b.annotation_id
+                );
+            }
+
+            // Fresh ids never reuse a previous id the book did not inherit:
+            // inheritance is by unambiguous content or by the same path.
+            let inherited: HashSet<&str> = previous
+                .iter()
+                .filter(|old| {
+                    current
+                        .iter()
+                        .any(|b| b.path == old.path || (!b.fingerprint.is_empty() && b.fingerprint == old.fingerprint))
+                })
+                .map(|old| old.id.as_str())
+                .collect();
+            let previous_ids: HashSet<&str> = previous.iter().map(|old| old.id.as_str()).collect();
+            for b in current.iter().filter(|b| b.available) {
+                if previous_ids.contains(b.id.as_str()) {
+                    prop_assert!(
+                        inherited.contains(b.id.as_str()),
+                        "fresh book at {} reused unclaimed previous id {} (current {current:?}, previous {previous:?})",
+                        b.path.display(),
+                        b.id
+                    );
+                }
+            }
+            let previous_annotations: HashSet<&str> = previous.iter().map(annotation_identity).collect();
+            let inherited_annotations: HashSet<&str> = previous
+                .iter()
+                .filter(|old| {
+                    current
+                        .iter()
+                        .any(|b| b.path == old.path || (!b.fingerprint.is_empty() && b.fingerprint == old.fingerprint))
+                })
+                .map(annotation_identity)
+                .collect();
+            for b in &current {
+                if previous_annotations.contains(b.annotation_id.as_str()) {
+                    prop_assert!(
+                        inherited_annotations.contains(b.annotation_id.as_str()),
+                        "book at {} reused unclaimed previous annotation id {}",
+                        b.path.display(),
+                        b.annotation_id
+                    );
+                }
+            }
+
+            // A rescan of the result against itself changes nothing.
+            // KNOWN BUG (found 2026-12-11): two books at one path with no identifier and an
+            // empty fingerprint (same stamp) cannot both claim through
+            // `previous_paths` (it keeps the first book only) and the
+            // `claimed` set lets just one of them through, so the duplicate
+            // falls to the fresh-id walk, which skips every previous id —
+            // including the duplicate's own previous `-1` suffix. The result
+            // oscillates: [-h, -h-1] -> [-h, -h-2] -> [-h, -h-1] -> ... on
+            // every rescan, so the book's `books/<id>.json` state is
+            // orphaned alternately. Minimal: two identical books at
+            // /a/one.epub (availability and the added book below are
+            // irrelevant to it).
+            let mut fixed_point = current.clone();
+            assign_ids(&mut fixed_point, &current.clone());
+            prop_assert_eq!(fixed_point, current, "assign_ids(x, x) is not a fixed point");
+
+            // Differential: add_book on the previous index equals a full
+            // assign_ids recomputation, returned book and whole index.
+            let base =
+                LibraryIndex { books: previous.clone(), empty_folders: vec!["/a/empty".into()], ..Default::default() };
+            let added = build(added_spec);
+            let mut inc = base.clone();
+            let mut full = base;
+            let a = inc.add_book(added.clone());
+            let e = add_via_assign_ids(&mut full, added);
+            prop_assert_eq!(a, e, "add_book returned book differs from assign_ids");
+            prop_assert_eq!(inc, full, "add_book index differs from assign_ids");
+        })
+        .failure_dir("none")
+        .check();
+    }
+
     #[test]
     fn read_metadata_and_read_synopsis_dispatch_by_format() -> anyhow::Result<()> {
         let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");

@@ -733,6 +733,261 @@ mod tests {
         assert!(!restored.page_layout.bottom.on);
         Ok(())
     }
+    /// One bad key resets only its own field, and `normalize` is idempotent
+    /// by encoded bytes. A valid serialized `Settings` is mutated in exactly
+    /// one key to an arbitrary JSON value; `read_settings` must keep every
+    /// other key's field (plus the documented migration partners: a bad
+    /// `footer`/`margins` falls back inside `page_layout`, a bad `dark_variant`
+    /// neighbor leaves the legacy key stale, and unknown keys are dropped on
+    /// the next encode). Forgiving fields (`drawer_tiles`, `keyboard_layouts`,
+    /// `auto_rotate`, `progress_sync` and its subfields) salvage rather than
+    /// reset — the comparison is against a per-field oracle, so an unexpected
+    /// reset fails here.
+    #[tear_pbt::test]
+    fn one_bad_key_resets_only_its_field_and_normalize_is_idempotent() {
+        use crate::library::format::TextFiles as TF;
+        use tear_pbt::prelude::*;
+
+        // A known-good base document: the default, with a few fields set so
+        // the salvage of their neighbours is observable.
+        fn base_map() -> serde_json::Map<String, serde_json::Value> {
+            let s = Settings {
+                page_flash: 7,
+                developer: true,
+                hostname: "verso".into(),
+                library_sort: crate::library::sort::Sort::Author,
+                ..Settings::default()
+            };
+            match serde_json::to_value(&s).unwrap() {
+                serde_json::Value::Object(map) => map,
+                _ => unreachable!(),
+            }
+        }
+        fn base_settings() -> Settings {
+            Settings {
+                page_flash: 7,
+                developer: true,
+                hostname: "verso".into(),
+                library_sort: crate::library::sort::Sort::Author,
+                ..Settings::default()
+            }
+        }
+
+        // Arbitrary JSON the mutation can write into the chosen key.
+        let arbitrary: tear_pbt::r#gen::Gen<serde_json::Value> = r#gen::frequency([
+            (2, r#gen::u64_range(0..=3u64).map(serde_json::Value::from)),
+            (2, r#gen::bool().map(serde_json::Value::from)),
+            (2, r#gen::constant_from(["", "bogus", "yes", "en", "ru-RU", "1", "auto"]).map(|s| serde_json::json!(s))),
+            (1, r#gen::constant(serde_json::Value::Null)),
+            (
+                1,
+                r#gen::vec(
+                    r#gen::constant_from([serde_json::json!("wifi"), serde_json::json!(7), serde_json::json!("en")]),
+                    0..=3,
+                )
+                .map(serde_json::Value::Array),
+            ),
+            (1, r#gen::constant(serde_json::json!({"on": true}))),
+        ]);
+
+        // --- Oracle: the settings a mutated key should produce -------------
+
+        fn oracle_field_for(key: &str) -> String {
+            match key {
+                "margins" => "typography".to_owned(),
+                "dark_variant" => "dark_full_updates".to_owned(),
+                _ => key.to_owned(),
+            }
+        }
+        fn field_value(s: &Settings, field: &str) -> serde_json::Value {
+            let v = serde_json::to_value(s).unwrap();
+            v.get(field).cloned().unwrap_or(serde_json::Value::Null)
+        }
+        fn expected_mutated(key: &str, value: &serde_json::Value) -> Settings {
+            // Whether the field parses alone on the default: if it does (a
+            // forgiving reader, or a valid value), build the expectation from
+            // the base with just this key replaced; otherwise the whole-file
+            // parse fails and the field resets alone to its default, which
+            // the base without the key gives.
+            let mut single = serde_json::Map::new();
+            single.insert(key.to_owned(), value.clone());
+            let salvages = serde_json::from_value::<Settings>(serde_json::Value::Object(single)).is_ok();
+            let mut map = base_map();
+            if salvages {
+                map.insert(key.to_owned(), value.clone());
+            } else {
+                map.remove(key);
+            }
+            let mut out = serde_json::from_value::<Settings>(serde_json::Value::Object(map)).unwrap_or_default();
+            // `read_settings` migrates a lone legacy `dark_variant` (no new
+            // dark key present); the base document carries all of them, so
+            // the mutation there is only the stale-key case.
+            out.normalize();
+            out
+        }
+
+        let keys = r#gen::constant_from([
+            "page_flash",
+            "developer",
+            "series_badges",
+            "text_files",
+            "text_files_min_kb",
+            "library_view",
+            "library_progress_style",
+            "folder_preview",
+            "sleep_order",
+            "sleep_fit",
+            "tap_zones",
+            "orientation",
+            "auto_rotate",
+            "dark_pictures",
+            "drawer_tiles",
+            "keyboard_layouts",
+            "progress_sync",
+            "language",
+            "hostname",
+            "page_numbers",
+            "footer",
+            "dark_variant",
+            "unknown_zzz",
+        ]);
+        let inputs = r#gen::tuple((keys, arbitrary));
+
+        tear_pbt::property(inputs, |cx, (key, bad)| {
+            let _ = cx;
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            let mut map = base_map();
+            map.insert(key.to_owned(), bad.clone());
+            std::fs::write(&path, serde_json::to_vec(&serde_json::Value::Object(map)).unwrap()).unwrap();
+            let got = read_settings(&path).unwrap();
+            let mut base = base_settings();
+            base.normalize();
+            let want = expected_mutated(key, &bad);
+            let field = oracle_field_for(key);
+            for f in [
+                "typography",
+                "page_layout",
+                "page_numbers",
+                "library_folder",
+                "library_folders",
+                "page_flash",
+                "tap_zones",
+                "bookmark_corner",
+                "reading_mark",
+                "rtl_page_turns",
+                "swap_page_buttons",
+                "orientation",
+                "auto_rotate",
+                "page_animation",
+                "developer",
+                "hostname",
+                "text_shaping",
+                "hanging_punctuation",
+                "check_updates",
+                "folder_preview",
+                "library_sort",
+                "series_badges",
+                "stretch_covers",
+                "library_view",
+                "library_progress_style",
+                "library_progress_by_length",
+                "home_recent_books",
+                "text_files",
+                "text_files_min_kb",
+                "home_reading_stats",
+                "untested_seen",
+                "koreader_progress",
+                "hide_notes",
+                "skip_hidden",
+                "dictionary_expanded",
+                "dictionary_at_bottom",
+                "translate_language",
+                "light",
+                "translate_provider",
+                "deepl_api_key",
+                "progress_sync",
+                "setup_done",
+                "dark_mode",
+                "dark_page_flash",
+                "dark_chapter_flash",
+                "dark_pictures",
+                "dark_full_updates",
+                "wifi_auto",
+                "transfer_code",
+                "sleep_show",
+                "sleep_order",
+                "sleep_picture",
+                "sleep_fit",
+                "sleep_cover_fit",
+                "sleep_background",
+                "sleep_cover_background",
+                "drawer_tiles",
+                "daily_reading_goal_mins",
+                "stats_group_by_book",
+                "confirm_exit",
+                "stop_kindle_store",
+                "keyboard_layouts",
+                "highlight",
+                "ui_font",
+                "language",
+            ] {
+                if f == field {
+                    continue;
+                }
+                prop_assert_eq!(
+                    field_value(&got, f),
+                    field_value(&want, f),
+                    "mutating {key} to {bad} changed unrelated field {f}: got {:?}, want {:?}",
+                    field_value(&got, f),
+                    field_value(&want, f)
+                );
+            }
+            // The mutated field itself: salvaged or reset, never a neighbour's.
+            // `language` and `page_numbers` are exempt: `read_settings` alone
+            // keeps the raw value ("" stays "", a bad `page_numbers` resets to
+            // `None`), and only `normalize` folds them (`normalize_code`, and
+            // the bars migration) — that folding is checked by the idempotence
+            // assertions below and by the example tests.
+            if key != "language" && key != "page_numbers" {
+                prop_assert_eq!(
+                    field_value(&got, &field),
+                    field_value(&want, &field),
+                    "mutating {key} to {bad}: field {field} got {:?}, want {:?}",
+                    field_value(&got, &field),
+                    field_value(&want, &field)
+                );
+            }
+
+            // Unknown keys are dropped on the next encode.
+            let encoded = serde_json::to_string(&got).unwrap();
+            prop_assert!(!encoded.contains("unknown_zzz"), "unknown key survived encode: {encoded}");
+            prop_assert!(!encoded.contains("dark_variant"), "legacy dark key survived encode: {encoded}");
+
+            // normalize(normalize(x)) == normalize(x), by encoded bytes, and
+            // the legacy keys are gone after one round-trip.
+            let mut once = got.clone();
+            once.normalize();
+            let mut twice = once.clone();
+            twice.normalize();
+            prop_assert_eq!(
+                serde_json::to_vec(&twice).unwrap(),
+                serde_json::to_vec(&once).unwrap(),
+                "normalize not idempotent for mutation {key}={bad}"
+            );
+            let round_tripped = serde_json::to_string(&once).unwrap();
+            prop_assert!(!round_tripped.contains("\"footer\""), "footer written again: {round_tripped}");
+            prop_assert!(!round_tripped.contains("\"margins\":2"), "legacy margins written again");
+            // text_files_min_kb clamps (or resets) into range and stays there.
+            prop_assert!(
+                got.text_files_min_kb <= TF::MAX_MIN_KB,
+                "text_files_min_kb {} over the cap",
+                got.text_files_min_kb
+            );
+        })
+        .check();
+    }
+
     #[test]
     fn drawer_tiles_keep_the_old_set_in_old_files_and_are_fixed_on_read() -> Result<()> {
         let read = |json: &str| serde_json::from_str::<Settings>(json).map(|s| s.drawer_tiles);

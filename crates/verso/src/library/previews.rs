@@ -526,6 +526,114 @@ mod tests {
         .check();
     }
 
+    /// A whole `record` sequence behaves like `select(initial ++ records)`
+    /// except where the leader shortcut intentionally skips rewrites: a record
+    /// for the book already in front is a no-op, so its stored time freezes
+    /// while it keeps leading and lags its newest saves (the `//!` on
+    /// `Opened::books` says so). The model below replays the sequence keeping
+    /// that lag explicitly; zero-time records never enter, and unchanged-time
+    /// records move nothing.
+    #[tear_pbt::test]
+    fn opened_record_sequences_match_select_except_the_leader_lag() {
+        use std::collections::HashMap as StdHashMap;
+        use tear_pbt::prelude::*;
+
+        fn sorted_desc(books: &[(String, u64)]) -> bool {
+            books.windows(2).all(|w| (w[0].1, &w[0].0) >= (w[1].1, &w[1].0))
+        }
+        fn model(initial: &[(String, u64)], records: &[(String, u64)]) -> Vec<(String, u64)> {
+            // Everything below the cap: the pool has four ids, so truncation
+            // never bites and the model needs no MAX_OPENED handling.
+            // Replay the leader shortcut: saves of the book in front change
+            // nothing on disk, so its stored time is the one it had when it
+            // took the lead (or its initial time if it led from the start).
+            let mut stored: StdHashMap<String, u64> = StdHashMap::new();
+            let mut order: Vec<String> = {
+                let mut v: Vec<&(String, u64)> = initial.iter().filter(|(_, at)| *at > 0).collect();
+                v.sort_by(|a, b| (b.1, &b.0).cmp(&(a.1, &a.0)));
+                let mut seen = std::collections::HashSet::new();
+                v.retain(|(id, at)| {
+                    if seen.insert(id.clone()) {
+                        stored.insert(id.clone(), *at);
+                        true
+                    } else {
+                        false
+                    }
+                });
+                v.into_iter().map(|(id, _)| id.clone()).collect()
+            };
+            for (id, at) in records {
+                if *at == 0 {
+                    continue;
+                }
+                if order.first().map(String::as_str) == Some(id.as_str()) {
+                    continue;
+                }
+                stored.insert(id.clone(), *at);
+                order.retain(|o| o != id);
+                let place = order
+                    .iter()
+                    .position(|o| {
+                        let other = stored[o.as_str()];
+                        other < *at || (other == *at && o.as_str() < id.as_str())
+                    })
+                    .unwrap_or(order.len());
+                order.insert(place, id.clone());
+            }
+            order.into_iter().map(|id| (id.clone(), stored[id.as_str()])).collect()
+        }
+
+        let id = r#gen::constant_from(["a".to_string(), "b".to_string(), "aa".to_string(), "c".to_string()]);
+        let at = r#gen::u64_range(0..=5);
+        let entries = r#gen::vec(r#gen::tuple((id.clone(), at.clone())), 0..=8);
+        let records = r#gen::vec(r#gen::tuple((id, at)), 0..=14);
+        let inputs = r#gen::tuple((entries, records));
+
+        tear_pbt::property(inputs, |cx, (initial, records)| {
+            let _ = cx;
+            let mut opened = Opened::select(initial.iter().cloned());
+            // Per-step: a zero-time record is an exact no-op.
+            for (record_id, record_at) in &records {
+                let before = opened.books.clone();
+                let leader = opened.leader().map(str::to_owned);
+                let changed = opened.record(record_id, *record_at);
+                if *record_at == 0 {
+                    prop_assert!(!changed, "zero-time record {record_id}@0 reported a change");
+                    prop_assert_eq!(opened.books, before, "zero-time record changed the order");
+                }
+                if leader.as_deref() == Some(record_id.as_str()) {
+                    prop_assert!(!changed, "leader record {record_id}@{record_at} reported a change");
+                    prop_assert_eq!(opened.books, before, "leader record changed the order");
+                }
+                prop_assert!(opened.valid(), "sequence broke validity: {:?}", opened.books);
+                prop_assert!(sorted_desc(&opened.books), "sequence broke (at,id) desc: {:?}", opened.books);
+            }
+            prop_assert_eq!(opened.books, model(&initial, &records), "sequence vs model");
+
+            // Versus a fresh select of initial ++ records the recorded order
+            // holds the same books (the pool is far below MAX_OPENED), and no
+            // stored time exceeds the book's newest save: the leader shortcut
+            // can only leave times stale, never ahead.
+            let fresh = Opened::select(initial.iter().chain(records.iter()).cloned());
+            let recorded_ids: std::collections::HashSet<&str> =
+                opened.books.iter().map(|(id, _)| id.as_str()).collect();
+            let fresh_ids: std::collections::HashSet<&str> = fresh.books.iter().map(|(id, _)| id.as_str()).collect();
+            prop_assert_eq!(recorded_ids, fresh_ids, "sequence vs select: different books");
+            for (id, at) in &opened.books {
+                let newest = fresh.books.iter().find(|(other, _)| other == id).map(|(_, t)| *t).unwrap_or(0);
+                prop_assert!(*at <= newest, "recorded {id}@{at} ahead of its newest save {newest}");
+            }
+        })
+        // The tie case the single-step property already pins, plus a leader
+        // lag and a zero-time record, checked on every run.
+        .example((
+            vec![("b".to_string(), 1u64)],
+            vec![("a".to_string(), 1u64), ("a".to_string(), 9), ("a".to_string(), 0), ("b".to_string(), 9)],
+        ))
+        .example((vec![("a".to_string(), 5u64)], vec![("a".to_string(), 9), ("b".to_string(), 7)]))
+        .check();
+    }
+
     #[test]
     fn previews_cache_until_index_or_order_changes() {
         let index = library(&[("/b/F/a.epub", "a"), ("/b/F/b.epub", "b")]);

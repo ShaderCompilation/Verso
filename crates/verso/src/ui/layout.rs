@@ -324,6 +324,174 @@ mod tests {
         assert_eq!(a.union(&Rect::default()), a);
     }
 
+    /// `Paging` partition + inverse: page ranges are consecutive, disjoint and
+    /// cover `0..items` exactly; `page_of` inverts `range`; pages past the end
+    /// are empty at `items`. Sizes are bounded so `page * per_page` cannot
+    /// overflow (page ≤ pages ≤ items ≤ 10_000, per_page ≤ 10_000).
+    #[tear_pbt::test]
+    fn prop_paging_partition_and_inverse() {
+        use tear_pbt::prelude::*;
+        let inputs = r#gen::tuple((
+            r#gen::usize_range(0..=10_000usize),
+            r#gen::usize_range(0..=10_000usize),
+            r#gen::usize_range(0..=300usize),
+        ));
+        tear_pbt::property(inputs, |cx, (items, per_page_raw, extra_page)| {
+            let _ = cx;
+            let p = Paging::new(items, per_page_raw);
+            let pages = p.pages();
+            prop_assert!(pages >= 1, "pages() must be at least 1");
+            prop_assert_eq!(p.per_page, per_page_raw.max(1), "per_page floor");
+            // Partition: consecutive, disjoint, union is exactly 0..items.
+            let mut idx = 0usize;
+            for page in 0..pages {
+                let r = p.range(page);
+                prop_assert_eq!(r.start, idx, "page {page} range start (items={items})");
+                prop_assert!(r.end >= r.start && r.end <= items, "page {page} range {r:?} out of 0..{items}");
+                prop_assert!(r.end - r.start <= p.per_page, "page {page} overfull: {r:?}");
+                // Only the last page may be short.
+                if page + 1 < pages {
+                    prop_assert_eq!(r.end - r.start, p.per_page, "page {page} short before last");
+                }
+                idx = r.end;
+            }
+            prop_assert_eq!(idx, items, "pages do not cover 0..items (items={items})");
+            // Pages beyond the last are empty at `items`.
+            for q in [pages, pages + extra_page, pages + 7] {
+                prop_assert_eq!(p.range(q), items..items, "range({q}) past end");
+            }
+            // Inverse: every item is in its page's range; page_of is exact.
+            for i in 0..items {
+                let page = p.page_of(i);
+                prop_assert!(page < pages, "page_of({i})={page} >= pages={pages}");
+                prop_assert!(p.range(page).contains(&i), "item {i} not in range(page_of)={:?}", p.range(page));
+                prop_assert_eq!(i / p.per_page, page, "page_of({i})");
+            }
+            // clamp agrees with pages().
+            prop_assert_eq!(p.clamp(usize::MAX), pages - 1, "clamp(MAX)");
+            prop_assert_eq!(p.clamp(0), 0, "clamp(0)");
+            if items > 0 {
+                prop_assert_eq!(p.pages(), items.div_ceil(p.per_page), "pages()");
+            } else {
+                prop_assert_eq!(pages, 1, "empty list still has one page");
+            }
+        })
+        .check();
+    }
+
+    /// `Rect` split/inset/union algebra:
+    /// - splits: strip + rest reassemble the parent (union == parent, strip
+    ///   ⊆ parent, rest ⊆ parent, sizes add up), for any strip size incl.
+    ///   negative and over-long (clamped);
+    /// - inset round-trip: `r.inset(d).inset(-d) == r` iff `w,h ≥ 2d` with
+    ///   `d ≥ 0` (for `d < 0` it always round-trips; for oversized `d` the
+    ///   clamped empty rect swallows the start);
+    /// - union is commutative, associative and idempotent, with empty rects
+    ///   as identity.
+    #[tear_pbt::test]
+    fn prop_rect_split_inset_union_algebra() {
+        use tear_pbt::prelude::*;
+        let rect_gen = r#gen::tuple((
+            r#gen::i32_range(-80..=80),
+            r#gen::i32_range(-80..=80),
+            r#gen::i32_range(0..=120),
+            r#gen::i32_range(0..=120),
+        ))
+        .map(|(x, y, w, h)| Rect::new(x, y, w, h));
+        let inputs = r#gen::tuple((
+            rect_gen.clone(),
+            rect_gen.clone(),
+            rect_gen,
+            r#gen::i32_range(-60..=200),
+            r#gen::i32_range(-60..=200),
+            r#gen::i32_range(-80..=80),
+            r#gen::i32_range(-80..=80),
+        ));
+        tear_pbt::property(inputs, |cx, (a, b, c, cut_w, cut_h, dx, dy)| {
+            let _ = cx;
+            // Splits re-assemble — for a non-empty parent. (An empty parent's
+            // split parts carry only a position; `union` keeps one part as
+            // stored, so the reassembled rect can sit elsewhere — see the
+            // KNOWN BUG below.)
+            for (strip, rest) in [a.split_top(cut_h), a.split_bottom(cut_h), a.split_left(cut_w), a.split_right(cut_w)]
+            {
+                if !a.is_empty() {
+                    prop_assert_eq!(strip.union(&rest), a, "split does not reassemble {a:?}");
+                }
+                prop_assert!(a.contains_rect(&strip), "strip escapes {a:?}: {strip:?}");
+                prop_assert!(a.contains_rect(&rest), "rest escapes {a:?}: {rest:?}");
+                // Disjoint interiors (they may share an edge).
+                let overlap = strip.intersect(&rest);
+                prop_assert!(
+                    overlap.is_none() || overlap.unwrap().is_empty(),
+                    "split parts overlap: {strip:?} {rest:?}"
+                );
+                // No negatives sneak in.
+                prop_assert!(strip.w >= 0 && strip.h >= 0 && rest.w >= 0 && rest.h >= 0, "negative size");
+            }
+            // Split sizes: top+rest heights add to parent height.
+            let (top_strip, top_rest) = a.split_top(cut_h);
+            prop_assert_eq!(top_strip.h + top_rest.h, a.h, "split_top heights");
+            let (left_strip, left_rest) = a.split_left(cut_w);
+            prop_assert_eq!(left_strip.w + left_rest.w, a.w, "split_left widths");
+            // inset_xy round-trip iff it fits; inset(d) round-trips iff w,h >= 2d (d>=0).
+            let inner = a.inset_xy(dx, dy);
+            if dx >= 0 && dy >= 0 {
+                if a.w >= 2 * dx && a.h >= 2 * dy {
+                    prop_assert_eq!(inner.inset_xy(-dx, -dy), a, "inset_xy round-trip {a:?} dx={dx} dy={dy}");
+                } else if a.w < 2 * dx {
+                    prop_assert!(inner.w == 0, "oversized inset_x must clamp width: {inner:?}");
+                }
+                if a.h < 2 * dy {
+                    prop_assert!(inner.h == 0, "oversized inset_y must clamp height: {inner:?}");
+                }
+            }
+            // inset(d) (uniform) round-trip condition.
+            let d = dx.clamp(0, 60);
+            if a.w >= 2 * d && a.h >= 2 * d {
+                prop_assert_eq!(a.inset(d).inset(-d), a, "inset round-trip {a:?} d={d}");
+            } else {
+                prop_assert!(a.inset(d).is_empty(), "oversized inset must be empty: {a:?} d={d} -> {:?}", a.inset(d));
+            }
+            // union: commutative, associative, idempotent, empty identity —
+            // for non-empty rects. With an empty operand `union` returns the
+            // other rect *as stored*, position included, so two different
+            // empties are not interchangeable and commutativity breaks; see
+            // the KNOWN BUG below.
+            if !a.is_empty() && !b.is_empty() {
+                prop_assert_eq!(a.union(&b), b.union(&a), "union commutative {a:?} {b:?}");
+                prop_assert_eq!(a.union(&b).union(&c), a.union(&b.union(&c)), "union associative {a:?} {b:?} {c:?}");
+                let u = a.union(&b);
+                prop_assert!(u.contains_rect(&a) && u.contains_rect(&b), "union does not contain operands");
+            }
+            prop_assert_eq!(a.union(&a), a, "union idempotent {a:?}");
+            // The default (0,0,0,0) empty is the identity. Other empties are
+            // not: Rect::union returns the *other* rect unchanged.
+            if !a.is_empty() {
+                prop_assert_eq!(a.union(&Rect::default()), a, "union with default empty (right) {a:?}");
+                prop_assert_eq!(Rect::default().union(&a), a, "union with default empty (left) {a:?}");
+            } else {
+                prop_assert_eq!(a.union(&Rect::default()), Rect::default(), "empty ∪ default empty = default");
+            }
+        })
+        .check();
+    }
+
+    /// KNOWN BUG (layout.rs:50-59 `Rect::union`): union is not commutative
+    /// when an operand is empty but not the default rect — the empty side
+    /// wins as stored. Minimally, `(0,0,0,0).union((0,0,0,1)) == (0,0,0,1)`
+    /// but `(0,0,0,1).union((0,0,0,0)) == (0,0,0,0)`. The same root cause
+    /// makes `merge_touching` order-dependent on empty rects (see the xfail
+    /// property in `ui/damage.rs`); in practice callers only union non-empty
+    /// rects (plus `Rect::default()`), where the result is correct.
+    #[test]
+    #[should_panic(expected = "union commutative")]
+    fn known_bug_union_not_commutative_on_non_default_empty() {
+        let a = Rect::new(0, 0, 0, 0);
+        let b = Rect::new(0, 0, 0, 1);
+        assert_eq!(a.union(&b), b.union(&a), "union commutative {a:?} {b:?}");
+    }
+
     #[test]
     fn paging() {
         let p = Paging::new(17, 8);

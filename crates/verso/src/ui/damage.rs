@@ -889,6 +889,474 @@ mod tests {
         println!("1 MiB: copy {copy:?}, slice == {eq:?}, same() {fast:?}");
     }
 
+    // --- tear-pbt properties (property hunt over FrameDiff/planner) ---
+
+    /// Bytes for one pixel of the generated scene: a small gray palette for setup
+    /// buffers, so equal/differing pixels both occur often.
+    fn prop_mode_gen() -> tear_pbt::r#gen::Gen<ColorMode> {
+        tear_pbt::r#gen::one_of([
+            tear_pbt::r#gen::constant(ColorMode::Gray8),
+            tear_pbt::r#gen::constant(ColorMode::Color32),
+        ])
+    }
+
+    /// A small generated frame: canvas size, mode, the per-pixel gray values of
+    /// two scenes (A = baseline, B = new frame; one byte per pixel, expanded
+    /// [g,g,g,255] on a color canvas), and random skip rects (unaligned,
+    /// possibly empty or partly/fully off-screen). Palettes are small and
+    /// shared, so B often equals A pixel-for-pixel — equal/differing mixes are
+    /// what `binarize_fast`'s "still differs" logic turns on.
+    type PropScene = (u32, u32, ColorMode, Vec<u8>, Vec<u8>, Vec<Rect>);
+
+    fn prop_scene_gen(max_w: u32, max_h: u32) -> tear_pbt::r#gen::Gen<PropScene> {
+        use tear_pbt::prelude::*;
+        let gray = r#gen::constant_from([0u8, 22, 34, 128, 200, 255]);
+        let palette = r#gen::vec(gray, 0..=32usize);
+        let skip_rect = r#gen::tuple((
+            r#gen::i32_range(-10..=90),
+            r#gen::i32_range(-10..=70),
+            r#gen::i32_range(0..=50),
+            r#gen::i32_range(0..=40),
+        ))
+        .map(|(x, y, w, h)| Rect::new(x, y, w, h));
+        r#gen::tuple((
+            r#gen::u32_range(1..=max_w),
+            r#gen::u32_range(1..=max_h),
+            prop_mode_gen(),
+            palette.clone(),
+            palette,
+            r#gen::vec(skip_rect, 0..=3usize),
+        ))
+        .map(|(w, h, mode, a_palette, b_palette, skip)| {
+            let n = (w * h) as usize;
+            let a: Vec<u8> =
+                (0..n).map(|i| if a_palette.is_empty() { 255 } else { a_palette[i % a_palette.len()] }).collect();
+            let b: Vec<u8> =
+                (0..n).map(|i| if b_palette.is_empty() { 255 } else { b_palette[i % b_palette.len()] }).collect();
+            (w, h, mode, a, b, skip)
+        })
+    }
+
+    /// Fill `canvas` from a per-pixel gray buffer (length == w*h).
+    fn apply_gray_scene(canvas: &mut Canvas, grays: &[u8]) {
+        canvas.set_gray(grays);
+    }
+
+    fn prop_update_gen(
+        x_range: std::ops::RangeInclusive<i32>,
+        y_range: std::ops::RangeInclusive<i32>,
+    ) -> tear_pbt::r#gen::Gen<Update> {
+        use tear_pbt::prelude::*;
+        let mode = r#gen::constant_from([Fast, Ui, Page, Clean, Full]);
+        let rect = r#gen::tuple((
+            r#gen::i32_range(x_range),
+            r#gen::i32_range(y_range),
+            r#gen::i32_range(0..=50),
+            r#gen::i32_range(0..=40),
+        ))
+        .map(|(x, y, w, h)| Rect::new(x, y, w, h));
+        r#gen::tuple((rect, mode)).map(|(rect, mode)| Update { rect, mode })
+    }
+
+    fn sorted_updates(mut updates: Vec<Update>) -> Vec<Update> {
+        updates.sort_by_key(|u| (u.rect.x, u.rect.y, u.rect.w, u.rect.h, u.mode));
+        updates
+    }
+
+    /// Whether `a` and `b` (same-mode) touch exactly as `merge_touching`
+    /// defines it: closed-edge overlap with a positive-length overlap on at
+    /// least one axis (corner-only contact does not count).
+    fn prop_touch(a: &Rect, b: &Rect) -> bool {
+        let (x, y) = (a.x <= b.right() && b.x <= a.right(), a.y <= b.bottom() && b.y <= a.bottom());
+        x && y && (a.x < b.right() && b.x < a.right() || a.y < b.bottom() && b.y < a.bottom())
+    }
+
+    /// Property 1 — FrameDiff model equivalence (the `skipped_rects_compare_as_
+    /// if_committed_first` oracle, over random sizes/modes/skip rects):
+    /// `changed_outside(B, skip)` marks exactly what clipping `skip` into the
+    /// baseline prev and calling full `changed(B)` marks; after `commit` the
+    /// two baselines agree byte-for-byte and a fresh diff is clean.
+    #[tear_pbt::test]
+    fn prop_frame_diff_skip_model_equivalence() {
+        use tear_pbt::prelude::*;
+        let scenes = prop_scene_gen(80, 65);
+        tear_pbt::property(scenes, |cx, (w, h, mode, a, b, skip)| {
+            let _ = cx;
+            if a.len() != b.len() {
+                return;
+            }
+            let mut canvas = Canvas::with_mode(w, h, mode);
+            apply_gray_scene(&mut canvas, &a);
+            let mut skipping = synced(&canvas);
+            let mut committing = synced(&canvas);
+            apply_gray_scene(&mut canvas, &b);
+            for &r in &skip {
+                if let Some(r) = r.intersect(&canvas.bounds()) {
+                    canvas.copy_raw(r, &mut committing.prev);
+                }
+            }
+            let expected = committing.changed(&canvas);
+            let tiles = skipping.changed_outside(&canvas, &skip);
+            prop_assert_eq!(&tiles.dirty, &expected.dirty, "skip={skip:?} {}x{} {mode:?}", w, h);
+            prop_assert_eq!((tiles.cols, tiles.rows), (expected.cols, expected.rows), "tile grid {}x{} {mode:?}", w, h);
+            skipping.commit(&canvas, &tiles);
+            committing.commit(&canvas, &expected);
+            prop_assert_eq!(&skipping.prev, &committing.prev, "baselines {}x{} {mode:?}", w, h);
+            prop_assert!(!skipping.changed(&canvas).any(), "clean after commit {}x{} {mode:?}", w, h);
+        })
+        .check();
+    }
+
+    /// Property 2 — `present`/`binarize_fast` invariants: after present the
+    /// baseline is exactly the canvas (`prev == canvas.raw()`); re-presenting
+    /// the same scene emits no Fast update for already-binarized tiles;
+    /// dropping the Fast hint re-emits them at the default mode with grays
+    /// restored; and every pixel that differed from baseline inside a Fast
+    /// tile is now pure black/white (RGBA [v,v,v,255]) while equal pixels
+    /// stay byte-identical.
+    #[tear_pbt::test]
+    fn prop_present_binarize_invariants() {
+        use tear_pbt::prelude::*;
+        let hint = prop_update_gen(-10..=90, -10..=70);
+        let scenes = r#gen::tuple((prop_scene_gen(80, 65), r#gen::vec(hint, 0..=2usize), r#gen::bool(), r#gen::bool()))
+            .map(|((w, h, mode, a, b, _skip), hints, use_default_fast, force_fast_hint)| {
+                (w, h, mode, a, b, hints, use_default_fast, force_fast_hint)
+            });
+        tear_pbt::property(scenes, |cx, (w, h, mode, a, b, mut hints, use_default_fast, force_fast_hint)| {
+            let _ = cx;
+            if a.len() != b.len() || a.is_empty() {
+                return;
+            }
+            let bpp = match mode {
+                ColorMode::Gray8 => 1,
+                ColorMode::Color32 => 4,
+            };
+            if force_fast_hint {
+                hints.push(Update { rect: Rect::new(0, 0, w as i32, h as i32), mode: Fast });
+            }
+            let default = if use_default_fast { Fast } else { Ui };
+            let mut canvas = Canvas::with_mode(w, h, mode);
+            apply_gray_scene(&mut canvas, &a);
+            let mut diff = synced(&canvas);
+            let baseline_a: Vec<u8> = canvas.raw().to_vec();
+            let has_fast = default == Fast || hints.iter().any(|u| u.mode == Fast);
+            if !has_fast && !force_fast_hint {
+                cx.collect("no-fast-path");
+            } else {
+                cx.collect("fast-path");
+            }
+            apply_gray_scene(&mut canvas, &b);
+            let b_raw: Vec<u8> = canvas.raw().to_vec();
+            let scene_b = b_raw.clone();
+            let _updates = diff.present(&mut canvas, &[], &hints, default, &[]);
+            // (a) baseline is exactly what was sent.
+            prop_assert_eq!(&diff.prev, &canvas.raw(), "prev after present {mode:?} {}x{}", w, h);
+            // (d) inside Fast tiles, changed pixels are binarized, equal ones untouched.
+            {
+                let cols = (w as i32 + TILE - 1) / TILE;
+                let rows = (h as i32 + TILE - 1) / TILE;
+                // Rebuild the pre-binarize dirty/mode map from A and B.
+                let mut dirty = vec![false; (cols * rows) as usize];
+                for y in 0..h as i32 {
+                    for x in 0..w as i32 {
+                        let i = (y as usize * w as usize + x as usize) * bpp;
+                        let differs = baseline_a[i..i + bpp] != scene_b[i..i + bpp];
+                        if differs {
+                            dirty[((y / TILE) * cols + (x / TILE)) as usize] = true;
+                        }
+                    }
+                }
+                for (idx, &is_dirty) in dirty.iter().enumerate() {
+                    if !is_dirty {
+                        continue;
+                    }
+                    let (col, row) = (idx as i32 % cols, idx as i32 / cols);
+                    let tile = Rect::new(col * TILE, row * TILE, TILE, TILE);
+                    let mode = tile_mode(tile, &hints, default);
+                    if mode != Fast {
+                        continue;
+                    }
+                    if has_fast {
+                        cx.collect("fast-tile");
+                    }
+                    for y in tile.y..(tile.y + TILE).min(h as i32) {
+                        for x in tile.x..(tile.x + TILE).min(w as i32) {
+                            let i = (y as usize * w as usize + x as usize) * bpp;
+                            let before = &baseline_a[i..i + bpp];
+                            let sent = &canvas.raw()[i..i + bpp];
+                            let shown_b = &scene_b[i..i + bpp];
+                            if before == shown_b {
+                                prop_assert_eq!(
+                                    sent,
+                                    before,
+                                    "unchanged pixel ({x},{y}) modified in Fast tile {mode:?}"
+                                );
+                            } else if bpp == 1 {
+                                prop_assert!(
+                                    sent[0] == 0 || sent[0] == 255,
+                                    "changed pixel ({x},{y}) not binarized: {}",
+                                    sent[0]
+                                );
+                            } else {
+                                prop_assert!(
+                                    sent[3] == 255
+                                        && sent[0] == sent[1]
+                                        && sent[1] == sent[2]
+                                        && (sent[0] == 0 || sent[0] == 255),
+                                    "changed pixel ({x},{y}) not binarized: {sent:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            // (b) Re-presenting the same scene: no Fast update at all now.
+            apply_gray_scene(&mut canvas, &b);
+            let again = diff.present(&mut canvas, &[], &hints, default, &[]);
+            prop_assert!(
+                again.iter().all(|u| u.mode != Fast),
+                "re-present emitted Fast: {again:?} {mode:?} {}x{} default={default:?}",
+                w,
+                h
+            );
+            prop_assert_eq!(&diff.prev, &canvas.raw(), "prev after re-present {mode:?}");
+            // (c) Drop the Fast hint (and default): grays come back as a change
+            // at the default mode, unless nothing was ever binarized to a gray.
+            {
+                let mut canvas2 = Canvas::with_mode(w, h, mode);
+                apply_gray_scene(&mut canvas2, &a);
+                let mut diff2 = synced(&canvas2);
+                apply_gray_scene(&mut canvas2, &b);
+                let first = diff2.present(&mut canvas2, &[], &hints, default, &[]);
+                let _ = first;
+                prop_assert_eq!(&diff2.prev, &canvas2.raw(), "prev (fresh) {mode:?}");
+                apply_gray_scene(&mut canvas2, &b);
+                let no_fast_hints: Vec<Update> = hints.iter().filter(|u| u.mode != Fast).copied().collect();
+                let restored = diff2.present(&mut canvas2, &[], &no_fast_hints, Ui, &[]);
+                // Every restored update is at a non-Fast mode (Ui or a stronger hint).
+                prop_assert!(
+                    restored.iter().all(|u| u.mode != Fast),
+                    "restored updates contain Fast: {restored:?} {mode:?}"
+                );
+                prop_assert_eq!(&diff2.prev, &canvas2.raw(), "prev after restore {mode:?}");
+                prop_assert!(!diff2.changed(&canvas2).any(), "clean after restore {mode:?}");
+                if has_fast {
+                    cx.collect("fast-restored");
+                }
+            }
+        })
+        .check();
+    }
+
+    /// Property 3 — planner coverage/ordering/permutation invariance: every
+    /// dirty tile (∩ bounds) is covered by an update of mode ≥ its tile mode
+    /// (or a forced update ≥ that containing it); every forced rect ∩ bounds
+    /// is covered by some output ≥ its mode; every output is non-empty and
+    /// ⊆ bounds; non-flashing outputs precede flashing ones; shuffling
+    /// hints/forced yields the same output set.
+    #[tear_pbt::test]
+    fn prop_planner_coverage_and_ordering() {
+        use tear_pbt::prelude::*;
+        let bounds_rect = r#gen::tuple((
+            r#gen::i32_range(0..=40),
+            r#gen::i32_range(0..=40),
+            r#gen::i32_range(1..=80),
+            r#gen::i32_range(1..=65),
+        ))
+        .map(|(x, y, w, h)| Rect::new(x, y, w, h));
+        let hints = r#gen::vec(prop_update_gen(-10..=90, -10..=70), 0..=3usize);
+        let forced = r#gen::vec(prop_update_gen(-10..=90, -10..=70), 0..=3usize);
+        let cols = r#gen::i32_range(1..=6);
+        let rows = r#gen::i32_range(1..=5);
+        let dirty = r#gen::vec(r#gen::bool(), 0..=30usize);
+        let default_mode = r#gen::constant_from([Fast, Ui, Page, Clean, Full]);
+        let tile_count = r#gen::tuple((cols, rows));
+        let scenes = r#gen::tuple((tile_count, dirty, bounds_rect, hints, default_mode, forced))
+            .map(|((c, r), dirty, bounds, hints, default, forced)| (c, r, dirty, bounds, hints, default, forced));
+        tear_pbt::property(
+            scenes,
+            |cx, (c, r, dirty_bits, bounds, hints, default, forced)| {
+                let _ = cx;
+                let n = (c * r) as usize;
+                let mut dirty = vec![false; n];
+                for (i, &d) in dirty_bits.iter().enumerate() {
+                    if i < n {
+                        dirty[i] = d;
+                    }
+                }
+                let tiles = Tiles { cols: c, rows: r, dirty: dirty.clone() };
+                let outputs = plan(&tiles, bounds, &hints, default, &forced);
+                // (c) outputs non-empty and inside bounds.
+                for u in &outputs {
+                    prop_assert!(!u.rect.is_empty(), "empty output {u:?} bounds={bounds:?}");
+                    prop_assert!(bounds.contains_rect(&u.rect), "output {u:?} escapes bounds {bounds:?}");
+                }
+                // (d) flashes last.
+                for pair in outputs.windows(2) {
+                    prop_assert!(
+                        !(pair[0].mode >= Clean && pair[1].mode < Clean),
+                        "flash before non-flash: {outputs:?}"
+                    );
+                }
+                // (a) dirty-tile coverage.
+                for row in 0..r {
+                    for col in 0..c {
+                        let idx = (row * c + col) as usize;
+                        if !dirty[idx] {
+                            continue;
+                        }
+                        let tile = tiles.tile_rect(col, row);
+                        let Some(cover) = tile.intersect(&bounds) else { continue };
+                        let want = tile_mode(tile, &hints, default);
+                        let covered = outputs.iter().any(|u| u.mode >= want && u.rect.contains_rect(&cover))
+                            || forced.iter().any(|f| f.mode >= want && f.rect.contains_rect(&tile));
+                        prop_assert!(
+                            covered,
+                            "dirty tile ({col},{row}) {tile:?} need >= {want:?} in bounds {bounds:?}; outputs={outputs:?} forced={forced:?} default={default:?}"
+                        );
+                    }
+                }
+                // (b) forced-rect coverage.
+                for f in &forced {
+                    let Some(fr) = f.rect.intersect(&bounds) else { continue };
+                    let covered = outputs.iter().any(|u| u.mode >= f.mode && u.rect.contains_rect(&fr));
+                    prop_assert!(
+                        covered,
+                        "forced {f:?} (∩bounds {fr:?}) uncovered; bounds={bounds:?} outputs={outputs:?} hints={hints:?} default={default:?} dirty={dirty:?}"
+                    );
+                }
+                // (e) permutation invariance of the output SET.
+                let mut rev_hints = hints.clone();
+                rev_hints.reverse();
+                let mut rev_forced = forced.clone();
+                rev_forced.reverse();
+                let shuffled = plan(&tiles, bounds, &rev_hints, default, &rev_forced);
+                prop_assert_eq!(
+                    sorted_updates(outputs.clone()),
+                    sorted_updates(shuffled),
+                    "hints/forced order changed output set; bounds={bounds:?} default={default:?}"
+                );
+            },
+        )
+        .check();
+    }
+
+    /// Property 4 — `merge_touching` fixpoint/geometry: same-mode outputs
+    /// never touch; every input pixel stays covered; merging is idempotent;
+    /// and permuting the input (reverse / swap_remove-style reordering) yields
+    /// the same set of boxes whenever all rects are non-empty. Empty rects
+    /// are excluded from the permutation claim: `merge_touching` treats an
+    /// empty rect as the identity element of `Rect::union`, so which empty
+    /// rect survives a merge is order-dependent (see the xfail example).
+    #[tear_pbt::test]
+    fn prop_merge_touching_fixpoint_and_geometry() {
+        use tear_pbt::prelude::*;
+        let modes = r#gen::constant_from([Ui, Page]);
+        let nonempty = r#gen::tuple((
+            r#gen::i32_range(-5..=30),
+            r#gen::i32_range(-5..=30),
+            r#gen::i32_range(1..=25),
+            r#gen::i32_range(1..=25),
+            modes.clone(),
+        ))
+        .map(|(x, y, w, h, mode)| Update { rect: Rect::new(x, y, w, h), mode });
+        let cases = r#gen::vec(nonempty, 0..=7usize);
+        tear_pbt::property(cases, |cx, input| {
+            let _ = cx;
+            let mut out = input.clone();
+            merge_touching(&mut out);
+            // (a) pairwise same-mode outputs never touch.
+            for i in 0..out.len() {
+                for j in (i + 1)..out.len() {
+                    if out[i].mode == out[j].mode {
+                        prop_assert!(
+                            !prop_touch(&out[i].rect, &out[j].rect),
+                            "same-mode outputs touch: {:?} vs {:?}; input={input:?}",
+                            out[i],
+                            out[j]
+                        );
+                    }
+                }
+            }
+            // (b) coverage: every input pixel inside some same-mode output.
+            for u in &input {
+                for y in u.rect.y..u.rect.bottom() {
+                    for x in u.rect.x..u.rect.right() {
+                        let covered =
+                            out.iter().any(|o| o.mode == u.mode && o.rect.contains(crate::geom::Point::new(x, y)));
+                        prop_assert!(covered, "pixel ({x},{y}) of {u:?} lost; out={out:?}");
+                    }
+                }
+            }
+            // (c) idempotent.
+            let mut again = out.clone();
+            merge_touching(&mut again);
+            prop_assert_eq!(sorted_updates(again), sorted_updates(out.clone()), "not idempotent; input={input:?}");
+            // (d) permutation-invariant as a set (reversed order).
+            let mut rev = input.clone();
+            rev.reverse();
+            merge_touching(&mut rev);
+            prop_assert_eq!(
+                sorted_updates(rev),
+                sorted_updates(out.clone()),
+                "permutation changed merge result; input={input:?}"
+            );
+        })
+        .check();
+    }
+
+    /// KNOWN BUG (layout.rs:50-59 `Rect::union`, via damage.rs:431-457
+    /// `merge_touching`): with empty rects the merge is order-dependent,
+    /// because `Rect::union` returns the other operand as stored when one
+    /// side is empty. Two crossing empty rects (a horizontal line and a
+    /// vertical line) touch, so whichever comes first absorbs the other and
+    /// the survivor's shape is the *other* rect's — reversing the input
+    /// keeps a different empty. The planner itself never feeds empty rects
+    /// here (changed runs and clipped forced rects are non-empty), so this
+    /// is latent; the property pins the crossing-lines shape with an explicit
+    /// assert (expected to fail until `union`/`merge_touching` handle empties).
+    #[tear_pbt::test]
+    #[should_panic(expected = "Minimal counterexample")]
+    fn prop_merge_touching_empty_rect_permutation_xfail() {
+        use tear_pbt::prelude::*;
+        // The crossing-lines shape, with a small random solid rect alongside to
+        // keep the random phase exploring around it.
+        let any_rect = r#gen::tuple((
+            r#gen::i32_range(-5..=20),
+            r#gen::i32_range(-5..=20),
+            r#gen::i32_range(0..=20),
+            r#gen::i32_range(0..=20),
+            r#gen::constant_from([Ui, Page]),
+        ))
+        .map(|(x, y, w, h, mode)| Update { rect: Rect::new(x, y, w, h), mode });
+        let cases =
+            r#gen::tuple((r#gen::vec(any_rect, 0..=4usize), r#gen::i32_range(-5..=25), r#gen::i32_range(-5..=25)));
+        tear_pbt::property(cases, |cx, (mut input, px, py)| {
+            let _ = cx;
+            // Always include the crossing empty pair (the pinned bug shape) so
+            // the failure is found on every run, whatever the randoms draw.
+            input.push(Update { rect: Rect::new(px, py, 8, 0), mode: Ui });
+            input.push(Update { rect: Rect::new(px + 2, py, 0, 3), mode: Ui });
+            let mut base = input.clone();
+            merge_touching(&mut base);
+            let mut rev = input.clone();
+            rev.reverse();
+            merge_touching(&mut rev);
+            prop_assert_eq!(
+                sorted_updates(rev),
+                sorted_updates(base),
+                "merge result depends on input order (empty rects involved?); input={input:?}"
+            );
+        })
+        // Minimal counterexample (all Ui): emptyH=(-1,9,8,0) and emptyV=(1,9,0,3)
+        // cross at (1,9), so they touch; [emptyH, emptyV] keeps emptyV while
+        // [emptyV, emptyH] keeps emptyH. As a generated case that is
+        // (Vec::new(), -1, 9); the random rects only add noise around the shape.
+        .xfail_example((Vec::new(), -1, 9))
+        .failure_dir("none")
+        .check();
+    }
+
     #[test]
     fn skipped_rects_drop_unaligned_forced_full_edges() {
         let (mut canvas, mut diff) = setup();

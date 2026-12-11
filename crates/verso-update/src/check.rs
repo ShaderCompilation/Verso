@@ -349,7 +349,9 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Archive, Component, FORMAT, FileEntry, MODE_EXEC, MODE_FILE, component_hash, sha256_hex};
+    use crate::{
+        Archive, Component, FORMAT, FileEntry, InstalledComponent, MODE_EXEC, MODE_FILE, component_hash, sha256_hex,
+    };
 
     fn v(s: &str) -> Version {
         s.parse().unwrap()
@@ -685,5 +687,391 @@ mod tests {
         assert_eq!(rows(&offered, Some(&behind))[1], row("fonts-serif", UpdateFirst));
         // No check yet: no rows.
         assert!(rows(&State::default(), Some(&installed)).is_empty());
+    }
+
+    // --- Tear PBT: auto_check_due, evaluate, State transitions ---
+
+    /// Tear prelude, brought in inside the module so the plain tests above
+    /// keep their `use super::*` shape.
+    use tear_pbt::prelude::*;
+
+    /// `now`, biased to land near the two windows so boundaries collide.
+    fn due_now_gen() -> Gen<u64> {
+        r#gen::frequency([
+            (2, r#gen::u64_range(0..=10u64)),
+            (
+                2,
+                r#gen::constant_from([
+                    CHECK_EVERY - 1,
+                    CHECK_EVERY,
+                    CHECK_EVERY + 1,
+                    RETRY_AFTER - 1,
+                    RETRY_AFTER,
+                    RETRY_AFTER + 1,
+                ]),
+            ),
+            (1, r#gen::u64_range(0..=40_000u64)),
+        ])
+    }
+
+    /// A timestamp near `now`: some exact boundary neighborhood, some small
+    /// span, some absolute small values (which are often in the future).
+    fn due_time_gen(now: u64) -> Gen<Option<u64>> {
+        let base = now;
+        let near = r#gen::constant_from([0i64, 1, -1, 2, -2]).map(move |d| {
+            let t = base as i64 + d;
+            if t < 0 { 0 } else { t as u64 }
+        });
+        let window_edge = r#gen::tuple((r#gen::constant_from([CHECK_EVERY, RETRY_AFTER]), r#gen::i32_range(-2..=2)))
+            .map(move |(w, d)| {
+                let t = base as i64 - w as i64 + d as i64;
+                if t < 0 { 0 } else { t as u64 }
+            });
+        let small_span = r#gen::u64_range(0..=40_000u64);
+        let inner = r#gen::frequency([(3, near), (3, window_edge), (2, small_span), (1, r#gen::constant(0u64))]);
+        r#gen::frequency([(3, inner.map(Some)), (1, r#gen::constant(None))])
+    }
+
+    // Due exactly when neither timestamp is recent: nothing counts as recent
+    // if it is absent, in the future, or at least its window old
+    // (CHECK_EVERY for a success, RETRY_AFTER for an attempt). Boundary:
+    // age == window means due again.
+    #[tear_pbt::test]
+    fn auto_check_due_matches_its_windows() {
+        let cases = due_now_gen().flat_map(|now| {
+            let checked = due_time_gen(now);
+            let attempted = due_time_gen(now);
+            r#gen::tuple((checked, attempted, r#gen::constant(now)))
+                .map(|(checked, attempted, now)| (checked, attempted, now))
+        });
+        property(cases, |cx, (checked, attempted, now)| {
+            let state = State { checked, attempted, ..State::default() };
+            let recent_checked = checked.is_some_and(|t| t <= now && now - t < CHECK_EVERY);
+            let recent_attempted = attempted.is_some_and(|t| t <= now && now - t < RETRY_AFTER);
+            let expected = !recent_checked && !recent_attempted;
+            if recent_checked {
+                cx.collect("checked-recent");
+            }
+            if recent_attempted {
+                cx.collect("attempted-recent");
+            }
+            if expected {
+                cx.collect("due");
+            }
+            prop_assert_eq!(
+                auto_check_due(&state, now),
+                expected,
+                "checked={checked:?} attempted={attempted:?} now={now}"
+            );
+            // A check that just succeeded (checked == attempted == now) is
+            // never due at the same instant.
+            if checked == Some(now) {
+                prop_assert!(!auto_check_due(&state, now));
+            }
+            // Symmetry sanity: with both absent, always due.
+            prop_assert!(auto_check_due(&State::default(), now));
+        })
+        .check();
+    }
+
+    /// A component for the evaluate oracle: id from a small pool, hash from a
+    /// small pool (so installed-vs-manifest collisions are common), one file
+    /// whose size drives the unpacked sum.
+    fn oracle_component_gen() -> Gen<Component> {
+        let id = r#gen::constant_from(["app", "fonts", "wordforms-ru", "scriptlet"]);
+        let hash = r#gen::constant_from(["h0", "h1"]);
+        let required = r#gen::bool();
+        let min_app = r#gen::option(r#gen::constant_from([v("0.2.0"), v("0.3.0"), v("0.4.0")]));
+        let archive_size = r#gen::u64_range(0..=3u64);
+        let file_size = r#gen::u64_range(0..=5u64);
+        r#gen::tuple((id, hash, required, min_app, archive_size, file_size)).map(
+            |(id, hash, required, min_app, archive_size, file_size)| Component {
+                id: id.to_string(),
+                hash: hash.to_string(),
+                required,
+                min_app,
+                install: "verso".to_string(),
+                name: String::new(),
+                description: String::new(),
+                archive: Archive { url: "x.tar.gz".to_string(), size: archive_size, sha256: "0".repeat(64) },
+                files: vec![FileEntry {
+                    path: format!("{id}.bin"),
+                    size: file_size,
+                    sha256: sha256_hex(id.as_bytes()),
+                    mode: MODE_FILE,
+                }],
+            },
+        )
+    }
+
+    /// A manifest with unique ids, plus the installed record, the app version
+    /// and the newest-seen version drawn from a small pool.
+    fn evaluate_case_gen() -> Gen<(Manifest, Option<Installed>, Version, Option<Version>)> {
+        let comps = r#gen::unique_vec_by(oracle_component_gen(), 1..=3usize, |c| c.id.clone());
+        let manifest_version = r#gen::constant_from([v("0.2.0"), v("0.3.0"), v("0.4.0")]);
+        let app = r#gen::constant_from([v("0.2.0"), v("0.3.0")]);
+        let installed_version = r#gen::constant_from([v("0.2.0"), v("0.3.0"), v("0.4.0")]);
+        let has_installed = r#gen::bool();
+        let seen = r#gen::option(r#gen::constant_from([v("0.2.0"), v("0.3.0"), v("0.4.0"), v("0.5.0")]));
+        let details = r#gen::constant_from(["", "Some details"]);
+        r#gen::tuple((comps, manifest_version, app, installed_version, has_installed, seen, details)).map(
+            |(comps, manifest_version, app, installed_version, has_installed, seen, details)| {
+                let manifest = Manifest {
+                    format: FORMAT,
+                    version: manifest_version.clone(),
+                    released: "2026-12-01".to_string(),
+                    notes: "notes".to_string(),
+                    details: details.to_string(),
+                    components: comps.clone(),
+                };
+                let installed = if has_installed {
+                    // Record the same ids with hashes that collide with the
+                    // manifest's often (both pools are {h0, h1}).
+                    let components = comps
+                        .iter()
+                        .map(|c| InstalledComponent {
+                            id: c.id.clone(),
+                            hash: c.hash.clone(),
+                            install: c.install.clone(),
+                            files: c.files.iter().map(|f| f.path.clone()).collect(),
+                        })
+                        .collect();
+                    Some(Installed { format: FORMAT, version: installed_version, dev: false, components })
+                } else {
+                    None
+                };
+                (manifest, installed, app, seen)
+            },
+        )
+    }
+
+    // evaluate's decision order, restated as an oracle: Stale first, then
+    // UpToDate for a manifest not newer than current, then the changed set
+    // (required-or-installed, hash differs) in manifest order, then
+    // NeedsNewerApp for the first changed component past app_after.
+    #[tear_pbt::test]
+    fn evaluate_matches_its_decision_order() {
+        property(evaluate_case_gen(), |cx, (manifest, installed, app, seen)| {
+            let result = evaluate(&manifest, installed.as_ref(), &app, seen.as_ref());
+            let current = installed.as_ref().map_or(&app, |i| &i.version);
+
+            // Oracle, mirroring the documented decision order.
+            let expected: Result<Outcome, Refusal> = if let Some(seen) = &seen {
+                if manifest.version < *seen {
+                    Err(Refusal::Stale { offered: manifest.version.clone(), seen: seen.clone() })
+                } else if manifest.version <= *current {
+                    Ok(Outcome::UpToDate)
+                } else {
+                    evaluate_oracle_rest(&manifest, installed.as_ref(), &app)
+                }
+            } else if manifest.version <= *current {
+                Ok(Outcome::UpToDate)
+            } else {
+                evaluate_oracle_rest(&manifest, installed.as_ref(), &app)
+            };
+
+            match (&result, &expected) {
+                (Ok(Outcome::Available(o)), Ok(Outcome::Available(e))) => {
+                    cx.collect("available");
+                    prop_assert_eq!(&o.version, &e.version);
+                    prop_assert_eq!(&o.released, &e.released);
+                    prop_assert_eq!(&o.notes, &e.notes);
+                    prop_assert_eq!(&o.components, &e.components);
+                    prop_assert_eq!(o.download, e.download);
+                    prop_assert_eq!(o.unpacked, e.unpacked);
+                    // Offer hygiene: a newer version, listed components.
+                    prop_assert!(o.version > *current);
+                    prop_assert!(!o.components.is_empty());
+                }
+                (Ok(Outcome::UpToDate), Ok(Outcome::UpToDate)) => cx.collect("uptodate"),
+                (Err(r), Err(e)) => {
+                    cx.collect("refused");
+                    prop_assert_eq!(r, e);
+                }
+                _ => prop_assert!(false, "evaluate {result:?} != oracle {expected:?}"),
+            }
+
+            // Stale is checked first: whenever the manifest is older than
+            // seen, the answer is Stale whatever else holds.
+            if let Some(seen) = &seen
+                && manifest.version < *seen
+            {
+                cx.collect("stale-first");
+                prop_assert!(matches!(result, Err(Refusal::Stale { .. })));
+            }
+
+            // Fixed point: a device already at this manifest (installed from
+            // it, all ids) sees UpToDate, for any app/seen that does not make
+            // the manifest itself stale.
+            let all_ids: Vec<&str> = manifest.components.iter().map(|c| c.id.as_str()).collect();
+            let from_manifest = Installed::from_manifest(&manifest, &all_ids, false);
+            let fixed = evaluate(&manifest, Some(&from_manifest), &app, seen.as_ref());
+            if seen.as_ref().is_none_or(|s| manifest.version >= *s) {
+                prop_assert_eq!(fixed, Ok(Outcome::UpToDate), "installed-from-manifest must be up to date");
+            }
+        })
+        .check();
+    }
+
+    /// The part of the oracle after the Stale and not-newer guards: changed
+    /// set, NeedsNewerApp against app_after, then the offer.
+    fn evaluate_oracle_rest(
+        manifest: &Manifest,
+        installed: Option<&Installed>,
+        app: &Version,
+    ) -> Result<Outcome, Refusal> {
+        let changed: Vec<&Component> = manifest
+            .components
+            .iter()
+            .filter(|c| match installed.and_then(|i| i.component(&c.id)) {
+                Some(had) => had.hash != c.hash,
+                None => c.required,
+            })
+            .collect();
+        if changed.is_empty() {
+            return Ok(Outcome::UpToDate);
+        }
+        let app_after = if changed.iter().any(|c| c.id == APP) { &manifest.version } else { app };
+        if let Some(c) = changed.iter().find(|c| c.min_app.as_ref().is_some_and(|min| min > app_after)) {
+            return Err(Refusal::NeedsNewerApp { component: c.id.clone(), min_app: c.min_app.clone().unwrap() });
+        }
+        Ok(Outcome::Available(Offer {
+            version: manifest.version.clone(),
+            released: manifest.released.clone(),
+            notes: manifest.shown_notes().to_owned(),
+            components: changed.iter().map(|c| c.id.clone()).collect(),
+            download: changed.iter().map(|c| c.archive.size).sum(),
+            unpacked: changed.iter().flat_map(|c| &c.files).map(|f| f.size).sum(),
+        }))
+    }
+
+    /// One generated operation on a `State`.
+    #[derive(Debug, Clone)]
+    enum StateOp {
+        Success { version: Version, now: u64 },
+        Failure { now: u64 },
+        Skip(Version),
+        Postpone(u64),
+    }
+
+    fn state_op_gen() -> Gen<StateOp> {
+        let version = r#gen::constant_from([v("0.2.0"), v("0.3.0"), v("0.4.0")]);
+        let now = r#gen::u64_range(0..=5u64);
+        r#gen::one_of([
+            r#gen::tuple((version.clone(), now.clone())).map(|(version, now)| StateOp::Success { version, now }),
+            now.clone().map(|now| StateOp::Failure { now }),
+            version.map(StateOp::Skip),
+            now.map(StateOp::Postpone),
+        ])
+    }
+
+    /// A manifest at `version` with an optional component, for record_success.
+    fn state_manifest(version: &Version) -> Manifest {
+        let mut m = release(&version.to_string(), &[("app", "x"), ("wordforms-ru", "y")]);
+        m.components[1].required = false;
+        m
+    }
+
+    // State transitions over generated op sequences: success stamps
+    // checked == attempted == now and clears the error; failure touches only
+    // attempted/error; newest_seen never decreases; skip is idempotent;
+    // is_postponed means postponed at/after the last success; notice implies
+    // update, not skipped, not postponed, and a newer version. Plus the
+    // serde round-trip preserves the state.
+    #[tear_pbt::test]
+    fn state_transitions_keep_their_invariants() {
+        let ops = r#gen::vec(state_op_gen(), 0..=6usize);
+        let current = r#gen::constant_from([v("0.2.0"), v("0.3.0"), v("0.4.0")]);
+        let cases = r#gen::tuple((ops, current));
+        property(cases, |cx, (ops, current)| {
+            let mut state = State::default();
+            let mut prev_newest: Option<Version> = None;
+            for op in &ops {
+                let before = state.clone();
+                match op {
+                    StateOp::Success { version, now } => {
+                        let manifest = state_manifest(version);
+                        let outcome = if *version > current {
+                            Outcome::Available(Offer {
+                                version: version.clone(),
+                                released: "2026-12-01".to_string(),
+                                notes: "n".to_string(),
+                                components: vec!["app".to_string()],
+                                download: 1,
+                                unpacked: 2,
+                            })
+                        } else {
+                            Outcome::UpToDate
+                        };
+                        state.record_success(&manifest, outcome, &current, *now);
+                        cx.collect("success");
+                        prop_assert_eq!(state.checked, Some(*now));
+                        prop_assert_eq!(state.attempted, Some(*now));
+                        prop_assert_eq!(state.error, None);
+                        let expected_newest = if before.newest_seen.as_ref().is_none_or(|s| version > s) {
+                            Some(version.clone())
+                        } else {
+                            before.newest_seen.clone()
+                        };
+                        prop_assert_eq!(state.newest_seen, expected_newest);
+                    }
+                    StateOp::Failure { now } => {
+                        cx.collect("failure");
+                        state.record_failure("boom".to_string(), *now);
+                        prop_assert_eq!(state.attempted, Some(*now));
+                        prop_assert_eq!(state.error.as_deref(), Some("boom"));
+                        prop_assert_eq!(state.checked, before.checked);
+                        prop_assert_eq!(state.available, before.available);
+                        prop_assert_eq!(state.newest_seen, before.newest_seen);
+                        prop_assert_eq!(state.skipped, before.skipped);
+                        prop_assert_eq!(state.postponed, before.postponed);
+                        prop_assert_eq!(state.modules, before.modules);
+                        prop_assert_eq!(state.woke_wifi, before.woke_wifi);
+                    }
+                    StateOp::Skip(version) => {
+                        cx.collect("skip");
+                        state.skip(version);
+                        prop_assert!(state.is_skipped(version));
+                        prop_assert_eq!(
+                            state.skipped.iter().filter(|v| *v == version).count(),
+                            1,
+                            "skip is idempotent"
+                        );
+                        let after_first = state.clone();
+                        state.skip(version);
+                        prop_assert_eq!(state, after_first, "second skip changes nothing");
+                    }
+                    StateOp::Postpone(now) => {
+                        cx.collect("postpone");
+                        state.postpone(*now);
+                        prop_assert_eq!(state.postponed, Some(*now));
+                    }
+                }
+                // newest_seen is monotone non-decreasing.
+                if let (Some(new_newest), Some(prev)) = (&state.newest_seen, &prev_newest) {
+                    prop_assert!(new_newest >= prev, "newest_seen decreased {prev} -> {new_newest}");
+                }
+                prev_newest = state.newest_seen.clone();
+                // is_postponed ⇔ postponed at/after the last successful check
+                // (or no successful check yet).
+                let expected_postponed =
+                    state.postponed.is_some_and(|later| state.checked.is_none_or(|checked| checked <= later));
+                prop_assert_eq!(state.is_postponed(), expected_postponed);
+                // notice(cur) ⇒ update(cur) the same offer, not skipped, not
+                // postponed, strictly newer than cur.
+                if let Some(offer) = state.notice(&current) {
+                    let updated = state.update(&current).expect("notice implies update");
+                    prop_assert_eq!(updated, offer);
+                    prop_assert!(!state.is_skipped(&offer.version));
+                    prop_assert!(!state.is_postponed());
+                    prop_assert!(offer.version > current);
+                }
+            }
+            // Round-trip: parse(to_vec(s)) == s.
+            let json = serde_json::to_vec(&state).unwrap();
+            prop_assert_eq!(State::parse(&json).unwrap(), state, "state serde round-trip");
+        })
+        .runs(200)
+        .check();
     }
 }
