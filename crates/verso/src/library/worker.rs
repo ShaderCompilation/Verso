@@ -447,6 +447,14 @@ impl Worker {
     pub fn sleep_cover_pending(&self) -> bool {
         self.state().sleep_cover_request.is_some()
     }
+    /// The book whose sleep cover a pending prepare is for, if it names one.
+    #[cfg(test)]
+    pub fn sleep_cover_book(&self) -> Option<String> {
+        match &self.state().sleep_cover_request {
+            Some(SleepCoverRequest::Book(book)) => Some(book.id.clone()),
+            _ => None,
+        }
+    }
     /// Whether a sleep-picture pass is pending, as [`Self::prepare_sleep_pictures`] leaves it.
     #[cfg(test)]
     pub fn sleep_pictures_pending(&self) -> bool {

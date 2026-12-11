@@ -309,7 +309,8 @@ impl Books {
 
     /// A library book's title, author, annotation identity and records in
     /// saved order, or the error response: 404 for an unknown book or one
-    /// without highlights.
+    /// without highlights. Only the library index is looked in, which keeps
+    /// the user guide's highlights (`crate::guide`) out of the web app.
     fn book_highlights(&self, id: &str) -> Result<(String, String, String, Collection), Response> {
         let index = self.library.current();
         let Some(book) = index.books.iter().find(|b| b.available && b.id == id) else {

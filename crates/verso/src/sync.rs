@@ -199,7 +199,8 @@ pub fn fresh(remote: &Remote, ours: &str, seen: Option<&Seen>, pushed: u64) -> b
 }
 
 /// Formats a position syncs for: EPUB's XPointers, and the page of a PDF
-/// or comic (CBZ, CBT).
+/// or comic (CBZ, CBT). Leaving out Markdown also keeps the user guide
+/// (`crate::guide`) from syncing.
 pub fn syncable(path: &Path) -> bool {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
     ["epub", "pdf", "cbz", "cbt"].iter().any(|known| ext.eq_ignore_ascii_case(known))

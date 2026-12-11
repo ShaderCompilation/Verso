@@ -66,7 +66,8 @@ impl Reader {
     /// Marks the book finished through the position writer, unless it
     /// already is (and isn't being re-read).
     fn mark_finished(&mut self) {
-        if self.finished && !self.rereading {
+        // The user guide is never finished (`crate::guide`).
+        if self.finished && !self.rereading || crate::guide::is(&self.id) {
             return;
         }
         self.finished = true;

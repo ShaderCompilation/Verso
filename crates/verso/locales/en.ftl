@@ -1029,6 +1029,8 @@ help-run-setup-note = The first-time pages again: library folders, turning pages
 help-create-report-note = A text file with the version, settings and recent log, for a bug report. Book names are left out.
 help-kw-setup = first-time, welcome
 help-kw-report = bug, log, feedback, support
+# The user guide's title in the reader. The guide is in English, so this one is never translated.
+user-guide-title = Verso User Guide
 library-preview-stack = Stack
 library-preview-latest = Latest
 library-preview-icon = Icon

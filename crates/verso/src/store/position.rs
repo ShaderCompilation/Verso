@@ -139,12 +139,17 @@ struct StoreBackend {
     /// bring it back, so they stop.
     removed: bool,
     stats: Recorder,
+    /// The user guide (`crate::guide`): its own state is kept, but nothing
+    /// derived about it (Home, the opened order, statistics, the global
+    /// reading speed, the finished status).
+    guide: bool,
 }
 impl StoreBackend {
     fn new(store: Store, id: String) -> Self {
         let stats = Recorder::new(store.root(), id.clone());
         let opened_at = store.book_saves();
-        Self { store, id, fresh_open: true, home_dirty: false, cached: None, opened_at, removed: false, stats }
+        let guide = crate::guide::is(&id);
+        Self { store, id, fresh_open: true, home_dirty: false, cached: None, opened_at, removed: false, stats, guide }
     }
     /// The book's state to change and write back while the returned lock is
     /// held, so no external write lands in between (`Store::lock_books`).
@@ -190,14 +195,15 @@ impl Backend for StoreBackend {
         result?;
         // Update Home on the first presented save of an open session so this
         // book becomes the resume book; routine page turns defer Home until Flush.
-        if self.fresh_open {
-            if let Some((state, _)) = &self.cached {
+        if std::mem::replace(&mut self.fresh_open, false) {
+            if let Some((state, _)) = &self.cached
+                && !self.guide
+            {
                 self.store.sync_home(&self.id, state);
             }
-            self.fresh_open = false;
             self.home_dirty = false;
         } else {
-            self.home_dirty = true;
+            self.home_dirty = !self.guide;
         }
         Ok(())
     }
@@ -219,6 +225,9 @@ impl Backend for StoreBackend {
         }
     }
     fn seed(&mut self, speed: &ReadingSpeed) -> Result<()> {
+        if self.guide {
+            return Ok(());
+        }
         self.store.save_reading_speed(speed)
     }
     fn language(&mut self, detected: &DetectedLanguage) -> Result<()> {
@@ -265,6 +274,9 @@ impl Backend for StoreBackend {
         self.write(state, generation, lock)
     }
     fn status(&mut self, status: Status) -> Result<()> {
+        if self.guide {
+            return Ok(());
+        }
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         let old = state.clone();
         let changed = match status {
@@ -294,6 +306,9 @@ impl Backend for StoreBackend {
         Ok(())
     }
     fn stats(&mut self, sittings: &[Sitting]) -> Result<()> {
+        if self.guide {
+            return Ok(());
+        }
         self.stats.write_sessions(sittings)?;
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         let mut stats = state.stats.take().unwrap_or_default();
@@ -1072,6 +1087,63 @@ mod tests {
         writer.save(turn(1, 1000, 103))?;
         writer.flush()?;
         assert!(!store.book_path("other").exists());
+        Ok(())
+    }
+    #[test]
+    fn the_guide_keeps_its_place_and_changes_nothing_else() -> Result<()> {
+        use crate::stats::{Dated, Day, Totals};
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().to_path_buf();
+        let store = Store::at(root.clone());
+        // A library book with Home, the opened order and statistics on disk.
+        let book = crate::library::selection_tests::book(5);
+        store.select_home_book(&book);
+        let writer = Writer::new(store.clone(), book.id.clone(), Waker::new(|| {}));
+        writer.save(presented(3))?;
+        writer.flush()?;
+        drop(writer);
+        // Every file but the guide's own record.
+        fn files(dir: &std::path::Path, out: &mut std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    files(&path, out);
+                } else {
+                    out.insert(path.clone(), std::fs::read(&path).unwrap());
+                }
+            }
+        }
+        let others = || {
+            let mut out = std::collections::BTreeMap::new();
+            files(&root, &mut out);
+            out.remove(&store.book_path(crate::guide::ID));
+            out
+        };
+        let before = others();
+        let writer = Writer::new(store.clone(), crate::guide::ID.into(), Waker::new(|| {}));
+        writer.stats_title(Title { title: "Verso User Guide".into(), authors: String::new() });
+        writer.seed(ReadingSpeed { chars_per_sec: 20.0, samples: 50 });
+        let day = Day::parse("2026-11-24").unwrap();
+        let sitting = Sitting {
+            key: 0,
+            dated: Some(Dated { day, start: day.start(0) + 3600, end: day.start(0) + 4200, tz_offset_mins: 0 }),
+            totals: Totals { secs: 600, pages: 10, chars: 0, timed_secs: 0 },
+        };
+        writer.save(presented(8))?;
+        writer.stats(vec![sitting]);
+        writer.save(presented(9))?;
+        writer.status(Status::Finished(500));
+        writer.flush()?;
+        drop(writer);
+        assert_eq!(others(), before, "Home, the opened order, statistics and the reading speed are unchanged");
+        let state = store.book(crate::guide::ID);
+        assert_eq!((state.position.0.as_str(), state.finished, state.stats.is_none()), ("page-9", false, true));
+        // Opened again, it starts where it was.
+        let writer = Writer::new(store.clone(), crate::guide::ID.into(), Waker::new(|| {}));
+        writer.save(presented(10))?;
+        writer.flush()?;
+        assert_eq!(store.book(crate::guide::ID).page, 10);
+        assert_eq!(others(), before);
         Ok(())
     }
 }

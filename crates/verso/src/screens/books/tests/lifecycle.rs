@@ -1087,3 +1087,40 @@ fn complete_snapshot_fills_open_reader_next_book_and_relayout_keeps_it() -> anyh
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn the_guide_reopens_by_path_and_stays_off_home_and_the_sleep_cover() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("guide")?;
+    store.select_home_book(&store.library().books[0]);
+    let derived = || ["home.json", "opened.json"].map(|f| std::fs::read(root.join(f)).ok());
+    let before = derived();
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let worker = Rc::new(Worker::stub());
+    let mut books = Books::with_library(&t, screen, worker.clone(), store.clone(), Some(LibraryWorker::stub()));
+    books.open_guide(&t);
+    assert_eq!(books.open_book_id(), Some(crate::guide::ID));
+    assert_eq!(books.library.sleep_cover_book(), None, "the guide never becomes the sleep cover");
+    // A passcode wake saves the screens in the marker; the next start and a
+    // relayout both reopen the guide, which isn't in the library, by its path.
+    let mut state = RelayoutState::default();
+    books.relayout_state(&mut state);
+    let temp = tempfile::tempdir()?;
+    super::super::resume::save(temp.path(), &state)?;
+    let state = super::super::resume::take(temp.path()).unwrap();
+    assert_eq!(state.open_book.as_deref(), Some(crate::guide::ID));
+    books.on_quit()?;
+    drop(books);
+    let mut books = Books::with_library(&t, screen, worker, store.clone(), Some(LibraryWorker::stub()));
+    books.reopen_after_relayout(&state, &t, None);
+    assert_eq!(books.open_book_id(), Some(crate::guide::ID));
+    assert_eq!(books.library.sleep_cover_book(), None);
+    // Closing it leaves the opened order alone.
+    with_cx(&t, screen, |cx| books.returned(cx));
+    assert!(books.reader.is_none() && !books.opened_touched);
+    books.on_quit()?;
+    drop(books);
+    assert_eq!(derived(), before, "Home and the opened order are unchanged");
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
