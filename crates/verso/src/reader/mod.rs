@@ -9,6 +9,7 @@ use crate::document::{
 use crate::geom::{Point, Rect};
 use crate::platform::RefreshMode;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -106,6 +107,149 @@ pub fn chapter(toc: &[TocEntry], page: usize) -> Option<usize> {
 pub fn next_chapter(toc: &[TocEntry], page: usize) -> Option<usize> {
     let after = toc.partition_point(|c| c.page <= page);
     (after < toc.len()).then_some(after)
+}
+
+/// What a chapter is called where Verso names it (bars, menu, search,
+/// highlights): its contents title, led by the enclosing entry's title when
+/// its own is only a number among its siblings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChapterName<'a> {
+    /// The enclosing entry's own name, itself led by its part when it is
+    /// numbered too ("Book One · I").
+    pub parent: Option<Cow<'a, str>>,
+    pub title: &'a str,
+}
+impl<'a> ChapterName<'a> {
+    pub const SEPARATOR: &'static str = " · ";
+    /// "Parent · Title", the title alone, or the parent alone for an
+    /// untitled entry.
+    pub fn full(&self) -> Cow<'a, str> {
+        match &self.parent {
+            Some(parent) if self.title.is_empty() => parent.clone(),
+            Some(parent) => Cow::Owned(format!("{parent}{}{}", Self::SEPARATOR, self.title)),
+            None => Cow::Borrowed(self.title),
+        }
+    }
+}
+
+/// The name of contents entry `i`. Chapters track the deepest entry, so in
+/// an omnibus (Volume → Novel → Chapter) "Глава 8" says nothing on its own:
+/// it gets the novel's title in front. Named chapters, as in The Lord of the
+/// Rings (Volume → Book → "The Shadow of the Past"), keep their title alone.
+pub fn chapter_name(toc: &[TocEntry], i: usize) -> ChapterName<'_> {
+    let entry = &toc[i];
+    // An untitled entry goes by its part's name alone.
+    let blank = entry.title.trim().is_empty();
+    let parent = if blank || numbered_title(toc, i) {
+        let j = toc[..i].iter().rposition(|e| e.level < entry.level);
+        // A parent that is only a number ("9" over "10" in broken contents)
+        // adds nothing.
+        j.map(|j| chapter_name(toc, j).full()).filter(|p| !title_words(p).0.is_empty())
+    } else {
+        None
+    };
+    ChapterName { parent, title: if blank { "" } else { &entry.title } }
+}
+
+/// The full name of the chapter around `page`; None before the first one.
+pub fn chapter_title(toc: &[TocEntry], page: usize) -> Option<Cow<'_, str>> {
+    chapter(toc, page).map(|i| chapter_name(toc, i).full())
+}
+
+/// Whether entry `i`'s title only numbers it among its siblings: "8" or
+/// "IV" alone, the same words as a neighbour once numbers go ("Глава 7",
+/// "Глава 8"), or a short title sharing its first word with its neighbours
+/// ("Глава седьмая", "Глава восьмая"). Only the two
+/// nearest siblings on each side are compared, so a call stays cheap.
+fn numbered_title(toc: &[TocEntry], i: usize) -> bool {
+    let level = toc[i].level;
+    let (own, numbered) = title_words(&toc[i].title);
+    if own.is_empty() {
+        return numbered;
+    }
+    let near = |entries: &mut dyn Iterator<Item = &TocEntry>| -> Vec<Vec<String>> {
+        entries
+            .take_while(|e| e.level >= level)
+            .filter(|e| e.level == level)
+            .take(2)
+            .map(|e| title_words(&e.title).0)
+            .collect()
+    };
+    let mut siblings = near(&mut toc[..i].iter().rev());
+    siblings.extend(near(&mut toc[i + 1..].iter()));
+    if numbered {
+        return siblings.contains(&own);
+    }
+    // Spelled-out numbers ("Chapter Nineteen", "Chapter Twenty-One"): a
+    // short title whose first word its nearest siblings share. Two short
+    // named chapters ("The Siege", "The Ride") can look alike, so this takes
+    // at least two siblings, all agreeing.
+    let short = |words: &[String]| (2..=3).contains(&words.len());
+    short(&own) && siblings.len() >= 2 && siblings.iter().all(|s| short(s) && s[0] == own[0] && *s != own)
+}
+
+/// A title's words in lower case without its numbers (digits, and Roman
+/// numerals written in capitals), and whether it had any.
+fn title_words(title: &str) -> (Vec<String>, bool) {
+    let mut numbered = false;
+    let words = title
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .filter(|w| {
+            let number = w.chars().all(char::is_numeric) || roman(w);
+            numbered |= number;
+            !number
+        })
+        .map(str::to_lowercase)
+        .collect();
+    (words, numbered)
+}
+
+/// Whether `word` is a Roman numeral in capitals up to 3999 ("IV", "XII"),
+/// so that capitalised words made of the same letters ("XML", "MIX") aren't.
+fn roman(word: &str) -> bool {
+    let value = |c| match c {
+        'I' => Some(1),
+        'V' => Some(5),
+        'X' => Some(10),
+        'L' => Some(50),
+        'C' => Some(100),
+        'D' => Some(500),
+        'M' => Some(1000),
+        _ => None,
+    };
+    let Some(digits) = word.chars().map(value).collect::<Option<Vec<u32>>>() else { return false };
+    let total = digits.iter().enumerate().fold(0i64, |sum, (k, &d)| {
+        if digits.get(k + 1).is_some_and(|&next| next > d) { sum - i64::from(d) } else { sum + i64::from(d) }
+    });
+    // A numeral is valid when writing its value back gives the same letters.
+    (1..4000).contains(&total) && to_roman(total as u32) == word
+}
+
+fn to_roman(mut n: u32) -> String {
+    const TABLE: [(u32, &str); 13] = [
+        (1000, "M"),
+        (900, "CM"),
+        (500, "D"),
+        (400, "CD"),
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
+    ];
+    let mut out = String::new();
+    for (value, letters) in TABLE {
+        while n >= value {
+            out.push_str(letters);
+            n -= value;
+        }
+    }
+    out
 }
 /// Pages kept around the one on screen, keyed by (page, part): a PDF page
 /// shows in parts, a book page is its own part 0. A part asked for as
@@ -306,6 +450,100 @@ mod tests {
                 assert_eq!(next_chapter(toc, page), next, "{len} entries, page {page}");
             }
         }
+    }
+    #[test]
+    fn numbered_chapters_are_named_with_their_part() {
+        let toc: Vec<TocEntry> = [
+            // An omnibus with numbered chapters (GitHub #40).
+            ("Весь Гарднер", 1),
+            ("Дело о поющей девушке", 2),
+            ("Глава 1", 3),
+            ("Глава 2", 3),
+            ("Дело о бархатных коготках", 2),
+            ("Глава первая", 3),
+            ("Глава вторая", 3),
+            ("Глава третья", 3),
+            ("Глава двадцать первая", 3),
+            ("Часть II", 2),
+            ("IV", 3),
+            ("V", 3),
+            // Named chapters, even with their numbers, and short named ones.
+            ("Book Five", 2),
+            ("Chapter 1: Minas Tirith", 3),
+            ("Chapter 2: The Grey Company", 3),
+            ("The Siege", 3),
+            ("The Ride", 3),
+            ("Interlude", 2),
+            ("* * *", 3),
+            // A numbered part leads with its own part.
+            ("Book One", 1),
+            ("I", 2),
+            ("1", 3),
+            ("2", 3),
+            ("II", 2),
+            // An untitled entry takes its part's name.
+            ("January", 2),
+            ("", 3),
+            // Acronyms aren't numerals.
+            ("XML", 2),
+            ("JSON", 2),
+            // Numbers with nothing around them stay alone, and a part that
+            // is only a number (broken contents) leads nothing.
+            ("Chapter 9", 1),
+            ("Chapter 10", 1),
+            ("9", 1),
+            ("10", 2),
+            ("11", 2),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(page, (title, level))| TocEntry {
+            title: title.into(),
+            level,
+            page,
+            position: Position::default(),
+            y: None,
+        })
+        .collect();
+        let names: Vec<_> = (0..toc.len()).map(|i| chapter_name(&toc, i).full()).collect();
+        assert_eq!(
+            names,
+            [
+                "Весь Гарднер",
+                "Дело о поющей девушке",
+                "Дело о поющей девушке · Глава 1",
+                "Дело о поющей девушке · Глава 2",
+                "Дело о бархатных коготках",
+                "Дело о бархатных коготках · Глава первая",
+                "Дело о бархатных коготках · Глава вторая",
+                "Дело о бархатных коготках · Глава третья",
+                "Дело о бархатных коготках · Глава двадцать первая",
+                "Часть II",
+                "Часть II · IV",
+                "Часть II · V",
+                "Book Five",
+                "Chapter 1: Minas Tirith",
+                "Chapter 2: The Grey Company",
+                "The Siege",
+                "The Ride",
+                "Interlude",
+                "* * *",
+                "Book One",
+                "Book One · I",
+                "Book One · I · 1",
+                "Book One · I · 2",
+                "Book One · II",
+                "January",
+                "January",
+                "XML",
+                "JSON",
+                "Chapter 9",
+                "Chapter 10",
+                "9",
+                "10",
+                "11",
+            ]
+        );
     }
     #[test]
     fn periodic_flash_waits_during_rapid_turns_but_images_and_chapters_do_not() {

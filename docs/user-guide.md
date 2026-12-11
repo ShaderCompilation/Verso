@@ -609,6 +609,10 @@ books reopen instantly.
     chapter title, page / total and percent) each have three slots: left,
     centre and right. Tap any slot to choose what goes there (such as chapter
     or book title, pages or time left, percent, clock or battery) or *Nothing*.
+    The chapter title is the title of the deepest Contents entry you're in.
+    When that title is only a number, such as *Chapter 8*, the title of the
+    part around it comes first, as in *The Silent Witness · Chapter 8*. The
+    reader menu, search results and new highlights name chapters the same way.
     *Book page* shows the publisher's page numbers, which don't change with
     your font settings. Only some EPUBs have them. In a book without them,
     *Book page* shows screen pages instead. The bar items stay independent of **Page numbers**, so

@@ -346,9 +346,9 @@ impl Reader {
             return l10n.t("reader-back-previous").into_owned();
         };
         let mut label = l10n.fmt("reader-back-page", &[("page", page.into())]);
-        if let Some(i) = reader::chapter(&self.toc, origin.page) {
+        if let Some(title) = reader::chapter_title(&self.toc, origin.page) {
             label.push_str(" · ");
-            label.push_str(&crate::gfx::isolate_bidi(&self.toc[i].title));
+            label.push_str(&crate::gfx::isolate_bidi(&title));
         }
         label
     }

@@ -377,9 +377,9 @@ impl SearchView {
             let hit = &session.hits[i];
             let (fg, fg2) = if pressed { (PAPER, PAPER) } else { (INK, INK2) };
             let inner = r.inset_xy(t.margin, t.mm(2.0));
-            let chapter = reader::chapter(toc, hit.page).map_or(book_fallback.as_ref(), |c| toc[c].title.as_str());
+            let chapter = reader::chapter_title(toc, hit.page).unwrap_or_else(|| book_fallback.clone());
             let caption = t.caption.line_height().ceil() as i32;
-            let context = result_context(chapter, hit.page, session.stale(generation), numbering, cx.l10n);
+            let context = result_context(&chapter, hit.page, session.stale(generation), numbering, cx.l10n);
             cx.line(&context, t.caption.gray(fg2), Rect { h: caption, ..inner }, HAlign::Left);
             let lines = Rect { y: inner.y + caption, h: inner.h - caption, ..inner };
             draw_snippet(cx, hit, lines, fg, !pressed);

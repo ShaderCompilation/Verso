@@ -247,8 +247,7 @@ impl Screen for Reader {
                 let here = (self.shown.as_ref()).filter(|p| hidden.main_index(p.number, self.pages) == index);
                 let page = here.map_or_else(|| hidden.main_page(index, self.pages), |p| p.number);
                 let book_fallback = cx.l10n.t("reader-book-fallback");
-                let title =
-                    reader::chapter(&self.toc, page).map_or(book_fallback.as_ref(), |i| self.toc[i].title.as_str());
+                let title = reader::chapter_title(&self.toc, page).unwrap_or(book_fallback);
                 // The same percentage as the bars and Home, for the page on screen.
                 let last_main = hidden.last_main_page(self.pages);
                 let percent = here.map(|p| reader::bars::book_percent(p.number, last_main, self.bars.progress(p)));
@@ -263,7 +262,7 @@ impl Screen for Reader {
                 menu.draw(
                     cx,
                     &MenuBook {
-                        chapter: title,
+                        chapter: &title,
                         page,
                         pages: self.pages,
                         percent,

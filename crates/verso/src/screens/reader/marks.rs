@@ -41,7 +41,7 @@ impl Reader {
             range: s.range,
             quotation: s.text,
             created: crate::annotations::created_now(),
-            chapter: reader::chapter(&self.toc, s.start_page).map(|i| self.toc[i].title.clone()).unwrap_or_default(),
+            chapter: reader::chapter_title(&self.toc, s.start_page).unwrap_or_default().into_owned(),
             note: None,
             provenance: None,
         })

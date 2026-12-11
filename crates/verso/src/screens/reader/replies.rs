@@ -102,8 +102,7 @@ impl Reader {
             Reply::Located { request, found } if self.pill_lookup(request) => self.pill_located(request, found, cx),
             Reply::Located { request, found } => self.offer_located(request, found, cx),
             Reply::Opening { request, result } => {
-                let chapter =
-                    reader::chapter(&self.toc, request.page).map(|i| self.toc[i].title.clone()).unwrap_or_default();
+                let chapter = reader::chapter_title(&self.toc, request.page).unwrap_or_default().into_owned();
                 if let Some(message) = self.annotations.receive_opening(request, result, self.cache.generation, chapter)
                 {
                     cx.toast(message, None);

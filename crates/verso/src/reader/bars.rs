@@ -67,15 +67,28 @@ impl ItemText {
 }
 
 impl BarData<'_> {
-    /// The chapter around the page: (title, first page, end page). Before the
-    /// first chapter it is the book itself up to that chapter.
-    fn chapter(&self) -> (Cow<'_, str>, usize, usize) {
-        let current = super::chapter(self.toc, self.page).map(|i| &self.toc[i]);
+    /// The chapter around the page: (name, first page, end page). Before the
+    /// first chapter it is the book itself up to that chapter. A part leading
+    /// the name is the head, so it gives way first; the chapter's own title
+    /// stays in the tail.
+    fn chapter(&self) -> (ItemText, usize, usize) {
+        let current = super::chapter(self.toc, self.page);
         let end = super::next_chapter(self.toc, self.page).map_or(self.pages, |i| self.toc[i].page);
-        match current {
-            Some(c) => (Cow::Borrowed(c.title.as_str()), c.page, end),
-            None => (self.book_title(), 0, end),
-        }
+        let Some(i) = current else { return (ItemText::title(&self.book_title()), 0, end) };
+        let name = super::chapter_name(self.toc, i);
+        let text = match name.parent {
+            Some(parent) => ItemText {
+                head: parent.into_owned(),
+                tail: if name.title.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}{}", super::ChapterName::SEPARATOR, name.title)
+                },
+                battery: None,
+            },
+            None => ItemText::title(name.title),
+        };
+        (text, self.toc[i].page, end)
     }
     fn book_title(&self) -> Cow<'_, str> {
         if self.title.trim().is_empty() { self.l10n.t("reader-book-fallback") } else { Cow::Borrowed(self.title) }
@@ -110,16 +123,17 @@ impl BarData<'_> {
         if self.pages_stale {
             match item {
                 BarItem::PageTotal | BarItem::PagesLeft | BarItem::PageInChapter | BarItem::BookPage => return None,
-                BarItem::ChapterPagesLeft => return Some(ItemText::title(&self.chapter().0)),
+                BarItem::ChapterPagesLeft => return Some(self.chapter().0),
                 _ => {}
             }
         }
         Some(match item {
-            BarItem::ChapterTitle => ItemText::title(&self.chapter().0),
+            BarItem::ChapterTitle => self.chapter().0,
             BarItem::ChapterPagesLeft => {
-                let (title, _, end) = self.chapter();
+                let (mut text, _, end) = self.chapter();
                 let left = self.pages_left(end, "reader-bar-chapter-pages-left");
-                ItemText { head: title.into_owned(), tail: format!(" · {left}"), battery: None }
+                text.tail = format!("{} · {left}", text.tail);
+                text
             }
             BarItem::BookTitle => ItemText::title(&self.book_title()),
             BarItem::Author => ItemText::title(self.author.trim()),
@@ -394,6 +408,20 @@ mod tests {
         let empty = PageMap::default();
         assert_eq!(text(&BarData { page_map: Some(&empty), ..data(&toc, 7) }, BarItem::BookPage), "8 / 20");
         assert_eq!(text(&data(&toc, 7), BarItem::BookPage), "8 / 20");
+    }
+
+    #[test]
+    fn a_numbered_chapter_keeps_its_number_and_lets_the_part_give_way() {
+        let entry = |title: &str, level, page| TocEntry { title: title.into(), level, page, ..toc()[0].clone() };
+        let toc = vec![entry("Дело о поющей девушке", 1, 0), entry("Глава 1", 2, 2), entry("Глава 2", 2, 6)];
+        let d = data(&toc, 7);
+        let head = "Дело о поющей девушке".to_owned();
+        assert_eq!(
+            d.text(BarItem::ChapterTitle),
+            Some(ItemText { head: head.clone(), tail: " · Глава 2".into(), battery: None })
+        );
+        let tail = " · Глава 2 · 12 pages left".into();
+        assert_eq!(d.text(BarItem::ChapterPagesLeft), Some(ItemText { head, tail, battery: None }));
     }
 
     #[test]
