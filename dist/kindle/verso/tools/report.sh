@@ -372,6 +372,12 @@ redact_stream() {
             sub(/ as Some\(".*"\)/, " as <redacted>", line)
         }
         sub(/web app: preparing a connection from [^ ]+: /, "web app: preparing a connection: ", line)
+        # crengine names what is inside a book ("Cannot open stream by name
+        # images/..."), raw or %-encoded: the name is the tail of the line.
+        sub(/Cannot open stream by name .*/, "Cannot open stream by name <redacted>", line)
+        sub(/Cannot read archive contents from .*/, "Cannot read archive contents from <redacted>", line)
+        sub(/Cannot open archive file .*/, "Cannot open archive file <redacted>", line)
+        sub(/Cannot open coverpage image from .*/, "Cannot open coverpage image from <redacted>", line)
         # crengine cache files are named after the book ("Book_Name.epub.571d7876.0.cr3").
         if (index(line, ".cr3") > 0) {
             gsub(/[^ \t\/"]+\.cr3/, "<cache>", line)
