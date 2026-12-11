@@ -415,6 +415,30 @@ fn a_long_press_zooms_into_the_pressed_panel_and_back_out() {
         let _ = r.on_gesture(Gesture::End(press), cx);
     });
     assert_eq!(r.shown.as_ref().map(|p| (p.number, p.part)), Some((2, 1)), "the lift didn't turn");
+    // With the reading mark on, a long-press in the side margin strip of
+    // a comic zooms into its panel (Panels off here, so a panel query goes
+    // out) instead of placing a reading-mark dot; the strip overlaps the
+    // art.
+    r.settings.reading_mark = true;
+    r.layout = LayoutState::Idle { trying: false };
+    r.shown = Some(page(false, drawn));
+    r.cache.generation = r.shown.as_ref().unwrap().generation;
+    let _ = commands.try_iter().count();
+    let margin = crate::geom::Point::new(20, 400);
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(margin), cx);
+        r.on_gesture(Gesture::LongPress(margin), cx);
+    });
+    let sent: Vec<_> = commands.try_iter().collect();
+    assert!(
+        sent.iter().any(|c| matches!(c, Command::Panel(request) if request.at == margin)),
+        "a panel query from the margin: {} commands",
+        sent.len()
+    );
+    assert!(r.reading_mark.mark.is_none(), "no dot from a comic margin long-press");
+    test_cx(&theme, |cx| {
+        let _ = r.on_gesture(Gesture::End(margin), cx);
+    });
     remove_store("pdf-panel-long-press");
 }
 

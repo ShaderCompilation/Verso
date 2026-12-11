@@ -1305,6 +1305,14 @@ mod tests {
         assert!(!plain.contains("direction"), "{plain}");
         let old: BookState = serde_json::from_str(&plain)?;
         assert_eq!(old.pdf.as_ref().unwrap().direction, None);
+        // An unknown direction (a newer build's value, say) reads as
+        // None (follow ComicInfo) without failing the whole file.
+        let future: BookState = serde_json::from_str(
+            r#"{"page":3,"finished":true,"pdf":{"view":"page","crop":true,"direction":"sideways","contrast":0,"boxes":null}}"#,
+        )?;
+        assert_eq!(future.page, 3);
+        assert!(future.finished);
+        assert_eq!(future.pdf.as_ref().unwrap().direction, None);
         // A build without the field reads the same file the same way.
         #[derive(serde::Deserialize, PartialEq, Debug)]
         struct OldPdfView {

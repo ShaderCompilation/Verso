@@ -180,6 +180,18 @@ impl Reader {
             }
             return Action::None;
         }
+        // A long-press on a comic page zooms into its panel (or, in
+        // Panels, back out to the previous view); the touch's lift is
+        // spent, so it doesn't turn the page under the new view. On
+        // comics it takes priority over the margin reading mark below:
+        // the margin strip overlaps the art.
+        if let Gesture::LongPress(p) = g
+            && matches!(self.overlay, Overlay::None)
+            && self.selection.selected.is_none()
+            && self.panel_long_press(p)
+        {
+            return Action::None;
+        }
         // Long-pressing the left or right margin places/moves/clears the
         // temporary mid-page reading dot without starting text selection.
         if let Gesture::LongPress(p) = g
@@ -187,16 +199,6 @@ impl Reader {
             && matches!(self.overlay, Overlay::None)
             && self.selection.selected.is_none()
             && self.margin_long_press(p, cx)
-        {
-            return Action::None;
-        }
-        // A long-press on a comic page zooms into its panel (or, in
-        // Panels, back out to the previous view); the touch's lift is
-        // spent, so it doesn't turn the page under the new view.
-        if let Gesture::LongPress(p) = g
-            && matches!(self.overlay, Overlay::None)
-            && self.selection.selected.is_none()
-            && self.panel_long_press(p)
         {
             return Action::None;
         }

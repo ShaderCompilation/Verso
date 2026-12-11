@@ -172,8 +172,10 @@ pub struct PdfView {
     pub crop: bool,
     /// This book's reading direction override (comics only; `None` reads
     /// ComicInfo's `Manga`, else left to right). A separate field like
-    /// `panels`, so a build without it ignores it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// `panels`, so a build without it ignores it. Read leniently: an
+    /// unknown value (a newer build's) reads as `None` rather than
+    /// failing the whole `books/<id>.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_direction")]
     pub direction: Option<crate::library::PageProgression>,
     /// Steps darker (positive) or lighter; see [`PdfView::CONTRAST`].
     pub contrast: i32,
@@ -190,6 +192,24 @@ impl Default for PdfView {
 impl PdfView {
     /// Gamma 1.25^-3 (lighter) to 1.25^5 (darker).
     pub const CONTRAST: Steps = Steps::new(-3, 5, 1);
+}
+
+/// `PdfView::direction` as read: anything but a known progression reads
+/// as `None` (follow ComicInfo), so a newer build's value never fails
+/// the whole `books/<id>.json`.
+fn lenient_direction<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<crate::library::PageProgression>, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Direction {
+        Progression(crate::library::PageProgression),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match <Direction as serde::Deserialize<'_>>::deserialize(d)? {
+        Direction::Progression(p) => Some(p),
+        Direction::Other(_) => None,
+    })
 }
 
 /// The error of a PDF that needs a password, which Verso can't ask for.
