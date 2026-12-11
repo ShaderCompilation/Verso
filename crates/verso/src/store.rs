@@ -450,7 +450,6 @@ impl Store {
     }
     /// Whether the startup reading found an ambient light sensor
     /// (`set_has_light_sensor`).
-    #[cfg_attr(not(test), allow(dead_code))] // the drawer's Auto button reads it next phase
     pub fn has_light_sensor(&self) -> bool {
         self.light_sensor.load(std::sync::atomic::Ordering::Relaxed)
     }

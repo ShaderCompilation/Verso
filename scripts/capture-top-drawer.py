@@ -173,6 +173,14 @@ def main():
     states['portrait-home-screenshot'] = capture('portrait-home-screenshot', SHOT, P['swipe'], books, {})
     states['portrait-home-screenshot-taken'] = capture(
         'portrait-home-screenshot-taken', SHOT, [*P['swipe'], '--tap', '489,613'], books, {})
+    # Auto brightness on the Colorsoft (it has the sensor): the Light row's
+    # Auto button, filled. The headless backend sends one fixed dark reading,
+    # so the level steps toward dark's target. Portrait and landscape (both
+    # sliders on one row there).
+    auto = {'auto_brightness': True}
+    states['colorsoft-auto'] = capture('colorsoft-auto', auto, P['swipe'], books, {}, device='colorsoft')
+    states['colorsoft-auto-landscape'] = capture(
+        'colorsoft-auto-landscape', {**auto, **land}, L['swipe'], books, {}, device='colorsoft')
     check(states)
     print(OUT)
 
@@ -194,6 +202,7 @@ def check(states):
     taken = list((states['portrait-home-screenshot-taken'] / 'screenshots').glob('*.png'))
     assert len(taken) == 1, taken
     assert settings('oasis3-swap-on')['swap_page_buttons'] is True
+    assert settings('colorsoft-auto')['auto_brightness'] is True
 
 
 if __name__ == '__main__':

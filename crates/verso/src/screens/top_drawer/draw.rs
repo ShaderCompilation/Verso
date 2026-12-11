@@ -195,18 +195,46 @@ impl TopDrawer {
     fn draw_sliders(&self, cx: &mut DrawCx) {
         let t = cx.theme;
         let wide = self.screen.w > self.screen.h;
+        let has_auto = self.auto_button.is_some() && self.light.is_some();
         let rows = [
-            (Icon::Sun, cx.l10n.t("drawer-light"), &self.light),
-            (Icon::Flame, cx.l10n.t("drawer-warmth"), &self.warmth),
+            (Icon::Sun, cx.l10n.t("drawer-light"), &self.light, has_auto),
+            (Icon::Flame, cx.l10n.t("drawer-warmth"), &self.warmth, false),
         ];
-        for ((icon, label, slider), row) in rows.into_iter().zip(&self.layout.sliders) {
+        let light_parts = self.layout.sliders.first().map(|row| row_parts_auto(t, *row, wide, has_auto));
+        for ((icon, label, slider, auto), row) in rows.into_iter().zip(&self.layout.sliders) {
             let Some(slider) = slider else { continue };
-            let parts = row_parts(t, *row, wide);
+            let mut parts = if auto { light_parts.unwrap() } else { row_parts(t, *row, wide) };
+            if !auto
+                && let Some(light) = &light_parts
+                && light.auto.is_some()
+            {
+                // Warmth's slider ends where Light's does.
+                parts.slider.w = light.slider.right() - parts.slider.x;
+            }
             cx.icon(icon, parts.icon, t.mm(3.7), INK);
             cx.line(&label, t.body, parts.label, HAlign::Left);
             slider.draw(cx);
             let value = format!("{}", slider.value.round() as i32);
             cx.line(&value, t.small.weight(Weight::SemiBold).gray(INK2), parts.value, HAlign::Right);
+            if auto && let (Some(rect), Some((on, press))) = (self.auto_rect, &self.auto_button) {
+                self.draw_auto_button(cx, rect, *on, press.is_down());
+            }
+        }
+    }
+
+    /// The Light row's Auto button: filled when on, outlined when off, like
+    /// the drawer's other two-state controls; a press inverts it.
+    fn draw_auto_button(&self, cx: &mut DrawCx, rect: Rect, on: bool, pressed: bool) {
+        let t = cx.theme;
+        let dark = on != pressed;
+        let (fill, ink) = if dark { (INK_FILL, PAPER) } else { (PAPER, INK) };
+        if dark {
+            cx.canvas.fill_rounded_rect(rect, t.radius, fill);
+        }
+        cx.canvas.stroke_rounded_rect(rect, t.radius, t.border as f32, INK);
+        cx.line(&cx.l10n.t("drawer-auto-brightness"), t.button.gray(ink), rect, HAlign::Center);
+        if pressed {
+            cx.hint(rect, RefreshMode::Fast);
         }
     }
 

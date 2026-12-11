@@ -229,6 +229,8 @@ pub struct AmbientReader {
     pub room: usize,
     /// When the next reading is due.
     pub due: Option<std::time::Instant>,
+    /// The headless backend already sent its one fixed reading this run.
+    pub fixed_sent: bool,
 }
 
 impl AmbientReader {
@@ -259,6 +261,17 @@ impl AmbientReader {
         self.wants().then_some(self.due).flatten()
     }
 
+    /// For the headless backend: one fixed reading per run, never a timer, so
+    /// a capture's level doesn't depend on run time. True once while auto
+    /// brightness is on and awake (and again after a wake, like the start).
+    pub fn take_fixed(&mut self) -> bool {
+        if !self.wants() || self.fixed_sent {
+            return false;
+        }
+        self.fixed_sent = true;
+        true
+    }
+
     /// L: the next room, wrapping. A start (or a new room) sends at once.
     pub fn cycle_room(&mut self) -> (u32, &'static str) {
         self.room = (self.room + 1) % ROOM_LUX.len();
@@ -270,6 +283,7 @@ impl AmbientReader {
         self.on = on;
         if !on {
             self.due = None;
+            self.fixed_sent = false;
         }
     }
 
@@ -277,6 +291,8 @@ impl AmbientReader {
         self.asleep = asleep;
         if asleep {
             self.due = None;
+        } else {
+            self.fixed_sent = false;
         }
     }
 }
@@ -485,7 +501,10 @@ mod tests {
 
         let mut reader = AmbientReader::new(true);
         assert_eq!(reader.take(), None, "off: nothing");
+        assert!(!reader.take_fixed(), "off: no fixed reading either");
         reader.set_on(true);
+        assert!(reader.take_fixed(), "headless: one fixed reading at once");
+        assert!(!reader.take_fixed(), "and no second one (no timer)");
         assert_eq!(reader.take(), Some(3), "dark at once when it starts");
         assert_eq!(reader.take(), None, "then every 5 s");
         assert!(reader.due().is_some_and(|d| d > std::time::Instant::now()));

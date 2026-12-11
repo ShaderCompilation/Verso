@@ -121,9 +121,6 @@ pub struct Follower {
     bucket: Option<Bucket>,
     /// A bucket the last reading pointed to but one reading hasn't confirmed.
     pending: Option<Bucket>,
-    /// After a [`Start::On`] or the first real reading after a wake, the next
-    /// reading applies at once.
-    fresh: bool,
     /// On wake, when the 2 s stale-0 window ends.
     wake_skip_until: Option<Instant>,
 }
@@ -132,17 +129,16 @@ impl Follower {
     /// Starts again: on switching auto on, and on wake.
     pub fn reset(&mut self, start: Start) {
         *self = Self::default();
-        self.fresh = true;
         if start == Start::Wake {
             self.wake_skip_until = Some(Instant::now() + Duration::from_secs(2));
         }
     }
 
-    /// Whether the next real reading applies at once (after a reset, or
-    /// after a wake's stale-0 skip).
+    /// Whether the next real reading applies at once: before the first
+    /// reading (after a reset, or after a wake's stale-0 skip).
     #[cfg(test)]
     pub fn is_fresh(&self) -> bool {
-        self.fresh
+        self.bucket.is_none()
     }
 
     /// The bucket a `lux` reading belongs to from `current`: a bound is left
@@ -187,12 +183,11 @@ impl Follower {
         let apply = |follower: &mut Self, bucket: Bucket| -> Reading {
             follower.bucket = Some(bucket);
             follower.pending = None;
-            follower.fresh = false;
             let target = bucket.level(range);
             let next = step_toward(level, target, 4);
             if next == level { Reading::Same } else { Reading::Change(next) }
         };
-        if self.fresh || self.bucket.is_none() {
+        if self.bucket.is_none() {
             return apply(self, want);
         }
         if want == from {

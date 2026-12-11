@@ -26,7 +26,7 @@ mod state;
 mod tiles;
 mod worker;
 
-use layout::row_parts;
+use layout::{row_parts, row_parts_auto};
 pub use tiles::shown_tiles;
 
 use crate::lock::MutexExt;
@@ -124,6 +124,8 @@ pub enum DrawerEvent {
     Search,
     /// Light or warmth moved: set the frontlight.
     Light(Frontlight),
+    /// The Light row's Auto button: follow the ambient light sensor on or off.
+    AutoBrightness(bool),
     /// Turn Wi-Fi on or off.
     Wifi(bool),
     /// Turn Bluetooth on or off.
@@ -198,11 +200,16 @@ struct RotationPanel {
 }
 
 /// The parts of one slider row.
+#[derive(Clone, Copy)]
 struct RowParts {
     icon: Rect,
     label: Rect,
     slider: Rect,
     value: Rect,
+    /// The Light row's Auto button; `None` on the Warmth row, and on Light
+    /// without an ambient light sensor. The Warmth slider still ends where
+    /// Light's does, so the rows line up.
+    auto: Option<Rect>,
 }
 
 /// Wi-Fi, Bluetooth and SSH as the drawer shows them.
@@ -293,6 +300,13 @@ pub struct TopDrawer {
     layout: DrawerLayout,
     light: Option<Slider>,
     warmth: Option<Slider>,
+    /// The Light row's Auto button: showing, pressed, and on or off.
+    /// `None` without an ambient light sensor (or a frontlight reading).
+    auto_button: Option<(bool, Press)>,
+    /// Where the Auto button sits (its rect in `place`).
+    auto_rect: Option<Rect>,
+    /// Its tap rect: `auto_rect` grown to at least a target (like a slider's).
+    auto_hit: Rect,
     /// The sliders' top step on this model.
     range: LightRange,
     /// The saved tiles (`Settings::drawer_tiles`); `tiles` is what shows.

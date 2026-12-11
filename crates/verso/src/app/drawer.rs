@@ -136,7 +136,8 @@ impl App {
                 &self.theme,
                 services.store.has_page_buttons().then_some(settings.swap_page_buttons),
             )
-            .with_sync(&self.theme, settings.progress_sync.on),
+            .with_sync(&self.theme, settings.progress_sync.on)
+            .with_auto_brightness(&self.theme, services.store.has_light_sensor().then_some(settings.auto_brightness)),
         );
         self.needs_redraw = true;
     }
@@ -179,9 +180,9 @@ impl App {
 
     fn drawer_gesture(&mut self, g: Gesture) {
         let Some(drawer) = &mut self.drawer else { return };
-        let before = drawer.visual_state();
+        let before = (drawer.visual_state(), drawer.auto_pressed());
         let event = drawer.on_gesture(&g);
-        if event.is_some() || drawer.visual_state() != before {
+        if event.is_some() || (drawer.visual_state(), drawer.auto_pressed()) != before {
             self.needs_redraw = true;
         }
         let Some(event) = event else { return };
@@ -195,6 +196,11 @@ impl App {
             DrawerEvent::Search => {
                 self.close_drawer();
                 self.with_screen(|screen, cx| screen.on_top_drawer_book(TopDrawerBookAction::Search, cx));
+            }
+            // The drawer's Auto button: save it, restart the follower, and
+            // tell the platform. The drawer stays open.
+            DrawerEvent::AutoBrightness(on) => {
+                self.set_auto_brightness_from_drawer(on);
             }
             // The slider reports its value again on release: only a change
             // reaches powerd. A brightness the user chose turns auto

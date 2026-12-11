@@ -92,9 +92,11 @@ fn after_an_auto_change_a_warmth_drag_leaves_auto_on_and_a_brightness_drag_turns
     assert!(d.app.auto_brightness());
     d.app.light_request();
 
-    // Warmth drag: carries the new brightness, so auto stays on.
+    // Warmth drag: carries the new brightness, so auto stays on. (The track's
+    // right end, left of the value; with the Auto button the Light row's
+    // value moved left, and Warmth's slider ends where Light's does.)
     let warmth_row = d.app.drawer.as_ref().unwrap().layout().sliders[1];
-    let mid = Point::new(warmth_row.right() - d.app.theme.mm(8.0), warmth_row.center().y);
+    let mid = Point::new(warmth_row.right() - d.app.theme.mm(28.0), warmth_row.center().y);
     d.app.on_gesture(Gesture::Down(mid));
     let after_warmth = d.app.frontlight.unwrap();
     assert_ne!(after_warmth.warmth, Some(4), "the touch moved the warmth slider");
@@ -107,7 +109,7 @@ fn after_an_auto_change_a_warmth_drag_leaves_auto_on_and_a_brightness_drag_turns
 
     // Brightness drag: turns auto off, saves it, and tells the platform.
     let light_row = d.app.drawer.as_ref().unwrap().layout().sliders[0];
-    let right = Point::new(light_row.right() - d.app.theme.mm(8.0), light_row.center().y);
+    let right = Point::new(light_row.right() - d.app.theme.mm(33.0), light_row.center().y);
     d.app.on_gesture(Gesture::Down(right));
     let after_light = d.app.frontlight.unwrap();
     assert!(after_light.brightness > 8, "{after_light:?}");
@@ -118,19 +120,71 @@ fn after_an_auto_change_a_warmth_drag_leaves_auto_on_and_a_brightness_drag_turns
 }
 
 #[test]
-fn the_drawer_leaves_a_slider_being_dragged_alone() {
+fn a_reading_while_the_light_slider_is_held_does_nothing() {
     let mut d = ambient_app();
     tap(&mut d.app, Point::new(300, 600));
     let row = d.app.drawer.as_ref().unwrap().layout().sliders[0];
-    let right = Point::new(row.right() - d.app.theme.mm(8.0), row.center().y);
-    d.app.on_gesture(Gesture::Down(right));
-    let dragged = d.app.drawer.as_ref().unwrap().light_value();
+    // Press on the slider (held, even without moving: the press alone is a
+    // drag; it also turns auto off, as a brightness drag does, so on again).
+    let p = Point::new(row.right() - d.app.theme.mm(40.0), row.center().y);
+    d.app.on_gesture(Gesture::Down(p));
     assert!(d.app.drawer.as_ref().unwrap().light_dragging());
-    // The press turned auto off; on again (as the Auto button will), a
-    // reading that changes the level doesn't fight the thumb.
     d.app.set_auto_brightness(true);
+    d.app.light_request(); // the press's own request, drained
+    let before = d.app.frontlight;
+    let slider_before = d.app.drawer.as_ref().unwrap().light_value();
     d.app.on_ambient(3);
-    assert_ne!(d.app.frontlight.map(|l| f32::from(l.brightness)), dragged, "the level changed");
-    assert_eq!(d.app.drawer.as_ref().unwrap().light_value(), dragged);
-    d.app.on_gesture(Gesture::Tap(right));
+    assert_eq!(d.app.frontlight, before, "the light doesn't move under the thumb");
+    assert_eq!(d.app.drawer.as_ref().unwrap().light_value(), slider_before);
+    assert_eq!(d.app.light_request(), None);
+    d.app.on_gesture(Gesture::Tap(p));
+    // Released: the next reading applies (the follower is still fresh, the
+    // held one didn't consume the start) and the slider follows it.
+    d.app.on_ambient(3);
+    assert_ne!(d.app.frontlight, before, "after release a reading applies");
+    assert_eq!(
+        d.app.drawer.as_ref().unwrap().light_value(),
+        d.app.frontlight.map(|l| f32::from(l.brightness)),
+        "and the slider follows"
+    );
+}
+
+#[test]
+fn the_auto_button_tap_saves_resets_and_requests_the_platform() {
+    let mut d = ambient_app();
+    let store = d.store.clone();
+    // Start off: the button shows off.
+    d.app.set_auto_brightness(false);
+    store.update_settings(|s| s.auto_brightness = false).unwrap();
+    tap(&mut d.app, Point::new(300, 600));
+    let button = d.app.drawer.as_ref().unwrap().auto_button_rect().expect("sensor: button shows");
+    assert_eq!(d.app.drawer.as_ref().unwrap().auto_brightness_on(), Some(false));
+    // A reading while off does nothing (so the follower is primed only by the tap).
+    d.app.on_ambient(50);
+    assert_eq!(d.app.frontlight.map(|l| l.brightness), Some(12));
+    // Tap on: saved, platform told, follower reset (first reading applies at once).
+    tap(&mut d.app, button.center());
+    assert!(d.app.auto_brightness());
+    assert!(store.settings().auto_brightness, "saved on");
+    assert_eq!(d.app.auto_brightness_request(), Some(true), "the platform is told");
+    assert_eq!(d.app.drawer.as_ref().unwrap().auto_brightness_on(), Some(true));
+    d.app.on_ambient(50);
+    assert_eq!(d.app.frontlight.map(|l| l.brightness), Some(8), "first reading jumps (dim)");
+    // Tap off: saved off, platform told, drawer stays open.
+    tap(&mut d.app, button.center());
+    assert!(!d.app.auto_brightness());
+    assert!(!store.settings().auto_brightness, "saved off");
+    assert_eq!(d.app.auto_brightness_request(), Some(false));
+    assert_eq!(d.app.drawer.as_ref().unwrap().auto_brightness_on(), Some(false));
+    assert!(d.app.drawer.is_some(), "the drawer stays open");
+    // A brightness drag turns the button off in the open drawer.
+    tap(&mut d.app, button.center());
+    assert!(d.app.auto_brightness());
+    d.app.auto_brightness_request();
+    let row = d.app.drawer.as_ref().unwrap().layout().sliders[0];
+    let p = Point::new(row.right() - d.app.theme.mm(33.0), row.center().y);
+    d.app.on_gesture(Gesture::Down(p));
+    assert!(!d.app.auto_brightness(), "the drag turned auto off");
+    assert_eq!(d.app.drawer.as_ref().unwrap().auto_brightness_on(), Some(false), "and the button turned off in place");
+    d.app.on_gesture(Gesture::Tap(p));
 }

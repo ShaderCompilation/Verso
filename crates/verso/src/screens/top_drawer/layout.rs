@@ -160,13 +160,28 @@ pub(super) fn tile_rows(t: &Theme, content_w: i32, tiles: usize) -> usize {
 }
 
 pub(super) fn row_parts(t: &Theme, row: Rect, wide: bool) -> RowParts {
+    row_parts_auto(t, row, wide, false)
+}
+
+/// `auto` (the Light row, with a sensor): an Auto button at the row's right
+/// end (the row's height; `place` expands its tap rect to at least a target,
+/// like the slider's), and the slider shrinks to make room for it. The Warmth
+/// row keeps its full width (no button), and its slider's right end lines up
+/// with Light's (the drawer aligns it).
+pub(super) fn row_parts_auto(t: &Theme, row: Rect, wide: bool, auto: bool) -> RowParts {
     let gap = t.mm(if wide { 1.0 } else { 1.2 });
     let icon = Rect::new(row.x, row.y, t.mm(3.7), row.h);
     let label = Rect::new(icon.right() + gap, row.y, t.mm(if wide { 11.5 } else { 12.4 }), row.h);
     let value_w = t.mm(if wide { 4.7 } else { 5.2 });
-    let value = Rect::new(row.right() - value_w, row.y, value_w, row.h);
+    let auto = auto.then(|| {
+        let w = t.target.max(t.mm(13.0));
+        Rect::new(row.right() - w, row.y, w, row.h)
+    });
+    // The value sits left of the button where there is one.
+    let value_right = auto.map_or(row.right(), |a| a.x - gap);
+    let value = Rect::new(value_right - value_w, row.y, value_w, row.h);
     let x = label.right() + gap;
     let h = t.mm(6.0);
     let slider = Rect::new(x, row.center().y - h / 2, value.x - gap - x, h);
-    RowParts { icon, label, slider, value }
+    RowParts { icon, label, slider, value, auto }
 }

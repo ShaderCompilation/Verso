@@ -1115,12 +1115,42 @@ impl App {
     }
 
     /// Auto brightness at startup (the platform was told already, before the
-    /// sensor probe lands; the backend gates on it).
+    /// sensor probe lands; the backend gates on it). No save, no request:
+    /// startup passes the saved value.
     pub fn set_auto_brightness(&mut self, on: bool) {
         self.auto_brightness = on;
         if on {
             self.follower.reset(Start::On);
             self.ambient_seen = 0;
+        }
+    }
+
+    /// The drawer's Auto button: save the choice, restart the follower (the
+    /// first reading applies at once), and tell the platform. A failed save
+    /// puts the button back, like the drawer's other two-state tiles.
+    pub(super) fn set_auto_brightness_from_drawer(&mut self, on: bool) {
+        self.auto_brightness = on;
+        self.auto_brightness_request = Some(on);
+        if on {
+            self.follower.reset(Start::On);
+            self.ambient_seen = 0;
+        }
+        let saved = self
+            .services
+            .as_ref()
+            .map_or(Ok(()), |services| services.store.update_settings(|s| s.auto_brightness = on).map(|_| ()));
+        if let Err(e) = saved {
+            log::error!("saving auto brightness: {e:#}");
+            self.toast = Some(Toast::new(self.l10n.t("toast-save-auto-brightness-failed"), None, Instant::now()));
+            self.needs_redraw = true;
+            if let Some(drawer) = &mut self.drawer {
+                drawer.set_auto_brightness(!on);
+            }
+            // Keep the app's state where the button now is; the platform was
+            // told `on`, so tell it back. (The follower keeps following as
+            // before, so no reset.)
+            self.auto_brightness = !on;
+            self.auto_brightness_request = Some(!on);
         }
     }
 
@@ -1131,14 +1161,20 @@ impl App {
     }
 
     /// Turns auto brightness off after a brightness drag: the setting is
-    /// saved and the platform told. (Warmth-only drags never reach here:
-    /// they carry the current brightness.)
+    /// saved, the platform told, and the button turned off in the open
+    /// drawer. (Warmth-only drags never reach here: they carry the current
+    /// brightness.)
     fn switch_auto_brightness_off(&mut self) {
         if !self.auto_brightness {
             return;
         }
         self.auto_brightness = false;
         self.auto_brightness_request = Some(false);
+        if let Some(drawer) = &mut self.drawer
+            && drawer.set_auto_brightness(false)
+        {
+            self.needs_redraw = true;
+        }
         // The next summary window starts with the next reading.
         self.ambient_seen = 0;
         if let Some(services) = &self.services
@@ -1153,12 +1189,18 @@ impl App {
     /// One ambient light reading: while auto brightness is on and the Kindle
     /// is awake, the follower turns it into a level. A new level sets
     /// `app.frontlight` (warmth kept), asks for it, and moves an open
-    /// drawer's Light slider. Asleep, off, or without a frontlight reading it
-    /// does nothing (a queued reading after sleep is dropped here, and the
-    /// light writer was reset at sleep).
+    /// drawer's Light slider. Asleep, off, without a frontlight reading, or
+    /// while the Light slider is held (pressed, even without moving) it does
+    /// nothing: a reading then would change the light but not the slider,
+    /// and releasing would report the old value, turning auto off and
+    /// restoring the old level. (A queued reading after sleep is dropped
+    /// here, and the light writer was reset at sleep.)
     pub fn on_ambient(&mut self, lux: u32) {
         let Some(light) = self.frontlight else { return };
         if self.asleep || !self.auto_brightness {
+            return;
+        }
+        if self.drawer.as_ref().is_some_and(|drawer| drawer.light_dragging()) {
             return;
         }
         let now = Instant::now();

@@ -208,8 +208,11 @@ impl Platform for Headless {
     }
 
     fn next_event(&mut self, timeout: Option<Duration>) -> Result<Option<Event>> {
-        if let Some(lux) = self.ambient.take() {
-            return Ok(Some(Event::Ambient(lux)));
+        // Deterministic for captures: one fixed reading per run (the room's
+        // dark sample), sent once auto brightness is on and awake, never a
+        // timer. The window simulator keeps the 5 s cadence and the L key.
+        if self.ambient.take_fixed() {
+            return Ok(Some(Event::Ambient(super::sim_device::ROOM_LUX[0].0)));
         }
         if self.wake_rx.try_recv().is_ok() {
             return Ok(Some(Event::Background));
@@ -240,11 +243,6 @@ impl Platform for Headless {
         }
         self.taken += 1;
         let event = self.events.pop_front().unwrap_or(Some(Event::Quit));
-        if matches!(event, Some(Event::Sleep)) {
-            self.ambient.set_asleep(true);
-        } else if matches!(event, Some(Event::Wake)) {
-            self.ambient.set_asleep(false);
-        }
         Ok(event)
     }
 

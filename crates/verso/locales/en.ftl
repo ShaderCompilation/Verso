@@ -485,6 +485,7 @@ drawer-in-seconds = In { $seconds } seconds
 drawer-wifi-off = Wi-Fi is off
 drawer-waiting-wifi = Waiting for Wi-Fi…
 drawer-light = Light
+drawer-auto-brightness = Auto
 drawer-warmth = Warmth
 drawer-rotation = Rotation
 drawer-problems = Problems
