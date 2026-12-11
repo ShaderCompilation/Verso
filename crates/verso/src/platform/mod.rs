@@ -258,6 +258,15 @@ pub fn device_name() -> &'static str {
 
 static DEVICE_NAME: OnceLock<&'static str> = OnceLock::new();
 
+/// Whose releases this device takes: the manifest it reads and the platform
+/// its signature must name. A Kobo or Tolino build takes the Kobo's, a
+/// Kindle build the Kindle's; the simulator takes its preset's, so a Kobo
+/// preset checks the Kobo's releases.
+pub fn release_platform() -> verso_update::Platform {
+    let kobo = if cfg!(feature = "desktop") { device_name() != "Kindle" } else { cfg!(feature = "kobo") };
+    if kobo { verso_update::Platform::Kobo } else { verso_update::Platform::Kindle }
+}
+
 /// Called once, before anything shows text; a later call is ignored.
 #[cfg_attr(feature = "kindle", allow(dead_code))] // the build's default is right
 fn set_device_name(name: &'static str) {

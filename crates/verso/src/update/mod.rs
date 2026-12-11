@@ -69,9 +69,6 @@ fn manifest_url(configured: Option<&str>, kobo: bool) -> String {
         None => format!("{RELEASES_URL}{}", manifest_path(kobo)),
     }
 }
-/// Whose releases this build takes: the manifest's signature must name it.
-const PLATFORM: verso_update::Platform =
-    if cfg!(feature = "kobo") { verso_update::Platform::Kobo } else { verso_update::Platform::Kindle };
 /// A check is two small files; give up rather than keep a thread waiting.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -138,7 +135,10 @@ impl Source {
     /// simulator also trusts the public key file named by `VERSO_UPDATE_KEY`,
     /// for testing against a local server with a throwaway key.
     pub fn configured() -> Self {
-        let url = manifest_url(std::env::var("VERSO_UPDATE_URL").ok().as_deref(), cfg!(feature = "kobo"));
+        let url = manifest_url(
+            std::env::var("VERSO_UPDATE_URL").ok().as_deref(),
+            crate::platform::release_platform() == verso_update::Platform::Kobo,
+        );
         let keys = verso_update::release_keys().into_iter().map(str::to_owned).chain(test_key()).collect();
         Self { url, keys }
     }

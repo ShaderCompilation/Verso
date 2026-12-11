@@ -20,7 +20,8 @@ pub fn fetch_release(
     let signature =
         String::from_utf8(signature).map_err(|_| CheckError::Release(verso_update::Error::BadSignatureFile))?;
     let keys: Vec<&str> = source.keys.iter().map(String::as_str).collect();
-    verso_update::verify_manifest(&manifest, &signature, &keys, PLATFORM).map_err(CheckError::Release)
+    verso_update::verify_manifest(&manifest, &signature, &keys, crate::platform::release_platform())
+        .map_err(CheckError::Release)
 }
 
 impl Updates {
