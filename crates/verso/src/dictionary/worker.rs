@@ -122,7 +122,7 @@ pub struct Reply {
     pub word_forms: Vec<WordFormsStatus>,
     /// `None` answers a catalog request.
     pub state: Option<State>,
-    pub save_error: Option<String>,
+    pub save_error: Option<PrefsError>,
 }
 enum Command {
     Lookup {
@@ -225,7 +225,7 @@ pub enum Warning {
     /// A folder holds more dictionaries than Verso reads.
     FolderLimit(PathBuf),
     /// New dictionaries couldn't be added to the sets.
-    SetsNotAdded(String),
+    SetsNotAdded(PrefsError),
     /// The preference file couldn't be read.
     PrefsUnreadable(String),
     /// Error detail shown as it is (an unreadable folder, a dictionary's
@@ -239,7 +239,7 @@ impl Warning {
             Self::FolderSettings(e) => l10n.fmt("dicts-warn-folder-settings", &[("error", e.as_str().into())]),
             Self::FolderAbsent(path) => l10n.fmt("dicts-warn-folder-absent", &[("folder", folder(path).into())]),
             Self::FolderLimit(path) => l10n.fmt("dicts-warn-folder-limit", &[("folder", folder(path).into())]),
-            Self::SetsNotAdded(e) => l10n.fmt("dicts-warn-sets-not-added", &[("error", e.as_str().into())]),
+            Self::SetsNotAdded(e) => l10n.fmt("dicts-warn-sets-not-added", &[("error", e.text(l10n).into())]),
             Self::PrefsUnreadable(e) => l10n.fmt("dicts-warn-prefs-unreadable", &[("error", e.as_str().into())]),
             Self::Plain(text) => text.clone(),
         }
@@ -281,7 +281,7 @@ struct Inner {
     /// The one open definitions file, for the dictionary last shown; it keeps
     /// up to eight decompressed blocks. Closing the lookup releases it.
     definitions: Option<(String, Definitions)>,
-    save_error: Option<String>,
+    save_error: Option<PrefsError>,
     /// The query that failed in each dictionary.
     failed_queries: std::collections::HashMap<String, FailedQuery>,
     /// Base-form analyzers; packs and Hunspell dictionaries open on first use.
@@ -297,9 +297,28 @@ fn read_preferences(path: &std::path::Path) -> anyhow::Result<(Preferences, bool
     }
     Preferences::parse(&super::bounded_read(path, PREFERENCES_LIMIT)?)
 }
-fn preference_bytes(preferences: &Preferences, l10n: L10n) -> anyhow::Result<Vec<u8>> {
-    let bytes = serde_json::to_vec(preferences)?;
-    anyhow::ensure!(bytes.len() <= PREFERENCES_LIMIT, l10n.t("dicts-err-prefs-too-big"));
+/// Why the preferences couldn't be saved. The worker keeps it across
+/// replies, so the screen words it, like `Warning`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PrefsError {
+    /// Over `PREFERENCES_LIMIT`.
+    TooBig,
+    /// Error detail shown as it is.
+    Other(String),
+}
+impl PrefsError {
+    pub fn text(&self, l10n: L10n) -> String {
+        match self {
+            Self::TooBig => l10n.t("dicts-err-prefs-too-big").into_owned(),
+            Self::Other(e) => e.clone(),
+        }
+    }
+}
+fn preference_bytes(preferences: &Preferences) -> Result<Vec<u8>, PrefsError> {
+    let bytes = serde_json::to_vec(preferences).map_err(|e| PrefsError::Other(e.to_string()))?;
+    if bytes.len() > PREFERENCES_LIMIT {
+        return Err(PrefsError::TooBig);
+    }
     Ok(bytes)
 }
 /// A lookup that failed in a dictionary.
@@ -410,14 +429,14 @@ impl Inner {
                 self.catalog = catalog;
                 let mut candidate = self.preferences.clone();
                 if candidate.discover(&self.catalog.dictionaries) {
-                    match preference_bytes(&candidate, self.store.l10n()) {
+                    match preference_bytes(&candidate) {
                         Ok(_) => {
                             self.preferences = candidate;
                             if self.prefs_error.is_none() {
                                 self.save();
                             }
                         }
-                        Err(e) => self.warnings.push(Warning::SetsNotAdded(format!("{e:#}"))),
+                        Err(e) => self.warnings.push(Warning::SetsNotAdded(e)),
                     }
                 }
                 self.fresh = true;
@@ -428,10 +447,9 @@ impl Inner {
     }
     /// Writes the whole preference file, replacing a damaged one.
     fn save(&mut self) {
-        self.save_error = preference_bytes(&self.preferences, self.store.l10n())
-            .and_then(|bytes| atomic_bytes(&self.prefs_path, &bytes))
-            .err()
-            .map(|e| format!("{e:#}"));
+        self.save_error = preference_bytes(&self.preferences)
+            .and_then(|bytes| atomic_bytes(&self.prefs_path, &bytes).map_err(|e| PrefsError::Other(format!("{e:#}"))))
+            .err();
         if self.save_error.is_none() {
             self.prefs_error = None;
         }
@@ -461,7 +479,7 @@ impl Inner {
             return Err(self.store.l10n().t("dicts-err-prefs-reread").into_owned());
         }
         self.save();
-        self.save_error.clone().map_or(Ok(()), Err)
+        self.save_error.as_ref().map_or(Ok(()), |e| Err(e.text(self.store.l10n())))
     }
     /// A size rejection leaves both the accepted settings and saved file alone.
     /// I/O failures still retain the accepted edit for a later flush retry.
@@ -471,7 +489,7 @@ impl Inner {
         anyhow::ensure!(!self.reread(), self.store.l10n().t("dicts-err-prefs-reread"));
         let mut candidate = self.preferences.clone();
         candidate.edit(edit)?;
-        preference_bytes(&candidate, self.store.l10n())?;
+        preference_bytes(&candidate).map_err(|e| anyhow::anyhow!(e.text(self.store.l10n())))?;
         self.preferences = candidate;
         self.save();
         Ok(())
@@ -488,12 +506,12 @@ impl Inner {
         let result = downloads::swap_in(&folder, pack, staged, &self.store.dictionary_cache()).map(|ids| {
             let mut candidate = self.preferences.clone();
             if self.prefs_error.is_none() && candidate.assign(&ids, &pack.languages.from) {
-                match preference_bytes(&candidate, self.store.l10n()) {
+                match preference_bytes(&candidate) {
                     Ok(_) => {
                         self.preferences = candidate;
                         self.save();
                     }
-                    Err(e) => log::warn!("dictionary {}: not added to a set: {e:#}", pack.id),
+                    Err(e) => log::warn!("dictionary {}: not added to a set: {}", pack.id, e.text(L10n::english())),
                 }
             }
         });

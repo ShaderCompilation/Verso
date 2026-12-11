@@ -9,8 +9,8 @@
 //! are folded as in the library's search; every word typed must start a
 //! word of them. Matches by name come first, then keyword-only ones, each
 //! in page order. Under another language the walk runs again in English,
-//! and each entry's English name and keywords join its keywords, so the
-//! English words of the user guide still find it.
+//! and each entry takes its English name (ranked as a name) and keywords,
+//! so the English words of the user guide still find it.
 //!
 //! The screen: the field in the top bar, results below in one column (two
 //! held sideways, where the keyboard leaves little height) and the
@@ -54,6 +54,8 @@ pub(super) struct Entry {
     value: Option<String>,
     /// The name's words, folded.
     words: Vec<String>,
+    /// Its English name's words, under another language (`index`).
+    english: Vec<String>,
     keywords: Vec<String>,
 }
 
@@ -65,6 +67,7 @@ impl Entry {
             name: name.to_owned(),
             value,
             words: words(name),
+            english: Vec::new(),
             keywords: keywords.iter().flat_map(|k| words(k)).collect(),
         }
     }
@@ -79,13 +82,15 @@ impl Entry {
         [Some(path).filter(|p| !p.is_empty()), self.value.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ")
     }
 
-    /// 0 when every word of `query` starts a word of the name, 1 when it
-    /// takes the keywords too, None when it doesn't match.
+    /// 0 when every word of `query` starts a word of the name (or of the
+    /// English name), 1 when it takes the keywords too, None when it doesn't
+    /// match.
     fn rank(&self, query: &[&str]) -> Option<u8> {
         let starts = |words: &[String], q: &str| words.iter().any(|w| w.starts_with(q));
-        if query.iter().all(|q| starts(&self.words, q)) {
+        if query.iter().all(|q| starts(&self.words, q)) || query.iter().all(|q| starts(&self.english, q)) {
             Some(0)
-        } else if query.iter().all(|q| starts(&self.words, q) || starts(&self.keywords, q)) {
+        } else if query.iter().all(|q| starts(&self.words, q) || starts(&self.english, q) || starts(&self.keywords, q))
+        {
             Some(1)
         } else {
             None
@@ -112,13 +117,16 @@ pub(super) fn index(t: &Theme, screen: Rect, env: &Env) -> Vec<Entry> {
     let mut entries = walk(t, screen, env);
     if env.store.l10n() != L10n::english() {
         let english = Env { store: env.store.with_l10n(L10n::english()), ..env.clone() };
-        let mut words: std::collections::HashMap<(PageId, Option<RowId>), Vec<String>> = Default::default();
+        let mut words: std::collections::HashMap<_, (Vec<String>, Vec<String>)> = Default::default();
         for entry in walk(t, screen, &english) {
-            words.entry((entry.page, entry.row)).or_default().extend(entry.words.into_iter().chain(entry.keywords));
+            let (name, keywords) = words.entry((entry.page, entry.row)).or_default();
+            name.extend(entry.words);
+            keywords.extend(entry.keywords);
         }
         for entry in &mut entries {
-            if let Some(english) = words.get(&(entry.page, entry.row)) {
-                entry.keywords.extend(english.iter().cloned());
+            if let Some((name, keywords)) = words.get(&(entry.page, entry.row)) {
+                entry.english.extend(name.iter().cloned());
+                entry.keywords.extend(keywords.iter().cloned());
             }
         }
     }
@@ -628,6 +636,8 @@ mod tests {
         let english = index(&t, SCREEN, &env(&store));
         let named = |name| english.iter().find(|e| e.name == name).map(|e| (e.page, e.row)).unwrap();
         let use_dark = named("Use dark mode");
+        let first = |index: &[Entry], query| found(index, query)[0];
+        let firsts = ["language", "dark mode"].map(|query| first(&english, query));
         store.update_settings(|s| s.language = "ru".into()).unwrap();
         let index = index(&t, SCREEN, &env(&store));
         for (query, entry) in [
@@ -637,6 +647,8 @@ mod tests {
         ] {
             assert!(found(&index, query).contains(&entry), "{query}");
         }
+        // An English name ranks as a name, before keyword-only matches.
+        assert_eq!(["language", "dark mode"].map(|query| first(&index, query)), firsts);
         let dark = index.iter().find(|e| (e.page, e.row) == (PageId::DarkMode, None)).unwrap();
         assert_eq!(dark.name, PageId::DarkMode.title(crate::i18n::locale("ru")));
         assert_ne!(dark.name, "Dark mode");

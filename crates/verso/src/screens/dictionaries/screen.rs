@@ -249,7 +249,7 @@ impl Screen for Dictionaries {
                 cx.toast(error, None);
             }
             if let Some(error) = reply.save_error {
-                cx.toast(cx.l10n.fmt("dicts-save-prefs-error", &[("error", error.as_str().into())]), None);
+                cx.toast(cx.l10n.fmt("dicts-save-prefs-error", &[("error", error.text(cx.l10n).into())]), None);
             }
             self.settle_view(cx);
             self.layout(cx.theme);

@@ -456,6 +456,7 @@ impl Store {
             dictionary_downloads: Default::default(),
             sync: Default::default(),
             wifi: Default::default(),
+            l10n_override: None,
             ..self.clone()
         }
     }
@@ -470,6 +471,7 @@ impl Store {
             library_worker: Default::default(),
             sync: Default::default(),
             wifi: Default::default(),
+            l10n_override: None,
             ..self.clone()
         };
         let worker = crate::library::worker::Worker::new(context, self.library_folders(), waker);
@@ -548,7 +550,9 @@ impl Store {
     }
     /// A clone whose `l10n` is `l10n` whatever the saved language, for
     /// building screens' text in another language (settings search indexes
-    /// the English names too). Everything else is shared with `self`.
+    /// the English names too). Everything else is shared with `self`; the
+    /// worker contexts made from it drop the override, so a long-lived
+    /// thread started through it still follows the saved language.
     pub fn with_l10n(&self, l10n: crate::i18n::L10n) -> Self {
         Self { l10n_override: Some(l10n), ..self.clone() }
     }

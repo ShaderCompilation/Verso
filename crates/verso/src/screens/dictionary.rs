@@ -163,7 +163,7 @@ pub struct Lookup {
     state: State,
     /// A reply consumed during drawing still needs its save failure shown by
     /// the next event pass, which can create an app toast.
-    pending_save_error: Option<String>,
+    pending_save_error: Option<crate::dictionary::worker::PrefsError>,
     /// No frame has been drawn for the current request yet; only that draw
     /// waits briefly for its reply.
     first_frame: bool,
