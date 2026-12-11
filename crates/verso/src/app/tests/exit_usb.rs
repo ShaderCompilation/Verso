@@ -190,7 +190,7 @@ fn usb_is_modal_but_keeps_worker_results_and_saves_running() {
 }
 
 #[test]
-fn swapping_turns_the_devices_own_buttons_but_not_remotes() -> anyhow::Result<()> {
+fn swapping_turns_the_buttons_only_and_double_taps_need_their_setting() -> anyhow::Result<()> {
     use KeyAction::{PageNext, PagePrev};
     struct Keys(Rc<std::cell::RefCell<Vec<KeyAction>>>);
     impl Screen for Keys {
@@ -206,12 +206,15 @@ fn swapping_turns_the_devices_own_buttons_but_not_remotes() -> anyhow::Result<()
     let mut d = drawer_app(false, false);
     let keys = Rc::new(std::cell::RefCell::new(Vec::new()));
     d.app.push_screen(Box::new(Keys(keys.clone())));
-    for swap in [false, true] {
-        d.store.save_settings(&crate::store::Settings { swap_page_buttons: swap, ..d.store.settings() })?;
-        d.app.on_key(PageNext, true);
-        d.app.on_key(PageNext, false);
+    for on in [false, true] {
+        let settings = crate::store::Settings { swap_page_buttons: on, double_tap_turn: on, ..d.store.settings() };
+        d.store.save_settings(&settings)?;
+        d.app.on_key(PageNext, KeyFrom::Button);
+        d.app.on_key(PageNext, KeyFrom::Remote);
+        d.app.on_key(PageNext, KeyFrom::FrameTap);
     }
-    assert_eq!(*keys.borrow(), [PageNext, PageNext, PagePrev, PageNext]);
+    // Off: the double-tap is dropped. On: it goes forward, never swapped.
+    assert_eq!(*keys.borrow(), [PageNext, PageNext, PagePrev, PageNext, PageNext]);
     Ok(())
 }
 

@@ -117,6 +117,13 @@ impl Page for ReadingPage {
                     .keywords(l10n.keywords("reading-kw-swap")),
             );
         }
+        if store.has_frame_tap() {
+            rest.push(
+                Row::switch("double_tap", l10n.t("reading-double-tap"), s.double_tap_turn)
+                    .note(l10n.t("reading-double-tap-note"))
+                    .keywords(l10n.keywords("reading-kw-double-tap")),
+            );
+        }
         rest.push(
             Row::switch("koreader", l10n.t("reading-koreader"), s.koreader_progress)
                 .note(l10n.t("reading-koreader-note"))
@@ -158,6 +165,9 @@ impl Page for ReadingPage {
             }
             ("swap", RowEvent::Switch(on)) => {
                 save(store, cx, "settings-what-page-buttons", |s| s.swap_page_buttons = on)
+            }
+            ("double_tap", RowEvent::Switch(on)) => {
+                save(store, cx, "settings-what-double-tap", |s| s.double_tap_turn = on)
             }
             ("koreader", RowEvent::Switch(on)) => {
                 save(store, cx, "settings-what-koreader", |s| s.koreader_progress = on)
@@ -411,13 +421,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rows_save_and_swap_shows_with_page_buttons() {
+    fn rows_save_and_device_switches_show_with_their_hardware() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));
         let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
         let mut page = SettingsPage::new(&t, screen, store.clone(), ReadingPage::new(env(&store)));
         draw(&mut page, &t, screen);
-        assert!(!page.row_ids().contains(&"swap"));
+        assert!(!page.row_ids().contains(&"swap") && !page.row_ids().contains(&"double_tap"));
         for on in [false, true] {
             let koreader = page.control("koreader");
             tap(&mut page, &t, screen, koreader);
@@ -438,12 +448,16 @@ mod tests {
             pages_summary(&store.settings(), L10n::default()),
             "Book pages · notes out of progress · notes skipped"
         );
-        let buttons = store.clone().with_page_buttons(true);
-        let mut page = SettingsPage::new(&t, screen, buttons.clone(), ReadingPage::new(env(&buttons)));
+        let both = store.clone().with_page_buttons(true).with_frame_tap(true);
+        let mut page = SettingsPage::new(&t, screen, both.clone(), ReadingPage::new(env(&both)));
         draw(&mut page, &t, screen);
-        let swap = page.control("swap");
-        tap(&mut page, &t, screen, swap);
-        assert!(store.settings().swap_page_buttons);
+        assert!(!store.settings().double_tap_turn, "off by default");
+        for id in ["swap", "double_tap"] {
+            let switch = page.control(id);
+            tap(&mut page, &t, screen, switch);
+            draw(&mut page, &t, screen);
+        }
+        assert!(store.settings().swap_page_buttons && store.settings().double_tap_turn);
 
         let mut zones = SettingsPage::new(&t, screen, store.clone(), TapZonesPage::new(screen, store.clone()));
         draw(&mut zones, &t, screen);

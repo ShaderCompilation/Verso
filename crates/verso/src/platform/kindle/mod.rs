@@ -36,8 +36,8 @@ use super::power::{Hal, Link};
 use super::remote::{self, Gate};
 use super::touch::Mapping;
 use super::{
-    Battery, DeviceInfo, DeviceModel, Event, FrameCheck, Frontlight, Orientation, PageButtons, Platform, Unsupported,
-    Update, Waker,
+    Battery, DeviceInfo, DeviceModel, Event, FrameCheck, Frontlight, KeyFrom, Orientation, PageButtons, Platform,
+    Unsupported, Update, Waker,
 };
 use crate::gfx::Canvas;
 
@@ -105,7 +105,7 @@ impl Inputs {
                 Remote::Page(action) => {
                     log::debug!("remote port: {action:?}");
                     if !asleep && self.gate.accept((input::PORT_ID, 0), Instant::now()) {
-                        queue.push_back(Event::Key { action, button: false });
+                        queue.push_back(Event::Key { action, from: KeyFrom::Remote });
                         self.remote_used();
                     }
                 }
@@ -228,21 +228,25 @@ impl Kindle {
         let waker = fd_waker(wake_fd.clone());
         let motion = motion::Found::scan();
         let motion_probe = motion.clone();
+        let frame_tap = input::find_named(remote::FRAME_TAP);
+        let frame_tap_path = frame_tap.clone();
         let opening = std::thread::Builder::new().name("verso-input-init".into()).spawn(move || {
             let started = Instant::now();
             let (touch, buttons) = input::open(mapping, buttons)?;
             log::debug!("startup stage: kindle input open input_us={}", started.elapsed().as_micros());
-            let held = std::iter::once(touch.path()).chain(buttons.as_ref().map(KeySource::path));
+            let tap = frame_tap_path.as_deref().and_then(input::open_frame_tap);
+            let held = std::iter::once(touch.path()).chain(buttons.iter().chain(&tap).map(KeySource::path));
             let held = held.map(str::to_owned).collect();
             let (tx, remotes) = std::sync::mpsc::channel();
             start_remotes(held, tx, waker);
-            let keys = buttons.into_iter().collect();
+            let keys = buttons.into_iter().chain(tap).collect();
             let motion_axes = motion_probe.axes();
             Ok(Inputs { touch, keys, remotes, gate: Gate::default(), postponed: None, motion_axes })
         })?;
         let model = DeviceModel {
             eclipse_waveforms: display.session.has_eclipse_wfm,
             accelerometer: motion.can_auto_rotate(),
+            frame_tap: frame_tap.is_some(),
             ..kindle_profiles::model(profile, id, &display.name)
         };
         let lights = Lights::for_profile(profile);
@@ -516,7 +520,9 @@ impl Platform for Kindle {
         inputs.touch.set_orientation(self.display.orientation);
         log::info!("session touch: {}", inputs.touch.summary());
         // Only the Kindle's own so far; remotes log themselves.
-        log::info!("session page buttons: {}", inputs.keys.first().map_or("none".into(), KeySource::summary));
+        let label = |label: &str| inputs.keys.iter().find(|k| k.label().starts_with(label)).map(KeySource::summary);
+        log::info!("session page buttons: {}", label("page buttons").unwrap_or_else(|| "none".into()));
+        log::info!("session double-tap: {}", label("double-tap").unwrap_or_else(|| "none".into()));
         if let Some(axes) = &inputs.motion_axes {
             log::info!("session motion sensor: {axes}");
         }

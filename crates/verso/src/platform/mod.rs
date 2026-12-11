@@ -292,6 +292,10 @@ pub struct DeviceModel {
     pub light_range: LightRange,
     /// It has page-turn buttons: Settings offers to swap them.
     pub page_buttons: bool,
+    /// It reports double-taps on its frame as a key (the `gesture_tap`
+    /// device of the Paperwhite 6 Signature Edition and the Colorsoft):
+    /// Settings offers Double-tap to turn pages.
+    pub frame_tap: bool,
     /// The panel has eclipse waveforms: Settings offers dark mode's Updates row.
     pub eclipse_waveforms: bool,
     /// It has a motion sensor with an orientation interrupt
@@ -358,12 +362,12 @@ pub enum Event {
     Usb(bool),
     /// Asynchronous startup frontlight reading from hardware.
     Frontlight(Option<Frontlight>),
-    /// A page-turn button or remote was pressed (or PgUp/PgDn in the
-    /// simulator), already turned to the way the device is held. `button`:
-    /// one of the device's own, which `Settings::swap_page_buttons` applies to.
+    /// A page-turn button or remote was pressed, or the frame double-tapped
+    /// (PgUp/PgDn and T in the simulator), already turned to the way the
+    /// device is held.
     Key {
         action: KeyAction,
-        button: bool,
+        from: KeyFrom,
     },
     /// Auto-rotate: the device is held another way (`Platform::set_auto_rotate`).
     Turned(Orientation),
@@ -400,6 +404,19 @@ pub enum SleepRefusal {
     /// Asking failed (logged).
     #[cfg_attr(not(feature = "kindle"), allow(dead_code))] // the simulator can't fail
     Failed,
+}
+
+/// Where a page key came from, which decides the settings that apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyFrom {
+    /// The device's own buttons: `Settings::swap_page_buttons` applies.
+    Button,
+    /// A remote, its virtual keyboard or the local port.
+    #[cfg_attr(feature = "desktop", allow(dead_code))] // the simulator has none
+    Remote,
+    /// A double-tap on the frame: forward only, and only while
+    /// `Settings::double_tap_turn` is on.
+    FrameTap,
 }
 
 /// What a hardware button asks for.

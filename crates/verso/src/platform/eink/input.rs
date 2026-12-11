@@ -7,7 +7,9 @@
 //! (`KeySource`), read alongside. On a Kobo the device with the buttons also
 //! carries the gyro's reports, which become `Event::Turned` while
 //! auto-rotate is on, and the power button and the sleep cover, which go
-//! to the Kobo's sleep machine. Remotes come and go: `watch` follows `/dev/input`
+//! to the Kobo's sleep machine. A Kindle's frame double-tap device
+//! (`remote::FRAME_TAP`) is one more key source, grabbed like the buttons
+//! so the paused Kindle UI doesn't turn its own pages. Remotes come and go: `watch` follows `/dev/input`
 //! with inotify. Their rules are in `platform/remote.rs`.
 
 use std::collections::{HashMap, VecDeque};
@@ -27,7 +29,7 @@ use crate::platform::remote::{self, Gate, Kind};
 use crate::platform::touch::{
     ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_SLOT, BTN_TOUCH, Decoder, MAX_SLOTS, Mapping, Protocol,
 };
-use crate::platform::{Event, KeyAction, Orientation, PageButtons, Unsupported};
+use crate::platform::{Event, KeyAction, KeyFrom, Orientation, PageButtons, Unsupported};
 
 // Event types and codes from <linux/input-event-codes.h>.
 const EV_KEY: u16 = 0x01;
@@ -279,6 +281,27 @@ pub(in crate::platform) fn open_device(path: &Path) -> std::io::Result<File> {
     OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC).open(path)
 }
 
+/// The `/dev/input` device sysfs names `name`, found without opening any.
+#[cfg(feature = "kindle")]
+pub fn find_named(name: &str) -> Option<PathBuf> {
+    event_paths().ok()?.into_iter().find(|path| sysfs_name_bus(path).is_some_and(|(n, _)| n == name))
+}
+
+/// Opens and grabs the frame's double-tap device at `path`; `None`
+/// (logged) when it can't be opened or isn't one.
+#[cfg(feature = "kindle")]
+pub fn open_frame_tap(path: &Path) -> Option<KeySource> {
+    let file = open_device(path).map_err(|e| log::warn!("{}: can't open: {e}", path.display())).ok()?;
+    let Some(mut source) = KeySource::from_file(file, path, None).filter(|s| s.kind == Kind::FrameTap) else {
+        log::warn!("{}: {} without its double-tap key", path.display(), remote::FRAME_TAP);
+        return None;
+    };
+    if let Err(e) = source.grab(true) {
+        log::warn!("{e:#}");
+    }
+    Some(source)
+}
+
 /// Scans `/dev/input/event*` once to find the touchscreen and, when requested,
 /// the Kindle's page-turn buttons. Touch-only Kindles pass no `layout`
 /// and stop scanning as soon as the touchscreen is found; remotes are
@@ -495,7 +518,7 @@ impl KeySource {
             file,
             path: path.display().to_string(),
             device_name,
-            can_grab: kind == Kind::Buttons && !keys.has(KEY_POWER),
+            can_grab: matches!(kind, Kind::Buttons | Kind::FrameTap) && !keys.has(KEY_POWER),
             grabbed: false,
             has_volume_down: keys.has(KEY_VOLUMEDOWN),
             gyro: None,
@@ -570,12 +593,16 @@ impl KeySource {
 
     /// For the log (`report.sh` picks lines by it).
     pub fn label(&self) -> String {
-        let what = if self.is_remote() { "remote" } else { "page buttons" };
+        let what = match self.kind {
+            Kind::Buttons => "page buttons",
+            Kind::FrameTap => "double-tap",
+            Kind::Virtual | Kind::Remote => "remote",
+        };
         format!("{what} {}", self.device_name)
     }
 
     pub fn is_remote(&self) -> bool {
-        self.kind != Kind::Buttons
+        matches!(self.kind, Kind::Virtual | Kind::Remote)
     }
 
     pub fn fd(&self) -> RawFd {
@@ -592,7 +619,7 @@ impl KeySource {
         }
         // SAFETY: EVIOCGRAB takes an int argument by value.
         if unsafe { libc::ioctl(self.fd(), EVIOCGRAB as _, i32::from(grab)) } < 0 {
-            bail!("can't change the page buttons' grab: {}", std::io::Error::last_os_error());
+            bail!("can't change the grab of {}: {}", self.label(), std::io::Error::last_os_error());
         }
         self.grabbed = grab;
         Ok(())
@@ -631,6 +658,9 @@ impl KeySource {
                 let key = self.layout.and_then(|layout| KeyAction::from_evdev(code, layout, orientation));
                 ("page button", key, 0)
             }
+            // Forward only, however the device is held: a tap on the back
+            // has no "back" side.
+            Kind::FrameTap => ("double-tap", (code == remote::KEY_F7).then_some(KeyAction::PageNext), 0),
             Kind::Virtual | Kind::Remote => match remote::page_key(code, self.has_volume_down) {
                 Some((name, action)) => (name, Some(action), code),
                 None => ("", None, 0),
@@ -651,7 +681,12 @@ impl KeySource {
             KeyAction::PageNext => self.counts.forward += 1,
             KeyAction::PagePrev => self.counts.back += 1,
         }
-        out.push_back(Event::Key { action, button: self.kind == Kind::Buttons });
+        let from = match self.kind {
+            Kind::Buttons => KeyFrom::Button,
+            Kind::FrameTap => KeyFrom::FrameTap,
+            Kind::Virtual | Kind::Remote => KeyFrom::Remote,
+        };
+        out.push_back(Event::Key { action, from });
     }
 
     fn system_key(&self, code: u16, down: bool) -> Option<SystemKey> {

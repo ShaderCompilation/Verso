@@ -11,7 +11,8 @@
 //!   P save a screenshot of the window to `screenshots/` · K take the app's own
 //!   screenshot (into the data folder's `screenshots/`) · PgDn / PgUp the page-turn
 //!   buttons (on every preset, so the Oasis's buttons can be tried anywhere)
-//!   · C the Kaleido 3 preview, on color presets (kaleido.rs) · R turns the
+//!   · C the Kaleido 3 preview, on color presets (kaleido.rs) · T a double-tap
+//!   on the frame, on presets that have it · R turns the
 //!   simulated device a quarter turn clockwise, on presets with a motion
 //!   sensor: with auto-rotate on, the turn goes through the Kindle's code
 //!   mapping and dwell (`motion::Follower`).
@@ -38,8 +39,8 @@ use winit::window::{Window, WindowId};
 use super::motion::{self, Follower};
 use super::sim_device::SimDevice;
 use super::{
-    DeviceInfo, Event, Frontlight, KeyAction, Orientation, Platform, RefreshMode, TextInput, Touch, TouchPhase, Update,
-    Waker,
+    DeviceInfo, Event, Frontlight, KeyAction, KeyFrom, Orientation, Platform, RefreshMode, TextInput, Touch,
+    TouchPhase, Update, Waker,
 };
 use crate::geom::{Point, Rect};
 use crate::gfx::{Canvas, luma, save_gray_png, save_rgba_png};
@@ -83,10 +84,12 @@ impl Desktop {
             }
         }
         sim.sensor = device.accelerometer;
+        sim.frame_tap = device.frame_tap;
         log::info!(
-            "simulator keys: Q/Esc quit · S sleep/wake · V refresh visualisation · P window screenshot · K in-app screenshot · PgDn/PgUp page buttons{}{}",
+            "simulator keys: Q/Esc quit · S sleep/wake · V refresh visualisation · P window screenshot · K in-app screenshot · PgDn/PgUp page buttons{}{}{}",
             if device.color { " · C Kaleido 3 preview" } else { "" },
             if device.accelerometer { " · R turn the device" } else { "" },
+            if device.frame_tap { " · T double-tap the frame" } else { "" },
         );
         Ok(Self { info, native: (width, height), event_loop, sim, device })
     }
@@ -283,6 +286,8 @@ struct Sim {
     asleep: bool,
     /// The preset has a motion sensor, so R turns the device.
     sensor: bool,
+    /// The preset reports frame double-taps, so T sends one.
+    frame_tap: bool,
     /// The way the simulated device is held.
     held: Orientation,
     auto_rotate: bool,
@@ -316,6 +321,7 @@ impl Sim {
             flash_until: None,
             asleep: false,
             sensor: false,
+            frame_tap: false,
             held: Orientation::Portrait,
             auto_rotate: false,
             follower: None,
@@ -546,6 +552,9 @@ impl Sim {
                 log::info!("refresh visualisation {}", if self.visualize { "on" } else { "off" });
             }
             Key::Character("r" | "R") if self.sensor => self.turn_device(),
+            Key::Character("t" | "T") if self.frame_tap => {
+                self.events.push_back(Event::Key { action: KeyAction::PageNext, from: KeyFrom::FrameTap });
+            }
             Key::Character("c" | "C") if self.color => {
                 self.kaleido = !self.kaleido;
                 log::info!("Kaleido 3 preview {}", if self.kaleido { "on" } else { "off" });
@@ -619,7 +628,7 @@ impl ApplicationHandler for Sim {
                 };
                 if let Some(key) = page {
                     if !event.repeat {
-                        self.events.push_back(Event::Key { action: key, button: true });
+                        self.events.push_back(Event::Key { action: key, from: KeyFrom::Button });
                     }
                     return;
                 }

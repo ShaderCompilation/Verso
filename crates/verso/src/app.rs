@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use crate::geom::Rect;
 use crate::gfx::{Canvas, HAlign, IconRenderer, TextRenderer};
 use crate::platform::{
-    Battery, DarkRefresh, DeviceInfo, Frontlight, KeyAction, LightRange, Orientation, RefreshMode, SleepRefusal,
-    TextInput, TurnDirection, Update,
+    Battery, DarkRefresh, DeviceInfo, Frontlight, KeyAction, KeyFrom, LightRange, Orientation, RefreshMode,
+    SleepRefusal, TextInput, TurnDirection, Update,
 };
 use crate::screens::prompts::{ExitChoice, ExitPrompt};
 use crate::screens::top_drawer::{DrawerWorker, TopDrawer};
@@ -863,10 +863,10 @@ impl App {
         self.with_screen(|screen, cx| screen.on_gesture(g, cx));
     }
 
-    /// A page-turn button (`button`: the device's own, not a remote's).
-    /// Prompts, notices and the Top Drawer ignore it; the screen below them
-    /// decides what it means.
-    pub fn on_key(&mut self, key: KeyAction, button: bool) {
+    /// A page key, from the device's own buttons, a remote or a frame
+    /// double-tap. Prompts, notices and the Top Drawer ignore it; the screen
+    /// below them decides what it means.
+    pub fn on_key(&mut self, key: KeyAction, from: KeyFrom) {
         if self.asleep
             || self.exit_prompt.is_some()
             || self.usb_prompt.is_some()
@@ -876,8 +876,13 @@ impl App {
         {
             return;
         }
-        let swap = button && self.services.as_ref().is_some_and(|s| s.store.settings().swap_page_buttons);
-        let key = if swap { key.reversed() } else { key };
+        let settings = self.services.as_ref().map(|s| s.store.settings());
+        let setting = |pick: fn(&crate::store::Settings) -> bool| settings.as_ref().is_some_and(pick);
+        let key = match from {
+            KeyFrom::Button if setting(|s| s.swap_page_buttons) => key.reversed(),
+            KeyFrom::FrameTap if !setting(|s| s.double_tap_turn) => return,
+            _ => key,
+        };
         self.with_screen(|screen, cx| screen.on_key(key, cx));
     }
 

@@ -30,6 +30,13 @@ pub const MAPPER: &str = "kindle-button-mapper";
 pub const MAPPER_BINARY: &str = "/mnt/us/kindle-button-mapper/kindle-button-mapper";
 pub const MAPPER_CONFIG: &str = "/mnt/us/kindle-button-mapper/config.ini";
 const CLICK: &str = "kindle-input-pt";
+/// The device the kernel sends frame double-taps on (PW6 Signature Edition,
+/// Colorsoft; firmware 5.18.3 and later). The driver detects the double-tap
+/// itself and sends one `KEY_F7` press per double-tap, never anything for a
+/// single tap, so Verso needs no timing of its own (KOReader #14461, #14506;
+/// FBInk's `INPUT_KINDLE_FRAME_TAP`).
+pub const FRAME_TAP: &str = "gesture_tap";
+pub const KEY_F7: u16 = 65;
 
 const BUS_USB: u16 = 0x03;
 const BUS_BLUETOOTH: u16 = 0x05;
@@ -49,6 +56,8 @@ pub enum Kind {
     Virtual,
     /// A USB or Bluetooth device.
     Remote,
+    /// The frame's double-tap device (`FRAME_TAP`).
+    FrameTap,
 }
 
 /// Whether a device `classify` sees without `probe_buttons` can be
@@ -63,6 +72,9 @@ pub fn may_classify(name: &str, bus: u16) -> bool {
 pub fn classify(name: &str, bus: u16, has: impl Fn(u16) -> bool, probe_buttons: bool) -> Option<Kind> {
     if name == CLICK || name == MAPPER {
         return Some(Kind::Virtual);
+    }
+    if name == FRAME_TAP {
+        return has(KEY_F7).then_some(Kind::FrameTap);
     }
     // The mapper's virtual mouse, and headphones' media keys (as BlueZ names
     // them): changing the volume mustn't turn pages.
@@ -242,6 +254,8 @@ mod tests {
             assert_eq!(classify("bd71828-pwrkey", 0x19, only(116), probe), None);
             assert_eq!(classify("pt_mt", 0, none, probe), None);
         }
+        assert_eq!(classify("gesture_tap", 0x18, only(65), false), Some(Kind::FrameTap));
+        assert_eq!(classify("gesture_tap", 0x18, only(64), true), None, "F7 is the double-tap");
         assert_eq!(classify("gpiokey", 0x19, only(109), true), Some(Kind::Buttons));
         assert_eq!(classify("gpiokey", 0x19, only(109), false), None, "not on touch-only models");
         // Name and bus rule out the rest before a device is opened.

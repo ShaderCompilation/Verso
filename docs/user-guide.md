@@ -366,6 +366,13 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   any list or sheet with pages, such as **Contents**. On a Voyage, Verso turns
   on all four page-press buttons while it runs. When you leave Verso, they go
   back to how the Kindle had them.
+- **Double-tap to turn pages:** on a Kindle Colorsoft or a Kindle Paperwhite
+  Signature Edition (12th generation), you can double-tap the back or the
+  side of the Kindle to go to the next page. It's off by default. Turn it on
+  in **Settings → Reading → Double-tap to turn pages**. A double-tap always
+  goes forward. It works in the library and in lists with pages too. The
+  setting only appears when the Kindle reports double-taps, which needs
+  Kindle firmware 5.18.3 or later. A single tap does nothing.
 - **Remotes:** Verso doesn't pair remotes itself, but it reads the ones paired
   with the Kindle. Amazon's **Kindle Click** works without any setup. With the
   **HID Passthrough** Kindle extension, a paired remote's page, arrow, volume,

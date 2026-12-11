@@ -43,6 +43,10 @@ pub struct Settings {
     /// The device's page-turn buttons the other way round; remotes have their
     /// own mapping. Settings → Reading, on devices with buttons.
     pub swap_page_buttons: bool,
+    /// A double-tap on the frame turns to the next page, on devices that
+    /// report one (`Store::has_frame_tap`). Settings → Reading. Off by
+    /// default: a bump shouldn't turn pages until asked for.
+    pub double_tap_turn: bool,
     /// The way the screen is turned when auto-rotate is off; auto turns
     /// don't change it.
     pub orientation: Orientation,
@@ -256,6 +260,7 @@ impl Default for Settings {
             reading_mark: true,
             rtl_page_turns: true,
             swap_page_buttons: false,
+            double_tap_turn: false,
             orientation: Orientation::Portrait,
             auto_rotate: AutoRotate::Off,
             page_animation: false,
@@ -910,6 +915,7 @@ mod tests {
                 "reading_mark",
                 "rtl_page_turns",
                 "swap_page_buttons",
+                "double_tap_turn",
                 "orientation",
                 "auto_rotate",
                 "page_animation",

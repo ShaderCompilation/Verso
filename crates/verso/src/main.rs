@@ -366,6 +366,7 @@ fn run() -> Result<i32> {
         .with_panel(orientation.screen_size(info.width, info.height))
         .with_model_name(model.name.clone())
         .with_page_buttons(model.page_buttons)
+        .with_frame_tap(model.frame_tap)
         .with_eclipse_waveforms(model.eclipse_waveforms)
         .with_accelerometer(model.accelerometer)
         .with_keeps_light(model.keeps_light)
@@ -686,11 +687,11 @@ fn run() -> Result<i32> {
                         platform.unhandled_text_input(&input, repeat);
                     }
                 }
-                Some(Event::Key { action, button }) => {
-                    log::debug!("{action:?}, button={button}");
+                Some(Event::Key { action, from }) => {
+                    log::debug!("{action:?} from {from:?}");
                     // A button press is timed like a lifted finger.
                     last_release = Some(Instant::now());
-                    app.on_key(action, button);
+                    app.on_key(action, from);
                 }
                 Some(Event::Touch(t)) => {
                     log::trace!("{t:?}");

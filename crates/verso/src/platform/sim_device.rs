@@ -34,6 +34,8 @@ pub struct Preset {
     pub eclipse: bool,
     /// A motion sensor, as on the Oasis line and the Scribe 2.
     pub accelerometer: bool,
+    /// Frame double-taps, as on the Colorsoft and the PW6 Signature Edition.
+    pub frame_tap: bool,
     /// Animated page turns, as on MediaTek Kindles.
     pub page_animation: bool,
     /// A Kobo: Verso's text calls the device "Kobo".
@@ -53,6 +55,7 @@ const fn preset(name: &'static str, width: u32, height: u32, dpi: u32, light: Li
         color: false,
         eclipse: false,
         accelerometer: false,
+        frame_tap: false,
         page_animation: false,
         kobo: false,
         scale: 0.5,
@@ -77,6 +80,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         color: true,
         eclipse: true,
+        frame_tap: true,
         page_animation: true,
         ..preset("colorsoft", 1264, 1680, 300, Light::WhiteWarm)
     },
@@ -108,6 +112,7 @@ pub struct SimDevice {
     pub color: bool,
     pub eclipse: bool,
     pub accelerometer: bool,
+    pub frame_tap: bool,
     pub page_animation: bool,
     pub kobo: bool,
     pub scale: f64,
@@ -164,6 +169,7 @@ impl SimDevice {
             page_buttons: self.page_buttons,
             eclipse_waveforms: self.eclipse,
             accelerometer: self.accelerometer,
+            frame_tap: self.frame_tap,
             page_animation: self.page_animation,
             ..DeviceModel::default()
         }
@@ -183,13 +189,14 @@ impl SimDevice {
             Light::WhiteWarm => "white + warm",
         };
         format!(
-            "sim device: {}{}, frontlight: {light}, page buttons: {}, color: {}, eclipse: {}, motion sensor: {}",
+            "sim device: {}{}, frontlight: {light}, page buttons: {}, color: {}, eclipse: {}, motion sensor: {}, double-tap: {}",
             self.name,
             if self.custom_screen { " (custom screen)" } else { "" },
             yes_no(self.page_buttons),
             yes_no(self.color),
             yes_no(self.eclipse),
             yes_no(self.accelerometer),
+            yes_no(self.frame_tap),
         )
     }
 }
@@ -226,6 +233,7 @@ pub fn resolve(flag: Option<&str>, env: impl Fn(&str) -> Option<String>) -> Resu
         color: p.color,
         eclipse: p.eclipse,
         accelerometer: p.accelerometer,
+        frame_tap: p.frame_tap,
         page_animation: p.page_animation,
         kobo: p.kobo,
         scale: p.scale,

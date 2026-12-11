@@ -279,6 +279,8 @@ pub struct Store {
     model_name: String,
     /// The device has page-turn buttons, so Settings offers to swap them.
     page_buttons: bool,
+    /// The device reports frame double-taps, so Settings offers them.
+    frame_tap: bool,
     /// The panel has eclipse waveforms, so Settings offers dark mode's Updates row.
     eclipse_waveforms: bool,
     /// The device has a motion sensor, so Settings and the drawer offer
@@ -344,6 +346,7 @@ impl Store {
             panel: (0, 0),
             model_name: String::new(),
             page_buttons: false,
+            frame_tap: false,
             eclipse_waveforms: false,
             accelerometer: false,
             page_animation: false,
@@ -395,6 +398,13 @@ impl Store {
     }
     pub fn has_page_buttons(&self) -> bool {
         self.page_buttons
+    }
+    pub fn with_frame_tap(mut self, frame_tap: bool) -> Self {
+        self.frame_tap = frame_tap;
+        self
+    }
+    pub fn has_frame_tap(&self) -> bool {
+        self.frame_tap
     }
     pub fn with_eclipse_waveforms(mut self, eclipse_waveforms: bool) -> Self {
         self.eclipse_waveforms = eclipse_waveforms;
@@ -1083,6 +1093,7 @@ impl Store {
             panel: (0, 0),
             model_name: String::new(),
             page_buttons: false,
+            frame_tap: false,
             eclipse_waveforms: false,
             accelerometer: false,
             page_animation: false,
