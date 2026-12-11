@@ -59,7 +59,12 @@ impl Opened {
         }
         let old = self.books.iter().position(|(other, _)| other == id);
         let entry = old.map(|i| self.books.remove(i)).filter(|(_, saved)| *saved == at);
-        let place = self.books.iter().position(|(_, other)| *other <= at).unwrap_or(self.books.len());
+        // The order `select` gives: newest first, ties by id, descending.
+        let place = self
+            .books
+            .iter()
+            .position(|(other_id, other)| *other < at || (*other == at && other_id.as_str() < id))
+            .unwrap_or(self.books.len());
         let changed = old != Some(place) || entry.is_none();
         self.books.insert(place, (id.to_owned(), at));
         self.books.truncate(MAX_OPENED);
@@ -446,14 +451,10 @@ mod tests {
         assert!(!invalid.valid());
     }
 
-    /// KNOWN BUG (property hunt): `record` inserts at the front of the
-    /// equal-time group (`position(|(_, other)| *other <= at)`), ignoring the
-    /// id tie-break `select` maintains. E.g. order [(b,5),(a,5)] records
-    /// "c"@5 as [c,b,a] instead of [b,c,a]; recording "a"@5 (unchanged time)
-    /// moves it to the front and reports a change. Fix (not done here): place
-    /// by (at desc, id desc), i.e. first entry with `other < at || (other == at && other_id < id)`.
+    /// `record` keeps `select`'s order (newest first, ties by id descending),
+    /// and a save at an unchanged time neither moves the book nor reports a
+    /// change.
     #[tear_pbt::test]
-    #[should_panic(expected = "Minimal counterexample")]
     fn opened_select_and_record_keep_id_tiebreak_order() {
         use std::collections::HashMap as StdHashMap;
         use tear_pbt::prelude::*;
@@ -520,9 +521,8 @@ mod tests {
                 prop_assert!(check.books.len() == MAX_OPENED, "recorded book vanished below the cap");
             }
         })
-        // Pinned so the known bug fails deterministically on every seed.
-        .xfail_example((vec![("b".to_string(), 1u64)], ("a".to_string(), 1u64)))
-        .failure_dir("none")
+        // The minimal case the property found, checked on every run.
+        .example((vec![("b".to_string(), 1u64)], ("a".to_string(), 1u64)))
         .check();
     }
 
