@@ -213,8 +213,9 @@ impl AsRef<[u8]> for Section {
     }
 }
 
-/// An open pack. Opening reads only the header and the map's root, so it is
-/// cheap; memory-mapped pages are read as lookups touch them.
+/// An open pack. Opening reads the header and checks the map's checksum,
+/// which reads the map once; after that, memory-mapped pages are read as
+/// lookups touch them.
 pub struct Pack {
     encoding: Encoding,
     meta: Vec<(String, String)>,
@@ -228,7 +229,8 @@ impl Pack {
         let file = File::open(path).with_context(|| format!("Can't open word forms {}", path.display()))?;
         // SAFETY: packs are read-only files that Verso installs while it isn't
         // running. Every read below is bounds checked against the mapped
-        // length, so a corrupt file gives an error, not undefined behaviour.
+        // length and the map's checksum is verified, so a corrupt file gives
+        // an error, not undefined behaviour or a panic.
         let map =
             unsafe { memmap2::Mmap::map(&file) }.with_context(|| format!("Can't map word forms {}", path.display()))?;
         Self::new(Bytes::Mapped(map)).with_context(|| format!("Invalid word forms {}", path.display()))
@@ -270,6 +272,9 @@ impl Pack {
         let bytes = Arc::new(bytes);
         let section = |(start, end)| Section { bytes: bytes.clone(), start, end };
         let map = fst::Map::new(section(ranges[3])).context("Invalid word-form map")?;
+        // fst only checks the map's header and footer, and panics (aborting
+        // the app) on a damaged node, so check the map's own CRC first.
+        map.as_fst().verify().context("Damaged word-form map")?;
         Ok(Self { encoding, meta, values: section(ranges[1]), strings: section(ranges[2]), map })
     }
 

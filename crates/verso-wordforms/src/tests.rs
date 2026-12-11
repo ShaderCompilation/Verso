@@ -459,29 +459,12 @@ fn corrupt_base_pack() -> Vec<u8> {
     writer.finish().unwrap().0
 }
 
-/// Tear property (stretch): a corrupt pack never panics. Mutating 1–8
-/// bytes of a valid pack, truncating it at a generated point, or feeding
-/// arbitrary fuzz bytes must yield Ok/Err from `from_bytes`, and when it
-/// is Ok, `lemmas`/`for_each` must also never panic (for_each is capped
-/// at 100 items in the closure, after which it returns Err). A panic in
-/// any of these is a genuine robustness bug — the reader is documented
-/// to report corruption as errors, not crash ("a corrupt file gives an
-/// error, not undefined behaviour", lib.rs `Pack::open`).
-///
-/// KNOWN BUG (found by this property on unmodified code): a one-byte
-/// mutation inside the FST map section makes `fst::Map::new` (called from
-/// `Pack::new`, lib.rs:272) panic with "attempt to subtract with overflow"
-/// in fst 0.4.7's `raw/node.rs:578` instead of returning Err — e.g.
-/// mutation `base[125] = 15` on the base pack below. Marked
-/// `#[should_panic(expected = "Minimal counterexample")]` so the suite
-/// stays green while the bug is open; remove the marker (and this note)
-/// when pack opening validates the map or `fst` handles it. Note the
-/// property is seed-random: an occasional run draws no panicking input
-/// within 100 cases and then reports "test did not panic as expected" —
-/// re-running (a fresh seed) finds the bug again; the replay token in
-/// the task report reproduces it deterministically.
+/// A corrupt pack never panics (with `panic = "abort"` a panic would close
+/// the app). Mutating 1–8 bytes of a valid pack, truncating it, or feeding
+/// arbitrary bytes must give Ok or Err from `from_bytes`, and when it is Ok,
+/// `lemmas` and `for_each` must not panic either (`for_each` is capped at
+/// 100 items in the closure, after which it returns Err).
 #[tear_pbt::test]
-#[should_panic(expected = "Minimal counterexample")]
 fn corrupt_pack_never_panics() {
     use anyhow::bail;
     use tear_pbt::prelude::*;
@@ -548,9 +531,7 @@ fn corrupt_pack_never_panics() {
         // the cap documents that the loop above terminated by itself.)
         prop_assert!(count.get() <= 101, "for_each cap");
     })
-    // Pinned so the known bug fails deterministically on every seed; without
-    // it a lucky seed draws no panicking input and "should panic" fails.
-    .xfail_example((0u8, vec![(473usize, 15u8)], 0usize, vec![0u8; 16]))
-    .failure_dir("none")
+    // A one-byte change inside the map that made fst panic on lookup.
+    .example((0u8, vec![(473usize, 15u8)], 0usize, vec![0u8; 16]))
     .check();
 }

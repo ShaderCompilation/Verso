@@ -10,8 +10,8 @@ pub(super) struct Table {
 }
 
 impl Table {
-    /// Opens a pack and checks it is for `language`. Cheap: it maps the
-    /// file and reads only the header.
+    /// Opens a pack and checks it is for `language`. It maps the file and
+    /// reads the header and, to verify its checksum, the form map once.
     pub fn open(path: &Path, language: &str) -> Result<Self> {
         let pack = Pack::open(path)?;
         let found = pack.meta("language").unwrap_or("");
