@@ -511,8 +511,17 @@ pub fn short_duration(secs: u64, l10n: L10n) -> String {
     }
 }
 
+/// `45m`, `1h`, `1h 15m`: where room is short.
+pub fn short_mins(mins: u64, l10n: L10n) -> String {
+    match (mins / 60, mins % 60) {
+        (0, m) => l10n.fmt("stats-compact-min", &[("minutes", m.into())]),
+        (h, 0) => l10n.fmt("stats-short-hours", &[("hours", h.into())]),
+        (h, m) => l10n.fmt("stats-short-hours-min", &[("hours", h.into()), ("minutes", m.into())]),
+    }
+}
+
 /// `11,020`.
-fn grouped(n: u64, l10n: L10n) -> String {
+pub fn grouped(n: u64, l10n: L10n) -> String {
     let sep = l10n.t("stats-thousands-sep");
     let digits = n.to_string();
     let mut out = String::new();

@@ -157,12 +157,45 @@ fn home_bottom_cards_fit_their_text_and_reading_stats_opens() -> anyhow::Result<
             );
             let books_count =
                 crate::screens::books::text::counted(345, crate::screens::books::text::CountNoun::Book, l10n);
+            // The longest goal texts: the most a goal can be against, the
+            // most read today (over the goal can't be longer), and a week.
+            let goal_min_today = l10n.fmt(
+                "home-stats-goal-min",
+                &[
+                    ("done", crate::screens::stats::short_mins(7 * 60 + 45, l10n).into()),
+                    ("goal", crate::screens::stats::short_mins(8 * 60, l10n).into()),
+                ],
+            );
+            let goal_min_short = l10n.fmt(
+                "home-stats-goal-min-short",
+                &[
+                    ("done", crate::screens::stats::short_mins(7 * 60 + 45, l10n).into()),
+                    ("goal", crate::screens::stats::short_mins(8 * 60, l10n).into()),
+                ],
+            );
+            let goal_pages_short = l10n.fmt(
+                "home-stats-goal-pages-short",
+                &[
+                    ("count", 999_usize.into()),
+                    ("done", crate::screens::stats::grouped(999, l10n).into()),
+                    ("goal", crate::screens::stats::grouped(1000, l10n).into()),
+                ],
+            );
+            let goal_met = l10n.fmt(
+                "home-stats-goal-met",
+                &[("amount", crate::screens::stats::short_duration(8 * 60 * 60, l10n).into())],
+            );
             for subtitle in [
                 today,
                 week,
                 l10n.t("home-stats-none-yet").into_owned(),
                 l10n.t("home-stats-none-week").into_owned(),
                 books_count,
+                goal_min_today,
+                goal_min_short,
+                goal_pages_short,
+                goal_met,
+                l10n.t("home-stats-goal-met-short").into_owned(),
             ] {
                 assert!(
                     text.width(&subtitle, t.small) <= card.subtitle.w as f32,
@@ -203,6 +236,35 @@ fn the_stats_card_rolls_over_to_the_week_and_reads_again_on_waking() -> anyhow::
     let glance = StatsSummary { today_secs: 25, week_secs: 25, ..summary.clone() };
     assert_eq!(stats_subtitle(Some(&glance), Day::parse("2026-12-01"), l10n), "< 1 min today", "as in Overview");
     assert_eq!(stats_subtitle(None, Day::parse("2026-12-01"), l10n), "No reading yet");
+    // With a goal: today against it, met, or this week in its measure.
+    use crate::stats::aggregate::{Goal, Measure};
+    let time_goal = Goal { measure: Measure::Time, target: 30 };
+    let pages_goal = Goal { measure: Measure::Pages, target: 50 };
+    let goal_text = |s: &StatsSummary, date: &str, goal: Goal| stats_subtitles(Some(s), Day::parse(date), goal, l10n);
+    assert_eq!(goal_text(&summary, "2026-12-01", time_goal).0, "Goal met · 38 min today", "met in minutes");
+    assert_eq!(goal_text(&summary, "2026-12-01", time_goal).1, "Goal met today", "its short form");
+    let under_min = StatsSummary { today_secs: 20 * 60, ..summary.clone() };
+    assert_eq!(goal_text(&under_min, "2026-12-01", time_goal).0, "20m / 30m today");
+    assert_eq!(goal_text(&under_min, "2026-12-01", time_goal).1, "20m/30m", "an under-goal short form");
+    assert_eq!(goal_text(&summary, "2026-12-02", time_goal).0, "4h 10m this week", "nothing today, this week");
+    assert_eq!(goal_text(&summary, "2026-12-01", pages_goal).0, "38 / 50 pages today", "under a page goal");
+    assert_eq!(goal_text(&summary, "2026-12-01", pages_goal).1, "38/50 pages", "its short form");
+    let met_pages = StatsSummary { today_pages: Some(50), ..summary.clone() };
+    assert_eq!(goal_text(&met_pages, "2026-12-01", pages_goal).0, "Goal met · 50 pages today");
+    assert_eq!(goal_text(&met_pages, "2026-12-01", pages_goal).1, "Goal met today");
+    let unread_pages = StatsSummary { today_pages: Some(0), ..summary.clone() };
+    assert_eq!(
+        goal_text(&unread_pages, "2026-12-01", pages_goal).0,
+        "0 / 50 pages today",
+        "read by time, no pages yet"
+    );
+    assert_eq!(goal_text(&summary, "2026-12-02", pages_goal).0, "250 pages this week", "this week in pages");
+    assert_eq!(goal_text(&summary, "2026-12-07", pages_goal).0, "None this week", "a new week");
+    // A page goal set, but the summary has no pages yet (written before pages
+    // were kept): time, as with no goal.
+    let no_pages = StatsSummary { today_pages: None, week_pages: None, ..summary.clone() };
+    assert_eq!(goal_text(&no_pages, "2026-12-01", pages_goal).0, "38 min today", "no pages kept yet");
+    assert_eq!(goal_text(&no_pages, "2026-12-02", pages_goal).0, "4h 10m this week");
     let (store, root) = collection_fixture("stats-card")?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);

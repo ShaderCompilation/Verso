@@ -248,6 +248,8 @@ pub struct Books {
     home_recent_books: bool,
     /// Show the Reading stats card on Home (Settings → Library → Home).
     home_reading_stats: bool,
+    /// The daily goal the stats card's subtitle was built with.
+    goal: crate::stats::aggregate::Goal,
     /// Tiles or rows in Library and Search, chosen in the sort menu.
     view: LibraryView,
     /// Every book's key in `sort`; cleared with preview picks.
@@ -499,6 +501,7 @@ impl Books {
             progress: progress::Look::of(&settings),
             home_recent_books: settings.home_recent_books,
             home_reading_stats: settings.home_reading_stats,
+            goal: crate::stats::aggregate::Goal::from_settings(&settings),
             view: settings.library_view,
             sort_keys: sort::Keys::default(),
             folders: Vec::new(),

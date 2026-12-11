@@ -42,7 +42,7 @@ def seed_history(state, book_id):
     deleted, and one book was finished before statistics."""
     today = datetime.date.today()
     years, ids = {}, {}
-    week = today_secs = week_secs = 0
+    week = today_secs = week_secs = today_pages = week_pages = 0
     for back in range(500, -1, -1):
         day = today - datetime.timedelta(days=back)
         if back % 7 == 4 or (back * 7) % 11 == 3:
@@ -64,8 +64,10 @@ def seed_history(state, book_id):
             mins += 25
         if day >= today - datetime.timedelta(days=today.weekday()):
             week_secs += mins * 60
+            week_pages += mins * 2 // 3
         if back == 0:
             today_secs = mins * 60
+            today_pages = mins * 2 // 3
     for year, sessions in years.items():
         sim.write_json(state / 'stats' / f'{year}.json', {'version': 1, 'sessions': sessions})
     finished = (today - datetime.timedelta(days=40)).isoformat()
@@ -78,7 +80,9 @@ def seed_history(state, book_id):
     sim.write_json(state / 'books' / 'before.json', {'finished': True})
     monday = today - datetime.timedelta(days=today.weekday())
     sim.write_json(state / 'stats' / 'summary.json', {'version': 1, 'date': today.isoformat(), 'today_secs': today_secs,
-                                                     'week_start': monday.isoformat(), 'week_secs': week_secs})
+                                                     'today_pages': today_pages,
+                                                     'week_start': monday.isoformat(), 'week_secs': week_secs,
+                                                     'week_pages': week_pages})
     settings = sim.read_json(state / 'settings.json')
     sim.write_json(state / 'settings.json', sim.with_language({**settings, 'daily_reading_goal_mins': 30}))
 
@@ -178,6 +182,18 @@ def overview(books):
         seed_history(state, sim.read_json(state / 'library.json')['books'][0]['id'])
         stats = sim.tap(sim.stats_card_center(s.size, s.dpi))
         sim.run(OUT / f'home-{name}.png', [], state, books, size=(s.size, s.dpi))
+        # Home with a page goal (portrait only, as planned).
+        if orientation == 'portrait':
+            settings = sim.read_json(state / 'settings.json')
+            sim.write_json(
+                state / 'settings.json',
+                sim.with_language({**settings, 'daily_goal_kind': 'pages', 'daily_reading_goal_pages': 50}),
+            )
+            sim.run(OUT / f'home-pages-goal-{name}.png', [], state, books, size=(s.size, s.dpi))
+            sim.write_json(
+                state / 'settings.json',
+                sim.with_language({**settings, 'daily_reading_goal_mins': 30}),
+            )
         sim.run(OUT / f'overview-week-{name}.png', stats, state, books, size=(s.size, s.dpi))
         # The goal picker, stepped from 30 min to 1 h 15 min.
         button, more = goal_points(s)

@@ -2364,8 +2364,23 @@ home-open-library-prompt = Open a book from Library to start reading
 home-recent-heading = Recent books
 home-send-books = Send books over Wi-Fi
 home-start-reading = Start reading
+home-stats-goal-met = Goal met · { $amount } today
+home-stats-goal-met-short = Goal met today
+home-stats-goal-min = { $done } / { $goal } today
+home-stats-goal-min-short = { $done }/{ $goal }
+home-stats-goal-pages-short =
+    { $count ->
+        [one] { $done }/{ $goal } page
+       *[other] { $done }/{ $goal } pages
+    }
+home-stats-goal-pages-today =
+    { $count ->
+        [one] { $done } / { $goal } page today
+       *[other] { $done } / { $goal } pages today
+    }
 home-stats-none-week = None this week
 home-stats-none-yet = No reading yet
+home-stats-pages-week = { $amount } this week
 home-stats-today = { $duration } today
 home-stats-week = { $duration } this week
 home-title = Home

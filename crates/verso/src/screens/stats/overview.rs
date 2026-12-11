@@ -13,7 +13,7 @@
 use std::borrow::Cow;
 use std::time::Instant;
 
-use super::{compact, days, duration, grouped, line_h, runs};
+use super::{compact, days, duration, grouped, line_h, runs, short_mins};
 use crate::clock::civil_from_days;
 use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
@@ -397,15 +397,6 @@ pub(super) fn stepped_goal(goal: u32, step: Step) -> u32 {
     match step {
         Step::Less => goal.saturating_sub(1) / GOAL_STEP * GOAL_STEP,
         Step::More => (goal / GOAL_STEP * GOAL_STEP + GOAL_STEP).min(MAX_DAILY_GOAL_MINS),
-    }
-}
-
-/// `45m`, `1h`, `1h 15m`: where room is short.
-fn short_mins(mins: u64, l10n: L10n) -> String {
-    match (mins / 60, mins % 60) {
-        (0, m) => l10n.fmt("stats-compact-min", &[("minutes", m.into())]),
-        (h, 0) => l10n.fmt("stats-short-hours", &[("hours", h.into())]),
-        (h, m) => l10n.fmt("stats-short-hours-min", &[("hours", h.into()), ("minutes", m.into())]),
     }
 }
 
