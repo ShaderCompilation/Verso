@@ -190,8 +190,10 @@ fn the_stats_card_rolls_over_to_the_week_and_reads_again_on_waking() -> anyhow::
         version: 1,
         date: "2026-12-01".into(),
         today_secs: 38 * 60,
+        today_pages: Some(38),
         week_start: "2026-11-30".into(),
         week_secs: 250 * 60,
+        week_pages: Some(250),
     };
     let l10n = L10n::default();
     let on = |date: &str| stats_subtitle(Some(&summary), Day::parse(date), l10n);
@@ -422,8 +424,10 @@ fn home_settings_hide_recent_books_and_reading_stats() -> anyhow::Result<()> {
         version: 1,
         date: today.to_string(),
         today_secs: 15 * 60,
+        today_pages: Some(15),
         week_start: today.monday().to_string(),
         week_secs: 15 * 60,
+        week_pages: Some(15),
     };
     std::fs::create_dir_all(crate::stats::store::dir(&root))?;
     crate::store::atomic(&crate::stats::store::dir(&root).join("summary.json"), &written)?;

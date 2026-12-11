@@ -17,7 +17,7 @@ use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, TextStyle, Weight};
 use crate::i18n::L10n;
 use crate::stats::Day;
-use crate::stats::aggregate::{History, Period, shade};
+use crate::stats::aggregate::{Goal, History, Period, shade};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
@@ -199,7 +199,8 @@ impl Calendar {
     /// The day the landscape panel shows: the one tapped, else today in
     /// this month, else its last day read, else its first.
     pub(super) fn shown(&self, history: &History) -> Day {
-        let read = || history.calendar(self.month).days.iter().rev().find(|(_, secs)| *secs > 0).map(|&(d, _)| d);
+        let read =
+            || history.calendar(self.month).days.iter().rev().find(|(_, totals)| totals.secs > 0).map(|&(d, _)| d);
         let today = Some(history.today()).filter(|&d| self.month.contains(d));
         self.selected.or(today).or_else(read).unwrap_or(self.month.first)
     }
@@ -322,7 +323,7 @@ impl Calendar {
         None
     }
 
-    pub fn draw(&mut self, cx: &mut DrawCx, history: &History, goal: u32) {
+    pub fn draw(&mut self, cx: &mut DrawCx, history: &History, goal: Goal) {
         let t = cx.theme;
         let l10n = cx.l10n;
         self.sync(t, history);
@@ -349,10 +350,10 @@ impl Calendar {
         }
         let picked = if self.landscape { Some(self.shown(history)) } else { self.selected };
         let styles = CellStyles::new(t, self.landscape, self.compact);
-        for (&(day, secs), cell) in calendar.days.iter().zip(&cells[calendar.lead..]) {
+        for (&(day, totals), cell) in calendar.days.iter().zip(&cells[calendar.lead..]) {
             let state = CellState {
-                secs,
-                shade: shade(secs, goal),
+                secs: totals.secs,
+                shade: shade(&totals, goal),
                 today: day == history.today(),
                 future: day > history.today(),
             };

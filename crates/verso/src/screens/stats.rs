@@ -32,7 +32,7 @@ use crate::i18n::L10n;
 use crate::platform::Waker;
 use crate::screens::{Action, EventCx, RelayoutState, Screen, format};
 use crate::stats::Day;
-use crate::stats::aggregate::{Entry, Filter, History, Period, Span, mins};
+use crate::stats::aggregate::{Entry, Filter, Goal, History, Period, Span, mins};
 use crate::stats::store::Books;
 use crate::store::{BookStateIds, Store};
 use crate::ui::gesture::Gesture;
@@ -225,7 +225,7 @@ impl StatsScreen {
     ) -> Self {
         let (history, kept) = loaded;
         let settings = store.settings();
-        let goal = settings.daily_reading_goal_mins;
+        let goal = Goal::from_settings(&settings);
         let group_by_book = settings.stats_group_by_book;
         let tab_labels = Tab::labels(l10n);
         let tab_refs = tab_labels.each_ref().map(Cow::as_ref);
@@ -297,7 +297,7 @@ impl StatsScreen {
     fn reloaded(&mut self, (history, kept): Loaded, today: Option<Day>) {
         self.history = history;
         let settings = self.store.settings();
-        self.overview.goal = settings.daily_reading_goal_mins;
+        self.overview.goal = Goal::from_settings(&settings);
         self.calendar.sync_group_by_book(settings.stats_group_by_book);
         if today != self.today {
             self.today = today;
@@ -309,6 +309,7 @@ impl StatsScreen {
     }
 
     fn save_goal(&mut self, goal: u32, cx: &mut EventCx) {
+        // Minutes only until the page picker lands; the kind is kept.
         if let Err(e) = self.store.update_settings(|s| s.daily_reading_goal_mins = goal) {
             log::error!("saving the daily reading goal: {e:#}");
             cx.toast(cx.l10n.t("stats-save-goal-error"), None);

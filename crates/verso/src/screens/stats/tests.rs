@@ -204,7 +204,7 @@ fn a_goal_picked_inline_is_saved_and_shows_at_once() {
     let more = |s: &StatsScreen| s.overview.goals.parts().2.center();
     tap(&mut s, more, &t, PORTRAIT);
     tap(&mut s, more, &t, PORTRAIT);
-    assert_eq!((s.overview.goal, s.overview.goals.value.as_str()), (30, "30 min"));
+    assert_eq!((s.overview.goal.target, s.overview.goals.value.as_str()), (30, "30 min"));
     let saved = Store::at(dir.path().to_path_buf()).settings().daily_reading_goal_mins;
     assert_eq!(saved, 30, "saved to settings.json");
     // 20 minutes a day no longer keeps a streak, and the week shows the goal.
@@ -225,7 +225,7 @@ fn a_goal_picked_inline_is_saved_and_shows_at_once() {
         })
     };
     tick(&mut s, at);
-    assert_eq!((s.overview.goal, s.overview.goals.value.as_str(), saved()), (60, "1 h", 30));
+    assert_eq!((s.overview.goal.target, s.overview.goals.value.as_str(), saved()), (60, "1 h", 30));
     gesture(&mut s, Gesture::End(p), &t, PORTRAIT);
     assert_eq!((saved(), s.deadline()), (60, None));
     tap(&mut s, |s| s.overview.l.done.center(), &t, PORTRAIT);
@@ -233,7 +233,7 @@ fn a_goal_picked_inline_is_saved_and_shows_at_once() {
     // A new screen opens with the saved goal.
     let reopened =
         StatsScreen::load(&t, PORTRAIT, Store::at(dir.path().to_path_buf()), no_wake(), Some(day("2026-12-01")));
-    assert_eq!(reopened.overview.goal, 60);
+    assert_eq!(reopened.overview.goal.target, 60);
 }
 
 #[test]
@@ -437,7 +437,7 @@ fn returning_over_the_screen_reads_the_files_again() {
     woke.recv_timeout(std::time::Duration::from_secs(10)).expect("the thread wakes the UI when done");
     s.on_background(&mut cx);
     assert!(!s.busy());
-    assert_eq!((s.history.book("a").unwrap().totals.secs, s.overview.goal), (3600, 30));
+    assert_eq!((s.history.book("a").unwrap().totals.secs, s.overview.goal.target), (3600, 30));
     assert_eq!((s.tab, s.books.sheet.as_ref().map(|b| b.id.as_str())), (Tab::Books, Some("a")), "what it showed stays");
     assert!(!s.books.is_kept("a"), "the book deleted shows as Removed");
 }

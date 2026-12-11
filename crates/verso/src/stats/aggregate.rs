@@ -22,6 +22,7 @@
 use super::store::{self, Books, ReadingSession};
 use super::{Day, Totals};
 use crate::clock::{LocalTime, civil_from_days, days_from_civil};
+use crate::store::{GoalKind, Settings};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
@@ -35,6 +36,71 @@ pub const MIN_PACE_SECS: u64 = 120;
 /// that rounds to 0 shows as `< 1 min`.
 pub fn mins(secs: u64) -> u64 {
     (secs + 30) / 60
+}
+
+/// What a day is counted in toward the daily goal: minutes, or pages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Measure {
+    #[default]
+    Time,
+    Pages,
+}
+impl From<GoalKind> for Measure {
+    fn from(kind: GoalKind) -> Self {
+        match kind {
+            GoalKind::Time => Measure::Time,
+            GoalKind::Pages => Measure::Pages,
+        }
+    }
+}
+impl Measure {
+    /// A day's amount in this measure: minutes as every view shows them, or
+    /// screen pages.
+    pub fn amount(self, totals: &Totals) -> u64 {
+        match self {
+            Measure::Time => mins(totals.secs),
+            Measure::Pages => totals.pages,
+        }
+    }
+
+    /// The darker shade's floor without a goal: 50 minutes' worth, in pages.
+    fn shade_floor(self) -> u64 {
+        match self {
+            Measure::Time => 50,
+            Measure::Pages => 80,
+        }
+    }
+}
+
+/// The daily reading goal: a target in one measure. Target 0 is no goal,
+/// whatever its measure: then everything shows time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Goal {
+    pub measure: Measure,
+    pub target: u64,
+}
+impl Goal {
+    /// The goal's chosen kind and value from `settings`; a kind whose value
+    /// is 0 is no goal, in time.
+    pub fn from_settings(settings: &Settings) -> Self {
+        let measure = Measure::from(settings.daily_goal_kind);
+        let settings_target = match measure {
+            Measure::Time => settings.daily_reading_goal_mins,
+            Measure::Pages => settings.daily_reading_goal_pages,
+        };
+        let target = u64::from(settings_target);
+        match (measure, target) {
+            (Measure::Pages, target) if target > 0 => Goal { measure, target },
+            (Measure::Time, target) if target > 0 => Goal { measure, target },
+            _ => Goal::default(),
+        }
+    }
+
+    /// Whether `totals` reached this goal's target in its measure.
+    #[allow(dead_code)] // screens use it once the page goal shows (Phases 2-4)
+    pub fn met(self, totals: &Totals) -> bool {
+        self.target > 0 && self.measure.amount(totals) >= self.target
+    }
 }
 
 /// How long an Overview period runs.
@@ -89,7 +155,7 @@ impl Totals {
 pub struct Bar {
     pub first: Day,
     pub last: Day,
-    pub secs: u64,
+    pub totals: Totals,
 }
 
 /// A month (or any period) as a Monday-first calendar grid.
@@ -97,8 +163,8 @@ pub struct Bar {
 pub struct Calendar {
     /// Empty cells before the first day.
     pub lead: usize,
-    /// Each day and the seconds read on it.
-    pub days: Vec<(Day, u64)>,
+    /// Each day and what it read.
+    pub days: Vec<(Day, Totals)>,
 }
 impl Calendar {
     pub fn rows(&self) -> usize {
@@ -107,17 +173,20 @@ impl Calendar {
 }
 
 /// How dark a calendar day is: 0 (not read) to 3. With a goal, 2 means it
-/// was met; without one, half an hour.
-pub fn shade(secs: u64, goal_mins: u32) -> u8 {
-    let mins = mins(secs);
-    let (light, full) = match u64::from(goal_mins) {
+/// was met, in the goal's measure; without one, `light` of time. A day with
+/// time but no pages is shade 1 under a page goal: it was read.
+pub fn shade(totals: &Totals, goal: Goal) -> u8 {
+    let amount = goal.measure.amount(totals);
+    if totals.secs == 0 {
+        return 0;
+    }
+    let (light, full) = match goal.target {
         0 => (30, 55),
-        goal => (goal, (goal * 8 / 5).max(50)),
+        target => (target, (target * 8 / 5).max(goal.measure.shade_floor())),
     };
-    match mins {
-        _ if secs == 0 => 0,
-        m if m >= full => 3,
-        m if m >= light => 2,
+    match amount {
+        a if a >= full => 3,
+        a if a >= light => 2,
         _ => 1,
     }
 }
@@ -350,8 +419,8 @@ impl History {
         (next.last >= self.earliest && next.first <= self.today).then_some(next)
     }
 
-    fn secs(&self, first: Day, last: Day) -> u64 {
-        self.days.range(first..=last).map(|(_, t)| t.secs).sum()
+    fn totals(&self, first: Day, last: Day) -> Totals {
+        self.days.range(first..=last).fold(Totals::default(), |total, (_, t)| total.plus(*t))
     }
 
     pub fn summary(&self, period: Period) -> Summary {
@@ -396,12 +465,12 @@ impl History {
                 }
             }
         }
-        ranges.into_iter().map(|(first, last)| Bar { first, last, secs: self.secs(first, last) }).collect()
+        ranges.into_iter().map(|(first, last)| Bar { first, last, totals: self.totals(first, last) }).collect()
     }
 
     /// The period's days as a Monday-first grid.
     pub fn calendar(&self, period: Period) -> Calendar {
-        let days = (period.first.0..=period.last.0).map(|d| (Day(d), self.secs(Day(d), Day(d)))).collect();
+        let days = (period.first.0..=period.last.0).map(|d| (Day(d), self.totals(Day(d), Day(d)))).collect();
         Calendar { lead: (period.first.0 - period.first.monday().0) as usize, days }
     }
 
@@ -412,14 +481,14 @@ impl History {
         DayDetail { totals: self.days.get(&day).copied().unwrap_or_default(), sessions }
     }
 
-    /// Consecutive days with at least the goal read, or
-    /// `STREAK_MIN_MINS` without one.
-    pub fn streaks(&self, goal_mins: u32) -> Streaks {
-        let threshold = match goal_mins {
-            0 => STREAK_MIN_MINS,
-            goal => u64::from(goal),
+    /// Consecutive days with at least the goal read in its measure, or
+    /// `STREAK_MIN_MINS` of time without one.
+    pub fn streaks(&self, goal: Goal) -> Streaks {
+        let threshold = match goal.target {
+            0 => (Measure::Time, STREAK_MIN_MINS),
+            _ => (goal.measure, goal.target),
         };
-        let met = |total: &Totals| mins(total.secs) >= threshold;
+        let met = |total: &Totals| threshold.0.amount(total) >= threshold.1;
         let read = |day: Day| self.days.get(&day).is_some_and(met);
         let mut day = if read(self.today) { self.today } else { Day(self.today.0 - 1) };
         let mut current = 0;
@@ -541,7 +610,19 @@ mod tests {
         History::new(sessions, books, Some(day(today)))
     }
     fn mins(bars: &[Bar]) -> Vec<u64> {
-        bars.iter().map(|b| b.secs / 60).collect()
+        bars.iter().map(|b| b.totals.secs / 60).collect()
+    }
+    fn goal(measure: Measure, target: u64) -> Goal {
+        Goal { measure, target }
+    }
+    fn time_goal(target: u64) -> Goal {
+        goal(Measure::Time, target)
+    }
+    fn pages_goal(target: u64) -> Goal {
+        goal(Measure::Pages, target)
+    }
+    fn totals(secs: u64, pages: u64) -> Totals {
+        Totals { secs, pages, ..Default::default() }
     }
     fn bounds(p: Period) -> (String, String) {
         (p.first.to_string(), p.last.to_string())
@@ -606,18 +687,34 @@ mod tests {
         // The calendar: November's 1st is a Sunday, six rows; its days.
         let calendar = h.calendar(november);
         assert_eq!((calendar.lead, calendar.days.len(), calendar.rows()), (6, 30, 6));
-        assert_eq!(calendar.days[28], (day("2026-11-29"), 3600));
+        assert_eq!(
+            calendar.days[28],
+            (day("2026-11-29"), Totals { secs: 3600, pages: 60, chars: 72_000, timed_secs: 3600 })
+        );
         let today = h.day(day("2026-12-01"));
         let books: Vec<_> = today.sessions.iter().map(|e| e.session.book_id.as_str()).collect();
         assert_eq!((today.totals.secs / 60, books), (20, vec!["b", "a"]), "newest first");
         assert_eq!(h.day(day("2026-12-02")), DayDetail::default());
         // Shades: with no goal, half an hour and 55 min; with one, the goal.
-        let shades: Vec<_> = [0, 29, 30, 55].map(|m| shade(m * 60, 0)).into();
+        let no_goal = Goal::default();
+        let shades: Vec<_> = [0, 29, 30, 55].map(|m| shade(&totals(m * 60, m), no_goal)).into();
         assert_eq!(shades, [0, 1, 2, 3]);
-        let shades: Vec<_> = [10, 45, 71, 72].map(|m| shade(m * 60, 45)).into();
+        let shades: Vec<_> = [10, 45, 71, 72].map(|m| shade(&totals(m * 60, m), time_goal(45))).into();
         assert_eq!(shades, [1, 2, 2, 3]);
-        assert_eq!(shade(30, 0), 1, "under a minute still shows");
-        assert_eq!(shade(44 * 60 + 30, 45), 2, "minutes round as every view shows them");
+        assert_eq!(shade(&totals(30, 0), no_goal), 1, "under a minute still shows");
+        assert_eq!(shade(&totals(44 * 60 + 30, 45), time_goal(45)), 2, "minutes round as every view shows them");
+        // A page goal shades by pages: under, at, 8/5 of it, and a read day
+        // with no pages still shows.
+        let page_goal = pages_goal(50);
+        let shades: Vec<_> = [49, 50, 79, 80].map(|p| shade(&totals(200 * 60, p), page_goal)).into();
+        assert_eq!(shades, [1, 2, 2, 3]);
+        assert_eq!(
+            [79, 80].map(|p| shade(&totals(200 * 60, p), pages_goal(20))),
+            [2, 3],
+            "with a goal of 20 the floor of 80 overrules 8/5 (32)"
+        );
+        assert_eq!(shade(&totals(200 * 60, 0), page_goal), 1, "a page stared at for minutes was read");
+        assert_eq!(shade(&totals(0, 50), page_goal), 0, "no time, no shade");
     }
 
     #[test]
@@ -639,28 +736,67 @@ mod tests {
         sessions[1].secs = 29;
         let h = history(sessions.clone(), &[], "2026-12-01");
         // Not read yet today: the streak through yesterday still stands.
-        assert_eq!(h.streaks(0), Streaks { current: 2, longest: 2 });
-        assert_eq!(h.streaks(15), Streaks { current: 2, longest: 2 });
-        assert_eq!(h.streaks(30), Streaks::default(), "20 min doesn't meet a 30 min goal");
+        assert_eq!(h.streaks(Goal::default()), Streaks { current: 2, longest: 2 });
+        assert_eq!(h.streaks(time_goal(15)), Streaks { current: 2, longest: 2 });
+        assert_eq!(h.streaks(time_goal(30)), Streaks::default(), "20 min doesn't meet a 30 min goal");
         sessions.push(session("a", "2026-12-01", 9, 30));
         let h = history(sessions.clone(), &[], "2026-12-01");
-        assert_eq!(h.streaks(0).current, 3);
-        assert_eq!(h.streaks(30), Streaks { current: 1, longest: 1 });
+        assert_eq!(h.streaks(Goal::default()).current, 3);
+        assert_eq!(h.streaks(time_goal(30)), Streaks { current: 1, longest: 1 });
         // Two books on one day add up toward the goal.
         sessions.push(session("b", "2026-11-30", 12, 10));
-        assert_eq!(history(sessions, &[], "2026-12-01").streaks(30).current, 2);
+        assert_eq!(history(sessions, &[], "2026-12-01").streaks(time_goal(30)).current, 2);
         // A day missed before yesterday ends it.
         let h = history(vec![session("a", "2026-11-29", 9, 20)], &[], "2026-12-01");
-        assert_eq!(h.streaks(0), Streaks { current: 0, longest: 1 });
+        assert_eq!(h.streaks(Goal::default()), Streaks { current: 0, longest: 1 });
+    }
+
+    #[test]
+    fn a_page_goal_streak_counts_only_days_that_met_it_in_pages() {
+        // 30 minutes a day, but the pages differ: only days with 25 pages meet it.
+        let page_session = |date: &str, pages: u64| {
+            let mut s = session("a", date, 9, 30);
+            s.pages = pages;
+            s
+        };
+        let h = history(
+            vec![page_session("2026-11-29", 30), page_session("2026-11-30", 20), page_session("2026-12-01", 25)],
+            &[],
+            "2026-12-01",
+        );
+        assert_eq!(h.streaks(pages_goal(25)), Streaks { current: 1, longest: 1 });
+        assert_eq!(h.streaks(pages_goal(20)).current, 3);
+        assert_eq!(h.streaks(time_goal(25)).current, 3, "the same days in minutes all meet it");
+    }
+
+    #[test]
+    fn goal_from_settings_takes_the_chosen_kind_or_none() {
+        let from = |kind, mins, pages| {
+            Goal::from_settings(&Settings {
+                daily_goal_kind: kind,
+                daily_reading_goal_mins: mins,
+                daily_reading_goal_pages: pages,
+                ..Settings::default()
+            })
+        };
+        assert_eq!(from(GoalKind::Time, 30, 50), time_goal(30));
+        assert_eq!(from(GoalKind::Pages, 30, 50), pages_goal(50));
+        assert_eq!(from(GoalKind::Time, 0, 50), Goal::default(), "a kind worth 0 is no goal, in time");
+        assert_eq!(from(GoalKind::Pages, 30, 0), Goal::default());
+        // "Met" is the target in the measure, minutes rounded as shown.
+        assert!(pages_goal(50).met(&totals(0, 50)));
+        assert!(!pages_goal(50).met(&totals(9_999, 49)));
+        assert!(time_goal(30).met(&totals(29 * 60 + 30, 0)));
+        assert!(!Goal::default().met(&totals(9_999, 9_999)), "no goal is never met");
     }
 
     #[test]
     fn the_longest_streak_runs_across_years_and_leap_days() {
         let days = ["2024-02-28", "2024-02-29", "2024-03-01", "2025-12-30", "2025-12-31", "2026-01-01", "2026-01-02"];
         let h = history(days.map(|d| session("a", d, 9, 5)).to_vec(), &[], "2026-12-01");
-        assert_eq!(h.streaks(0), Streaks { current: 0, longest: 4 });
+        assert_eq!(h.streaks(Goal::default()), Streaks { current: 0, longest: 4 });
         let h = history(days[..3].iter().map(|d| session("a", d, 9, 5)).collect(), &[], "2026-12-01");
-        assert_eq!(h.streaks(0).longest, 3, "29 February joins February to March");
+        assert_eq!(h.streaks(Goal::default()).longest, 3, "29 February joins February to March");
     }
 
     #[test]
@@ -746,11 +882,11 @@ mod tests {
         for span in [Span::Week, Span::Month, Span::Year, Span::AllTime] {
             let period = h.period(span);
             assert_eq!(h.summary(period), Summary::default());
-            assert!(h.bars(period).iter().all(|b| b.secs == 0));
+            assert!(h.bars(period).iter().all(|b| b.totals == Totals::default()));
             assert_eq!((h.step(period, false), h.step(period, true)), (None, None));
         }
         assert_eq!(h.bars(h.period(Span::AllTime)).len(), 1);
-        assert_eq!(h.streaks(0), Streaks::default());
+        assert_eq!(h.streaks(Goal::default()), Streaks::default());
         assert_eq!(h.summary(h.period(Span::Week)).secs_per_reading_day(), 0);
         assert!(h.books(Filter::All).is_empty());
     }

@@ -32,8 +32,10 @@ pub use dictionary_folders::{
     with_dictionary_folder, without_dictionary_folder,
 };
 use serde::{Deserialize, Serialize};
+#[allow(unused_imports)]
+pub use settings::MAX_DAILY_GOAL_PAGES;
 pub use settings::{
-    AutoRotate, DRAWER_TILES, FolderPreview, KeptLight, LibraryView, MAX_DAILY_GOAL_MINS, MAX_DRAWER_TILES,
+    AutoRotate, DRAWER_TILES, FolderPreview, GoalKind, KeptLight, LibraryView, MAX_DAILY_GOAL_MINS, MAX_DRAWER_TILES,
     ProgressStyle, Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, UiFont, fix_drawer_tiles,
 };
 #[cfg(test)]

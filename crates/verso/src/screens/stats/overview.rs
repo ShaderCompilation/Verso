@@ -21,7 +21,7 @@ use crate::i18n::L10n;
 use crate::platform::RefreshMode;
 use crate::screens::format;
 use crate::stats::Day;
-use crate::stats::aggregate::{Bar, History, Period, Span, mins};
+use crate::stats::aggregate::{Bar, Goal, History, Period, Span, mins};
 use crate::store::MAX_DAILY_GOAL_MINS;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
@@ -59,8 +59,9 @@ pub(super) struct Layout {
 
 pub struct Overview {
     pub period: Period,
-    /// Minutes a day; 0 is off.
-    pub goal: u32,
+    /// The daily goal; target 0 is off. Still set and shown in minutes
+    /// until the page picker lands.
+    pub goal: Goal,
     /// The goal picker shows in place of today's progress.
     pub picker: bool,
     pub(super) spans: Segmented,
@@ -77,7 +78,7 @@ pub struct Overview {
 }
 
 impl Overview {
-    pub fn new(t: &Theme, period: Period, goal: u32, l10n: L10n) -> Self {
+    pub fn new(t: &Theme, period: Period, goal: Goal, l10n: L10n) -> Self {
         let sign = |text: &str| SideLabel { text: text.into(), style: t.heading };
         let labels = span_labels(l10n);
         let label_refs = labels.each_ref().map(Cow::as_ref);
@@ -103,13 +104,13 @@ impl Overview {
 
     /// The picker shows the goal and greys out a side at its limit.
     fn sync_goals(&mut self, l10n: L10n) {
-        self.goals.value = goal_label(self.goal, l10n);
-        self.goals.can_less = self.goal > 0;
-        self.goals.can_more = self.goal < MAX_DAILY_GOAL_MINS;
+        self.goals.value = goal_label(self.goal.target as u32, l10n);
+        self.goals.can_less = self.goal.target > 0;
+        self.goals.can_more = self.goal.target < u64::from(MAX_DAILY_GOAL_MINS);
     }
 
     fn step_goal(&mut self, step: Step, l10n: L10n) {
-        self.goal = stepped_goal(self.goal, step);
+        self.goal.target = u64::from(stepped_goal(self.goal.target as u32, step));
         self.sync_goals(l10n);
     }
 
@@ -223,7 +224,7 @@ impl Overview {
             return None;
         }
         self.unsaved = false;
-        Some(self.goal)
+        Some(self.goal.target as u32)
     }
 
     pub fn draw(&mut self, cx: &mut DrawCx, history: &History) {
@@ -256,7 +257,7 @@ impl Overview {
             bars: history.bars(self.period),
             span: self.period.span,
             today: history.today(),
-            goal: self.goal,
+            goal: self.goal.target as u32,
             days_read: summary.days_read,
             landscape: self.landscape,
         };
@@ -270,7 +271,7 @@ impl Overview {
         let r = self.l.goal;
         let text_w = self.l.pill.x - r.x - t.mm(2.0);
         let line_h = t.small.line_height().round() as i32;
-        let goal = u64::from(self.goal);
+        let goal = u64::from(self.goal.target as u32);
         if goal == 0 {
             let line = Rect::new(r.x, r.center().y - line_h / 2, text_w, line_h);
             runs(
@@ -569,7 +570,7 @@ impl Chart {
         let bars_top = plot_y + t.mm(3.0);
         let bars_h = (baseline - bars_top).max(1);
         let goal_secs = self.goal_mins().map(|goal| goal * 60);
-        let most = self.bars.iter().map(|b| b.secs).max().unwrap_or(0).max(goal_secs.unwrap_or(0));
+        let most = self.bars.iter().map(|b| b.totals.secs).max().unwrap_or(0).max(goal_secs.unwrap_or(0));
         let scale = (most * 115 / 100).max(1);
         let height = |secs: u64| (secs * bars_h as u64 / scale) as i32;
         let gap = t.mm(if self.bars.len() >= 10 { 0.9 } else { 1.8 });
@@ -583,21 +584,21 @@ impl Chart {
             let current = (bar.first..=bar.last).contains(&self.today);
             let w = col.w.min(t.mm(9.5));
             let x = col.center().x - w / 2;
-            if bar.secs == 0 {
+            if bar.totals.secs == 0 {
                 cx.fill(Rect::new(x, baseline - t.hairline, w, t.hairline), LINE);
             } else {
-                let h = height(bar.secs).max(bars_h * 4 / 100).max(1);
+                let h = height(bar.totals.secs).max(bars_h * 4 / 100).max(1);
                 let rect = Rect::new(x, baseline - h, w, h);
-                let under_goal = self.goal_mins().is_some_and(|goal| mins(bar.secs) < goal);
+                let under_goal = self.goal_mins().is_some_and(|goal| mins(bar.totals.secs) < goal);
                 let gray = if under_goal { INK2 } else { INK_FILL };
                 let radius = t.mm(0.5).min(h);
                 cx.canvas.fill_rounded_rect(rect, radius as f32, gray);
                 cx.fill(Rect { y: rect.bottom() - radius, h: radius, ..rect }, gray);
                 let style = if current { z.bar_value.gray(INK).weight(Weight::SemiBold) } else { z.bar_value };
-                let text = self.value(bar.secs, l10n);
+                let text = self.value(bar.totals.secs, l10n);
                 let text_w = cx.text.width(&text, style).ceil() as i32;
                 let value = Rect::new(col.center().x - text_w / 2, rect.y - t.mm(0.6) - value_h, text_w, value_h);
-                values.push((current, bar.secs, text, style, value));
+                values.push((current, bar.totals.secs, text, style, value));
             }
             let style = if current { z.bar_label.gray(INK).weight(Weight::SemiBold) } else { z.bar_label };
             let label = Rect::new(col.x, baseline + t.mm(1.1), col.w, label_h);
