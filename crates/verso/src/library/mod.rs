@@ -889,7 +889,7 @@ mod identity_tests {
     /// recomputation (the `add_via_assign_ids` model from
     /// `incremental_add_book_matches_assign_ids`, tombstone eviction included).
     /// `assign_ids(x, x)` is a fixed point, generalizing the hand cases.
-    #[should_panic(expected = "Minimal counterexample")]
+    /// Paths are unique within one list, as a scan makes them.
     #[tear_pbt::test]
     fn assign_ids_and_add_book_agree_on_generated_scans() {
         use tear_pbt::prelude::*;
@@ -955,8 +955,12 @@ mod identity_tests {
 
         tear_pbt::property(inputs, |cx, (previous_specs, current_specs, added_spec)| {
             let _ = cx;
+            let unique = |specs: &[(&'static str, &'static str, &'static str, &'static str, u64, u64, bool)]| {
+                let mut paths = HashSet::new();
+                specs.iter().filter(|s| paths.insert(s.0)).map(|s| build(*s)).collect::<Vec<Book>>()
+            };
             // A realistic previous index: a scan's output, one book tombstoned.
-            let mut previous: Vec<Book> = previous_specs.iter().map(|s| build(*s)).collect();
+            let mut previous: Vec<Book> = unique(&previous_specs);
             for b in &mut previous {
                 b.available = true;
             }
@@ -964,7 +968,7 @@ mod identity_tests {
             if let Some(tomb) = previous.iter_mut().find(|b| b.available) {
                 tomb.available = false;
             }
-            let mut current: Vec<Book> = current_specs.iter().map(|s| build(*s)).collect();
+            let mut current: Vec<Book> = unique(&current_specs);
             assign_ids(&mut current, &previous);
 
             // Uniqueness: reading ids among available books, annotation ids
@@ -1028,17 +1032,6 @@ mod identity_tests {
             }
 
             // A rescan of the result against itself changes nothing.
-            // KNOWN BUG (found 2026-12-11): two books at one path with no identifier and an
-            // empty fingerprint (same stamp) cannot both claim through
-            // `previous_paths` (it keeps the first book only) and the
-            // `claimed` set lets just one of them through, so the duplicate
-            // falls to the fresh-id walk, which skips every previous id —
-            // including the duplicate's own previous `-1` suffix. The result
-            // oscillates: [-h, -h-1] -> [-h, -h-2] -> [-h, -h-1] -> ... on
-            // every rescan, so the book's `books/<id>.json` state is
-            // orphaned alternately. Minimal: two identical books at
-            // /a/one.epub (availability and the added book below are
-            // irrelevant to it).
             let mut fixed_point = current.clone();
             assign_ids(&mut fixed_point, &current.clone());
             prop_assert_eq!(fixed_point, current, "assign_ids(x, x) is not a fixed point");

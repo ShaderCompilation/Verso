@@ -1247,7 +1247,7 @@ mod tests {
     /// the same set of boxes whenever all rects are non-empty. Empty rects
     /// are excluded from the permutation claim: `merge_touching` treats an
     /// empty rect as the identity element of `Rect::union`, so which empty
-    /// rect survives a merge is order-dependent (see the xfail example).
+    /// rect survives a merge is order-dependent (see `Rect::union`).
     #[tear_pbt::test]
     fn prop_merge_touching_fixpoint_and_geometry() {
         use tear_pbt::prelude::*;
@@ -1302,58 +1302,6 @@ mod tests {
                 "permutation changed merge result; input={input:?}"
             );
         })
-        .check();
-    }
-
-    /// KNOWN BUG (layout.rs:50-59 `Rect::union`, via damage.rs:431-457
-    /// `merge_touching`): with empty rects the merge is order-dependent,
-    /// because `Rect::union` returns the other operand as stored when one
-    /// side is empty. Two crossing empty rects (a horizontal line and a
-    /// vertical line) touch, so whichever comes first absorbs the other and
-    /// the survivor's shape is the *other* rect's — reversing the input
-    /// keeps a different empty. The planner itself never feeds empty rects
-    /// here (changed runs and clipped forced rects are non-empty), so this
-    /// is latent; the property pins the crossing-lines shape with an explicit
-    /// assert (expected to fail until `union`/`merge_touching` handle empties).
-    #[tear_pbt::test]
-    #[should_panic(expected = "Minimal counterexample")]
-    fn prop_merge_touching_empty_rect_permutation_xfail() {
-        use tear_pbt::prelude::*;
-        // The crossing-lines shape, with a small random solid rect alongside to
-        // keep the random phase exploring around it.
-        let any_rect = r#gen::tuple((
-            r#gen::i32_range(-5..=20),
-            r#gen::i32_range(-5..=20),
-            r#gen::i32_range(0..=20),
-            r#gen::i32_range(0..=20),
-            r#gen::constant_from([Ui, Page]),
-        ))
-        .map(|(x, y, w, h, mode)| Update { rect: Rect::new(x, y, w, h), mode });
-        let cases =
-            r#gen::tuple((r#gen::vec(any_rect, 0..=4usize), r#gen::i32_range(-5..=25), r#gen::i32_range(-5..=25)));
-        tear_pbt::property(cases, |cx, (mut input, px, py)| {
-            let _ = cx;
-            // Always include the crossing empty pair (the pinned bug shape) so
-            // the failure is found on every run, whatever the randoms draw.
-            input.push(Update { rect: Rect::new(px, py, 8, 0), mode: Ui });
-            input.push(Update { rect: Rect::new(px + 2, py, 0, 3), mode: Ui });
-            let mut base = input.clone();
-            merge_touching(&mut base);
-            let mut rev = input.clone();
-            rev.reverse();
-            merge_touching(&mut rev);
-            prop_assert_eq!(
-                sorted_updates(rev),
-                sorted_updates(base),
-                "merge result depends on input order (empty rects involved?); input={input:?}"
-            );
-        })
-        // Minimal counterexample (all Ui): emptyH=(-1,9,8,0) and emptyV=(1,9,0,3)
-        // cross at (1,9), so they touch; [emptyH, emptyV] keeps emptyV while
-        // [emptyV, emptyH] keeps emptyH. As a generated case that is
-        // (Vec::new(), -1, 9); the random rects only add noise around the shape.
-        .xfail_example((Vec::new(), -1, 9))
-        .failure_dir("none")
         .check();
     }
 

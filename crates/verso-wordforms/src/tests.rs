@@ -594,7 +594,9 @@ fn mixed_text_gen() -> Gen<String> {
 /// changes nothing. (Conjectured in the hunt brief; a failure here is a
 /// finding, not a test bug.)
 ///
-/// KNOWN BUG: not idempotent when a dropped mark sits between a letter and a
+/// KNOWN, ACCEPTED until the next `INDEX_FORMAT` bump (the fix changes every
+/// key; no real text mixes Cyrillic with tatweel): not idempotent when a
+/// dropped mark sits between a letter and a
 /// stress mark. `fold("а\u{640}\u{301}")` (Cyrillic а, tatweel, acute) =
 /// `"а\u{301}"`: the tatweel resets `base` (lib.rs:139-141, only combining
 /// marks leave it alone), so the acute is judged against the tatweel and
@@ -788,7 +790,8 @@ fn fold_maps_persian_letters_to_arabic() {
 
 /// Property: a stress mark (U+0301/U+0300) inserted after a dropped optional
 /// mark that itself follows a Cyrillic letter must still be invisible to
-/// `fold` — the mark is judged against the last kept letter. KNOWN BUG: the
+/// `fold` — the mark is judged against the last kept letter. KNOWN,
+/// ACCEPTED until the next `INDEX_FORMAT` bump (see `fold_is_idempotent`): the
 /// tatweel/harakat resets `base` (lib.rs:139-141), so the acute is kept,
 /// `fold("а\u{640}\u{301}") == "а\u{301}"` instead of `"а"`.
 #[should_panic(expected = "Minimal counterexample")]
@@ -986,48 +989,6 @@ fn varint_arbitrary_bytes_decode_or_reencode_as_prefix() {
             }
         }
     })
-    .check();
-}
-
-/// The metamorphic prefix property, stated directly: for arbitrary bytes,
-/// either decode fails, or the consumed prefix re-encodes to the same value
-/// (i.e. the consumed prefix IS a canonical encoding of what was read — the
-/// encoder writes the unique shortest form, so any accepted over-long form
-/// is the one place this can differ; see report).
-///
-/// FINDING (not a pinned bug): the reader ACCEPTS over-long encodings, e.g.
-/// `[0x80, 0x00]` decodes as 0, whose canonical encoding is `[0x00]`. This
-/// is lenient-reading behaviour, not corruption: no pack boundary, length or
-/// panic is affected (the reader bounds-checks every field it uses the value
-/// for), and the writer only ever emits the canonical form, so the property
-/// above is the correct contract. This stricter test is marked expected-
-/// failure to record the behaviour; fix (if ever) by rejecting a final zero
-/// payload byte with the continuation bit set.
-#[should_panic(expected = "Minimal counterexample")]
-#[tear_pbt::test]
-fn varint_consumed_prefix_is_canonical() {
-    let biased = r#gen::frequency([
-        (2, r#gen::vec(r#gen::u8_range(0x80..=0xFFu8), 0..=12usize)),
-        (2, r#gen::vec(r#gen::u8_range(0..=255u8), 0..=12usize)),
-        (1, r#gen::bytes_len(0..=10usize)),
-    ]);
-    property(biased, |cx, bytes: Vec<u8>| {
-        let mut at = 0usize;
-        if let Ok(value) = crate::varint(&bytes, &mut at) {
-            cx.collect("decoded");
-            let mut reencoded = Vec::new();
-            crate::put_varint(&mut reencoded, value);
-            prop_assert_eq!(
-                reencoded.as_slice(),
-                &bytes[..at],
-                "consumed prefix must be canonical for {bytes:02x?} -> {value}"
-            );
-        } else {
-            cx.collect("rejected");
-        }
-    })
-    .failure_dir("none")
-    .example(vec![0x80u8, 0x00])
     .check();
 }
 

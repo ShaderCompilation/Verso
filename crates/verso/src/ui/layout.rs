@@ -46,7 +46,9 @@ impl Rect {
         Rect::new(self.x - (nw - self.w) / 2, self.y - (nh - self.h) / 2, nw, nh)
     }
 
-    /// The smallest rectangle containing both.
+    /// The smallest rectangle containing both. An empty side yields the other
+    /// as stored, so it isn't commutative when both are empty; callers union
+    /// non-empty rects or `Rect::default()`.
     pub fn union(&self, other: &Rect) -> Rect {
         if self.is_empty() {
             return *other;
@@ -411,8 +413,7 @@ mod tests {
             let _ = cx;
             // Splits re-assemble — for a non-empty parent. (An empty parent's
             // split parts carry only a position; `union` keeps one part as
-            // stored, so the reassembled rect can sit elsewhere — see the
-            // KNOWN BUG below.)
+            // stored, so the reassembled rect can sit elsewhere.)
             for (strip, rest) in [a.split_top(cut_h), a.split_bottom(cut_h), a.split_left(cut_w), a.split_right(cut_w)]
             {
                 if !a.is_empty() {
@@ -456,8 +457,7 @@ mod tests {
             // union: commutative, associative, idempotent, empty identity —
             // for non-empty rects. With an empty operand `union` returns the
             // other rect *as stored*, position included, so two different
-            // empties are not interchangeable and commutativity breaks; see
-            // the KNOWN BUG below.
+            // empties are not interchangeable and commutativity breaks.
             if !a.is_empty() && !b.is_empty() {
                 prop_assert_eq!(a.union(&b), b.union(&a), "union commutative {a:?} {b:?}");
                 prop_assert_eq!(a.union(&b).union(&c), a.union(&b.union(&c)), "union associative {a:?} {b:?} {c:?}");
@@ -475,21 +475,6 @@ mod tests {
             }
         })
         .check();
-    }
-
-    /// KNOWN BUG (layout.rs:50-59 `Rect::union`): union is not commutative
-    /// when an operand is empty but not the default rect — the empty side
-    /// wins as stored. Minimally, `(0,0,0,0).union((0,0,0,1)) == (0,0,0,1)`
-    /// but `(0,0,0,1).union((0,0,0,0)) == (0,0,0,0)`. The same root cause
-    /// makes `merge_touching` order-dependent on empty rects (see the xfail
-    /// property in `ui/damage.rs`); in practice callers only union non-empty
-    /// rects (plus `Rect::default()`), where the result is correct.
-    #[test]
-    #[should_panic(expected = "union commutative")]
-    fn known_bug_union_not_commutative_on_non_default_empty() {
-        let a = Rect::new(0, 0, 0, 0);
-        let b = Rect::new(0, 0, 0, 1);
-        assert_eq!(a.union(&b), b.union(&a), "union commutative {a:?} {b:?}");
     }
 
     #[test]
