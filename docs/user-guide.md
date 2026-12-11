@@ -728,9 +728,14 @@ books reopen instantly.
   *Extend*.
 - **Longer matches:** when a dictionary has a phrase that starts with the
   word you pressed, such as *in spite of*, the card shows the phrase and the
-  selection grows to cover it. In Chinese, Japanese, Thai and other languages
-  written without spaces, a long-press selects one character, and the card
-  shows the longest dictionary word around it. In Vietnamese, tapping any
+  selection grows to cover it. In Japanese, Thai and other languages written
+  without spaces, a long-press selects one character, and the card shows the
+  longest dictionary word around it. In Chinese, a long-press also selects one
+  character, and the card shows the word that character belongs to in the
+  sentence. For example, pressing 生 in 研究生命 finds 生命 ("life"), not
+  研究生 ("graduate student"). Words of up to eight characters, such as
+  four-character idioms, are found from any of their characters. In
+  Vietnamese, tapping any
   syllable of a word, such as *Quốc* in *Liên Hợp Quốc*, finds the whole
   word. Each dictionary can match a
   different length, so the selection follows the dictionary you pick. Words
