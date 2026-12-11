@@ -170,6 +170,11 @@ pub struct PdfView {
     pub panels: bool,
     /// Crop the margins.
     pub crop: bool,
+    /// This book's reading direction override (comics only; `None` reads
+    /// ComicInfo's `Manga`, else left to right). A separate field like
+    /// `panels`, so a build without it ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<crate::library::PageProgression>,
     /// Steps darker (positive) or lighter; see [`PdfView::CONTRAST`].
     pub contrast: i32,
     /// Computed on first open.
@@ -178,7 +183,7 @@ pub struct PdfView {
 
 impl Default for PdfView {
     fn default() -> Self {
-        Self { view: View::Page, panels: false, crop: true, contrast: 0, boxes: None }
+        Self { view: View::Page, panels: false, crop: true, direction: None, contrast: 0, boxes: None }
     }
 }
 
@@ -214,11 +219,13 @@ pub struct Part {
 /// is one part, fit inside the viewport like Page with the panel as its
 /// box, centred, its zoom capped at [`MAX_PANEL_ZOOM`] times the
 /// whole-page scale. A page without panels is its one Page-view part.
+/// `rtl` puts Columns' right half first.
 pub fn page_parts(
     size: (f32, f32),
     crop: Option<CropBox>,
     view: View,
     panels: &[CropBox],
+    rtl: bool,
     (vw, vh): (i32, i32),
 ) -> Vec<Part> {
     let (pw, ph) = size;
@@ -252,8 +259,15 @@ pub fn page_parts(
         }
         View::Width => slices(x0, y0, bw, bh, (vw, vh)),
         View::Columns => {
-            let mut parts = slices(x0, y0, bw / 2.0, bh, (vw, vh));
-            parts.extend(slices(x0 + bw / 2.0, y0, bw / 2.0, bh, (vw, vh)));
+            let halves = if rtl {
+                [(x0 + bw / 2.0, bw / 2.0), (x0, bw / 2.0)]
+            } else {
+                [(x0, bw / 2.0), (x0 + bw / 2.0, bw / 2.0)]
+            };
+            let mut parts = Vec::new();
+            for (hx, hw) in halves {
+                parts.extend(slices(hx, y0, hw, bh, (vw, vh)));
+            }
             parts
         }
     }
@@ -900,6 +914,9 @@ pub struct PdfDocument {
     panel_boxes: HashMap<(usize, bool), Vec<CropBox>>,
     /// Whether a page drew images, for the pages drawn so far.
     images: HashMap<usize, bool>,
+    /// ComicInfo's `Manga` direction, read at open (comics only); the
+    /// view's `direction` override wins over it.
+    comic_rtl: Option<crate::library::PageProgression>,
     gamma: Option<[u8; 256]>,
     search: Option<Search>,
     /// A comic: its pages are pictures, which dark mode leaves as they are.
@@ -936,6 +953,7 @@ impl PdfDocument {
             sizes: HashMap::new(),
             panel_boxes: HashMap::new(),
             images: HashMap::new(),
+            comic_rtl: None,
             gamma: None,
             search: None,
             comic: crate::library::format::BookFormat::from_path(path)
@@ -943,6 +961,9 @@ impl PdfDocument {
             path: path.to_owned(),
             metadata: None,
         };
+        if d.comic {
+            d.comic_rtl = crate::library::comic::read_metadata(path).ok().and_then(|m| m.page_progression);
+        }
         d.set_contrast(d.view.contrast);
         if d.view.boxes.is_none_or(|c| c.pages != pages) {
             let started = Instant::now();
@@ -957,12 +978,22 @@ impl PdfDocument {
         &self.view
     }
 
+    /// Whether this book reads right to left: the view's `direction`
+    /// override, else ComicInfo's `Manga`, else left to right. PDFs act
+    /// left to right (their `direction` only ever comes from a comic).
+    pub fn rtl(&self) -> bool {
+        if !self.comic {
+            return false;
+        }
+        matches!(self.view.direction.or(self.comic_rtl), Some(crate::library::PageProgression::Rtl))
+    }
+
     /// Shows the PDF in `view`, keeping the computed crop when `view` has
     /// none for this file. The page stays; a part the new view lacks reads
-    /// as the page's first. Switching Panels resets to the page's first
-    /// part, so a Width part 2 never lands on panel 2.
+    /// as the page's first. Switching Panels or direction resets to the
+    /// page's first part, so a Width part 2 never lands on panel 2.
     pub fn set_view(&mut self, mut view: PdfView) {
-        let panels_changed = view.panels != self.view.panels;
+        let panels_changed = view.panels != self.view.panels || view.direction != self.view.direction;
         if view.boxes.is_none_or(|c| c.pages != self.pages) {
             view.boxes = self.view.boxes;
         }
@@ -1052,13 +1083,14 @@ impl PdfDocument {
     }
 
     /// The parts of page `page` in the current view. With Panels on a comic
-    /// they are its panels (left to right until Phase 4's direction); `panels`
-    /// on a PDF acts as off, and Page, Width and Columns never detect.
+    /// they are its panels in the book's direction; `panels` on a PDF acts
+    /// as off, and Page, Width and Columns never detect.
     pub fn parts(&mut self, page: usize) -> Result<Vec<Part>> {
         let size = self.size(page)?;
         let crop = if self.view.crop { self.view.boxes.and_then(|c| c.for_page(page)) } else { None };
-        let panels = if self.view.panels && self.comic { self.panels(page, false) } else { Vec::new() };
-        Ok(page_parts(size, crop, self.view.view, &panels, (self.viewport.w, self.viewport.h)))
+        let rtl = self.rtl();
+        let panels = if self.view.panels && self.comic { self.panels(page, rtl) } else { Vec::new() };
+        Ok(page_parts(size, crop, self.view.view, &panels, rtl, (self.viewport.w, self.viewport.h)))
     }
 
     /// Moves to part `part` of page `page` (both clamped);
@@ -1130,7 +1162,7 @@ impl PdfDocument {
     /// viewport offset and the part's `at`, `src` and scale (the inverse
     /// of `hit_rects`). The nearest panel when the point is in a gutter;
     /// None when the page has no panels, or the press is off the page.
-    pub fn panel_at_screen(&mut self, page: usize, part: usize, at: Point, rtl: bool) -> Option<usize> {
+    pub fn panel_at_screen(&mut self, page: usize, part: usize, at: Point) -> Option<usize> {
         let parts = self.parts(page).ok()?;
         let part = parts.get(part).or_else(|| parts.first())?;
         let drawn = Rect::new(self.viewport.x + part.at.x, self.viewport.y + part.at.y, part.src.w, part.src.h);
@@ -1142,6 +1174,7 @@ impl PdfDocument {
             (part.src.x as f32 + (at.x - drawn.x) as f32) / part.scale / pw,
             (part.src.y as f32 + (at.y - drawn.y) as f32) / part.scale / ph,
         );
+        let rtl = self.rtl();
         self.panel_at(page, point, rtl)
     }
 
@@ -1344,6 +1377,7 @@ impl Document for PdfDocument {
                         authors: meta.authors,
                         language: meta.language,
                         publisher_fonts: false,
+                        page_progression: meta.page_progression,
                     };
                 }
                 Metadata {
@@ -1351,6 +1385,7 @@ impl Document for PdfDocument {
                     authors: self.pdf.metadata(c"info:Author").unwrap_or_default(),
                     language: String::new(),
                     publisher_fonts: false,
+                    page_progression: None,
                 }
             })
             .clone()
@@ -1522,20 +1557,20 @@ mod tests {
         let b = CropBox { left: 0.1, top: 0.05, right: 0.9, bottom: 0.95 };
         let portrait = (1072, 1300);
         // Page: the cropped page fit inside, centred.
-        let [page] = page_parts(LETTER, Some(b), View::Page, &[], portrait)[..] else { panic!("one part") };
+        let [page] = page_parts(LETTER, Some(b), View::Page, &[], false, portrait)[..] else { panic!("one part") };
         assert_eq!(page.src.h, 1300);
         assert_eq!(page.at, Point::new((1072 - page.src.w) / 2, 0));
         assert_eq!(page.src.y, (0.05 * 792.0 * page.scale).round() as i32);
 
         // Width: fit to the width, then sliced.
-        let width = page_parts(LETTER, Some(b), View::Width, &[], portrait);
+        let width = page_parts(LETTER, Some(b), View::Width, &[], false, portrait);
         let scale: f32 = 1072.0 / (0.8 * 612.0);
         assert_eq!(width.len(), 2);
         assert!(width.iter().all(|p| p.scale == scale && p.src.x == (61.2 * scale).round() as i32));
         covers(&width, (0.05 * 792.0 * scale).round() as i32, (0.9 * 792.0 * scale).round() as i32, portrait);
 
         // Columns: the left half top to bottom, then the right half.
-        let columns = page_parts(LETTER, Some(b), View::Columns, &[], portrait);
+        let columns = page_parts(LETTER, Some(b), View::Columns, &[], false, portrait);
         let (left, right) = columns.split_at(columns.len() / 2);
         let scale: f32 = 1072.0 / (0.4 * 612.0);
         assert_eq!(left.len(), 3);
@@ -1547,21 +1582,31 @@ mod tests {
 
         // Landscape: the same rules, with wider slices.
         let landscape = (1300, 1072);
-        let wide = page_parts(LETTER, Some(b), View::Width, &[], landscape);
+        let wide = page_parts(LETTER, Some(b), View::Width, &[], false, landscape);
         let scale: f32 = 1300.0 / (0.8 * 612.0);
         assert_eq!(wide.len(), 2);
         covers(&wide, (0.05 * 792.0 * scale).round() as i32, (0.9 * 792.0 * scale).round() as i32, landscape);
-        let [page] = page_parts(LETTER, Some(b), View::Page, &[], landscape)[..] else { panic!("one part") };
+        let [page] = page_parts(LETTER, Some(b), View::Page, &[], false, landscape)[..] else { panic!("one part") };
         assert_eq!((page.src.h, page.at.y), (1072, 0));
 
         // A page shorter than the screen is one part, centred.
-        let [short] = page_parts((612.0, 300.0), None, View::Width, &[], portrait)[..] else { panic!("one part") };
+        let [short] = page_parts((612.0, 300.0), None, View::Width, &[], false, portrait)[..] else {
+            panic!("one part")
+        };
         let height = (300.0 * 1072.0 / 612.0f32).round() as i32;
         assert_eq!((short.src, short.at), (Rect::new(0, 0, 1072, height), Point::new(0, (1300 - height) / 2)));
 
         // A malformed extreme aspect ratio is capped instead of OOMing.
-        let extreme = page_parts((0.01, 10_000.0), None, View::Width, &[], portrait);
+        let extreme = page_parts((0.01, 10_000.0), None, View::Width, &[], false, portrait);
         assert_eq!(extreme.len(), MAX_SLICES as usize);
+
+        // RTL Columns: the right half first, then the left.
+        let rtl_columns = page_parts(LETTER, Some(b), View::Columns, &[], true, portrait);
+        assert_eq!(rtl_columns.len(), columns.len());
+        let (right, left) = rtl_columns.split_at(rtl_columns.len() / 2);
+        let scale: f32 = 1072.0 / (0.4 * 612.0);
+        assert!(right.iter().all(|p| p.src.x == (306.0 * scale).round() as i32), "right half first");
+        assert!(left.iter().all(|p| p.src.x == (61.2 * scale).round() as i32), "then the left half");
     }
 
     #[test]
@@ -1573,8 +1618,8 @@ mod tests {
             // A wide, short panel: fit by width.
             CropBox { left: 0.05, top: 0.6, right: 0.95, bottom: 0.7 },
         ];
-        let whole = page_parts(LETTER, None, View::Page, &[], (600, 800))[0].scale;
-        let parts = page_parts(LETTER, None, View::Page, &panels, (600, 800));
+        let whole = page_parts(LETTER, None, View::Page, &[], false, (600, 800))[0].scale;
+        let parts = page_parts(LETTER, None, View::Page, &panels, false, (600, 800));
         assert_eq!(parts.len(), 3);
         for (part, panel) in parts.iter().zip(&panels) {
             assert!(part.src.w <= 600 && part.src.h <= 800, "{part:?}");
@@ -1589,7 +1634,7 @@ mod tests {
         assert!((parts[1].scale - whole * MAX_PANEL_ZOOM).abs() < 1e-6, "{:?}", parts[1]);
         assert!(parts[1].src.w < 600 && parts[1].src.h < 800, "tiny panel is capped, centred: {:?}", parts[1]);
         // Panels are parts whatever the underlying view.
-        assert_eq!(page_parts(LETTER, None, View::Width, &panels, (600, 800)).len(), 3);
+        assert_eq!(page_parts(LETTER, None, View::Width, &panels, false, (600, 800)).len(), 3);
     }
 
     #[test]
@@ -1604,7 +1649,7 @@ mod tests {
         // like any page.
         let whole = d.parts(3).unwrap()[0];
         let crop = d.view().boxes.and_then(|c| c.for_page(3));
-        let page = page_parts(d.size(3).unwrap(), crop, View::Page, &[], (d.viewport.w, d.viewport.h))[0];
+        let page = page_parts(d.size(3).unwrap(), crop, View::Page, &[], false, (d.viewport.w, d.viewport.h))[0];
         assert_eq!((whole.scale, whole.src), (page.scale, page.src), "the splash page shows whole, as in Page view");
         // Steps walk the panels in reading order, then the next page.
         let boxes = d.panels(0, false);
@@ -1650,12 +1695,12 @@ mod tests {
         };
         for (i, b) in boxes.iter().enumerate() {
             let (fx, fy) = centre(b);
-            assert_eq!(d.panel_at_screen(0, 0, on(fx, fy), false), Some(i), "screen panel {i}");
+            assert_eq!(d.panel_at_screen(0, 0, on(fx, fy)), Some(i), "screen panel {i}");
         }
         // A gutter point on screen still picks the nearest panel.
-        assert_eq!(d.panel_at_screen(0, 0, on(gutter, gy), false), Some(1));
+        assert_eq!(d.panel_at_screen(0, 0, on(gutter, gy)), Some(1));
         // Off the drawn part (in the bars' margin) is none.
-        assert_eq!(d.panel_at_screen(0, 0, Point::new(0, 0), false), None);
+        assert_eq!(d.panel_at_screen(0, 0, Point::new(0, 0)), None);
         // Width parts map through their own slice too.
         d.set_view(PdfView { view: View::Width, ..d.view().clone() });
         let parts = d.parts(0).unwrap();
@@ -1667,7 +1712,7 @@ mod tests {
             drawn.x + (fx * d.size(0).unwrap().0 * part.scale - part.src.x as f32) as i32,
             drawn.y + (fy * d.size(0).unwrap().1 * part.scale - part.src.y as f32) as i32,
         );
-        assert_eq!(d.panel_at_screen(0, last, p, false), Some(8), "the last Width part");
+        assert_eq!(d.panel_at_screen(0, last, p), Some(8), "the last Width part");
     }
 
     #[test]
@@ -1699,6 +1744,35 @@ mod tests {
         d.go_to(0, 3);
         d.set_view(PdfView { view: View::Page, ..d.view().clone() });
         assert_eq!(d.here(), (0, 3), "a view change with Panels on keeps the panel");
+    }
+
+    #[test]
+    fn a_saved_rtl_direction_orders_panels_and_columns_right_to_left() {
+        // The reader's Flip-page-turns setting gates only `is_rtl`; the
+        // document orders by the saved direction whatever it is.
+        let mut d = open("panels.cbz", View::Page, (600, 800));
+        d.set_view(PdfView { panels: true, direction: Some(crate::library::PageProgression::Rtl), ..d.view().clone() });
+        assert!(d.rtl());
+        let (pw, _) = d.size(0).unwrap();
+        let centre_x = |b: &CropBox| (b.left + b.right) / 2.0 * pw;
+        let ltr = d.panels(0, false);
+        let rtl = d.panels(0, true);
+        let parts = d.parts(0).unwrap();
+        assert_eq!(parts.len(), rtl.len());
+        for (part, b) in parts.iter().zip(&rtl) {
+            assert_eq!(part.src.x, (b.left * pw * part.scale).round() as i32, "RTL panel order");
+        }
+        assert!(centre_x(&rtl[0]) > centre_x(&ltr[0]), "RTL starts on the right");
+        // Columns likewise: the right half's first part comes first (the
+        // cropped box's right half, so past the LTR first part's x).
+        d.set_view(PdfView { view: View::Columns, panels: false, ..d.view().clone() });
+        let rtl_first = d.parts(0).unwrap()[0];
+        d.set_view(PdfView { direction: Some(crate::library::PageProgression::Ltr), ..d.view().clone() });
+        let ltr_first = d.parts(0).unwrap()[0];
+        assert!(
+            rtl_first.src.x as f32 / rtl_first.scale > ltr_first.src.x as f32 / ltr_first.scale,
+            "Columns starts on the right half: {rtl_first:?} vs {ltr_first:?}"
+        );
     }
 
     #[test]

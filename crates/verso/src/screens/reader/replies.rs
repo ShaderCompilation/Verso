@@ -134,6 +134,11 @@ impl Reader {
                 flows,
                 starts,
             } if generation == self.cache.generation => {
+                // A comic's direction, when the library didn't carry it
+                // (the view's override still wins in `is_rtl`).
+                if self.kind() == BookKind::Comic && metadata.page_progression.is_some() {
+                    self.comic_progression = metadata.page_progression;
+                }
                 self.metadata = metadata;
                 // Untitled books (common for PDFs) show their file name, as
                 // in the library, rather than the bars' "Book".

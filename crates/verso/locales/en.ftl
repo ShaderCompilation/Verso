@@ -523,6 +523,7 @@ page-view-page = Page
 page-view-width = Width
 page-view-columns = Columns
 page-view-panels = Panels
+page-view-direction = Right to left
 
 ## Folders, Folder Choice, Dictionary Folders & KOReader Import
 

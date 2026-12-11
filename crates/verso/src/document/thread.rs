@@ -805,7 +805,7 @@ impl EngineLoop {
                 if request.generation == self.generation
                     && let Some(Book::Pdf(d)) = &mut self.doc
                 {
-                    let panel = d.panel_at_screen(request.page, request.part, request.at, false);
+                    let panel = d.panel_at_screen(request.page, request.part, request.at);
                     self.out.send(Reply::Panel { request, panel });
                 }
             }

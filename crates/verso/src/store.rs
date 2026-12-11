@@ -1288,6 +1288,23 @@ mod tests {
         let old_json = json.replace(",\"panels\":true", "");
         let old: BookState = serde_json::from_str(&old_json)?;
         assert_eq!(old.pdf.as_ref().map(|v| v.panels), Some(false));
+        // Direction round-trips when set, and is absent (reads as from
+        // ComicInfo) when unset; a build without the field ignores it.
+        let rtl = crate::document::pdf::PdfView {
+            direction: Some(crate::library::PageProgression::Rtl),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&BookState { pdf: Some(rtl.clone()), ..Default::default() })?;
+        assert!(json.contains("\"direction\":\"rtl\""), "{json}");
+        let restored: BookState = serde_json::from_str(&json)?;
+        assert_eq!(restored.pdf, Some(rtl));
+        let plain = serde_json::to_string(&BookState {
+            pdf: Some(crate::document::pdf::PdfView::default()),
+            ..Default::default()
+        })?;
+        assert!(!plain.contains("direction"), "{plain}");
+        let old: BookState = serde_json::from_str(&plain)?;
+        assert_eq!(old.pdf.as_ref().unwrap().direction, None);
         // A build without the field reads the same file the same way.
         #[derive(serde::Deserialize, PartialEq, Debug)]
         struct OldPdfView {

@@ -451,3 +451,29 @@ fn a_panel_step_within_a_page_does_not_flash_but_a_new_page_does() {
     assert!(forced.iter().any(|u| u.mode == RefreshMode::Clean), "Panels off: the image flash is back: {forced:?}");
     remove_store("pdf-panels-refresh");
 }
+
+#[test]
+fn a_comics_direction_switch_wins_over_comic_info_both_ways_and_reanchors() {
+    use crate::library::PageProgression;
+    let (mut r, _commands) = test_reader("pdf-direction");
+    r.book_path = Some("comic.cbz".into());
+    r.pdf = Some(PdfView::default());
+    r.target = 2;
+    // ComicInfo RTL: the book reads RTL.
+    r.comic_progression = Some(PageProgression::Rtl);
+    assert!(r.is_rtl());
+    // The switch's explicit LTR wins.
+    r.anchor = pdf::position(2, 3);
+    r.pdf_changed(PdfView { direction: Some(PageProgression::Ltr), ..PdfView::default() });
+    assert!(!r.is_rtl());
+    assert_eq!(r.anchor, pdf::position(2, 0), "a direction change re-anchors to part 0");
+    // And its explicit RTL wins over ComicInfo's absence.
+    r.comic_progression = None;
+    r.pdf_changed(PdfView { direction: Some(PageProgression::Rtl), ..PdfView::default() });
+    assert!(r.is_rtl());
+    // With the flip setting off, `is_rtl` is off (the document still orders
+    // panels and columns RTL; see the pdf test).
+    r.settings.rtl_page_turns = false;
+    assert!(!r.is_rtl());
+    remove_store("pdf-direction");
+}

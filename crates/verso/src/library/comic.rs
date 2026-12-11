@@ -4,7 +4,7 @@
 //! Comics have no text, so their language is the file's `LanguageISO` or
 //! nothing.
 
-use super::{Metadata, pdf::COVER, series_number};
+use super::{Metadata, PageProgression, pdf::COVER, series_number};
 use crate::document::pdf;
 use anyhow::{Result, ensure};
 use quick_xml::{Reader, events::Event};
@@ -50,6 +50,9 @@ fn apply(meta: &mut Metadata, fields: &HashMap<String, String>) {
     };
     meta.authors = field("Writer").split(',').map(str::trim).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(", ");
     meta.language = field("LanguageISO").to_owned();
+    // Only the right-to-left manga value counts; any other `Manga` (Yes,
+    // Unknown, ...) means nothing.
+    meta.page_progression = field("Manga").eq_ignore_ascii_case("YesAndRightToLeft").then_some(PageProgression::Rtl);
     if !series.is_empty() {
         meta.series = series.to_owned();
         meta.series_index = number;
@@ -143,5 +146,20 @@ mod tests {
         assert!(comic_info(b"<ComicInfo><Title>x").is_ok_and(|f| f.is_empty()), "cut off: nothing");
         assert!(comic_info(b"<!DOCTYPE x [<!ENTITY a 'b'>]><ComicInfo/>").is_err());
         Ok(())
+    }
+
+    #[test]
+    fn only_yes_and_right_to_left_means_rtl_in_any_case() {
+        let direction = |manga: &str| {
+            let mut meta = Metadata::default();
+            apply(&mut meta, &comic_info(format!("<ComicInfo><Manga>{manga}</Manga></ComicInfo>").as_bytes()).unwrap());
+            meta.page_progression
+        };
+        for value in ["YesAndRightToLeft", "yesandrighttoleft", " YESANDRIGHTTOLEFT "] {
+            assert_eq!(direction(value), Some(PageProgression::Rtl), "{value:?}");
+        }
+        for value in ["Yes", "No", "Unknown", "YesAndRightToLef", ""] {
+            assert_eq!(direction(value), None, "{value:?}");
+        }
     }
 }
