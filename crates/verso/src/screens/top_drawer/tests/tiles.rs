@@ -185,7 +185,7 @@ fn orientation_tile_opens_the_rotation_panel_whose_arrows_turn_the_screen() {
     // panel ends above the handle.
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1696, 1272);
-    let mut l = DrawerLayout::new(&t, screen, 2, 7, false, false);
+    let mut l = DrawerLayout::new(&t, screen, 2, 7, false, false, false);
     let closed = l.clone();
     l.show_rotation(true, screen);
     assert!(l.rotation.h >= RotationPicker::size(&t).1 && l.rotation.bottom() < l.handle.y);
@@ -373,12 +373,19 @@ fn the_auto_button_shows_only_with_a_sensor_and_a_frontlight_and_fits() {
         assert!(parts.value.right() <= auto.x, "clear of the value");
         assert!(parts.slider.right() <= parts.value.x, "clear of the slider");
         // Stacked, Warmth's slider ends where Light's does (its value keeps
-        // the row's end); side by side (wide) it keeps its own row's slider.
+        // the row's end); side by side (wide) it keeps its own row's slider,
+        // and Light's half grows by the button so the tracks stay equal.
         let warmth_row = d.layout().sliders[1];
         let wparts = row_parts(&t, warmth_row, wide);
         let placed = d.warmth.as_ref().unwrap().rect();
         if wide {
             assert_eq!(placed, wparts.slider, "{screen:?}: warmth keeps its row");
+            let light = d.light.as_ref().unwrap().rect();
+            assert!(
+                (light.w - placed.w).abs() <= t.mm(1.0),
+                "{screen:?}: wide sliders about equal (light {light:?} warmth {placed:?})"
+            );
+            assert!(light_row.right() < warmth_row.x, "{screen:?}: halves don't overlap");
         } else {
             assert_eq!(placed.right(), parts.slider.right(), "warmth aligns: {placed:?} vs {:?}", parts.slider);
             assert_eq!(placed.x, wparts.slider.x);

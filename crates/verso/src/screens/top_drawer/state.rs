@@ -28,7 +28,7 @@ impl TopDrawer {
             back: None,
             search: None,
             search_slot: Rect::default(),
-            layout: DrawerLayout::new(t, screen, 0, 7, false, false),
+            layout: DrawerLayout::new(t, screen, 0, 7, false, false, false),
             light: None,
             warmth: None,
             auto_button: None,
@@ -172,6 +172,12 @@ impl TopDrawer {
         self.light.as_ref().map(|s| s.value)
     }
 
+    /// The Light and Warmth sliders' placed rects, for tests.
+    #[cfg(test)]
+    pub fn slider_rects(&self) -> (Option<Rect>, Option<Rect>) {
+        (self.light.as_ref().map(Slider::rect), self.warmth.as_ref().map(Slider::rect))
+    }
+
     /// Whether the Light slider is being dragged (held, even without moving).
     pub fn light_dragging(&self) -> bool {
         self.light.as_ref().is_some_and(Slider::is_dragging)
@@ -249,7 +255,8 @@ impl TopDrawer {
         let sliders = usize::from(self.light.is_some()) + usize::from(self.warmth.is_some());
         let in_book = self.book.is_some();
         let ssh_note = in_book && self.net.ssh.running;
-        self.layout = DrawerLayout::new(t, self.screen, sliders, kinds.len(), in_book, ssh_note);
+        let sensor = self.auto_button.is_some() && self.light.is_some();
+        self.layout = DrawerLayout::new(t, self.screen, sliders, kinds.len(), in_book, ssh_note, sensor);
         if in_book {
             let s = self.layout.status;
             let mut back = IconButton::new(Icon::ArrowLeft);
