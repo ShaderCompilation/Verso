@@ -621,6 +621,11 @@ fn delete_closes_files_removes_cache_and_only_touches_verso_folder() {
     assert_eq!((native["native"].clone(), outside["native"].clone()), (json!(true), json!(false)));
     let id = |d: &Value| encode(d["id"].as_str().unwrap());
     assert_eq!(env.json("DELETE", &format!("/api/dictionaries?id={}", id(outside)), b"").0, 403);
+    // An id is only ever a listed one, never a path resolved from the native folder.
+    assert_eq!(
+        env.json("DELETE", &format!("/api/dictionaries?id={}", encode("../../koreader-dict/o.ifo")), b"").0,
+        404
+    );
     assert!(external.join("o.ifo").is_file());
     assert_eq!(env.json("DELETE", "/api/dictionaries?id=missing.ifo", b"").0, 404);
 

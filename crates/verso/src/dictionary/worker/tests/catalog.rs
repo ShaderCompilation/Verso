@@ -51,12 +51,16 @@ fn deleting_a_native_dictionary_removes_its_files_cache_and_set_entries() {
     assert!(reply.sets.iter().any(|s| s.id == "bits" && s.dictionaries.iter().any(|p| p.id == "nested/n.ifo")));
 
     // An external dictionary refuses, and nothing changes.
-    let refused = wait_client(&f.worker, f.worker.delete(DEFAULT, &f.join("ext/e.ifo").to_string_lossy()));
-    assert!(refused.change_error.is_some(), "{:?}", refused.change_error);
+    let external = f.join("ext/e.ifo").to_string_lossy().into_owned();
+    let refused = wait_client(&f.worker, f.worker.delete(DEFAULT, &external));
+    assert_eq!(refused.change_error, Some(DeleteError::NotNative.text(f.store.l10n())));
     assert!(f.join("ext/e.ifo").is_file());
 
-    let reply = wait_client(&f.worker, f.worker.delete(DEFAULT, "nested/n.ifo"));
+    // Deleting from another set's page replies with that set applied.
+    let reply = wait_client(&f.worker, f.worker.delete("bits", "nested/n.ifo"));
     assert!(reply.change_error.is_none(), "{:?}", reply.change_error);
+    assert_eq!(reply.active_set, "bits");
+    assert!(reply.dictionaries.iter().any(|d| d.id == external && d.disabled), "{:?}", reply.dictionaries);
     assert!(!f.join("dictionaries/nested/n.ifo").exists(), "its files are gone");
     assert!(!f.join("dictionaries/nested").exists(), "its emptied folder is pruned");
     assert_eq!(indexes(), 1, "its index cache is gone; the external dictionary's stays");
