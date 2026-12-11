@@ -83,8 +83,15 @@ pub(super) fn options_summary(s: &Settings, l10n: L10n) -> String {
         .iter()
         .find(|(background, _)| *background == s.sleep_background)
         .map_or_else(|| l10n.t("sleep-bg-transparent").into_owned(), |(_, name)| name.clone().into_owned());
-    let first = if s.sleep_order == SleepOrder::Selected { sleep_picture_value(s, l10n).into_owned() } else { order };
-    super::join(&[Some(first), Some(fit), Some(background)])
+    if s.sleep_order == SleepOrder::Selected {
+        // The pinned name is a file name, not prose: `join` would capitalise
+        // its first letter (cover.png -> Cover.png), so it stays verbatim,
+        // isolated for bidi like the Picture row shows it.
+        let name = sleep_picture_value(s, l10n).into_owned();
+        format!("{name} · {fit} · {background}")
+    } else {
+        super::join(&[Some(order), Some(fit), Some(background)])
+    }
 }
 
 /// What the sleep screen shows: Show, with a note on the book cover or on
@@ -620,7 +627,7 @@ mod tests {
         assert_eq!(store.settings().sleep_picture.as_deref(), Some("dog.png"));
         assert_eq!(store.settings().sleep_order, SleepOrder::Selected);
         assert_eq!(picture_row(&page.page), (Some("dog.png".into()), true), "shown on the Pictures page");
-        assert_eq!(PageId::SleepOptions.summary(&store), "Dog.png · Fill · Transparent");
+        assert_eq!(PageId::SleepOptions.summary(&store), "dog.png · Fill · Transparent");
     }
 
     /// Tapping the checked row pops without saving.
