@@ -1121,6 +1121,12 @@ Two pages are worth a note:
   buttons and messages: English or Russian. The change applies at once, with
   one full refresh. Text that isn't translated yet shows in English. Choosing a
   language also adds its keyboard layout, when Verso has one.
+- **Advanced** has **Stop the Kindle Store** (off by default). While Verso
+  runs, Verso already turns off several of Amazon's background services to
+  free memory, and brings them back when you leave. This switch also turns off
+  the Kindle Store's helper, which frees about 10 MB more. The change takes
+  effect the next time you start Verso. The Store works again as soon as you
+  exit.
 - **Wi-Fi & transfer** has Wi-Fi, Automatic Wi-Fi, Wi-Fi transfer, **Require
   code** for the web app, and the **SSH server**. The SSH server is Dropbear
   with `sftp-server`, on port 2222. It
