@@ -57,10 +57,12 @@ impl Screen for Dictionaries {
             "dicts-note-card"
         } else if self.pending {
             "dicts-note-checking"
+        } else if !self.warnings.is_empty() {
+            // Before the dictionary page's note: a tap on the note opens
+            // the problems whenever there are warnings.
+            "dicts-note-warnings"
         } else if let Some(key) = dictionary_note {
             key
-        } else if !self.warnings.is_empty() {
-            "dicts-note-warnings"
         } else if matches!(self.view, View::WordForms) {
             "dicts-note-wordforms"
         } else if matches!(self.view, View::Set(_)) && self.list.rows.is_empty() {

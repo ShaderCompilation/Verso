@@ -198,12 +198,13 @@ impl Dictionaries {
                     if self.pack(d) {
                         rows.push(Row::new(l10n.t("dicts-remove-in-get-dictionaries")).chevron());
                     } else if self.native(d) {
-                        let label = if self.deleting.as_deref() == Some(d.id.as_str()) {
-                            "dicts-deleting"
-                        } else {
-                            "dicts-delete-dictionary"
-                        };
-                        rows.push(Row::new(l10n.t(label)));
+                        // Grayed and untappable while deleting, so a second
+                        // tap can't send a delete that answers "not installed".
+                        let deleting = self.deleting.as_deref() == Some(d.id.as_str());
+                        let mut row =
+                            Row::new(l10n.t(if deleting { "dicts-deleting" } else { "dicts-delete-dictionary" }));
+                        row.enabled = !deleting;
+                        rows.push(row);
                     } else {
                         rows.push(Row::new(l10n.t("dicts-note-dictionary-other")).inert());
                     }

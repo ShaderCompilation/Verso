@@ -53,15 +53,15 @@ impl Sort {
     /// What Go to page names a page starting with `book` by: the text this
     /// sort orders it by. Ungrouped books in Series sort go by title, and the
     /// two Recent sorts have no text to show.
-    pub fn page_label(self, book: &Book) -> String {
+    pub fn page_label(self, book: &Book) -> &str {
         let m = &book.metadata;
         match self {
-            Sort::Title => sort_title(m).to_owned(),
-            Sort::Author if m.author_sort.trim().is_empty() => m.authors.clone(),
-            Sort::Author => m.author_sort.clone(),
-            Sort::Series if m.series.trim().is_empty() => sort_title(m).to_owned(),
-            Sort::Series => m.series.clone(),
-            Sort::RecentlyRead | Sort::RecentlyAdded => String::new(),
+            Sort::Title => sort_title(m),
+            Sort::Author if m.author_sort.trim().is_empty() => &m.authors,
+            Sort::Author => &m.author_sort,
+            Sort::Series if m.series.trim().is_empty() => sort_title(m),
+            Sort::Series => &m.series,
+            Sort::RecentlyRead | Sort::RecentlyAdded => "",
         }
     }
 
@@ -493,7 +493,7 @@ mod tests {
         order(&series_books, &mut indices, Sort::Series, &Ranks::new());
         assert_eq!(ids(&series_books, &indices), ["0", "1", "2", "3"]);
         let ungrouped_labels: Vec<_> =
-            indices[2..].iter().map(|&i| Natural::new(&Sort::Series.page_label(&series_books[i]))).collect();
+            indices[2..].iter().map(|&i| Natural::new(Sort::Series.page_label(&series_books[i]))).collect();
         assert!(ungrouped_labels.is_sorted(), "ungrouped Series page_labels must be monotonic");
 
         // FAT32 2-second mtime ties break by title, skipping series and guessed numbers.
@@ -588,11 +588,7 @@ mod tests {
             (Sort::RecentlyRead, "", ""),
             (Sort::RecentlyAdded, "", ""),
         ] {
-            assert_eq!(
-                (sort.page_label(&books[0]), sort.page_label(&books[7])),
-                (first.into(), last.into()),
-                "{sort:?}"
-            );
+            assert_eq!((sort.page_label(&books[0]), sort.page_label(&books[7])), (first, last), "{sort:?}");
         }
     }
 
