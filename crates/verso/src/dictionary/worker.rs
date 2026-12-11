@@ -1143,9 +1143,9 @@ impl Service {
                                 // screen's own newer request cancels the reply.
                                 let current = || is_current(request);
                                 if current() {
+                                    inner.apply_set(&set);
                                     let mut reply = inner.catalog_reply(request.id);
                                     reply.change_error = result.as_ref().err().map(|e| e.text(inner.store.l10n()));
-                                    inner.apply_set(&set);
                                     publish(request, reply, &current);
                                 }
                             }
