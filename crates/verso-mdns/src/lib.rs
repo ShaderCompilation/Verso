@@ -41,7 +41,8 @@ pub fn valid_label(label: &str) -> bool {
 pub fn next_label(label: &str) -> String {
     let (base, n) = match label.rsplit_once('-') {
         Some((base, n)) if !base.is_empty() && !n.starts_with('0') => match n.parse::<u32>() {
-            Ok(n) if n >= 2 => (base, n.saturating_add(1)),
+            // `u32::MAX` can't grow, so it counts as part of the name.
+            Ok(n) if (2..u32::MAX).contains(&n) => (base, n + 1),
             _ => (label, 2),
         },
         _ => (label, 2),
@@ -313,20 +314,14 @@ mod tests {
             return None;
         }
         let n: u32 = tail.parse().ok()?;
-        (n >= 2).then(|| (base.to_owned(), n))
+        (2..u32::MAX).contains(&n).then(|| (base.to_owned(), n))
     }
 
     /// Property: `next_label` on a valid label returns a valid label of at
     /// most 63 bytes, always different from its input; a numeric suffix
     /// (>= 2, no leading zero) increments by exactly 1 with the base
     /// preserved modulo truncation/`trim_end('-')`; a non-numeric suffix
-    /// appends "-2".
-    //
-    // KNOWN BUG: at suffix u32::MAX the `saturating_add` in `next_label`
-    // (lib.rs:44) leaves the label unchanged, tripping "must differ".
-    // Minimal counterexample: "a"*45 + "-4294967295" (63 bytes). The
-    // dedicated `next_label_always_changes_the_label` pins the same bug.
-    #[should_panic(expected = "Minimal counterexample")]
+    /// appends "-2", as does `u32::MAX`, which can't grow.
     #[tear_pbt::test]
     fn next_label_is_valid_and_increments() {
         property(next_label_gen(), |cx, label: String| {
@@ -368,11 +363,6 @@ mod tests {
     /// Property: iterating `next_label` from a valid label keeps every label
     /// valid, always changes the label, and the numeric suffix strictly
     /// increases (once a numeric suffix exists, it only ever grows).
-    //
-    // KNOWN BUG: same root cause as `next_label_is_valid_and_increments`
-    // (lib.rs:44 `saturating_add` on u32::MAX): iteration stalls at
-    // "-4294967295" instead of changing the label.
-    #[should_panic(expected = "Minimal counterexample")]
     #[tear_pbt::test]
     fn next_label_iteration_stays_valid_and_increases() {
         let case = r#gen::tuple((next_label_gen(), r#gen::usize_range(1..=50usize)));
@@ -403,13 +393,9 @@ mod tests {
         .check();
     }
 
-    /// KNOWN BUG (suspected, confirmed by this property failing): `next_label`
-    /// saturates `u32::MAX + 1` back to `u32::MAX` (lib.rs `saturating_add`),
-    /// so `next_label("verso-4294967295") == "verso-4294967295"` — the
-    /// responder's conflict loop (responder.rs:286) would retry the same
-    /// taken name forever. The increment test above catches the same root
-    /// cause; this dedicated assertion (task-required) pins it directly.
-    #[should_panic(expected = "Minimal counterexample")]
+    /// Suffixes at and around `u32::MAX` still change the label, or the
+    /// responder would retry a taken name forever (a user can pick the
+    /// hostname).
     #[tear_pbt::test]
     fn next_label_always_changes_the_label() {
         // Biased pool: mostly u32::MAX-adjacent suffixes, plus small ones.
@@ -427,11 +413,7 @@ mod tests {
         let label = r#gen::tuple((r#gen::constant_from(["verso", "a", "x1"]), suffix)).map(|(b, s)| format!("{b}{s}"));
         property(label, |_cx, label: String| {
             let out = next_label(&label);
-            prop_assert_ne!(
-                out,
-                label,
-                "next_label({label:?}) must differ from its input, got {out:?} (saturating_add on u32::MAX?)"
-            );
+            prop_assert_ne!(out, label, "next_label({label:?}) must differ from its input, got {out:?}");
             prop_assert!(valid_label(&out), "next_label({label:?}) = {out:?} must stay valid");
         })
         .failure_dir("none")
