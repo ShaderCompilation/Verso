@@ -12,7 +12,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::Waker;
 
@@ -25,11 +25,6 @@ const MAX_FAILURES: u32 = 5;
 /// error (`lipcErrNoSuchProperty` on a Kindle without a sensor) or junk.
 pub fn parse_lux(out: &str) -> Option<u32> {
     out.trim().parse().ok()
-}
-
-/// Whether a probe found a sensor: any integer powerd answers with.
-pub fn probe_sensor(read: &mut impl FnMut() -> Option<i32>) -> bool {
-    read().is_some()
 }
 
 /// Whether the `verso-ambient` reader should run: auto brightness on, the
@@ -50,8 +45,9 @@ pub fn read_lux() -> Option<u32> {
 
 /// The `verso-ambient` reader: reads at once, then every [`POLL`], sending
 /// each reading. A failed read is logged once and skipped; [`MAX_FAILURES`]
-/// in a row end the thread with a warning. `stop` ends it between reads;
-/// a read in flight finishes and its result goes to the dropped receiver.
+/// in a row end the thread with a warning. `stop` ends it between reads
+/// once the thread is unparked (the wait parks, so it costs no wakeups); a
+/// read in flight finishes and its result goes to the dropped receiver.
 /// `poll` is the interval between reads (so tests don't wait it out).
 pub fn run(
     tx: Sender<u32>,
@@ -89,12 +85,14 @@ pub fn run(
                 }
             }
         }
-        // Sleep in slices, so a stop lands within a slice, not after the poll.
-        let slice = Duration::from_millis(50).min(poll);
-        let mut waited = Duration::ZERO;
-        while waited < poll && !stop.load(Ordering::Relaxed) {
-            std::thread::sleep(slice);
-            waited += slice;
+        // Parked, not sleeping in slices: a stop unparks it at once.
+        let until = Instant::now() + poll;
+        while !stop.load(Ordering::Relaxed) {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            std::thread::park_timeout(left);
         }
     }
 }
@@ -117,10 +115,6 @@ mod tests {
         ] {
             assert_eq!(parse_lux(out), want, "{out:?}");
         }
-        // The probe reads one integer, 0 included.
-        assert!(probe_sensor(&mut || Some(0)));
-        assert!(probe_sensor(&mut || Some(7)));
-        assert!(!probe_sensor(&mut || None));
     }
 
     #[test]
@@ -159,6 +153,16 @@ mod tests {
         stop.store(true, Ordering::Relaxed);
         join.join().unwrap();
         assert_eq!(got, [10, 20, 30]);
+
+        // A stop unparks a reader waiting out a long poll: it ends at once.
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let thread_stop = stop.clone();
+        let join = std::thread::spawn(move || run(tx, waker(), thread_stop, Duration::from_secs(3600), || Some(1)));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 1);
+        stop.store(true, Ordering::Relaxed);
+        join.thread().unpark();
+        join.join().unwrap();
 
         // Retries: failures are skipped, a success resets the count, and
         // MAX_FAILURES in a row end the thread.

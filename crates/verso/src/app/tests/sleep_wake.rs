@@ -244,11 +244,11 @@ fn initial_frontlight_notifies_screen_once_without_overwriting_user_choice() {
     assert_eq!(backgrounds.get(), 1);
 }
 
-/// A reading that found a sensor reaches the store either way it arrives:
-/// through `initial_frontlight` before the first frame (a `set_services`
-/// app taking the reading `main` hands it) or as `Event::Frontlight`.
+/// A reading that found a sensor reaches the store. `main` hands both
+/// arrival paths (`initial_frontlight` before the first frame, after
+/// `set_services`, and `Event::Frontlight`) to `set_initial_frontlight`.
 #[test]
-fn a_sensor_reading_reaches_the_store_through_either_path() {
+fn a_sensor_reading_reaches_the_store() {
     use crate::platform::Waker;
     use crate::store::Store;
     use std::sync::Arc;
@@ -256,7 +256,6 @@ fn a_sensor_reading_reaches_the_store_through_either_path() {
     let hw = Frontlight { brightness: 9, warmth: Some(4) };
     let reading = StartupLight { light: Some(hw), sensor: true };
 
-    // Before the first frame: services are set, then the reading arrives.
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().join("data"));
     assert!(!store.has_light_sensor());
@@ -264,18 +263,11 @@ fn a_sensor_reading_reaches_the_store_through_either_path() {
     let mut app = book_app(false);
     app.set_services(Services { store: store.clone(), waker: Waker::new(|| {}), net: ops.clone(), wifi: ops.keeper() });
     app.set_initial_frontlight(reading);
-    assert!(store.has_light_sensor(), "the early path records the sensor");
+    assert!(store.has_light_sensor());
     assert_eq!(app.frontlight, Some(hw));
 
-    // As an event: same delivery, fresh store.
-    let store = Store::at(dir.path().join("data2"));
-    let mut app = book_app(false);
-    app.set_services(Services { store: store.clone(), waker: Waker::new(|| {}), net: ops, wifi: store.wifi() });
-    app.set_initial_frontlight(reading);
-    assert!(store.has_light_sensor(), "the event path records the sensor");
-
     // No sensor: nothing is recorded, and no light means no frontlight.
-    let store = Store::at(dir.path().join("data3"));
+    let store = Store::at(dir.path().join("data2"));
     let ops = Arc::new(crate::screens::top_drawer::tests::FakeNet::new(false, false));
     let mut app = book_app(false);
     app.set_services(Services { store: store.clone(), waker: Waker::new(|| {}), net: ops.clone(), wifi: ops.keeper() });

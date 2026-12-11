@@ -62,9 +62,10 @@ pub struct Kindle {
     auto_brightness: bool,
     /// A sensor, from the startup reading (`take_frontlight`); `None` until then.
     light_sensor: Option<bool>,
-    /// The `verso-ambient` reader's stop flag and its readings. The thread
-    /// isn't joined on stop: a `lipc` read in flight finishes on its own.
-    ambient_stop: Option<std::sync::Arc<AtomicBool>>,
+    /// The `verso-ambient` reader's stop flag, its thread (unparked on stop)
+    /// and its readings. The thread isn't joined on stop: a `lipc` read in
+    /// flight finishes on its own.
+    ambient_stop: Option<(std::sync::Arc<AtomicBool>, std::thread::Thread)>,
     ambient_rx: Option<std::sync::mpsc::Receiver<u32>>,
     opening: Option<std::thread::JoinHandle<Result<Inputs>>>,
     queue: VecDeque<Event>,
@@ -430,9 +431,10 @@ impl Kindle {
     fn sync_ambient(&mut self) {
         let wanted = super::ambient::should_run(self.auto_brightness, self.light_sensor, !self.sleeping);
         if !wanted {
-            if let Some(stop) = self.ambient_stop.take() {
+            if let Some((stop, thread)) = self.ambient_stop.take() {
                 let _ = self.ambient_rx.take();
                 stop.store(true, Ordering::Relaxed);
+                thread.unpark();
             }
         } else if self.ambient_stop.is_none() {
             let (tx, rx) = std::sync::mpsc::channel();
@@ -442,8 +444,8 @@ impl Kindle {
                 super::ambient::run(tx, waker, thread_stop, super::ambient::POLL, || super::ambient::read_lux());
             });
             match spawned {
-                Ok(_) => {
-                    self.ambient_stop = Some(stop);
+                Ok(handle) => {
+                    self.ambient_stop = Some((stop, handle.thread().clone()));
                     self.ambient_rx = Some(rx);
                 }
                 Err(e) => log::warn!("couldn't start following the light sensor: {e}"),
@@ -475,9 +477,6 @@ impl Kindle {
     /// remote connecting).
     fn take_sent(&mut self) -> Option<Option<Event>> {
         if let Some(light) = self.take_frontlight() {
-            // The probe result may start the ambient reader (auto brightness
-            // was already on when Verso opened).
-            self.sync_ambient();
             return Some(Some(Event::Frontlight(light)));
         }
         if let Ok(e) = self.power_rx.try_recv() {
@@ -496,21 +495,21 @@ impl Kindle {
         inputs.take_remotes(&mut self.queue, self.sleeping).then(|| self.queue.pop_front())
     }
 
+    /// The startup reading, once: as `Event::Frontlight` or, when ready
+    /// before the first frame, through `initial_frontlight`. Either way the
+    /// probe result may start the ambient reader (auto brightness was
+    /// already on when Verso opened).
     fn take_frontlight(&mut self) -> Option<StartupLight> {
         let rx = self.frontlight_rx.as_ref()?;
-        match rx.try_recv() {
-            Ok(reading) => {
-                self.frontlight_rx = None;
-                self.light_sensor = Some(reading.sensor);
-                Some(reading)
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => None,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                self.frontlight_rx = None;
-                self.light_sensor = Some(false);
-                Some(StartupLight::default())
-            }
-        }
+        let reading = match rx.try_recv() {
+            Ok(reading) => reading,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => StartupLight::default(),
+        };
+        self.frontlight_rx = None;
+        self.light_sensor = Some(reading.sensor);
+        self.sync_ambient();
+        Some(reading)
     }
 }
 
@@ -851,14 +850,15 @@ fn spawn_frontlight_read(waker: Waker, lights: Lights) -> Option<std::sync::mpsc
             if amber.is_some() { "yes" } else { "no" },
         );
         let light = lights.reading(fl, amber);
-        let sensor = light.is_some() && super::ambient::probe_sensor(&mut || property("alsLux"));
+        let sensor = light.is_some() && super::ambient::read_lux().is_some();
         log::info!("session light sensor: {}", if sensor { "yes" } else { "no" });
-        if sensor {
-            log::info!("session flAuto: {}", property("flAuto").map_or_else(|| "unknown".into(), |v| v.to_string()));
-        }
         log::debug!("frontlight read off-thread in {} us: {light:?}", started.elapsed().as_micros());
         let _ = tx.send(StartupLight { light, sensor });
         waker.wake();
+        // Only logged, so read after the reading went out.
+        if sensor {
+            log::info!("session flAuto: {}", property("flAuto").map_or_else(|| "unknown".into(), |v| v.to_string()));
+        }
     }) {
         Ok(_) => Some(rx),
         Err(e) => {
