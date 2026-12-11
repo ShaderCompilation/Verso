@@ -40,6 +40,11 @@ impl Books {
     pub fn open_book_id(&self) -> Option<&str> {
         self.reader.as_ref().map(Reader::book_id)
     }
+    /// The open reader, for tests presenting a page without the book thread.
+    #[cfg(test)]
+    pub(crate) fn reader_mut(&mut self) -> Option<&mut Reader> {
+        self.reader.as_mut()
+    }
     /// Library (a folder and page) rather than Home, under any open book.
     pub fn is_in_library(&self) -> bool {
         !self.home_active
@@ -123,6 +128,26 @@ impl Books {
     /// statistics and the sleep cover (`crate::guide`).
     pub fn open_guide(&mut self, t: &Theme) {
         self.open_book(crate::guide::book(), t);
+    }
+    /// The Help row's way to the guide (`Action::OpenUserGuide`): a book
+    /// open here is left through the normal leave path — its reader closes
+    /// (flushing its position and sending the worker `Close`) and
+    /// `returned` runs — then the guide opens. False when saving the book
+    /// failed: it stays open, where Settings returns to it.
+    pub fn leave_for_guide(&mut self, cx: &mut EventCx) -> bool {
+        if let Some(reader) = &mut self.reader
+            && let Err(e) = reader.close()
+        {
+            let message = e.to_string();
+            cx.toast(message, None);
+            return false;
+        }
+        if self.reader.is_some() {
+            self.returned(cx);
+        }
+        self.open_guide(cx.theme);
+        cx.refresh(self.screen, RefreshMode::Clean);
+        true
     }
     pub(super) fn open_book(&mut self, book: Book, t: &Theme) {
         let id = book.id.clone();

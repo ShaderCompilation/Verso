@@ -242,6 +242,10 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut lookup, "translate", PageId::Translate, &t, screen);
     let mut help = SettingsPage::new(&t, screen, store.clone(), help::HelpPage::new(env.clone()));
     opens(&mut help, "about", PageId::About, &t, screen);
+    draw(&mut help, &t, screen);
+    let guide = help.control("guide");
+    let (action, _) = tap(&mut help, &t, screen, guide);
+    assert!(matches!(action, Action::OpenUserGuide), "Help's guide row asks the app to open the guide");
     let mut library = SettingsPage::new(&t, screen, store.clone(), library::LibraryPage::new(env.clone()));
     opens(&mut library, "folders", PageId::LibraryFolders, &t, screen);
     opens(&mut library, "home", PageId::Home, &t, screen);

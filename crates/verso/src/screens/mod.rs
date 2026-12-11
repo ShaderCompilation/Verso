@@ -77,6 +77,11 @@ pub enum Action {
     OpenTopDrawer,
     /// Open Settings (the list when `None`, or a specific page).
     OpenSettings(Option<settings::PageId>),
+    /// Open the user guide as a book, from Help: Settings pops back to the
+    /// Books screen, leaving any book open under it through the normal
+    /// leave path, and the guide opens there. If the guide is already the
+    /// open book, Settings just pops back to it.
+    OpenUserGuide,
     /// The interface font was saved: draw the interface in it (`None`:
     /// Inter). The app saves like on exit and rebuilds its screens as they
     /// were, keeping the open book's reader.
@@ -160,6 +165,13 @@ pub trait Screen {
     /// The open book to show in the Top Drawer's header, if a book is open.
     fn top_drawer_book(&self) -> Option<TopDrawerBook> {
         None
+    }
+
+    /// Leaves an open book the way closing it does and opens the user guide
+    /// in its place (`Action::OpenUserGuide`); False, with the reader's
+    /// error shown, when saving the book failed and it stays open.
+    fn open_user_guide(&mut self, _cx: &mut EventCx) -> bool {
+        false
     }
 
     /// Runs an action from the Top Drawer's in-book header.

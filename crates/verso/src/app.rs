@@ -1307,6 +1307,45 @@ impl App {
         }
     }
 
+    /// Help's guide row (`Action::OpenUserGuide`): Settings pops back to
+    /// the Books screen at the stack's bottom. When the guide is already
+    /// the open book it just comes back on top; otherwise Books leaves the
+    /// book open under Settings and opens the guide, and a book that
+    /// wouldn't save keeps Settings where it is.
+    fn open_user_guide(&mut self) {
+        if self.stack.len() < 2 {
+            return;
+        }
+        let guide_open = self.relayout_state().open_book.as_deref() == Some(crate::guide::ID);
+        if !guide_open {
+            // The Books screen at the stack's bottom leaves its book and
+            // opens the guide; a book that wouldn't save keeps Settings.
+            let dark = self.dark_mode();
+            let bounds = self.canvas.bounds();
+            let mut cx = EventCx {
+                theme: &self.theme,
+                screen: bounds,
+                l10n: self.l10n,
+                now: Instant::now(),
+                battery: self.battery,
+                toast: &mut self.toast,
+                forced: &mut self.forced,
+                needs_redraw: &mut self.needs_redraw,
+                swipe: &mut self.swipe,
+                dark,
+            };
+            if !self.stack[0].open_user_guide(&mut cx) {
+                return;
+            }
+        }
+        self.stack.truncate(1);
+        self.with_screen(|screen, cx| {
+            screen.on_return(cx);
+            Action::None
+        });
+        self.needs_redraw = true;
+    }
+
     fn with_screen(&mut self, f: impl FnOnce(&mut dyn Screen, &mut EventCx) -> Action) {
         let dark = self.dark_mode();
         let Some(screen) = self.stack.last_mut() else { return };
@@ -1373,6 +1412,7 @@ impl App {
             }
             Action::OpenTopDrawer => self.open_drawer(),
             Action::OpenSettings(page) => self.open_settings(page),
+            Action::OpenUserGuide => self.open_user_guide(),
         }
         self.finish_dark_wait_if_ready();
     }

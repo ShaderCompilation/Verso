@@ -1,5 +1,6 @@
-//! Settings → Help: run first-time setup again, and create a problem
-//! report (built on its own thread; a sheet says where it was saved).
+//! Settings → Help: read the user guide as a book, run first-time setup
+//! again, and create a problem report (built on its own thread; a sheet
+//! says where it was saved).
 use crate::report::Building;
 use crate::screens::setup::SetupScreen;
 use crate::screens::{Action, EventCx};
@@ -39,6 +40,11 @@ impl Page for HelpPage {
         let label = l10n.t(if creating { "help-creating-report" } else { "help-create-report" });
         vec![
             Section::new(vec![
+                Row::button("guide", l10n.t("help-open-guide"), ButtonKind::Secondary)
+                    .keywords(l10n.keywords("help-kw-guide"))
+                    .note(l10n.t("help-open-guide-note")),
+            ]),
+            Section::new(vec![
                 Row::button("setup", l10n.t("help-run-setup"), ButtonKind::Secondary)
                     .keywords(l10n.keywords("help-kw-setup"))
                     .note(l10n.t("help-run-setup-note")),
@@ -60,6 +66,7 @@ impl Page for HelpPage {
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         match (id, event) {
+            ("guide", RowEvent::Tap) => return Action::OpenUserGuide,
             ("setup", RowEvent::Tap) => {
                 let (store, waker) = (self.env.store.clone(), self.env.waker.clone());
                 let setup = SetupScreen::new(cx.theme, cx.screen, store, waker, false);

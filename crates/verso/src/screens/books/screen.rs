@@ -614,6 +614,9 @@ impl Screen for Books {
     fn top_drawer_book(&self) -> Option<TopDrawerBook> {
         self.reader.as_ref().and_then(Screen::top_drawer_book)
     }
+    fn open_user_guide(&mut self, cx: &mut EventCx) -> bool {
+        self.leave_for_guide(cx)
+    }
     fn on_top_drawer_book(&mut self, action: TopDrawerBookAction, cx: &mut EventCx) -> Action {
         if let Some(reader) = &mut self.reader {
             match reader.on_top_drawer_book(action, cx) {

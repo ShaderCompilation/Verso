@@ -3,6 +3,8 @@
 # (as CI's build job leaves them) and checks what package.sh produced:
 # - the licenses component is in each manifest, so OTA updates install
 #   verso/licenses/ too, and in each first-install zip;
+# - the user guide is in the app component in each manifest and in each
+#   first-install zip (verso/guide/user-guide.md);
 # - the two releases fit in one GitHub Release (scripts/release-assets.sh);
 # - the five Kindle binaries and the four Kobo ones, as staged, pass
 #   stage.sh's ELF guard, and the guard refuses a binary built for this
@@ -54,6 +56,26 @@ for out, zip_glob, root in [
     if missing:
         sys.exit(f"{first} lacks {root}verso/licenses/{missing}")
     print(f"ok: {len(files)} license files in {out}/latest.json and the first-install zip")
+PY
+
+python3 -I - "$W/out" <<'PY' || fail "the user guide is not packaged as expected"
+import glob, json, sys, zipfile
+
+# (release folder, first-install zip, where the zip puts the components)
+for out, zip_glob, root in [
+    (sys.argv[1], "verso-*[0-9].zip", ""),
+    (f"{sys.argv[1]}/kobo", "verso-*-kobo.zip", ".adds/"),
+]:
+    manifest = json.load(open(f"{out}/latest.json"))
+    comp = {c["id"]: c for c in manifest["components"]}.get("app")
+    if comp is None:
+        sys.exit(f"{out}/latest.json has no app component")
+    if "guide/user-guide.md" not in {f["path"] for f in comp["files"]}:
+        sys.exit(f"{out} app component lacks guide/user-guide.md")
+    (first,) = glob.glob(f"{out}/{zip_glob}")
+    if f"{root}verso/guide/user-guide.md" not in zipfile.ZipFile(first).namelist():
+        sys.exit(f"{first} lacks {root}verso/guide/user-guide.md")
+    print(f"ok: the user guide is in the app component in {out}/latest.json and the first-install zip")
 PY
 
 scripts/release-assets.sh flat "$W/out" "$W/assets" || fail "the Kindle and Kobo releases don't fit one GitHub Release"
