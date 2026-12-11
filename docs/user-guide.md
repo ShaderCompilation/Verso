@@ -184,6 +184,10 @@ only such files is hidden.
   current path to see the folder's full location. Swipe, or tap the pager
   arrows, to turn pages. They wrap around: ‹ on the first page goes to the
   last. Tap the outlined page counter (`1 / N`) for a **Go to page** slider.
+  When the list is in alphabetical order, such as sorted by title or author,
+  letters under the slider mark the pages where they start. Tap a letter to
+  go to its page. Accented letters count as plain ones, and every digit shows
+  as `#`. Letters that would overlap are left out.
 - **Covers** (**Settings → Library → Covers**):
   - **Folder previews**: **Stack** (default, three covers with the book you read
     last in front), **Latest** (the cover of the book you read last under a
@@ -591,6 +595,10 @@ books reopen instantly.
     as printed books do. The first paragraph after a heading stays flush.
     Centered and right-aligned lines are never indented, so chapter numbers and
     scene breaks stay in place.
+  - **Paragraph spacing** (on the Format tab, under Paragraphs): the gap
+    between paragraphs for *Spaced* and *Both*, from 20 to 200% of the text
+    size. The default is 60%. It is grayed out for the other Paragraphs
+    choices.
   - **Book margins** (on the Format tab, on by default): many books add page
     margins of their own on top of Verso's. Turn this off to remove them, so
     that only the margins you set in **Layout** apply. Margins the book puts on
@@ -755,6 +763,13 @@ dictionaries straight from Verso or add your own **StarDict** files.
   web app. Verso also uses KOReader's dictionaries in
   `/mnt/us/koreader/data/dict`. Add or remove folders in **Dictionaries →
   Folders**, and tap **Rescan** after copying files over USB.
+- **Deleting a dictionary:** in **Manage dictionaries**, tap a dictionary to
+  open its page. A dictionary in `/mnt/us/verso/data/dictionaries/`, whether
+  you uploaded it or copied it there, has **Delete…**. Deleting removes its
+  files and forgets it in every set, and it can't be undone. A pack from Get
+  dictionaries is removed in **Get dictionaries** instead. A dictionary in
+  KOReader's folder or another folder you added can only be turned off in
+  Verso.
 
 ### Sets, languages and word forms
 
@@ -1085,7 +1100,12 @@ everything into eight pages, each showing a summary of its current settings:
 & transfer**, **Updates & downloads** (marked with a dot when an update is
 available), **Help** and **Advanced**.
 
-Help has [About this Kindle](#about-this-kindle).
+Help has [About this Kindle](#about-this-kindle) and **User guide**, which
+opens this guide, for the installed version, as a book. It has Contents, and
+its section links work. A book you were reading is closed first, at the page
+you reached. The guide remembers its place, also after updates. It doesn't
+appear in the library, on Home, in reading statistics or on the sleep screen.
+The guide is in English.
 
 **Search** (`🔍`, top right) finds a setting by its name or by a related word:
 *night* finds Dark mode. In another interface language, the English names and

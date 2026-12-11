@@ -1,5 +1,9 @@
 //! Building what Library and Search show: refresh, folder previews,
 //! collections, grid geometry, paging, sort and view, and saving navigation.
+//!
+//! `jump_markers` gives the Go to page letters: only when the listing's first
+//! characters never go backwards as the sort compares them (every digit
+//! counts alike), the first new shown letter on each page.
 use super::*;
 
 impl Books {

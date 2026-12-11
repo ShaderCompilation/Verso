@@ -6,6 +6,11 @@
 //! tapped word alone: exact, base forms, and — as a second pass over the
 //! dictionaries that missed — compound parts. The first definition found is
 //! published at once; the rest follow without replacing it.
+//!
+//! Deleting a native dictionary (`Command::Delete`, for the web app and the
+//! Kindle screen) also runs here: rescan to close its handles, remove the
+//! files with the `.ifo` last (a failure leaves it listed), forget it in
+//! every set, rescan.
 use super::{
     COMPANION_EXTS, Catalog, ContextWindow, Dictionary, Entry, Hits, Source, SourceStatus,
     downloads::{self, Folder},

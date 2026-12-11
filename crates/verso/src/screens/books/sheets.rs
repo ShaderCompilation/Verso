@@ -1,6 +1,8 @@
 //! The Books sheets: `NameSheet` (naming a folder), `Details` (a book's
 //! details, paged by `detail_pages`, synopsis from `synopsis_html`),
-//! `ConfirmDelete` and `PageJump`, plus `refresh_sheet_page`.
+//! `ConfirmDelete` and `PageJump`, plus `refresh_sheet_page`. `PageJump` draws its
+//! letters below the slider's touch area, so the `Fast` hint while dragging
+//! stays tight; only drawn letters take taps.
 use std::borrow::Cow;
 
 use super::text::reading_stats;
