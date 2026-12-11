@@ -77,6 +77,10 @@ pub struct Group {
     /// The name shown, from the books; empty where the screen words it
     /// (`format::group_display_name`): Unknown author and the Status groups.
     pub name: String,
+    /// The text the group sorts by, for the Go to page slider's letters:
+    /// an author's surname first, a series or genre's name, empty for
+    /// Unknown author and the Status groups.
+    pub sort: String,
     /// Where the group goes among its view's groups.
     pub order: Natural,
     /// Positions in the index of the books not in a sub-folder: in index
@@ -231,6 +235,7 @@ impl Groups {
             .map(|(status, books)| Group {
                 key: status.key().to_owned(),
                 name: String::new(),
+                sort: String::new(),
                 order: Natural::default(),
                 books,
                 series: Vec::new(),
@@ -281,7 +286,14 @@ impl Groups {
                 .map(|(key, mut books)| {
                     in_order(&mut books);
                     let name = series_names[key].clone();
-                    Group { key: key.to_owned(), order: Natural::new(&name), name, books, series: Vec::new() }
+                    Group {
+                        key: key.to_owned(),
+                        order: Natural::new(&name),
+                        sort: name.clone(),
+                        name,
+                        books,
+                        series: Vec::new(),
+                    }
                 })
                 .collect();
             sort_groups(&mut folders);
@@ -297,7 +309,14 @@ impl Groups {
             .map(|(key, mut bucket)| {
                 in_order(&mut bucket.books);
                 let name = series_names[key.as_str()].clone();
-                Group { order: Natural::new(&name), name, key, books: bucket.books, series: Vec::new() }
+                Group {
+                    order: Natural::new(&name),
+                    sort: name.clone(),
+                    name,
+                    key,
+                    books: bucket.books,
+                    series: Vec::new(),
+                }
             })
             .collect();
         sort_groups(&mut series_groups);
@@ -332,17 +351,18 @@ impl Groups {
             .list
             .into_iter()
             .map(|(key, bucket)| {
-                let (name, order) = if key.is_empty() {
-                    (String::new(), Natural::default())
+                let (name, sort, order) = if key.is_empty() {
+                    (String::new(), String::new(), Natural::default())
                 } else if let Some(sort) = bucket.sorts.best() {
-                    (sort.to_owned(), Natural::new(sort))
+                    (sort.to_owned(), sort.to_owned(), Natural::new(sort))
                 } else {
                     let name = bucket.names.best().unwrap_or_default().to_owned();
-                    let order = Natural::new(&surname_first(&name));
-                    (name, order)
+                    let sort = surname_first(&name);
+                    let order = Natural::new(&sort);
+                    (name, sort, order)
                 };
                 let (books, series) = sub_folders(bucket.books);
-                Group { key, name, order, books, series }
+                Group { key, name, sort, order, books, series }
             })
             .collect();
         sort_groups(&mut authors);
@@ -373,7 +393,7 @@ impl Groups {
             .map(|(key, bucket)| {
                 let name = bucket.names.best().unwrap_or_default().to_owned();
                 let (books, series) = sub_folders(bucket.books);
-                Group { key, order: Natural::new(&name), name, books, series }
+                Group { key, order: Natural::new(&name), sort: name.clone(), name, books, series }
             })
             .collect();
         sort_groups(&mut genre_groups);

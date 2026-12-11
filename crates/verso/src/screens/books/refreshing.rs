@@ -457,6 +457,55 @@ impl Books {
         self.save_navigation();
         self.refresh_grid(cx, self.grid.rect());
     }
+    /// The jump sheet's letter markers for the listing shown: one per first
+    /// new letter on each page, none when the listing isn't alphabetical.
+    /// `texts` is each item's sort text (`page_start`'s), `per_page` the
+    /// paging. Worked out when the sheet opens, over the whole listing.
+    pub(super) fn jump_markers(texts: &[String], per_page: usize) -> Vec<(char, usize)> {
+        if per_page == 0 || texts.is_empty() {
+            return Vec::new();
+        }
+        // The order check: first characters as the sort compares them
+        // (lowercased, not folded) never go backwards.
+        let mut prev: Option<char> = None;
+        for text in texts {
+            let Some(c) = text.chars().next().map(lower_first) else { continue };
+            if prev.is_some_and(|p| c < p) {
+                return Vec::new();
+            }
+            prev = Some(c);
+        }
+        let mut seen: Vec<char> = Vec::new();
+        let mut markers = Vec::new();
+        for (i, text) in texts.iter().enumerate() {
+            let Some(letter) = shown_letter(text) else { continue };
+            if !seen.contains(&letter) {
+                seen.push(letter);
+                markers.push((letter, i / per_page));
+            }
+        }
+        markers
+    }
+    pub(super) fn jump_markers_for_listing(&self) -> Vec<(char, usize)> {
+        let started = std::time::Instant::now();
+        let markers = if self.navigation.browse == Browse::Status && self.search.is_none() {
+            Vec::new()
+        } else {
+            let per_page = self.grid.paging().per_page.max(1);
+            let texts: Vec<String> = self
+                .folders
+                .iter()
+                .map(|p| collections::name(p))
+                .chain(self.tiles.iter().map(|t| t.sort.clone()))
+                .chain(self.books.iter().map(|b| self.sort.page_label(b)))
+                .collect();
+            Self::jump_markers(&texts, per_page)
+        };
+        if self.books.len() + self.folders.len() + self.tiles.len() > 200 {
+            log::debug!("jump markers for {} items took {:?}", self.lead() + self.books.len(), started.elapsed());
+        }
+        markers
+    }
     /// What the jump sheet shows for `page`: the first folder's name, or the
     /// first book's text in the current sort.
     pub(super) fn page_start(&self, page: usize) -> String {
@@ -572,4 +621,26 @@ impl Books {
         let right = self.place_browse(right, t);
         self.path_rect = Rect::new(left, header_y, (right - left).max(0), header_h);
     }
+}
+
+/// A text's first character lowercased, as the sort compares it (the order
+/// check doesn't fold accents). Multi-char lowercase folds to its first char.
+fn lower_first(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
+/// The letter a jump marker shows for `text`: its first letter or digit,
+/// uppercased and folded as search folds it (`É` shows as `E`); every digit
+/// is `#`. None when the text starts with neither.
+fn shown_letter(text: &str) -> Option<char> {
+    let c = text.chars().find(|c| c.is_alphanumeric())?;
+    if c.is_ascii_digit() {
+        return Some('#');
+    }
+    let folded = crate::library::search::fold(&c.to_string());
+    let first = folded.chars().next()?;
+    if first.is_ascii_digit() {
+        return Some('#');
+    }
+    first.to_uppercase().next()
 }

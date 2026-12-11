@@ -202,12 +202,14 @@ impl Books {
         if !self.is_home() {
             let old_page = self.pager.page;
             if self.pager.on_gesture(g) == Some(PagerEvent::Jump) {
+                let markers = self.jump_markers_for_listing();
                 self.overlay = Some(Overlay::Jump(PageJump::new(
                     cx.theme,
                     self.screen,
                     self.pager.page,
                     self.pager.pages,
                     cx.l10n,
+                    markers,
                 )));
                 return Action::None;
             }

@@ -43,6 +43,8 @@ pub(super) struct GroupTile {
     /// `collections::group_place` of that place, for previews and pages.
     pub(super) place: String,
     pub(super) name: String,
+    /// The group's sort text (`Group::sort`), for the Go to page slider.
+    pub(super) sort: String,
     /// Every book inside, sub-folders included, as index positions.
     pub(super) books: Vec<usize>,
 }
@@ -59,6 +61,7 @@ impl GroupTile {
             group: group.to_owned(),
             series: series_key,
             name,
+            sort: shown.sort.clone(),
             books: shown.all_books().collect(),
         }
     }
