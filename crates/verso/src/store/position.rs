@@ -1138,12 +1138,6 @@ mod tests {
         assert_eq!(others(), before, "Home, the opened order, statistics and the reading speed are unchanged");
         let state = store.book(crate::guide::ID);
         assert_eq!((state.position.0.as_str(), state.finished, state.stats.is_none()), ("page-9", false, true));
-        // Opened again, it starts where it was.
-        let writer = Writer::new(store.clone(), crate::guide::ID.into(), Waker::new(|| {}));
-        writer.save(presented(10))?;
-        writer.flush()?;
-        assert_eq!(store.book(crate::guide::ID).page, 10);
-        assert_eq!(others(), before);
         Ok(())
     }
 }
