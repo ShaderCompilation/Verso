@@ -530,9 +530,9 @@ fn a_due_check_survives_a_wake_without_checks_and_an_early_end_of_the_back_off()
     *lock(&t.fake.error) = Some(SyncError::Network("network unreachable".into()));
     t.pull(Trigger::Open);
     *lock(&t.fake.error) = None;
+    let before = t.fake.requests().len();
     let check = t.service.ask(Asker::Settings, Ask::Check);
     t.service.wait_idle();
-    let before = before + 2;
     assert_eq!(t.fake.requests()[before..], ["check", "GET a.epub"], "checked without waiting");
     assert_eq!(t.service.answer(check), Some(Ok(())));
 }

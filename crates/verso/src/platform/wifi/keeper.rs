@@ -592,11 +592,13 @@ impl Keeper {
         self.shared.lock().held()
     }
 
-    /// Moves the moment Wi-Fi joined `ago` into the past.
+    /// Moves the moment Wi-Fi joined `ago` into the past. On a machine up
+    /// for less than `ago` there is no such moment: None ends the route
+    /// wait just the same.
     #[cfg(test)]
     pub fn joined_ago(&self, ago: Duration) {
         let mut core = self.shared.lock();
-        core.connected_since = core.connected_since.map(|at| at - ago);
+        core.connected_since = core.connected_since.and_then(|at| at.checked_sub(ago));
     }
 
     /// The reader's switch: the manual hold in Automatic mode, otherwise
