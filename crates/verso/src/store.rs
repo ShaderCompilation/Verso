@@ -239,6 +239,8 @@ pub struct Store {
     /// Cached normalized `Settings`, populated on first read and updated on
     /// `save_settings` so repeated lookups avoid FUSE reads and JSON parses.
     settings_cache: std::sync::Arc<std::sync::Mutex<Option<Settings>>>,
+    /// The language `l10n` gives instead of the saved one (`with_l10n`).
+    l10n_override: Option<crate::i18n::L10n>,
     /// Serializes `settings.json` writes (shared `.tmp` file) and
     /// read-modify-write updates so concurrent writers never clobber each other.
     settings_write: std::sync::Arc<std::sync::Mutex<()>>,
@@ -323,6 +325,7 @@ impl Store {
             opened_leader: Default::default(),
             settings_saves: Default::default(),
             settings_cache: Default::default(),
+            l10n_override: None,
             settings_write: Default::default(),
             book_saves: Default::default(),
             removed_books: Default::default(),
@@ -543,10 +546,19 @@ impl Store {
         let before = self.settings_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         Ok((before, before + 1))
     }
+    /// A clone whose `l10n` is `l10n` whatever the saved language, for
+    /// building screens' text in another language (settings search indexes
+    /// the English names too). Everything else is shared with `self`.
+    pub fn with_l10n(&self, l10n: crate::i18n::L10n) -> Self {
+        Self { l10n_override: Some(l10n), ..self.clone() }
+    }
     /// Active UI localization bundle resolved from `Settings::language`.
     /// Called per row and per request, so it reads the cached language
     /// instead of cloning all the settings.
     pub fn l10n(&self) -> crate::i18n::L10n {
+        if let Some(l10n) = self.l10n_override {
+            return l10n;
+        }
         if let Some(cached) = self.settings_cache.lock_unpoisoned().as_ref() {
             return crate::i18n::locale(&cached.language);
         }
@@ -1048,6 +1060,7 @@ impl Store {
             opened_leader: Default::default(),
             settings_saves: Default::default(),
             settings_cache: Default::default(),
+            l10n_override: None,
             settings_write: Default::default(),
             book_saves: Default::default(),
             removed_books: Default::default(),

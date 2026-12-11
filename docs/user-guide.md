@@ -1081,7 +1081,8 @@ available), **Help** and **Advanced**.
 Help has [About this Kindle](#about-this-kindle).
 
 **Search** (`🔍`, top right) finds a setting by its name or by a related word:
-*night* finds Dark mode. Tap a result to open its page with the row marked, and
+*night* finds Dark mode. In another interface language, the English names and
+words find settings too. Tap a result to open its page with the row marked, and
 tap Back to return to the results.
 
 Two pages are worth a note:

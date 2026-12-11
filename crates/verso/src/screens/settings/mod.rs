@@ -55,7 +55,7 @@ use screen::SettingsPage;
 
 /// Every settings page: the eight categories on the list, then the pages
 /// under them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PageId {
     Reading,
     Display,

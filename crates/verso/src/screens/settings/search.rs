@@ -8,7 +8,9 @@
 //! A row's name (its label, or a longer `Row::search` name) and keywords
 //! are folded as in the library's search; every word typed must start a
 //! word of them. Matches by name come first, then keyword-only ones, each
-//! in page order.
+//! in page order. Under another language the walk runs again in English,
+//! and each entry's English name and keywords join its keywords, so the
+//! English words of the user guide still find it.
 //!
 //! The screen: the field in the top bar, results below in one column (two
 //! held sideways, where the keyboard leaves little height) and the
@@ -107,6 +109,24 @@ fn words(text: &str) -> Vec<String> {
 
 /// Every category, page and named row, in page order.
 pub(super) fn index(t: &Theme, screen: Rect, env: &Env) -> Vec<Entry> {
+    let mut entries = walk(t, screen, env);
+    if env.store.l10n() != L10n::english() {
+        let english = Env { store: env.store.with_l10n(L10n::english()), ..env.clone() };
+        let mut words: std::collections::HashMap<(PageId, Option<RowId>), Vec<String>> = Default::default();
+        for entry in walk(t, screen, &english) {
+            words.entry((entry.page, entry.row)).or_default().extend(entry.words.into_iter().chain(entry.keywords));
+        }
+        for entry in &mut entries {
+            if let Some(english) = words.get(&(entry.page, entry.row)) {
+                entry.keywords.extend(english.iter().cloned());
+            }
+        }
+    }
+    entries
+}
+
+/// `index` in the store's language only.
+fn walk(t: &Theme, screen: Rect, env: &Env) -> Vec<Entry> {
     let mut entries = Vec::new();
     for id in PageId::CATEGORIES {
         entries.push(page_entry(id, &env.store));
@@ -596,6 +616,30 @@ mod tests {
         assert!(found(&index, "Sleep picture").contains(&(PageId::SleepPicture, None)));
         assert!(!found(&index, "Picture").contains(&(PageId::SleepOptions, Some("picture"))));
         assert!(found(&index, "single").contains(&(PageId::SleepOptions, Some("order"))), "Order's own entry");
+    }
+
+    /// Under Russian, the English names and keywords still find their
+    /// pages and rows, which keep their Russian names.
+    #[test]
+    fn english_words_find_entries_in_another_language() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        let t = Theme::for_dpi(300);
+        let english = index(&t, SCREEN, &env(&store));
+        let named = |name| english.iter().find(|e| e.name == name).map(|e| (e.page, e.row)).unwrap();
+        let use_dark = named("Use dark mode");
+        store.update_settings(|s| s.language = "ru".into()).unwrap();
+        let index = index(&t, SCREEN, &env(&store));
+        for (query, entry) in [
+            ("use dark mode", use_dark),
+            ("dark mode", (PageId::DarkMode, None)),
+            ("screensaver", (PageId::SleepScreen, None)),
+        ] {
+            assert!(found(&index, query).contains(&entry), "{query}");
+        }
+        let dark = index.iter().find(|e| (e.page, e.row) == (PageId::DarkMode, None)).unwrap();
+        assert_eq!(dark.name, PageId::DarkMode.title(crate::i18n::locale("ru")));
+        assert_ne!(dark.name, "Dark mode");
     }
 
     /// Rows their page hides now aren't found.
