@@ -348,28 +348,83 @@ impl ConfirmDelete<ConfirmRequest> {
 }
 
 /// "Go to page": a slider over the browsing pages. Releasing it jumps there.
+/// In an alphabetical listing, `markers` names a letter below the slider at
+/// each page where a new one starts; tapping a label jumps to its page.
 pub(super) struct PageJump {
     pub(super) sheet: Sheet,
     pub(super) slider: Slider,
     pub(super) label: Rect,
     pub(super) start: Rect,
+    /// (letter, page) below the slider, worked out when the sheet opens.
+    pub(super) markers: Vec<(char, usize)>,
+    /// Where each marker's label is drawn: under the slider, clear of the
+    /// `Fast` area it hints at while dragging. Empty when `markers` is.
+    pub(super) marker_rects: Vec<Rect>,
 }
 pub(super) enum JumpEvent {
     Close,
     Go(usize),
 }
 impl PageJump {
-    pub(super) fn new(t: &Theme, screen: Rect, page: usize, pages: usize, l10n: L10n) -> Self {
-        let sheet = Sheet::open(l10n.t("library-go-to-page"), t.mm(42.0), screen, t);
+    pub(super) fn new(
+        t: &Theme,
+        screen: Rect,
+        page: usize,
+        pages: usize,
+        l10n: L10n,
+        markers: Vec<(char, usize)>,
+    ) -> Self {
+        let letters_h = if markers.is_empty() { 0 } else { t.mm(6.0) };
+        let sheet = Sheet::open(l10n.t("library-go-to-page"), t.mm(42.0) + letters_h, screen, t);
         let c = sheet.content(t);
         let label = Rect::new(c.x, c.y + t.mm(1.0), c.w, t.mm(8.0));
         let start = Rect::new(c.x, label.bottom(), c.w, t.mm(6.0));
         let mut slider = Slider::new(0.0, pages.saturating_sub(1) as f32, 1.0, page as f32);
         slider.place(Rect::new(c.x, start.bottom() + t.mm(5.0), c.w, t.mm(6.0)), t);
-        Self { sheet, slider, label, start }
+        // The labels' row sits below the slider's touch area (`bounds`), so
+        // the `Fast` hint it gives while dragging doesn't cover gray text.
+        // Each marker's tap rect centres on its page's place on the track,
+        // a page wide at least, so a tap lands where the label is drawn.
+        let row = Rect::new(c.x, slider.bounds().bottom() + t.mm(1.0), c.w, letters_h);
+        let pages_n = pages.max(1);
+        let slot = (slider.rect().w / pages_n as i32).max(letters_h).max(1);
+        let marker_rects = markers
+            .iter()
+            .map(|&(_, p)| {
+                let cx = if pages > 1 {
+                    slider.rect().x + (slider.rect().w as f32 * p as f32 / (pages - 1) as f32).round() as i32
+                } else {
+                    slider.rect().x
+                };
+                let x = (cx - slot / 2).max(row.x).min((row.right() - slot).max(row.x));
+                Rect::new(x, row.y, slot, row.h)
+            })
+            .collect();
+        Self { sheet, slider, label, start, markers, marker_rects }
     }
     pub(super) fn page(&self) -> usize {
         self.slider.value as usize
+    }
+    /// The markers to draw: each at its page's place on the track, dropping
+    /// any that would overlap the one before it. `width` measures a letter.
+    pub(super) fn layout_markers(&self, mut width: impl FnMut(char) -> i32) -> Vec<(char, Rect)> {
+        let (x0, x1) = (self.slider.rect().x, self.slider.rect().right());
+        let last = (self.slider.max as usize).max(1);
+        let mut placed: Vec<(char, Rect)> = Vec::new();
+        for (&(letter, page), &row) in self.markers.iter().zip(&self.marker_rects) {
+            let cx = if self.slider.max > 0.0 {
+                x0 + ((x1 - x0) as f32 * page as f32 / last as f32).round() as i32
+            } else {
+                x0
+            };
+            let w = width(letter);
+            let rect = Rect::new((cx - w / 2).max(row.x).min(row.right() - w), row.y, w, row.h);
+            if placed.last().is_some_and(|(_, r)| rect.x < r.right()) {
+                continue;
+            }
+            placed.push((letter, rect));
+        }
+        placed
     }
     pub(super) fn draw(&self, cx: &mut DrawCx, pages: usize, start: &str) {
         let t = cx.theme;
@@ -381,10 +436,23 @@ impl PageJump {
             cx.line(&starts, t.body.gray(INK2), self.start, HAlign::Left);
         }
         self.slider.draw(cx);
+        let style = t.caption.gray(INK2);
+        let placed = self.layout_markers(|c| cx.text.width(&c.to_string(), style).ceil() as i32);
+        for (letter, rect) in placed {
+            cx.line(&letter.to_string(), style, rect, HAlign::Center);
+        }
     }
     pub(super) fn on_gesture(&mut self, g: &Gesture) -> Option<JumpEvent> {
         if self.sheet.on_gesture(g) {
             return Some(JumpEvent::Close);
+        }
+        // A tap on a letter jumps to its page.
+        if let Gesture::Tap(p) = *g {
+            for ((_, page), rect) in self.markers.iter().zip(&self.marker_rects) {
+                if rect.contains(p) {
+                    return Some(JumpEvent::Go(*page));
+                }
+            }
         }
         match self.slider.on_gesture(g) {
             Some(SliderEvent::Released(v)) => Some(JumpEvent::Go(v as usize)),
@@ -439,7 +507,7 @@ pub(in crate::screens) fn fit_samples(
     let message =
         selection::selection_delete_message(&files::Contents { books: 12, folders: 2, other_files: 3 }, true, l10n);
     let confirm = ConfirmDelete::new(t, screen, (), l10n.t("library-delete-selection-title"), message, l10n);
-    let jump = PageJump::new(t, screen, 3, 10, l10n);
+    let jump = PageJump::new(t, screen, 3, 10, l10n, vec![('B', 0), ('F', 3), ('T', 9)]);
     let (key, key_needed) = name.keyboard.submit_fit(text, l10n, t);
     let mut samples = vec![
         Parts::new("NameSheet", name.sheet.rect(), [name.cancel.rect(), name.submit.rect()])
@@ -453,7 +521,8 @@ pub(in crate::screens) fn fit_samples(
             .body(confirm.text, text_h(text, &confirm.message, t.body, confirm.text.w)),
         Parts::new("PageJump", jump.sheet.rect(), [jump.slider.bounds()])
             .body(jump.label, line(t.title))
-            .body(jump.start, line(t.body)),
+            .body(jump.start, line(t.body))
+            .body(jump.marker_rects[0], line(t.caption)),
     ];
     samples.extend(moving::fit_samples(t, screen, text, l10n));
     samples

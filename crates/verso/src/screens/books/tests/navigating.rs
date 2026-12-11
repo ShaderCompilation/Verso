@@ -791,6 +791,110 @@ fn all_books_lists_every_library_book_in_sort_order_and_is_remembered() -> anyho
 }
 
 #[test]
+fn jump_letters_mark_first_new_letters_and_fold_accents() {
+    let texts: Vec<String> = ["Apple", "Apricot", "Banana", "Cherry", "Fig", "Grape", "Tango", "Zebra"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    // Two per page over four pages: page 1 starts B (and C), page 2 starts
+    // F (and G), page 3 starts T (and Z). Each new letter gets a marker.
+    assert_eq!(Books::jump_markers(&texts, 2), [('A', 0), ('B', 1), ('C', 1), ('F', 2), ('G', 2), ('T', 3), ('Z', 3)]);
+
+    // Accents fold as search folds them, digits share `#`. In the sort's own
+    // byte order ASCII Z comes before É, so the accented titles after Zebra
+    // add no second E.
+    let texts: Vec<String> =
+        ["1984", "2001", "Eel", "Zebra", "Éclair", "Émile", "Ωmega"].iter().map(|s| s.to_string()).collect();
+    assert_eq!(Books::jump_markers(&texts, 2), [('#', 0), ('E', 1), ('Z', 1), ('Ω', 3)]);
+
+    // A listing whose first characters go backwards has no markers: a folder's
+    // name after a book's, and any other out-of-order text. (The Recent sorts
+    // are covered at screen level: every label is empty, so no letter shows.)
+    for texts in [vec!["Zoo".to_string(), "Apple".to_string()], vec!["b".to_string(), "A".to_string()]] {
+        assert!(Books::jump_markers(&texts, 2).is_empty(), "{texts:?}");
+    }
+    assert!(Books::jump_markers(&[], 2).is_empty());
+    assert!(Books::jump_markers(&["Apple".to_string()], 0).is_empty());
+}
+
+#[test]
+fn jump_letter_labels_drop_when_they_would_overlap() {
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let jump = PageJump::new(&t, screen, 0, 20, L10n::default(), vec![('A', 0), ('B', 1), ('C', 2), ('D', 19)]);
+    let placed = jump.layout_markers(|_| 60);
+    let letters: Vec<char> = placed.iter().map(|(c, _)| *c).collect();
+    assert_eq!(letters, ['A', 'C', 'D'], "B sits on A's label and drops; D keeps the far edge");
+}
+
+#[test]
+fn jump_sheet_letters_follow_the_sort_and_tapping_one_jumps() -> anyhow::Result<()> {
+    let root = temp_root("jump-letters");
+    let store = Store::at(root.clone());
+    store.save_library_folders(vec!["/books".into()])?;
+    // One author per letter run, titles against index order; 24 books give
+    // two tiles pages in Author sort (12 per page at 300 dpi).
+    let books: Vec<Book> = (0..24)
+        .map(|i| {
+            let mut b = book(i);
+            b.path = format!("/books/{i}.epub").into();
+            let letter = ['A', 'B', 'F', 'T'][i / 6];
+            b.metadata.title = format!("Title {i:02}");
+            b.metadata.authors = format!("Test {letter}uthor {i:02}");
+            b.metadata.author_sort = format!("{letter}uthor {i:02}, Test");
+            b
+        })
+        .collect();
+    store.save_library(&LibraryIndex { books, ..Default::default() })?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+    with_cx(&t, screen, |cx| {
+        books.navigate(Some("/books".into()), cx);
+        books.set_sort(Sort::Author, cx);
+        assert_eq!(books.pager.pages, 2, "24 books at 12 per page");
+        let counter = books.pager.rect().center();
+        tap(&mut books, counter, cx);
+        let jump = books.jump().expect("the sheet opens");
+        assert_eq!(jump.markers, [('A', 0), ('B', 0), ('F', 1), ('T', 1)]);
+        let rect = jump.marker_rects[2];
+        tap(&mut books, rect.center(), cx);
+        assert_eq!(books.pager.page, 1, "tapping F jumps to its page");
+        assert!(books.jump().is_none());
+
+        // The Recently sorts have no text to show.
+        books.set_sort(Sort::RecentlyAdded, cx);
+        assert!(books.jump_markers_for_listing().is_empty());
+        books.set_sort(Sort::RecentlyRead, cx);
+        assert!(books.jump_markers_for_listing().is_empty());
+
+        // A folder ahead of the books goes backwards in Author order.
+        let mut index = store.library();
+        let mut folder_book = book(24);
+        folder_book.path = "/books/Zoo/z.epub".into();
+        folder_book.metadata.authors = "Test Zoo".into();
+        folder_book.metadata.author_sort = "Zoo, Test".into();
+        index.books.push(folder_book);
+        store.save_library(&index).unwrap();
+        books.receive(Snapshot { index, ..Default::default() }, cx);
+        books.set_sort(Sort::Author, cx);
+        assert!(books.jump_markers_for_listing().is_empty(), "folders then books");
+
+        // The Authors view orders by surname, not the displayed name: every
+        // tile displays "Test …uthor NN" but sorts by "…uthor NN, Test".
+        books.set_browse(Browse::Authors, cx);
+        assert_eq!(books.jump_markers_for_listing(), [('A', 0), ('B', 0), ('F', 1), ('T', 1), ('Z', 2)]);
+
+        // The Status view is left out explicitly.
+        books.set_browse(Browse::Status, cx);
+        assert!(books.jump_markers_for_listing().is_empty(), "Status shows none");
+    });
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn shared_folder_names_follow_the_folders_and_navigation() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("shared-names")?;
     let t = Theme::for_dpi(300);
