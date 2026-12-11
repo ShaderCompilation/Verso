@@ -9,12 +9,14 @@
 //! gutter, so each printed page reads whole. Each box is then trimmed to
 //! its ink and padded a little; inked slivers merge into a neighbour,
 //! blank boxes drop, and more than [`MAX_PANELS`] merge down, never
-//! dropping art. A page that ends with one box, or whose boxes hold under
-//! half the page's ink, has no panels.
+//! dropping art. A page that cuts into more than [`MAX_PIECES`] pieces,
+//! ends with one box, or whose boxes hold under half the page's ink, has
+//! no panels.
 //!
-//! The order is reading order: bands top to bottom, panels left to right
-//! (right to left within a band when `rtl`). Boxes are [`CropBox`]
-//! fractions of the page, independent of the screen and the crop.
+//! The order comes from the cuts: bands top to bottom, panels left to
+//! right within a band, a spread's left page first (right to left and the
+//! right page first when `rtl`). Boxes are [`CropBox`] fractions of the
+//! page, independent of the screen and the crop.
 
 use super::CropBox;
 
@@ -35,6 +37,8 @@ const MAX_DEPTH: u32 = 6;
 const MIN_PANEL: f32 = 0.005;
 /// Panels merge down to at most this many.
 const MAX_PANELS: usize = 16;
+/// A page cut into more pieces than this has no panels.
+const MAX_PIECES: usize = 4 * MAX_PANELS;
 /// Trimmed boxes grow by this share of the page on each side.
 const PANEL_PAD: f32 = 0.01;
 /// A spread's middle gutter lies within this share of the page's centre.
@@ -61,11 +65,14 @@ pub(super) fn panels(px: &[u8], w: usize, h: usize, rtl: bool) -> Vec<CropBox> {
     let mut boxes = Vec::new();
     // A spread: cut at the full-height gutter near the centre first, so
     // each printed page is read whole, then cut each side.
+    // The widest such gutter wins, the first on a tie; a wider gutter
+    // inside one printed page doesn't hide the spine.
     let halves = if w > h {
-        widest_gutter(&ink, w, h, Region { axis: Axis::Column, ..region }).filter(|&(s, l)| {
-            let c = s + l / 2;
-            (c as f32 - w as f32 / 2.0).abs() < w as f32 * SPREAD_CENTRE
-        })
+        gutters(&ink, w, h, Region { axis: Axis::Column, ..region })
+            .into_iter()
+            .filter(|&(s, l)| ((s + l / 2) as f32 - w as f32 / 2.0).abs() < w as f32 * SPREAD_CENTRE)
+            .rev()
+            .max_by_key(|&(_, l)| l)
     } else {
         None
     };
@@ -73,12 +80,15 @@ pub(super) fn panels(px: &[u8], w: usize, h: usize, rtl: bool) -> Vec<CropBox> {
         Some((s, len)) => {
             let left = trimmed(&ink, w, Region { x1: s, axis: Axis::Row, ..region });
             let right = trimmed(&ink, w, Region { x0: s + len, axis: Axis::Row, ..region });
-            cut(&ink, w, h, left, MAX_DEPTH, &mut boxes);
-            cut(&ink, w, h, right, MAX_DEPTH, &mut boxes);
+            let (first, second) = if rtl { (right, left) } else { (left, right) };
+            cut(&ink, w, h, first, MAX_DEPTH, rtl, &mut boxes);
+            cut(&ink, w, h, second, MAX_DEPTH, rtl, &mut boxes);
         }
-        None => cut(&ink, w, h, region, MAX_DEPTH, &mut boxes),
+        None => cut(&ink, w, h, region, MAX_DEPTH, rtl, &mut boxes),
     }
-    if boxes.len() <= 1 {
+    // A page cut into this many pieces (text, a pattern) is no panel
+    // layout; it also bounds the clean-up's cost.
+    if boxes.len() <= 1 || boxes.len() > MAX_PIECES {
         return Vec::new();
     }
     merge_slivers(&ink, w, h, &mut boxes);
@@ -95,10 +105,8 @@ pub(super) fn panels(px: &[u8], w: usize, h: usize, rtl: bool) -> Vec<CropBox> {
         return Vec::new();
     }
     // Reading order comes from the cut tree: bands top to bottom, panels
-    // left to right within a band, a spread's left page first.
-    if rtl {
-        reorder_rtl(&mut boxes);
-    }
+    // left to right within a band (right to left when `rtl`), a spread's
+    // left page first (its right page when `rtl`).
     boxes
 }
 
@@ -183,45 +191,37 @@ fn trimmed(ink: &[bool], w: usize, region: Region) -> Region {
     Region { x0, x1, y0, y1, axis: region.axis }
 }
 
-/// The widest empty run in `region` along its axis, at least
-/// [`MIN_GUTTER`] of the page: start and length, or None. The widest
-/// wins, the first on a tie (so a spread's middle gutter, usually the
-/// widest, wins).
-fn widest_gutter(ink: &[bool], w: usize, h: usize, region: Region) -> Option<(usize, usize)> {
+/// The empty runs in `region` along its axis, each at least
+/// [`MIN_GUTTER`] of the page: start and length, in order.
+fn gutters(ink: &[bool], w: usize, h: usize, region: Region) -> Vec<(usize, usize)> {
     let (lo, hi, span_len, min_len) = match region.axis {
         Axis::Row => (region.y0, region.y1, region.x1 - region.x0, (h as f32 * MIN_GUTTER) as usize),
         Axis::Column => (region.x0, region.x1, region.y1 - region.y0, (w as f32 * MIN_GUTTER) as usize),
     };
     if span_len == 0 {
-        return None;
+        return Vec::new();
     }
     let threshold = (span_len as f32 * SPECK).max(1.0);
     let ink_at = |i: usize| match region.axis {
         Axis::Row => ink[i * w + region.x0..i * w + region.x1].iter().filter(|&&v| v).count(),
         Axis::Column => (region.y0..region.y1).map(|y| ink[y * w + i] as usize).sum(),
     };
-    let mut best: Option<(usize, usize)> = None;
+    let mut found = Vec::new();
     let mut start: Option<usize> = None;
-    for i in lo..hi {
-        let gutter = (ink_at(i) as f32) < threshold;
+    for i in lo..=hi {
+        let gutter = i < hi && (ink_at(i) as f32) < threshold;
         match (gutter, start) {
             (true, None) => start = Some(i),
             (false, Some(s)) => {
-                if i - s >= min_len.max(1) && best.is_none_or(|(_, l)| i - s > l) {
-                    best = Some((s, i - s));
+                if i - s >= min_len.max(1) {
+                    found.push((s, i - s));
                 }
                 start = None;
             }
             _ => {}
         }
     }
-    if let Some(s) = start
-        && hi - s >= min_len.max(1)
-        && best.is_none_or(|(_, l)| hi - s > l)
-    {
-        best = Some((s, hi - s));
-    }
-    best
+    found
 }
 
 /// The tight box of `region`'s ink, padded by [`PANEL_PAD`] of the page
@@ -239,27 +239,53 @@ fn leaf(ink: &[bool], w: usize, h: usize, region: Region) -> CropBox {
     }
 }
 
-/// Cuts `region` (trimmed to its ink) at its widest gutter across
-/// `axis`, alternating axes, to `depth` rounds; a region with no gutter
-/// left is one panel.
-fn cut(ink: &[bool], w: usize, h: usize, region: Region, depth: u32, out: &mut Vec<CropBox>) {
-    let found = if depth == 0 { None } else { widest_gutter(ink, w, h, region) };
-    let Some((start, len)) = found else {
+impl Axis {
+    fn other(self) -> Axis {
+        match self {
+            Axis::Row => Axis::Column,
+            Axis::Column => Axis::Row,
+        }
+    }
+}
+
+/// Cuts `region` (trimmed to its ink) at every gutter along its axis
+/// (into bands, or panels within a band), or along the other axis when
+/// this one has none (a tall panel beside a stack), then cuts each piece
+/// the other way, to `depth` rounds. Pieces come in reading order, a
+/// band's right to left when `rtl`; a region with no gutter left is one
+/// panel.
+fn cut(ink: &[bool], w: usize, h: usize, mut region: Region, depth: u32, rtl: bool, out: &mut Vec<CropBox>) {
+    let mut found = Vec::new();
+    if depth > 0 {
+        found = gutters(ink, w, h, region);
+        if found.is_empty() {
+            region.axis = region.axis.other();
+            found = gutters(ink, w, h, region);
+        }
+    }
+    if found.is_empty() {
         out.push(leaf(ink, w, h, region));
         return;
-    };
-    let other = match region.axis {
-        Axis::Row => Axis::Column,
-        Axis::Column => Axis::Row,
-    };
-    let (a, b) = match region.axis {
-        Axis::Row => (Region { y1: start, axis: other, ..region }, Region { y0: start + len, axis: other, ..region }),
-        Axis::Column => {
-            (Region { x1: start, axis: other, ..region }, Region { x0: start + len, axis: other, ..region })
+    }
+    let (axis, next) = (region.axis, region.axis.other());
+    let end = if axis == Axis::Row { region.y1 } else { region.x1 };
+    let mut pieces = Vec::new();
+    let mut from = if axis == Axis::Row { region.y0 } else { region.x0 };
+    for (s, len) in found.into_iter().chain([(end, 0)]) {
+        if s > from {
+            pieces.push(match axis {
+                Axis::Row => Region { y0: from, y1: s, axis: next, ..region },
+                Axis::Column => Region { x0: from, x1: s, axis: next, ..region },
+            });
         }
-    };
-    cut(ink, w, h, trimmed(ink, w, a), depth - 1, out);
-    cut(ink, w, h, trimmed(ink, w, b), depth - 1, out);
+        from = s + len;
+    }
+    if rtl && axis == Axis::Column {
+        pieces.reverse();
+    }
+    for piece in pieces {
+        cut(ink, w, h, trimmed(ink, w, piece), depth - 1, rtl, out);
+    }
 }
 
 /// Whether two boxes stand in one band: their vertical spans overlap by
@@ -297,38 +323,41 @@ fn merge_pair(boxes: &mut Vec<CropBox>, (a, b): (usize, usize)) {
 
 /// Merges slivers (holding under [`MIN_PANEL`] of the page's ink, or
 /// narrower or shorter than it) into the nearest neighbour in the same
-/// band, else in the same column, leftmost first.
+/// band, else in the same column, in reading order.
 fn merge_slivers(ink: &[bool], w: usize, h: usize, boxes: &mut Vec<CropBox>) {
     let total = ink.iter().filter(|&&i| i).count().max(1) as f32;
-    loop {
-        let sliver = boxes.iter().position(|b| {
-            (ink_in(ink, w, h, *b) > 0 && (ink_in(ink, w, h, *b) as f32) < MIN_PANEL * total)
-                || b.width() < MIN_PANEL
-                || b.height() < MIN_PANEL
-        });
-        let Some(i) = sliver else { break };
-        let mut best: Option<(usize, f32)> = None;
-        for (j, b) in boxes.iter().enumerate() {
-            if j == i {
-                continue;
-            }
-            let (a, o) = (boxes[i], *b);
-            let d = if same_band(&a, &o) {
-                (a.left - o.left).abs() + (a.right - o.right).abs()
-            } else if same_column(&a, &o) {
-                (a.top - o.top).abs() + (a.bottom - o.bottom).abs()
-            } else {
-                continue;
-            };
-            if best.is_none_or(|(_, bd)| d < bd) {
-                best = Some((j, d));
-            }
+    let sliver = |b: &CropBox| {
+        let held = ink_in(ink, w, h, *b);
+        (held > 0 && (held as f32) < MIN_PANEL * total) || b.width() < MIN_PANEL || b.height() < MIN_PANEL
+    };
+    // A sliver with no neighbour stays, and doesn't stop the ones after it.
+    while let Some((i, j)) =
+        (0..boxes.len()).filter(|&i| sliver(&boxes[i])).find_map(|i| nearest(boxes, i).map(|j| (i, j)))
+    {
+        merge_pair(boxes, (i.min(j), i.max(j)));
+    }
+}
+
+/// The box nearest box `i` in the same band, else in the same column.
+fn nearest(boxes: &[CropBox], i: usize) -> Option<usize> {
+    let mut best: Option<(usize, f32)> = None;
+    for (j, b) in boxes.iter().enumerate() {
+        if j == i {
+            continue;
         }
-        match best {
-            Some((j, _)) => merge_pair(boxes, (i.min(j), i.max(j))),
-            None => break,
+        let (a, o) = (boxes[i], *b);
+        let d = if same_band(&a, &o) {
+            (a.left - o.left).abs() + (a.right - o.right).abs()
+        } else if same_column(&a, &o) {
+            (a.top - o.top).abs() + (a.bottom - o.bottom).abs()
+        } else {
+            continue;
+        };
+        if best.is_none_or(|(_, bd)| d < bd) {
+            best = Some((j, d));
         }
     }
+    best.map(|(j, _)| j)
 }
 
 /// Drops boxes with no ink at all (blank cut pieces).
@@ -336,22 +365,12 @@ fn drop_blank(ink: &[bool], w: usize, h: usize, boxes: &mut Vec<CropBox>) {
     boxes.retain(|b| ink_in(ink, w, h, *b) > 0);
 }
 
-/// Reverses each band's order, grouping by overlapping vertical spans.
-fn reorder_rtl(boxes: &mut [CropBox]) {
-    let mut i = 0;
-    while i < boxes.len() {
-        let mut j = i + 1;
-        while j < boxes.len() && same_band(&boxes[i], &boxes[j]) {
-            j += 1;
-        }
-        boxes[i..j].reverse();
-        i = j;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ink rectangles `(x0, y0, x1, y1, ink)`.
+    type Rects = Vec<(usize, usize, usize, usize, u8)>;
 
     /// A gray page of `bg` with ink rectangles `(x0, y0, x1, y1, ink)`
     /// painted on it.
@@ -373,37 +392,37 @@ mod tests {
         boxes.iter().map(|b| ((b.left + b.right) / 2.0, (b.top + b.bottom) / 2.0)).collect()
     }
 
-    /// Ink rectangles of a 2×2 grid on a portrait page: panel centres
-    /// (0.2167, 0.2125), (0.6167, 0.2125), (0.2167, 0.7125), (0.6167, 0.7125).
-    fn grid_2x2() -> Vec<(usize, usize, usize, usize, u8)> {
-        let mut rects: Vec<(usize, usize, usize, usize, u8)> = Vec::new();
-        for row in 0..2 {
-            for col in 0..2 {
-                rects.push((20 + col * 120, 20 + row * 200, 110 + col * 120, 150 + row * 200, 0));
+    /// Ink rectangles of a 3×3 grid on a 300×450 page, in reading order,
+    /// and their centres as page fractions.
+    fn grid_3x3() -> (Rects, Vec<(f32, f32)>) {
+        let mut rects: Rects = Vec::new();
+        for row in 0..3 {
+            for col in 0..3 {
+                rects.push((10 + col * 95, 10 + row * 145, 95 + col * 95, 145 + row * 145, 0));
             }
         }
-        rects
+        let centres = rects.iter().map(|&(a, b, c, d, _)| ((a + c) as f32 / 600.0, (b + d) as f32 / 900.0)).collect();
+        (rects, centres)
     }
 
     #[test]
     fn white_and_black_gutters_give_panels_in_reading_order() {
-        // A 2×2 grid on white gutters.
-        let rects = grid_2x2();
-        let px = page(300, 400, 255, &rects);
-        let found = panels(&px, 300, 400, false);
-        assert_eq!(found.len(), 4, "{found:?}");
+        // A 3×3 grid on white gutters: each band whole, left to right.
+        let (rects, want) = grid_3x3();
+        let px = page(300, 450, 255, &rects);
+        let found = panels(&px, 300, 450, false);
+        assert_eq!(found.len(), 9, "{found:?}");
         let got = centers(&found);
-        let want = [(0.2167, 0.2125), (0.6167, 0.2125), (0.2167, 0.7125), (0.6167, 0.7125)];
-        for (g, wn) in got.iter().zip(want) {
+        for (g, wn) in got.iter().zip(&want) {
             near(g.0, wn.0, "x");
             near(g.1, wn.1, "y");
         }
         // The same grid in black, inked dark gray on black gutters: the
         // border median is the black gutter, the ink differs from it.
-        let px = page(300, 400, 0, &rects.iter().map(|&(a, b, c, d, _)| (a, b, c, d, 120)).collect::<Vec<_>>());
-        let on_black = panels(&px, 300, 400, false);
-        assert_eq!(on_black.len(), 4, "{on_black:?}");
-        for (g, wn) in centers(&on_black).iter().zip(want) {
+        let px = page(300, 450, 0, &rects.iter().map(|&(a, b, c, d, _)| (a, b, c, d, 120)).collect::<Vec<_>>());
+        let on_black = panels(&px, 300, 450, false);
+        assert_eq!(on_black.len(), 9, "{on_black:?}");
+        for (g, wn) in centers(&on_black).iter().zip(&want) {
             near(g.0, wn.0, "x");
             near(g.1, wn.1, "y");
         }
@@ -411,33 +430,53 @@ mod tests {
 
     #[test]
     fn rtl_reverses_within_bands_only() {
-        let px = page(300, 400, 255, &grid_2x2());
-        let found = panels(&px, 300, 400, true);
-        assert_eq!(found.len(), 4, "{found:?}");
-        let got = centers(&found);
+        let (rects, centres) = grid_3x3();
+        let px = page(300, 450, 255, &rects);
+        let found = panels(&px, 300, 450, true);
+        assert_eq!(found.len(), 9, "{found:?}");
         // Right panel first in each band; the bands stay top to bottom.
-        near(got[0].0, 0.6167, "first x");
-        near(got[0].1, 0.2125, "first y");
-        near(got[1].0, 0.2167, "second x");
-        near(got[1].1, 0.2125, "second y");
-        near(got[2].0, 0.6167, "third x");
-        near(got[2].1, 0.7125, "third y");
+        for (g, i) in centers(&found).iter().zip([2, 1, 0, 5, 4, 3, 8, 7, 6]) {
+            near(g.0, centres[i].0, "x");
+            near(g.1, centres[i].1, "y");
+        }
     }
 
     #[test]
-    fn a_spread_reads_its_left_page_whole_then_its_right() {
-        // Two printed pages side by side, each a 1×2 stack, gutters white.
-        let rects = [(20, 20, 180, 140, 0), (20, 160, 180, 280, 0), (220, 20, 380, 140, 0), (220, 160, 380, 280, 0)];
+    fn a_tall_panel_beside_a_stack_is_cut_down_first() {
+        // No gutter runs across the page, so it is cut down instead.
+        let rects = [(10, 10, 140, 440, 0), (160, 10, 290, 140, 0), (160, 160, 290, 290, 0), (160, 310, 290, 440, 0)];
+        let px = page(300, 450, 255, &rects);
+        let got = centers(&panels(&px, 300, 450, false));
+        assert_eq!(got.len(), 4, "{got:?}");
+        for (g, &(x0, y0, x1, y1, _)) in got.iter().zip(&rects) {
+            near(g.0, (x0 + x1) as f32 / 600.0, "x");
+            near(g.1, (y0 + y1) as f32 / 900.0, "y");
+        }
+    }
+
+    #[test]
+    fn a_spread_reads_each_page_whole_in_reading_order() {
+        // Two printed pages side by side with their bands level: a 2×2 grid
+        // whose middle gutter is wider than the spine, and a 1×2 stack.
+        let rects = [
+            (10, 20, 60, 140, 0),
+            (100, 20, 190, 140, 0),
+            (10, 160, 60, 280, 0),
+            (100, 160, 190, 280, 0),
+            (200, 20, 390, 140, 0),
+            (200, 160, 390, 280, 0),
+        ];
         let px = page(400, 300, 255, &rects);
-        let found = panels(&px, 400, 300, false);
-        assert_eq!(found.len(), 4, "{found:?}");
-        let got = centers(&found);
-        // Left page's two panels, then the right page's.
-        near(got[0].0, 0.25, "x0");
-        near(got[1].0, 0.25, "x1");
-        near(got[2].0, 0.75, "x2");
-        near(got[3].0, 0.75, "x3");
-        assert!(got[0].1 < got[1].1 && got[2].1 < got[3].1, "each page top to bottom: {got:?}");
+        // Left page whole, then the right; the right page first in RTL.
+        for (rtl, order) in [(false, [0, 1, 2, 3, 4, 5]), (true, [4, 5, 1, 0, 3, 2])] {
+            let got = centers(&panels(&px, 400, 300, rtl));
+            assert_eq!(got.len(), 6, "rtl {rtl}: {got:?}");
+            for (g, i) in got.iter().zip(order) {
+                let (x0, y0, x1, y1, _) = rects[i];
+                near(g.0, (x0 + x1) as f32 / 800.0, "x");
+                near(g.1, (y0 + y1) as f32 / 600.0, "y");
+            }
+        }
     }
 
     #[test]
@@ -469,21 +508,22 @@ mod tests {
     #[test]
     fn inked_slivers_merge_and_blank_boxes_drop() {
         // A tiny inked panel in the top band merges into its neighbour;
-        // a wholly blank band between them drops out.
-        let rects = [(20, 20, 180, 100, 0), (200, 24, 202, 28, 0), (20, 180, 180, 280, 0)];
+        // a wholly blank band between them drops out. A sliver with no
+        // neighbour (a mark in the corner) stays, and doesn't stop that.
+        let rects = [(285, 2, 289, 5, 0), (20, 20, 180, 100, 0), (200, 24, 202, 28, 0), (20, 180, 180, 280, 0)];
         let px = page(300, 300, 255, &rects);
         let found = panels(&px, 300, 300, false);
-        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!(found.len(), 3, "{found:?}");
         // The merged top panel spans both rects (plus padding).
-        near(found[0].left, 20.0 / 300.0 - PANEL_PAD, "left");
-        near(found[0].right, 202.0 / 300.0 + PANEL_PAD, "right");
-        near(found[1].top, 180.0 / 300.0 - PANEL_PAD, "second top");
+        near(found[1].left, 20.0 / 300.0 - PANEL_PAD, "left");
+        near(found[1].right, 202.0 / 300.0 + PANEL_PAD, "right");
+        near(found[2].top, 180.0 / 300.0 - PANEL_PAD, "second top");
     }
 
     #[test]
     fn more_than_sixteen_panels_merge_without_losing_ink() {
         // A 5×5 grid: 25 panels.
-        let mut rects: Vec<(usize, usize, usize, usize, u8)> = Vec::new();
+        let mut rects: Rects = Vec::new();
         for row in 0..5 {
             for col in 0..5 {
                 rects.push((20 + col * 60, 20 + row * 80, 60 + col * 60, 60 + row * 80, 0));
@@ -513,6 +553,14 @@ mod tests {
         // A blank page.
         let px = page(300, 300, 255, &[]);
         assert!(panels(&px, 300, 300, false).is_empty());
+        // More pieces than MAX_PIECES (a 9×9 grid): no panel layout.
+        let mut rects = Vec::new();
+        for row in 0..9 {
+            for col in 0..9 {
+                rects.push((5 + col * 33, 5 + row * 50, 25 + col * 33, 40 + row * 50, 0));
+            }
+        }
+        assert!(panels(&page(300, 450, 255, &rects), 300, 450, false).is_empty());
         // One big panel plus a speck: the speck is a sliver, not a panel,
         // and is merged away leaving one box.
         let mut px = page(300, 300, 255, &[(20, 20, 280, 280, 0)]);

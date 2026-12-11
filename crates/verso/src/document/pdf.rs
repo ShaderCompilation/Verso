@@ -306,12 +306,13 @@ fn flip_rgb(line: &mut [u8]) {
     }
 }
 
-/// The size a `pw` × `ph` points page is drawn at for sampling: at most
-/// `width` pixels wide and [`SAMPLE_MAX_ROWS`] tall, scaled down to fit
-/// rather than cut off.
-fn sample_size((pw, ph): (f32, f32), width: f32) -> (i32, i32) {
+/// The scale and pixel size a `pw` × `ph` points page is drawn at for
+/// sampling: at most `width` pixels wide and [`SAMPLE_MAX_ROWS`] tall,
+/// scaled down to fit rather than cut off. The page fills the size to
+/// within half a pixel each way.
+fn sample_size((pw, ph): (f32, f32), width: f32) -> (f32, i32, i32) {
     let scale = (width / pw).min(SAMPLE_MAX_ROWS as f32 / ph);
-    (((pw * scale).round() as i32).clamp(1, width as i32), ((ph * scale).round() as i32).clamp(1, SAMPLE_MAX_ROWS))
+    (scale, ((pw * scale).round() as i32).max(1), ((ph * scale).round() as i32).clamp(1, SAMPLE_MAX_ROWS))
 }
 
 /// The ink box of a `w` × `h` gray picture, or None when it has no ink.
@@ -629,8 +630,7 @@ impl Pdf {
     #[allow(dead_code)] // Phase 2's Panels view calls this; exercised by tests for now.
     fn panels(&self, page: usize, (pw, ph): (f32, f32), rtl: bool, buf: &mut Vec<u8>) -> Result<Vec<CropBox>> {
         let width = (PANEL_SAMPLE_AREA * pw / ph).sqrt();
-        let (w, h) = sample_size((pw, ph), width);
-        let scale = w as f32 / pw;
+        let (scale, w, h) = sample_size((pw, ph), width);
         buf.clear();
         buf.resize(w as usize * h as usize, 255);
         self.render(page, scale, Rect::new(0, 0, w, h), 1, buf, 0, w as usize)?;
@@ -639,8 +639,7 @@ impl Pdf {
 
     /// The ink box of page `page` (of `size` points), drawn small into `buf`.
     fn content_box(&self, page: usize, (pw, ph): (f32, f32), buf: &mut Vec<u8>) -> Result<Option<CropBox>> {
-        let (w, h) = sample_size((pw, ph), CROP_SAMPLE_WIDTH);
-        let scale = w as f32 / pw;
+        let (scale, w, h) = sample_size((pw, ph), CROP_SAMPLE_WIDTH);
         buf.clear();
         buf.resize(w as usize * h as usize, 255);
         self.render(page, scale, Rect::new(0, 0, w, h), 1, buf, 0, w as usize)?;
@@ -859,9 +858,10 @@ pub struct PdfDocument {
     page: usize,
     part: usize,
     sizes: HashMap<usize, (f32, f32)>,
-    /// Panels found per page (empty where there are none), beside `sizes`.
+    /// Panels found per page and direction (empty where there are none),
+    /// beside `sizes`.
     #[allow(dead_code)] // Phase 2's Panels view reads this; exercised by tests for now.
-    panel_boxes: HashMap<usize, Vec<CropBox>>,
+    panel_boxes: HashMap<(usize, bool), Vec<CropBox>>,
     /// Whether a page drew images, for the pages drawn so far.
     images: HashMap<usize, bool>,
     gamma: Option<[u8; 256]>,
@@ -964,12 +964,13 @@ impl PdfDocument {
         Ok(size)
     }
 
-    /// The panels of page `page`, found once and cached (empty where
-    /// there are none, failures included). `rtl` orders each band right
-    /// to left. Only Panels view and a long-press call this.
+    /// The panels of page `page`, found once per direction and cached
+    /// (empty where there are none, failures included). `rtl` orders each
+    /// band right to left, and a spread's right page first. Only Panels
+    /// view and a long-press call this.
     #[allow(dead_code)] // Phase 2's Panels view calls this; exercised by tests for now.
     pub fn panels(&mut self, page: usize, rtl: bool) -> Vec<CropBox> {
-        if let Some(found) = self.panel_boxes.get(&page) {
+        if let Some(found) = self.panel_boxes.get(&(page, rtl)) {
             return found.clone();
         }
         let started = Instant::now();
@@ -978,8 +979,8 @@ impl PdfDocument {
                 log::warn!("pdf panels: page {}: {e:#}", page + 1);
                 Vec::new()
             });
-        log::info!("pdf panels {:?} in {:?}", found.len(), started.elapsed());
-        self.panel_boxes.insert(page, found.clone());
+        log::info!("pdf panels: page {}: {} in {:?}", page + 1, found.len(), started.elapsed());
+        self.panel_boxes.insert((page, rtl), found.clone());
         found
     }
 
@@ -1362,11 +1363,14 @@ mod tests {
     #[test]
     fn a_sample_scales_down_to_fit_the_row_cap_instead_of_cutting_the_page() {
         // A normal page is drawn at the sample width.
-        assert_eq!(sample_size(LETTER, CROP_SAMPLE_WIDTH), (300, 388));
-        // A very tall page is scaled down so its whole height fits the cap.
-        let (w, h) = sample_size((612.0, 100_000.0), CROP_SAMPLE_WIDTH);
+        assert_eq!(sample_size(LETTER, CROP_SAMPLE_WIDTH), (300.0 / 612.0, 300, 388));
+        // A very tall page is scaled down so its whole height fits the cap,
+        // filling it to within half a pixel (not cut off by a rounded width).
+        let (pw, ph) = (612.0, 100_000.0);
+        let (scale, w, h) = sample_size((pw, ph), CROP_SAMPLE_WIDTH);
         assert_eq!(h, SAMPLE_MAX_ROWS);
         assert!(w < 300 && w > 0, "width {w}");
+        assert!((ph * scale - h as f32).abs() <= 0.5 && (pw * scale - w as f32).abs() <= 0.5, "scale {scale}");
     }
 
     #[test]
