@@ -100,8 +100,10 @@ impl Rect {
 
 /// Span `i` of `n` equal spans with `gap` between them, filling `len`
 /// from `start`: (position, size). Leftover pixels go to the first spans.
+/// Gaps that don't fit shrink to share `len` evenly, so spans never leave it.
 fn span(start: i32, len: i32, n: usize, gap: i32, i: usize) -> (i32, i32) {
     let (n, i) = (n.max(1) as i32, i as i32);
+    let gap = if n > 1 { gap.min(len.max(0) / (n - 1)) } else { gap };
     let free = (len - gap * (n - 1)).max(0);
     let (base, extra) = (free / n, free % n);
     (start + i * (base + gap) + i.min(extra), base + i32::from(i < extra))
@@ -167,6 +169,9 @@ mod tests {
         for pair in cols.windows(2) {
             assert_eq!(pair[1].x - pair[0].right(), 5);
         }
+        // Gaps that don't fit shrink: 4 columns in 10 with gap 5 get gap 3.
+        let tight = Rect::new(0, 0, 10, 10).columns(4, 5);
+        assert_eq!(tight.iter().map(|c| (c.x, c.w)).collect::<Vec<_>>(), vec![(0, 1), (4, 0), (7, 0), (10, 0)]);
         let uneven = Rect::new(0, 0, 10, 1).columns(3, 0);
         assert_eq!(uneven.iter().map(|c| c.w).collect::<Vec<_>>(), vec![4, 3, 3]);
     }
@@ -179,13 +184,9 @@ mod tests {
         assert_eq!(cells[4], Rect::new(0, 25, 25, 25));
     }
 
-    /// KNOWN BUG (property hunt): when `gap * (n - 1) > len` the free space is
-    /// clamped to 0 but positions still advance by the full gap, so cells
-    /// escape the parent: Rect(0,0,10,10).columns(4,5) puts a cell at x=15,
-    /// right edge 15 > 10. Fix (not done here): shrink the effective gap to
-    /// `len / (n - 1)` (or clamp positions) when the gaps don't fit.
+    /// Cells fill the parent exactly and stay inside it, also when the gaps
+    /// don't fit: then the gap shrinks to `len / (n - 1)`.
     #[tear_pbt::test]
-    #[should_panic(expected = "Minimal counterexample")]
     fn columns_rows_and_grid_exactly_fill_parent() {
         use tear_pbt::prelude::*;
 
@@ -204,6 +205,8 @@ mod tests {
         tear_pbt::property(inputs, |cx, (x, y, w, h, n, m, gap_x, gap_y)| {
             let _ = cx;
             let parent = Rect::new(x, y, w, h);
+            // The gap `span` uses: the asked one, or less when it doesn't fit.
+            let fit = |len: i32, n: usize, gap: i32| if n > 1 { gap.min(len / (n as i32 - 1)) } else { gap };
 
             fn check_span(
                 parent_start: i32,
@@ -266,7 +269,7 @@ mod tests {
                     prop_assert_eq!((c.y, c.h), (parent.y, parent.h), "column spans full height");
                 }
                 let spans: Vec<(i32, i32)> = cols.iter().map(|c| (c.x, c.w)).collect();
-                check_span(parent.x, parent.w, &spans, gap_x, "columns");
+                check_span(parent.x, parent.w, &spans, fit(w, n, gap_x), "columns");
             }
 
             // Rows, symmetrically.
@@ -279,7 +282,7 @@ mod tests {
                     prop_assert_eq!((r.x, r.w), (parent.x, parent.w), "row spans full width");
                 }
                 let spans: Vec<(i32, i32)> = rows.iter().map(|r| (r.y, r.h)).collect();
-                check_span(parent.y, parent.h, &spans, gap_y, "rows");
+                check_span(parent.y, parent.h, &spans, fit(h, m, gap_y), "rows");
             }
 
             // Grid: row-major cells agree with `column`/`rows` spans.
@@ -300,9 +303,8 @@ mod tests {
                 }
             }
         })
-        // Pinned so the known bug fails deterministically on every seed.
-        .xfail_example((0, 0, 0, 0, 0usize, 2usize, 0, 1))
-        .failure_dir("none")
+        // The minimal case the property found: two rows with a gap in no height.
+        .example((0, 0, 0, 0, 0usize, 2usize, 0, 1))
         .check();
     }
 
