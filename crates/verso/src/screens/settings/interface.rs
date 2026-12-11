@@ -31,12 +31,23 @@ pub(super) fn summary(s: &Settings, l10n: L10n) -> String {
     join(&[Some(font_summary(s)), s.dark_mode.then(|| l10n.t("display-summary-dark").into_owned())])
 }
 
-/// A link to `opens` that says so when the interface font's file couldn't
-/// be loaded (link rows have no note, so the second line carries it).
+/// What the Interface page holds, for the row that opens it and search:
+/// the value alone ("Inter") reads as if the font were all it has.
+pub(super) fn interface_sub(l10n: L10n) -> String {
+    l10n.t("interface-page-sub").into_owned()
+}
+
+/// A link to `opens` with its value, and a second line saying what the
+/// page holds where `opens` is the Interface page. When the interface
+/// font's file couldn't be loaded the second line says so instead (link
+/// rows have no note, so the second line carries it).
 pub(super) fn link(store: &Store, id: RowId, opens: PageId) -> Row {
     let s = store.settings();
     let l10n = store.l10n();
-    let row = Row::link(id, opens.title(l10n)).value(opens.summary(store)).opens(opens);
+    let mut row = Row::link(id, opens.title(l10n)).value(opens.summary(store)).opens(opens);
+    if opens == PageId::Interface {
+        row = row.sub(interface_sub(l10n));
+    }
     match &s.ui_font {
         Some(font) if store.ui_font_failed() => {
             row.sub(l10n.fmt("interface-font-not-found", &[("font", font.name.as_str().into())]))
@@ -325,7 +336,7 @@ mod tests {
         let expected = UiFont { name: "Bookerly".into(), file: PathBuf::from("/fonts/Bookerly.ttf") };
         assert_eq!((chosen.as_ref(), store.settings().ui_font.as_ref()), (Some(&expected), Some(&expected)));
         assert_eq!(PageId::InterfaceFont.summary(&store), "Bookerly");
-        // The Display row says when the file couldn't be loaded.
+        // The row says when the file couldn't be loaded.
         store.set_ui_font_failed(true);
         let failed = link(&store, "ui_font", PageId::InterfaceFont);
         assert!(
@@ -340,6 +351,35 @@ mod tests {
         assert!(matches!(tap(&mut s, &t, PW, inter).0, Action::UiFont(None)));
         assert_eq!(store.settings().ui_font, None);
         assert!(matches!(tap(&mut s, &t, PW, back(&t)).0, Action::Pop));
+    }
+
+    /// The Interface row names what the page holds on its second line, the
+    /// value staying the font (and dark mode); a font that couldn't be
+    /// loaded takes the second line instead.
+    #[test]
+    fn interface_row_names_what_the_page_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let en = L10n::default();
+        assert_eq!(summary(&store.settings(), en), "Inter");
+        assert_eq!(interface_sub(en), "Font, Dark mode, Top Drawer, Keyboard layouts and Language");
+        let row = link(&store, "interface", PageId::Interface);
+        assert!(matches!(&row.kind, super::super::model::Kind::Link { value: Some(v), sub: Some(s) }
+                if v == "Inter" && s == "Font, Dark mode, Top Drawer, Keyboard layouts and Language"));
+        // Dark mode joins the value, as before.
+        store.update_settings(|s| s.dark_mode = true).unwrap();
+        assert_eq!(summary(&store.settings(), en), "Inter · dark mode");
+        // A font that couldn't be loaded takes the second line.
+        store
+            .update_settings(|s| {
+                s.ui_font = Some(UiFont { name: "Bookerly".into(), file: "/fonts/Bookerly.ttf".into() })
+            })
+            .unwrap();
+        store.set_ui_font_failed(true);
+        let failed = link(&store, "interface", PageId::Interface);
+        assert!(
+            matches!(&failed.kind, super::super::model::Kind::Link { sub: Some(s), .. } if s == "Bookerly not found, using Inter")
+        );
     }
 
     #[test]

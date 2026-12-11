@@ -49,12 +49,26 @@ fn sleep_cover_backgrounds(l10n: L10n) -> [(SleepBackground, Cow<'static, str>);
     [(SleepBackground::White, l10n.t("sleep-bg-white")), (SleepBackground::Black, l10n.t("sleep-bg-black"))]
 }
 
-/// Display's Sleep screen row: what Show is set to.
-pub(super) fn sleep_summary(s: &Settings, l10n: L10n) -> Cow<'static, str> {
-    sleep_shows(l10n)
+/// Display's Sleep screen row: what Show is set to, and where a cover
+/// shows (Book cover, and Cover while reading while a book is open) each
+/// cover setting that isn't its default: a filled cover, a white ground
+/// instead of the default black. Short tokens, as only non-defaults are
+/// named: a value is drawn in at most half its row. With Pictures the
+/// cover settings set nothing the sleep screen shows, so they stay off.
+pub(super) fn sleep_summary(s: &Settings, l10n: L10n) -> String {
+    let show = sleep_shows(l10n)
         .into_iter()
         .find(|(show, _)| *show == s.sleep_show)
-        .map_or_else(|| l10n.t("sleep-show-book-cover"), |(_, name)| name)
+        .map_or_else(|| l10n.t("sleep-show-book-cover"), |(_, name)| name);
+    if s.sleep_show == SleepShow::Pictures {
+        return show.into_owned();
+    }
+    super::join(&[
+        Some(show.into_owned()),
+        (s.sleep_cover_fit == SleepFit::Fill).then(|| l10n.t("sleep-summary-cover-fill").into_owned()),
+        (s.sleep_cover_background == SleepBackground::White)
+            .then(|| l10n.t("sleep-summary-cover-on-white").into_owned()),
+    ])
 }
 
 fn sleep_cover_note(l10n: L10n) -> Cow<'static, str> {
@@ -687,6 +701,7 @@ mod tests {
         let store = Store::at(dir.path().join("data"));
         let (t, screen) = (Theme::for_dpi(167), Rect::new(0, 0, 600, 800));
         let en = L10n::default();
+        // The cover's fit and background join the line only off their defaults.
         assert_eq!(PageId::SleepScreen.summary(&store), "Book cover");
         let mut page = SettingsPage::new(&t, screen, store.clone(), SleepPage::new(env(&store)));
         draw(&mut page, &t, screen);
@@ -694,15 +709,20 @@ mod tests {
         let mut options = SettingsPage::new(&t, screen, store.clone(), SleepOptionsPage::new(env(&store)));
         draw(&mut options, &t, screen);
         assert!(!options_enabled(&options.page), "Order, Fit and Background are off for Book cover");
-        // Filling works for Book cover.
+        // Filling works for Book cover, and the summary says so.
         let cover_fill = page.control("cover_fill");
         tap(&mut page, &t, screen, cover_fill);
         assert_eq!(store.settings().sleep_cover_fit, SleepFit::Fill);
+        assert_eq!(PageId::SleepScreen.summary(&store), "Book cover · filled cover");
+        // A white ground names itself too; the default black doesn't.
+        store.update_settings(|s| s.sleep_cover_background = SleepBackground::White).unwrap();
+        assert_eq!(PageId::SleepScreen.summary(&store), "Book cover · filled cover · white behind it");
         // Disabled rows ignore taps.
         let fit = options.control("fit").columns(2, 0)[1];
         tap(&mut options, &t, screen, fit);
         assert_eq!(store.settings().sleep_fit, SleepFit::Fill);
-        // Pictures enables them and the summary shows it.
+        // Pictures enables them and the summary shows it; the cover's fit
+        // and background set nothing with pictures, so they leave the line.
         let pictures = page.control("show").columns(3, 0)[1];
         tap(&mut page, &t, screen, pictures);
         assert_eq!(store.settings().sleep_show, SleepShow::Pictures);

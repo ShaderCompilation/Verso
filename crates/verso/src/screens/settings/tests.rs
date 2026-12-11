@@ -313,7 +313,7 @@ fn summaries_follow_the_settings() {
     let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
     let mut list = list::SettingsList::new(&t, screen, env(&store));
     draw(&mut list, &t, screen);
-    assert_eq!(list.summary(0), "Literata 10 pt · Standard tap zones · bookmark corner · KOReader check");
+    assert_eq!(list.summary(0), "Literata 10 pt · Standard tap zones · KOReader check");
     let mut zones = SettingsPage::new(&t, screen, store.clone(), reading::TapZonesPage::new(screen, store.clone()));
     draw(&mut zones, &t, screen);
     let halves = zones.control("zones").columns(3, 0)[2];
@@ -324,12 +324,19 @@ fn summaries_follow_the_settings() {
     super::screen::tests::with_cx(&t, screen, &mut needs_redraw, |cx| list.on_background(cx));
     assert!(needs_redraw, "the list sees the change");
     draw(&mut list, &t, screen);
-    assert_eq!(list.summary(0), "Literata 10 pt · Halves tap zones · KOReader check");
-    assert_eq!(PageId::TapZones.summary(&store), "Halves");
+    assert_eq!(list.summary(0), "Literata 10 pt · Halves tap zones · corner tap to bookmark off · KOReader check");
+    assert_eq!(PageId::TapZones.summary(&store), "Halves · corner tap to bookmark off");
+    let mark = zones.control("reading_mark");
+    tap(&mut zones, &t, screen, mark);
+    assert!(!store.settings().reading_mark);
+    assert_eq!(PageId::TapZones.summary(&store), "Halves · corner tap to bookmark off · reading mark off");
     let rtl_switch = zones.control("rtl_page_turns");
     tap(&mut zones, &t, screen, rtl_switch);
     assert!(!store.settings().rtl_page_turns);
-    assert_eq!(PageId::TapZones.summary(&store), "Halves · RTL off");
+    assert_eq!(
+        PageId::TapZones.summary(&store),
+        "Halves · corner tap to bookmark off · reading mark off · RTL page turns off"
+    );
     assert_eq!(PageId::Text.summary(&store), "Literata · 10 pt");
     // The highlight's colour only where colours show.
     let colour = store.clone().with_color(crate::gfx::ColorMode::Color32);

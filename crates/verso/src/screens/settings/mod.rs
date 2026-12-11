@@ -283,6 +283,17 @@ impl PageId {
         }
     }
 
+    /// What the page holds, for the second line of the row or search result
+    /// that opens it, where the value alone would hide it. The link rows on
+    /// pages set their own subs; search asks here.
+    fn page_sub(self, l10n: L10n) -> Option<String> {
+        match self {
+            Self::Interface => Some(interface::interface_sub(l10n)),
+            Self::Lookup => Some(l10n.t("lookup-page-sub").into_owned()),
+            _ => None,
+        }
+    }
+
     /// The page and the pages above it, top first.
     fn path(self) -> Vec<PageId> {
         let mut path = vec![self];
@@ -386,7 +397,7 @@ impl PageId {
             Self::Advanced => advanced::summary(&s, l10n),
             Self::DarkMode if !s.dark_mode => l10n.t("switch-off").into_owned(),
             Self::DarkMode => dark_mode::dark_summary(&s, store.has_eclipse_waveforms(), l10n).into_owned(),
-            Self::SleepScreen => sleep::sleep_summary(&s, l10n).into_owned(),
+            Self::SleepScreen => sleep::sleep_summary(&s, l10n),
             Self::SleepOptions => sleep::options_summary(&s, l10n),
             Self::SleepPicture => sleep::sleep_picture_value(&s, l10n).into_owned(),
             Self::Language => l10n.name().to_owned(),
