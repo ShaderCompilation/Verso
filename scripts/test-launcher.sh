@@ -461,7 +461,7 @@ snapshot() {
 }
 
 # Amazon's upstart jobs on the pretend Kindle: five on the launcher's list,
-# statusbar, stored (only with Stop the Kindle Store on), and otav3, which
+# statusbar, stored (unless Stop the Kindle Store is off), and otav3, which
 # isn't on it.
 UPSTART_JOBS="webreader kfxreader todo archive scanner statusbar stored otav3"
 
@@ -1545,16 +1545,21 @@ logged "not starting notajob"
 absent "${W}/tmp/verso-services-stopped" "${W}/tmp/verso-statusbar-stopped"
 
 begin "Amazon's services: the Kindle Store with Stop the Kindle Store on"
-fresh
-mkdir -p "${R}/verso/data"
-printf '{"font_size":20,"stop_kindle_store":true}\n' >"${R}/verso/data/settings.json"
-touch -t 200001010000 "${W}/tmp/stored_begin_time"
-: >"${W}/wait-services"
-launch
-runs_are "0.1.0"
-services_once webreader kfxreader todo archive scanner statusbar stored
-logged "stopped Amazon's services: webreader kfxreader todo archive scanner stored"
-absent "${W}/tmp/verso-services-stopped"
+# On explicitly, by default (key missing), and with no settings file.
+for s in '{"font_size":20,"stop_kindle_store":true}' '{"font_size":20}' none; do
+    fresh
+    if [ "${s}" != none ]; then
+        mkdir -p "${R}/verso/data"
+        echo "${s}" >"${R}/verso/data/settings.json"
+    fi
+    touch -t 200001010000 "${W}/tmp/stored_begin_time"
+    : >"${W}/wait-services"
+    launch
+    runs_are "0.1.0"
+    services_once webreader kfxreader todo archive scanner statusbar stored
+    logged "stopped Amazon's services: webreader kfxreader todo archive scanner stored"
+    absent "${W}/tmp/verso-services-stopped"
+done
 # A store started under 10 s ago, or with no begin time, is left running:
 # its respawn count must stay at zero.
 for began in now none; do
@@ -1571,11 +1576,11 @@ for began in now none; do
         logged "left Amazon's stored running: it started less than 10 s ago"
     fi
 done
-# With the setting off, or not in the file, it's never touched.
-for s in '{"stop_kindle_store":false}' '{"font_size":20}'; do
+# With the setting off, in either spacing Verso might write, it's never touched.
+for s in '{"stop_kindle_store":false}' '{\n  "stop_kindle_store": false\n}'; do
     fresh
     mkdir -p "${R}/verso/data"
-    echo "${s}" >"${R}/verso/data/settings.json"
+    printf "${s}\n" >"${R}/verso/data/settings.json"
     touch -t 200001010000 "${W}/tmp/stored_begin_time"
     : >"${W}/wait-services"
     launch
@@ -1584,6 +1589,8 @@ done
 # A launch with the setting on was killed: the next one starts the store again
 # though the setting is off now.
 fresh
+mkdir -p "${R}/verso/data"
+echo '{"stop_kindle_store":false}' >"${R}/verso/data/settings.json"
 echo stored >"${W}/tmp/verso-services-stopped"
 set_job stored stop/waiting
 launch

@@ -355,6 +355,11 @@ fn summaries_follow_the_settings() {
     assert_eq!(PageId::SleepOptions.summary(&store), "Shuffle · Fill · Transparent");
     assert_eq!(PageId::DarkMode.summary(&store), "Balanced");
     assert_eq!(PageId::Advanced.summary(&store), "Light text shaping · hanging punctuation");
+    store.update_settings(|s| s.stop_kindle_store = false).unwrap();
+    assert_eq!(
+        PageId::Advanced.summary(&store),
+        "Light text shaping · hanging punctuation · Kindle Store kept running"
+    );
     assert_eq!(PageId::Covers.summary(&store), "Stacked covers · series numbers");
     store.update_settings(|s| s.stretch_covers = true).unwrap();
     assert_eq!(PageId::Covers.summary(&store), "Stacked covers · stretched · series numbers");
