@@ -681,6 +681,7 @@ mod tests {
         let summary = read_summary(root).unwrap();
         assert_eq!((summary.date.as_str(), summary.week_start.as_str()), ("2026-11-25", "2026-11-23"));
         assert_eq!((summary.today_secs, summary.week_secs), (40, 1039));
+        assert_eq!((summary.today_pages, summary.week_pages), (Some(1), Some(34)));
         // A sitting across New Year goes to both years' files. When the
         // second can't be written, the retry doesn't count the first twice.
         let new_year = [sitting(2, "2026-12-31", 86_300, 86_400, 100), sitting(3, "2027-01-01", 0, 50, 50)];

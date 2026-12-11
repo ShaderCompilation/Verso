@@ -63,7 +63,7 @@ impl Measure {
         }
     }
 
-    /// The darker shade's floor without a goal: 50 minutes' worth, in pages.
+    /// The darkest shade's floor with a goal: 50 minutes, or 80 pages.
     fn shade_floor(self) -> u64 {
         match self {
             Measure::Time => 50,
@@ -173,18 +173,18 @@ impl Calendar {
 }
 
 /// How dark a calendar day is: 0 (not read) to 3. With a goal, 2 means it
-/// was met, in the goal's measure; without one, `light` of time. A day with
-/// time but no pages is shade 1 under a page goal: it was read.
+/// was met, in the goal's measure; without one (target 0, whatever its
+/// measure), half an hour of time. A day with time but no pages is shade 1
+/// under a page goal: it was read.
 pub fn shade(totals: &Totals, goal: Goal) -> u8 {
-    let amount = goal.measure.amount(totals);
     if totals.secs == 0 {
         return 0;
     }
-    let (light, full) = match goal.target {
-        0 => (30, 55),
-        target => (target, (target * 8 / 5).max(goal.measure.shade_floor())),
+    let (measure, light, full) = match goal.target {
+        0 => (Measure::Time, 30, 55),
+        target => (goal.measure, target, (target * 8 / 5).max(goal.measure.shade_floor())),
     };
-    match amount {
+    match measure.amount(totals) {
         a if a >= full => 3,
         a if a >= light => 2,
         _ => 1,
@@ -715,6 +715,7 @@ mod tests {
         );
         assert_eq!(shade(&totals(200 * 60, 0), page_goal), 1, "a page stared at for minutes was read");
         assert_eq!(shade(&totals(0, 50), page_goal), 0, "no time, no shade");
+        assert_eq!(shade(&totals(30 * 60, 0), pages_goal(0)), 2, "a page kind worth 0 is no goal: time");
     }
 
     #[test]
