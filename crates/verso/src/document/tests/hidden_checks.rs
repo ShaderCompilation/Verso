@@ -141,7 +141,7 @@ pub(super) fn hidden_ranges_checks(engine: &CreEngine, layout: &Layout) {
     assert!(flows[item..].iter().all(|&f| f == flows[item]), "the linear=no item is one flow: {flows:?}");
     drop(doc);
 
-    // 2. FB2 notes body (`body[NonLinear]` rule).
+    // 2. FB2 notes body (`body + body` in fb2.css).
     let mut fb2 = engine.open(&fixtures.join("tale.fb2"), layout, None).unwrap();
     assert!(fb2.has_non_linear_flows(), "tale.fb2 notes body must set hasNonLinearFlows");
     let (_, fb2_len) = fb2.text_offsets(&[]).unwrap();

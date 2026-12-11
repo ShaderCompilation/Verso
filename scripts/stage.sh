@@ -157,7 +157,7 @@ check_kindle_elf "$SSH/dropbear" "$SSH/sftp-server"
 for f in dropbear sftp-server LICENSE-dropbear LICENCE-openssh; do
     copy tools "$SSH/$f"
 done
-for f in epub.css html5.css hyph; do
+for f in epub.css html5.css fb2.css hyph; do
     copy crengine-data "$CRE/$f"
 done
 for f in Literata-Regular.ttf Literata-Italic.ttf Literata-SemiBold.ttf Literata-SemiBoldItalic.ttf Literata-LICENSE.txt; do

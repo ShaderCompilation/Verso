@@ -209,7 +209,7 @@ pub enum Paragraphs {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Alignment {
-    /// As the book's CSS says (justified by default via `epub.css`).
+    /// As the book's CSS says (justified by default via `epub.css` or `fb2.css`).
     #[default]
     Book,
     /// Ragged right (replaces `justify`, keeps `center` and `right`).
