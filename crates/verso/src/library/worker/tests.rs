@@ -486,7 +486,14 @@ fn sleep_covers_prepare_while_reading_pauses_the_library() -> Result<()> {
     let worker = Worker::new(store.clone(), vec![books], Waker::new(|| {}));
     worker.pause(true);
     worker.prepare_sleep_cover(book.clone());
-    let fit = covers::sleep_path(&store, &covers::key(&book, store.color_mode(), false), 60, 80, false);
+    let fit = covers::sleep_path(
+        &store,
+        &covers::key(&book, store.color_mode(), false),
+        60,
+        80,
+        false,
+        crate::store::SleepBackground::Black,
+    );
     let deadline = Instant::now() + Duration::from_secs(20);
     while !fit.exists() {
         assert!(Instant::now() < deadline, "paused worker never prepared the opening book's cover");
@@ -494,12 +501,22 @@ fn sleep_covers_prepare_while_reading_pauses_the_library() -> Result<()> {
     }
     assert!(worker.paused());
     assert!(covers::load_sleep(&fit, 60, 80, store.color_mode()).is_ok());
-    assert!(!covers::prepare_sleep(&book, &store, 60, 80, false)?, "a valid cache is not rendered again");
+    assert!(
+        !covers::prepare_sleep(&book, &store, 60, 80, false, crate::store::SleepBackground::Black)?,
+        "a valid cache is not rendered again"
+    );
 
     // Launch and the cover-fit setting use the last-read Home entry.
     store.update_settings(|settings| settings.sleep_cover_fit = crate::store::SleepFit::Fill)?;
     worker.prepare_last_sleep_cover();
-    let fill = covers::sleep_path(&store, &covers::key(&book, store.color_mode(), false), 60, 80, true);
+    let fill = covers::sleep_path(
+        &store,
+        &covers::key(&book, store.color_mode(), false),
+        60,
+        80,
+        true,
+        crate::store::SleepBackground::Black,
+    );
     while !fill.exists() {
         assert!(Instant::now() < deadline, "paused worker never prepared the last-read book's cover");
         std::thread::sleep(Duration::from_millis(10));

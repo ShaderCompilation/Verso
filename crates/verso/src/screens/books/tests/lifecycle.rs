@@ -530,7 +530,7 @@ fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() ->
     b.path = path.clone();
     b.metadata = library::epub::read(&path)?;
     let id = b.id.clone();
-    covers::prepare_sleep(b, &store, 600, 800, false)?;
+    covers::prepare_sleep(b, &store, 600, 800, false, crate::store::SleepBackground::Black)?;
     b.path = root.join("source-book-removed.epub");
     books.set_book_state(id, BookState { last_opened: 10, ..Default::default() });
     books.home_view.continue_id = None;
@@ -566,7 +566,7 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
     b.path = path.clone();
     b.metadata = library::epub::read(&path)?;
     let book = b.clone();
-    covers::prepare_sleep(&book, &store, 600, 800, false)?;
+    covers::prepare_sleep(&book, &store, 600, 800, false, crate::store::SleepBackground::Black)?;
     books.set_book_state(book.id.clone(), BookState { last_opened: 10, ..Default::default() });
     books.home_view.continue_id = None;
     // Prepared pictures: uniform grays, one that doesn't decode.

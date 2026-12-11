@@ -391,8 +391,10 @@ impl Background {
         if width == 0 || height == 0 {
             return;
         }
-        let fill = self.store.settings().sleep_cover_fit == crate::store::SleepFit::Fill;
-        if let Err(e) = covers::prepare_sleep(&book, &self.store, width, height, fill) {
+        let settings = self.store.settings();
+        let fill = settings.sleep_cover_fit == crate::store::SleepFit::Fill;
+        let background = settings.sleep_cover_background;
+        if let Err(e) = covers::prepare_sleep(&book, &self.store, width, height, fill, background) {
             log::debug!("preparing sleep cover for {}: {e:#}", book.path.display());
         }
     }

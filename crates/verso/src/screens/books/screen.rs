@@ -81,9 +81,11 @@ impl Books {
             self.index.books.iter().filter(|b| b.available && opened(b) > 0).max_by_key(|b| opened(b))?
         };
         let color = self.store.color_mode();
-        let fill = self.store.settings().sleep_cover_fit == crate::store::SleepFit::Fill;
+        let settings = self.store.settings();
+        let fill = settings.sleep_cover_fit == crate::store::SleepFit::Fill;
+        let background = settings.sleep_cover_background;
         let key = covers::key(book, color, false);
-        let path = covers::sleep_path(&self.store, &key, width, height, fill);
+        let path = covers::sleep_path(&self.store, &key, width, height, fill, background);
         match covers::load_sleep(&path, width, height, color) {
             Ok(image) => Some(SleepArt::Cover(image)),
             Err(e) => {

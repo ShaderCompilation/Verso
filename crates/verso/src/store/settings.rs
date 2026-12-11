@@ -168,6 +168,9 @@ pub struct Settings {
     pub sleep_cover_fit: SleepFit,
     /// What shows through a sleep picture's see-through pixels.
     pub sleep_background: SleepBackground,
+    /// What shows around and through a sleep cover. Baked into the cover,
+    /// so White and Black only; a saved Transparent reads as Black.
+    pub sleep_cover_background: SleepBackground,
     /// The Top Drawer's tiles in drawer order, Settings last. A file without
     /// the key keeps the set from before tiles could be chosen (SSH
     /// included); new installs get `DRAWER_TILES`. Read forgivingly
@@ -285,6 +288,7 @@ impl Default for Settings {
             sleep_fit: SleepFit::default(),
             sleep_cover_fit: SleepFit::Fit,
             sleep_background: SleepBackground::default(),
+            sleep_cover_background: SleepBackground::Black,
             drawer_tiles: DRAWER_TILES.to_vec(),
             daily_reading_goal_mins: 0,
             stats_group_by_book: false,
@@ -331,6 +335,11 @@ impl Settings {
             self.text_files_min_kb = TextFiles::DEFAULT_MIN_KB;
         }
         self.daily_reading_goal_mins = self.daily_reading_goal_mins.min(MAX_DAILY_GOAL_MINS);
+        // Covers bake their bars, so Transparent has no meaning for them;
+        // today's black is the graceful reading of a hand-edited file.
+        if self.sleep_cover_background == SleepBackground::Transparent {
+            self.sleep_cover_background = SleepBackground::Black;
+        }
         self.language = crate::i18n::normalize_code(&self.language).to_owned();
     }
 }
@@ -658,7 +667,21 @@ mod tests {
             (SleepShow::BookCover, SleepOrder::Shuffle, SleepFit::Fill, SleepBackground::Transparent)
         );
         assert_eq!(settings.sleep_cover_fit, SleepFit::Fit, "sleep covers keep their bars by default");
+        assert_eq!(
+            settings.sleep_cover_background,
+            SleepBackground::Black,
+            "a file without the key reads Black, as today's bars"
+        );
         assert_eq!(settings.sleep_picture, None, "no picture is selected in an old file");
+        // A hand-edited Transparent for covers degrades to Black; White round-trips.
+        let mut transparent: Settings = serde_json::from_str(r#"{"sleep_cover_background":"transparent"}"#)?;
+        transparent.normalize();
+        assert_eq!(transparent.sleep_cover_background, SleepBackground::Black);
+        let white = Settings { sleep_cover_background: SleepBackground::White, ..Settings::default() };
+        let json = serde_json::to_string(&white)?;
+        assert!(json.contains(r#""sleep_cover_background":"white""#), "{json}");
+        let restored: Settings = serde_json::from_str(&json)?;
+        assert_eq!(restored.sleep_cover_background, SleepBackground::White);
         // Selected with a name round-trips; unset is omitted.
         settings.sleep_order = SleepOrder::Selected;
         settings.sleep_picture = Some("cat.png".into());
