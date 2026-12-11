@@ -84,8 +84,9 @@ UPSTART_DIR="${VERSO_UPSTART_DIR:-/etc/upstart}"
 # under /tmp, as a reboot starts every job anyway. A killed launcher's is
 # picked up by the next launch.
 SERVICES_MARKER="${TMP}/verso-services-stopped"
-# The Kindle Store, stopped too with Stop the Kindle Store on (Settings →
-# Advanced). Its respawn script reboots the Kindle on the 6th start in a row
+# The Kindle Store, stopped too unless Stop the Kindle Store (Settings →
+# Advanced, on by default) is off: only an explicit false in settings.json
+# keeps it, so a missing key or file means on, as Verso reads it. Its respawn script reboots the Kindle on the 6th start in a row
 # after a run under 10 s, timed from STORED_BEGIN, so only a store that has
 # run 10 s or more is stopped. Restore starts it again whatever the setting
 # says now, so a marker from a launch with the setting on still does.
@@ -365,7 +366,7 @@ stop_services() {
     for job in ${SERVICES}; do
         job_running "${job}" && stop_job "${job}"
     done
-    if grep -q '"stop_kindle_store"[[:space:]]*:[[:space:]]*true' "${APP_DIR}/data/settings.json" 2>/dev/null &&
+    if ! grep -q '"stop_kindle_store"[[:space:]]*:[[:space:]]*false' "${APP_DIR}/data/settings.json" 2>/dev/null &&
         job_running "${STORE_JOB}"; then
         # No begin time counts as a start just now.
         began="$(stat -c %Y "${STORED_BEGIN}" 2>/dev/null)"

@@ -36,7 +36,7 @@ pub(super) fn summary(s: &Settings, l10n: L10n) -> String {
         Some(shaping_s),
         s.hanging_punctuation.then(|| l10n.t("advanced-summary-hanging").into_owned()),
         s.confirm_exit.then(|| l10n.t("advanced-summary-confirm-exit").into_owned()),
-        (on_kindle() && s.stop_kindle_store).then(|| l10n.t("advanced-summary-kindle-store").into_owned()),
+        (on_kindle() && !s.stop_kindle_store).then(|| l10n.t("advanced-summary-kindle-store-kept").into_owned()),
         s.developer.then(|| l10n.t("advanced-summary-developer").into_owned()),
     ])
 }

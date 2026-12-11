@@ -187,8 +187,9 @@ pub struct Settings {
     /// off, exits never ask and SSH keeps running. Settings → Advanced.
     pub confirm_exit: bool,
     /// The launcher stops Amazon's Kindle Store service (`stored`) while
-    /// Verso runs. Read by `verso.sh` from this file when Verso has started,
-    /// so it applies from the next launch; keep the key's name. Settings →
+    /// Verso runs; on by default. Read by `verso.sh` from this file when Verso
+    /// has started, so it applies from the next launch; keep the key's name
+    /// (the launcher treats anything but an explicit `false` as on). Settings →
     /// Advanced, on Kindles.
     pub stop_kindle_store: bool,
     /// The on-screen keyboard's layouts, which Globe cycles; English alone
@@ -298,7 +299,7 @@ impl Default for Settings {
             daily_reading_goal_mins: 0,
             stats_group_by_book: false,
             confirm_exit: false,
-            stop_kindle_store: false,
+            stop_kindle_store: true,
             keyboard_layouts: vec![KeyboardLayout::En],
             highlight: Default::default(),
             ui_font: None,
@@ -663,10 +664,10 @@ mod tests {
         assert!(settings.koreader_progress, "KOReader progress is on by default, in existing files too");
         assert!(!settings.progress_sync.on, "progress sync is off");
         assert_eq!(settings.ui_font, None, "the interface font is Inter");
-        assert!(!settings.stop_kindle_store, "the Kindle Store keeps running");
+        assert!(settings.stop_kindle_store, "the Kindle Store is stopped by default, in existing files too");
         // The launcher greps for this exact key.
-        let on = serde_json::to_string(&Settings { stop_kindle_store: true, ..Settings::default() })?;
-        assert!(on.contains(r#""stop_kindle_store":true"#), "{on}");
+        let off = serde_json::to_string(&Settings { stop_kindle_store: false, ..Settings::default() })?;
+        assert!(off.contains(r#""stop_kindle_store":false"#), "{off}");
         assert!(settings.transfer_code, "Wi-Fi transfer asks for the code by default, in existing files too");
         let no_code: Settings = serde_json::from_str(r#"{"transfer_code":false}"#)?;
         assert!(!no_code.transfer_code);
