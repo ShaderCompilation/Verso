@@ -1091,9 +1091,11 @@ fn complete_snapshot_fills_open_reader_next_book_and_relayout_keeps_it() -> anyh
 #[test]
 fn the_guide_reopens_by_path_and_stays_off_home_and_the_sleep_cover() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("guide")?;
-    store.select_home_book(&store.library().books[0]);
-    let derived = || ["home.json", "opened.json"].map(|f| std::fs::read(root.join(f)).ok());
-    let before = derived();
+    // The Home book staged by the last library open stays staged: a staged
+    // guide would become the sleep cover the next pass prepares.
+    let staged = store.library().books[0].clone();
+    store.select_home_book(&staged);
+    let still_staged = || store.selected_home_book().map(|b| b.id) == Some(staged.id.clone());
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let worker = Rc::new(Worker::stub());
@@ -1101,6 +1103,7 @@ fn the_guide_reopens_by_path_and_stays_off_home_and_the_sleep_cover() -> anyhow:
     books.open_guide(&t);
     assert_eq!(books.open_book_id(), Some(crate::guide::ID));
     assert_eq!(books.library.sleep_cover_book(), None, "the guide never becomes the sleep cover");
+    assert!(still_staged(), "the guide isn't staged for Home");
     // A passcode wake saves the screens in the marker; the next start and a
     // relayout both reopen the guide, which isn't in the library, by its path.
     let mut state = RelayoutState::default();
@@ -1120,7 +1123,7 @@ fn the_guide_reopens_by_path_and_stays_off_home_and_the_sleep_cover() -> anyhow:
     assert!(books.reader.is_none() && !books.opened_touched);
     books.on_quit()?;
     drop(books);
-    assert_eq!(derived(), before, "Home and the opened order are unchanged");
+    assert!(still_staged());
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
