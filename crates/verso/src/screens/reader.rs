@@ -30,7 +30,7 @@ mod sync_pill;
 use crate::document::{
     FontFace, Link, Metadata, PageMap, PageNumbering, Position, SelectionQuery, TocEntry, Typography,
     pdf::{self, PdfView},
-    thread::{Command, ImageRequest, LAST_PART, LinkRequest, Page, Reply, SelectionRequest, Worker},
+    thread::{Command, ImageRequest, LAST_PART, LinkRequest, Page, PanelRequest, Reply, SelectionRequest, Worker},
 };
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
@@ -142,6 +142,9 @@ pub struct Reader {
     language: BookLanguage,
     /// Reading direction declared by the book's metadata (`page-progression-direction`).
     page_progression: Option<crate::library::PageProgression>,
+    /// A comic's direction from ComicInfo (`Manga`); the PDF view's
+    /// `direction` override wins over it in `is_rtl`.
+    comic_progression: Option<crate::library::PageProgression>,
     /// The book file, for language detection and the next book in its folder.
     book_path: Option<std::path::PathBuf>,
     /// The book as progress sync may name it to the server.
@@ -183,6 +186,14 @@ pub struct Reader {
     next_image: u64,
     /// The current touch held an image: its moves and lift are spent.
     image_touch: bool,
+    /// A long-press on a comic waiting for the panel under it.
+    panel_pending: Option<PanelRequest>,
+    next_panel: u64,
+    /// The current touch was a comic long-press: its lift is spent.
+    panel_touch: bool,
+    /// A long-press on a comic page without panels switched to Grid from
+    /// this view; the next long-press outside Panels goes back to it.
+    grid_return: Option<crate::document::pdf::View>,
     /// Temporary mid-page reading mark (margin dot), auto-cleared on page turn.
     reading_mark: reading_mark::ReadingMarkState,
     /// The bookmark mark changed over the bare page: the next draw updates
@@ -480,6 +491,7 @@ impl Reader {
             dictionary: None,
             language: BookLanguage::default(),
             page_progression: None,
+            comic_progression: None,
             book_path: None,
             sync_details: crate::sync::Details::default(),
             dictionary_prepare_at: None,
@@ -505,6 +517,10 @@ impl Reader {
             image_pending: None,
             next_image: 0,
             image_touch: false,
+            panel_pending: None,
+            next_panel: 0,
+            panel_touch: false,
+            grid_return: None,
             reading_mark: reading_mark::ReadingMarkState::default(),
             offer: offer::Check::default(),
             sync: server_sync::State::default(),
@@ -636,6 +652,10 @@ impl Reader {
     pub fn annotations(&mut self, mut book: crate::library::Book, saved: &crate::store::BookState) {
         self.language.tag = book.metadata.language.clone();
         self.page_progression = book.metadata.page_progression;
+        self.comic_progression = (crate::library::format::BookFormat::from_path(&book.path)
+            == Some(crate::library::format::BookFormat::Comic))
+        .then_some(book.metadata.page_progression)
+        .flatten();
         self.language.title = book.metadata.title.clone();
         self.book_path = Some(book.path.clone());
         self.sync_details = crate::sync::Details::of(&book.path, &book.metadata);
@@ -673,9 +693,15 @@ impl Reader {
         self.cache.generation
     }
     /// Whether this book reads right-to-left (tap zones, swipes, wipe animation).
+    /// A comic's direction is the sheet's override, else ComicInfo's; a
+    /// book's is its declared progression, else its language's script.
     pub(super) fn is_rtl(&self) -> bool {
         if !self.settings.rtl_page_turns {
             return false;
+        }
+        if self.kind() == BookKind::Comic {
+            let declared = self.pdf.as_ref().and_then(|v| v.direction).or(self.comic_progression);
+            return matches!(declared, Some(crate::library::PageProgression::Rtl));
         }
         match self.page_progression {
             Some(crate::library::PageProgression::Rtl) => true,

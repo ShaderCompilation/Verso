@@ -74,10 +74,25 @@ impl Reader {
         self.overlay =
             Overlay::Text(Box::new(TextSheet::new(t, self.screen, &self.settings.typography, self.store.l10n())));
     }
-    /// A PDF's Page view sheet, in place of the text sheet.
+    /// Whether Panels view is on: saved on and the book a comic (`panels`
+    /// on a PDF acts as off, as on `verso-book`).
+    pub(super) fn panels_on(&self) -> bool {
+        self.kind() == BookKind::Comic && self.pdf.as_ref().is_some_and(|v| v.panels)
+    }
+    /// Whether pages show as Grid quarters: Grid view with Panels off.
+    pub(super) fn grid_on(&self) -> bool {
+        !self.panels_on() && self.pdf.as_ref().is_some_and(|v| v.view == pdf::View::Grid)
+    }
+    /// A PDF's Page view sheet, in place of the text sheet. A comic's sheet
+    /// also offers Panels and the Right to left switch (on from ComicInfo
+    /// unless the saved view overrides it).
     pub(super) fn page_view(&mut self, t: &Theme) {
         let view = self.pdf.clone().unwrap_or_default();
-        self.overlay = Overlay::PageView(Box::new(PageViewSheet::new(t, self.screen, &view, self.store.l10n())));
+        let comic = self.kind() == BookKind::Comic;
+        let comic_rtl =
+            comic && matches!(view.direction.or(self.comic_progression), Some(crate::library::PageProgression::Rtl));
+        self.overlay =
+            Overlay::PageView(Box::new(PageViewSheet::new(t, self.screen, &view, comic, comic_rtl, self.store.l10n())));
     }
     /// The view saved for this book, which it opens in.
     pub fn saved_pdf_view(&mut self, view: Option<PdfView>) {
@@ -92,6 +107,21 @@ impl Reader {
     pub(super) fn pdf_changed(&mut self, view: PdfView) {
         let contrast_only =
             self.pdf.as_ref().is_some_and(|old| *old == PdfView { contrast: old.contrast, ..view.clone() });
+        // Switching Panels, Grid or direction re-anchors to the page's
+        // first part: a Width part 2 must not land on panel 2 or the third
+        // quarter. (A page drawn in the other mode that lands after this is
+        // caught in `display`.)
+        let grid = |v: &PdfView| v.view == pdf::View::Grid;
+        if self
+            .pdf
+            .as_ref()
+            .is_some_and(|old| old.panels != view.panels || old.direction != view.direction || grid(old) != grid(&view))
+        {
+            self.anchor = pdf::position(self.target, 0);
+        }
+        if view.view != pdf::View::Grid {
+            self.grid_return = None;
+        }
         self.saved_pdf = Some(view.clone());
         self.persistence.save_pdf_view(view.clone());
         self.pdf = Some(view);
@@ -199,6 +229,11 @@ impl Reader {
         self.highlight = None;
         self.highlight_pending = None;
         self.highlight_found = None;
+        // A panel or image query from the old layout gets no reply (the
+        // book thread drops it by generation): clear it here so `busy()`
+        // doesn't wait on it forever.
+        self.panel_pending = None;
+        self.image_pending = None;
         // A short debounce makes several quick taps one layout.
         self.annotations.invalidate_import(&self.store.l10n().t("notes-import-text-changed"));
         self.cache.reset(self.cache.generation + 1);

@@ -786,7 +786,17 @@ impl Document for CreDocument {
         } else {
             Vec::new()
         };
-        Ok(PageInfo { page, position, progress, offset, has_images: raw.has_images > 0, links, images })
+        Ok(PageInfo {
+            page,
+            position,
+            progress,
+            offset,
+            has_images: raw.has_images > 0,
+            panels: false,
+            grid: false,
+            links,
+            images,
+        })
     }
 
     fn go_to_position(&mut self, p: &Position) -> Result<()> {
@@ -925,6 +935,7 @@ impl Document for CreDocument {
             authors: self.prop(c"authors"),
             language: self.prop(c"language"),
             publisher_fonts: unsafe { sys::verso_cre_embedded_fonts(self.raw) } > 0,
+            page_progression: None,
         }
     }
 

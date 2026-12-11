@@ -301,9 +301,11 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   Its pages are read in order, with the same **Page view** settings as PDFs.
   Pages can be JPEG, PNG, GIF, TIFF, BMP, JPEG 2000 or WebP; animated WebP pages
   stay blank. The title and writer come from the comic's `ComicInfo.xml`, or
-  from the file name when it has none. Comics have no Search or Contents. In
-  dark mode only the bars go dark, and the pages stay as they were drawn. CBR
-  and CB7 files aren't supported.
+  from the file name when it has none. A comic whose `ComicInfo.xml` says
+  `<Manga>YesAndRightToLeft</Manga>` reads right to left; you can also set
+  this yourself in **Page view**. Comics have no Search or Contents. In dark
+  mode only the bars go dark, and the pages stay as they were drawn. CBR and
+  CB7 files aren't supported.
 - **FB2 books** show the title, authors, series, genres, synopsis, cover and
   language from the book's own description. Footnotes open as in an EPUB. A
   book in `windows-1251` or another common encoding reads correctly.
@@ -386,7 +388,8 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   and closing the book, and it does not appear in **Notes**. Following a link
   or jumping to another page keeps it, so you can come back to it. It clears
   on its own when you turn a page. You can turn this off in **Settings →
-  Reading → Tap zones**.
+  Reading → Tap zones**. Comics have no reading mark: there, a long-press
+  zooms into a panel, or into a quarter of the page (see **Page view**).
 - **Confirm before exiting** (**Settings → Advanced**, off by default): when on,
   Exit asks before leaving, and offers to stop the SSH server if it is running.
   When off, SSH keeps running after you exit.
@@ -608,7 +611,33 @@ books reopen instantly.
   - **View:** *Page* fits the whole page on the screen. *Width* fills the
     screen's width and steps down the page in screen-high parts that overlap a
     little. *Columns* steps down the left half of the page, then the right
-    half.
+    half. *Grid*, for comics only, shows each page in four quarters, two
+    across and two down, read row by row. The quarters overlap a little, so
+    art on a seam shows whole in one of them. *Grid* doesn't depend on
+    finding panels, so it works on any page. *Panels*, for comics only, is
+    described below. A comic opens in *Page* until you choose another view.
+  - **Panels** shows the panels of each comic page one at a time,
+    zoomed to fit the screen, in reading order. Turning the page steps to the
+    next panel, and after the last panel to the first panel of the next page.
+    There is no whole-page view first, so the next panels aren't spoiled. A
+    page where Verso finds no panels, such as a splash page or a page of text,
+    shows whole.
+    Steps between panels of the same page don't flash; the first panel of a
+    new page does, as comic page turns always have.
+  - **Long-press a panel** in any view to zoom straight into it: the comic
+    switches to *Panels* at that panel. Long-press again to go back to the view
+    you had before. When Verso finds no panels on the page, the long-press
+    zooms into the quarter you pressed instead, in *Grid*. Long-press again to
+    go back. In *Grid* itself, a page without panels shows a message and
+    nothing changes.
+  - **Right to left**, for comics: reads the comic as manga. Panels go right
+    to left, *Columns* shows the right half first, *Grid* shows the right
+    quarter of each row first, and page turns, swipes and
+    the progress line work as in right-to-left books. It starts on when the
+    comic's `ComicInfo.xml` says `<Manga>YesAndRightToLeft</Manga>`, and off
+    otherwise. **Flip page turns for RTL books** in **Settings → Reading →
+    Tap zones** keeps your taps and swipes left to right, but the panels and
+    columns still go right to left.
   - **Crop margins** trims blank margins automatically.
   - **Contrast**, from `-3` to `+5`.
 - **Layout:** open it with **Layout** in the Reader Menu, or from **Settings →
@@ -1284,8 +1313,16 @@ read through the text file before sharing it publicly.
   its reading position can't be matched in Verso. Verso doesn't offer or import
   KOReader progress for text files. FB2 books are matched like EPUBs.
 - **PDFs and comics:** PDFs don't support text selection, highlights or
-  dictionary lookup. Comics and manga always turn pages left to right, so
-  right-to-left manga isn't supported yet.
+  dictionary lookup.
+- **Comic panels:** Verso finds panels by the blank gutters between them. When
+  art or a speech balloon crosses a gutter, or the gutters are slanted, panels
+  can be joined into one larger step, or the page shows whole. A landscape
+  page with a gutter down its middle is read as two facing pages, left page
+  first (right page first in right-to-left comics). PDFs don't have *Panels*.
+  When panels come out wrong, *Grid* zooms the same way on every page.
+- **Comic panels and saved places:** KOReader progress, progress sync,
+  bookmarks and **Go to page** keep only the page, so they open on its first
+  panel. Reading stats count pages, not panels.
 - **Right-to-left text files:** an Arabic or Hebrew `.txt` book must be saved
   as UTF-8 or UTF-16. Older Arabic and Hebrew encodings aren't recognised in
   text files.

@@ -104,6 +104,8 @@ impl Reader {
         self.highlight_found = None;
         self.link_pending = None;
         self.image_pending = None;
+        self.panel_pending = None;
+        self.panel_touch = false;
         self.reading_mark.stop_pending(&self.persistence);
         if let Some(worker) = &self.dictionary {
             worker.cancel();

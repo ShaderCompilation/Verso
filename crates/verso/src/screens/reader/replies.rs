@@ -99,6 +99,7 @@ impl Reader {
             }
             Reply::Link { request, result } => self.link_arrived(request, result, cx),
             Reply::Image { request, result } => self.image_arrived(request, result, cx),
+            Reply::Panel { request, zoom } => self.panel_arrived(request, zoom, cx),
             Reply::Located { request, found } if self.pill_lookup(request) => self.pill_located(request, found, cx),
             Reply::Located { request, found } => self.offer_located(request, found, cx),
             Reply::Opening { request, result } => {
@@ -133,6 +134,11 @@ impl Reader {
                 flows,
                 starts,
             } if generation == self.cache.generation => {
+                // A comic's direction, when the library didn't carry it
+                // (the view's override still wins in `is_rtl`).
+                if self.kind() == BookKind::Comic && metadata.page_progression.is_some() {
+                    self.comic_progression = metadata.page_progression;
+                }
                 self.metadata = metadata;
                 // Untitled books (common for PDFs) show their file name, as
                 // in the library, rather than the bars' "Book".
@@ -399,6 +405,8 @@ impl Reader {
         // A page turn rather than a jump (links, Contents, Back), however
         // many pages a quick run of turns skipped.
         let stepped = self.bars.stepping && !layout_changed;
+        // The page on screen before this one, for the refresh below.
+        let shown_page = self.shown.as_ref().map(|p| p.number);
         let turn = match self.shown.as_deref() {
             Some(p) if std::mem::take(&mut self.bars.stepping) && !layout_changed => {
                 let last = p.part + 1 >= p.parts;
@@ -437,7 +445,22 @@ impl Reader {
         }
         self.highlight = None;
         if !self.trying_text() {
-            self.anchor = page.position.clone();
+            // Switching Panels re-anchors to the page's first part, so a
+            // Width part 2 never lands on panel 2: a page drawn in the other
+            // mode landing after the switch (no layout for the new mode
+            // running yet, so `pdf_changed`'s anchor stands) must not move
+            // the anchor back to its own part. The pressed panel or Grid
+            // quarter a long-press anchors to on the same page stands too.
+            let shown = self.shown.as_ref().map_or((false, false), |p| (p.panels, p.grid));
+            let panels_switched = !layout_changed && (self.panels_on(), self.grid_on()) != shown;
+            if panels_switched {
+                let anchor_page = pdf::parse_position(&self.anchor).map(|(page, _)| page);
+                if anchor_page != Some(page.number) {
+                    self.anchor = pdf::position(page.number, 0);
+                }
+            } else {
+                self.anchor = page.position.clone();
+            }
         }
         if let Some((request, _, rects)) = self.highlight_found.take_if(|(r, at, _)| {
             page.generation == r.generation
@@ -477,7 +500,12 @@ impl Reader {
             Some(RefreshMode::Ui)
         } else if self.turn_pending {
             self.turned = true;
-            let mode = self.refresh.turn(page.images, chapter_start, cx.dark, cx.now);
+            // Panels view: a step to another panel of the same page does not
+            // flash (the page's first part keeps today's comic refresh, a
+            // `Clean` full flash in light mode); the flash cadence counts
+            // the step as any turn.
+            let within_page = self.panels_on() && shown_page == Some(page.number);
+            let mode = self.refresh.turn(page.images && !within_page, chapter_start, cx.dark, cx.now);
             // Only a plain turn: flashes stay as they are.
             if mode == RefreshMode::Page
                 && self.settings.page_animation
@@ -566,7 +594,10 @@ impl Reader {
             return;
         }
         self.language.pending_shaping_relayout = false;
-        // Previews of the old generation that land late are dropped.
+        // Previews of the old generation that land late are dropped, as is
+        // a panel or image query still waiting on one.
+        self.panel_pending = None;
+        self.image_pending = None;
         self.cache.reset(self.cache.generation + 1);
         self.layout = LayoutState::Finalizing { pending_step: None };
         self.send_layout(false);

@@ -17,6 +17,9 @@ The text is original, generated from a word list; fonts are the standard 14
                  stored out of order (page-1, -2, -3 spread, -10), and a
                  ComicInfo.xml with a title, two writers and a language
   comic.cbt      the same pages in a TAR, with a series and number but no title
+  panels.cbz     five pages for panel detection: a 3x3 grid on white gutters,
+                 a 2x2 grid on black gutters, uneven rows with a tiny panel,
+                 a borderless splash page, and a two-page spread
   webp.cbz       a lossy WebP page and a lossless one with transparency
   no-images.cbz  a ZIP with only a text file
 
@@ -394,6 +397,60 @@ def spread(left, right):
     return img
 
 
+def panels_page(width, height, bg, boxes, seed, border=True):
+    """A page for panel detection: `bg` gutters with bordered gray boxes
+    holding a dark disc each, so the boxes read as panels."""
+    from PIL import Image, ImageDraw
+
+    rng = random.Random(seed)
+    img = Image.new("RGB", (width, height), bg)
+    d = ImageDraw.Draw(img)
+    ink = "white" if bg == "black" else "black"
+    for x0, y0, x1, y1 in boxes:
+        shade = rng.randint(90, 180) if bg == "black" else rng.randint(120, 220)
+        d.rectangle((x0, y0, x1 - 1, y1 - 1), fill=(shade, shade, shade),
+                    outline=ink if border else None, width=3 if border else 1)
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        r = min(x1 - x0, y1 - y0) / 4
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(30, 30, 30) if bg == "white" else (230, 230, 230))
+    return img
+
+
+def panels_fixture(out):
+    """panels.cbz: grids on white and black gutters, uneven rows with a tiny
+    panel that merges into its neighbour, a borderless splash page (no
+    panels), and a spread of two 2x2 pages."""
+    def grid(w, h, cols, rows, margin, gutter):
+        cw, ch = (w - 2 * margin - (cols - 1) * gutter) / cols, (h - 2 * margin - (rows - 1) * gutter) / rows
+        return [
+            (margin + c * (cw + gutter), margin + r * (ch + gutter),
+             margin + c * (cw + gutter) + cw, margin + r * (ch + gutter) + ch)
+            for r in range(rows) for c in range(cols)
+        ]
+
+    pages = {
+        # 9 panels on white gutters.
+        "01.jpg": encode(panels_page(600, 900, "white", grid(600, 900, 3, 3, 30, 24), 11), "JPEG", quality=88),
+        # 4 panels on black gutters, inked light gray.
+        "02.png": encode(panels_page(600, 900, "black", grid(600, 900, 2, 2, 30, 36), 12), "PNG"),
+        # Uneven rows, the tiny box merges into its band neighbour: 4 panels.
+        "03.jpg": encode(
+            panels_page(600, 900, "white",
+                        [(30, 30, 570, 230), (30, 254, 290, 580), (314, 254, 570, 580),
+                         (314, 604, 362, 652), (30, 604, 570, 870)], 13),
+            "JPEG", quality=88),
+        # Borderless art over the whole page: no panels.
+        "04.jpg": encode(panels_page(600, 900, "white", [(0, 0, 600, 900)], 14, border=False),
+                         "JPEG", quality=88),
+        # A spread: two 2x2 pages, 4 panels each side.
+        "05.jpg": encode(
+            spread(panels_page(600, 900, "white", grid(600, 900, 2, 2, 30, 36), 15),
+                   panels_page(600, 900, "white", grid(600, 900, 2, 2, 30, 36), 16)),
+            "JPEG", quality=88),
+    }
+    write_zip(f"{out}/panels.cbz", [(name, pages[name]) for name in sorted(pages)])
+
+
 def encode(img, fmt, **opts):
     import io
 
@@ -511,3 +568,4 @@ if __name__ == "__main__":
         out = os.path.join(here, "../crates/verso/tests/fixtures")
         fixtures(out)
         comics(out)
+        panels_fixture(out)

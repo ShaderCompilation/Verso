@@ -301,6 +301,90 @@ impl Reader {
         self.worker.send(Command::Image(request));
         true
     }
+    /// A long-press on a comic page: in Panels it goes back to the
+    /// underlying view at once; otherwise it asks the book thread which
+    /// detected panel is under the press (detection runs there, off the
+    /// UI thread, where the part geometry that maps the point back is).
+    /// False when there is nothing to do: not a comic, a layout under
+    /// way, or the press is off the drawn page.
+    pub(super) fn panel_long_press(&mut self, p: crate::geom::Point) -> bool {
+        if self.layout.busy() || self.kind() != BookKind::Comic {
+            return false;
+        }
+        if self.pdf.as_ref().is_some_and(|v| v.panels) {
+            let mut view = self.pdf.clone().unwrap_or_default();
+            view.panels = false;
+            self.pdf_changed(view);
+            self.panel_touch = true;
+            return true;
+        }
+        if let Some(back) = self.grid_return.take() {
+            let mut view = self.pdf.clone().unwrap_or_default();
+            view.view = back;
+            self.pdf_changed(view);
+            self.anchor = pdf::position(self.target, 0);
+            self.panel_touch = true;
+            return true;
+        }
+        let Some(page) = self.shown.as_ref().filter(|page| page.generation == self.cache.generation) else {
+            return false;
+        };
+        let Some((at, src, _)) = page.part_at else { return false };
+        if !Rect::new(at.x, at.y, src.w, src.h).contains(p) {
+            return false;
+        }
+        self.next_panel += 1;
+        let request = PanelRequest {
+            generation: page.generation,
+            page: page.number,
+            part: page.part,
+            at: p,
+            id: self.next_panel,
+        };
+        self.panel_pending = Some(request);
+        self.panel_touch = true;
+        self.worker.send(Command::Panel(request));
+        true
+    }
+    /// The long-press's reply, while the page and part asked about are
+    /// still shown with nothing over them: a panel switches Panels on at
+    /// it; a quarter (a page without panels) switches to Grid at it,
+    /// remembering the view to go back to. Already in Grid, or off the
+    /// page, it toasts and changes nothing.
+    pub(super) fn panel_arrived(&mut self, request: PanelRequest, zoom: Option<pdf::Zoom>, cx: &mut EventCx) {
+        if self.panel_pending.take_if(|pending| *pending == request).is_none() {
+            return;
+        }
+        let shown = self
+            .shown
+            .as_ref()
+            .is_some_and(|p| p.generation == request.generation && p.number == request.page && p.part == request.part);
+        if !shown || !matches!(self.overlay, Overlay::None) || self.selection.active() {
+            return;
+        }
+        let view = self.pdf.clone().unwrap_or_default();
+        match zoom {
+            Some(pdf::Zoom::Panel(part)) => {
+                let mut view = self.pdf.clone().unwrap_or_default();
+                view.panels = true;
+                self.pdf_changed(view);
+                // After `pdf_changed`, whose Panels switch re-anchors to
+                // part 0: the layout it debounces goes to the pressed
+                // panel instead. (The guard in `display` keeps a stale
+                // page drawn in the other mode from moving it back.)
+                self.anchor = pdf::position(request.page, part);
+            }
+            Some(pdf::Zoom::Quarter(part)) if view.view != pdf::View::Grid => {
+                let back = view.view;
+                self.pdf_changed(pdf::PdfView { view: pdf::View::Grid, ..view });
+                self.grid_return = Some(back);
+                // As for a panel: the layout goes to the pressed quarter,
+                // and `display` keeps a stale page from moving it back.
+                self.anchor = pdf::position(request.page, part);
+            }
+            _ => cx.toast(cx.l10n.t("reader-no-panels-found"), None),
+        }
+    }
     /// The held picture opens full screen, while its page is still shown
     /// with nothing over it and no selection under way.
     pub(super) fn image_arrived(

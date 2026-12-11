@@ -1,5 +1,6 @@
 //! The Page view sheet for PDFs: view, crop and contrast, in place of the
-//! text sheet. The page stays visible above it.
+//! text sheet. A comic's sheet also offers Grid, Panels and its reading
+//! direction. The page stays visible above it.
 use std::borrow::Cow;
 use std::time::Instant;
 
@@ -7,6 +8,7 @@ use crate::document::pdf::{PdfView, View};
 use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
+use crate::library::PageProgression;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
@@ -17,39 +19,70 @@ pub enum PageViewEvent {
     Changed,
 }
 
-const VIEWS: [View; 3] = [View::Page, View::Width, View::Columns];
+/// The views a sheet offers, in segment order; a comic's adds Grid, and
+/// its Panels segment comes after them.
+fn views_for(comic: bool) -> &'static [View] {
+    if comic {
+        &[View::Page, View::Width, View::Columns, View::Grid]
+    } else {
+        &[View::Page, View::Width, View::Columns]
+    }
+}
 
 fn rows(l10n: L10n) -> [Cow<'static, str>; 3] {
     [l10n.t("page-view-view"), l10n.t("page-view-crop"), l10n.t("page-view-contrast")]
 }
-fn views(l10n: L10n) -> [Cow<'static, str>; 3] {
-    [l10n.t("page-view-page"), l10n.t("page-view-width"), l10n.t("page-view-columns")]
+fn direction_row(l10n: L10n) -> Cow<'static, str> {
+    l10n.t("page-view-direction")
+}
+fn views(l10n: L10n, comic: bool) -> Vec<Cow<'static, str>> {
+    let mut labels = vec![l10n.t("page-view-page"), l10n.t("page-view-width"), l10n.t("page-view-columns")];
+    if comic {
+        labels.push(l10n.t("page-view-grid"));
+        labels.push(l10n.t("page-view-panels"));
+    }
+    labels
 }
 const ROW_MM: f32 = 11.5;
 
 pub struct PageViewSheet {
     sheet: Sheet,
     rows: [Rect; 3],
+    /// A comic sheet's fourth row: the Right to left switch.
+    direction_row: Option<Rect>,
     view: Segmented,
+    /// The views the segments before Panels stand for.
+    views: &'static [View],
     crop: Toggle,
     contrast: Stepper,
+    direction: Option<Toggle>,
 }
 impl PageViewSheet {
     /// The sheet's height, from the bottom of the screen: the title, three
-    /// rows and a bottom gap.
+    /// rows and a bottom gap. A comic's sheet adds the direction row.
     pub const HEIGHT_MM: f32 = 13.0 + 3.0 * ROW_MM + 6.0;
+    pub const COMIC_HEIGHT_MM: f32 = 13.0 + 4.0 * ROW_MM + 6.0;
 
-    pub fn new(t: &Theme, screen: Rect, pdf: &PdfView, l10n: L10n) -> Self {
-        let sheet = Sheet::open(l10n.t("page-view-title"), t.mm(Self::HEIGHT_MM), screen, t);
+    /// `comic`: the sheet also offers Grid and Panels, the last segments, and the
+    /// Right to left switch. The toggle is on when the book reads right to
+    /// left (the saved override, else ComicInfo's direction).
+    pub fn new(t: &Theme, screen: Rect, pdf: &PdfView, comic: bool, comic_rtl: bool, l10n: L10n) -> Self {
+        let height_mm = if comic { Self::COMIC_HEIGHT_MM } else { Self::HEIGHT_MM };
+        let sheet = Sheet::open(l10n.t("page-view-title"), t.mm(height_mm), screen, t);
         let top = sheet.content(t).y;
         let row_h = t.mm(ROW_MM);
         let rows = std::array::from_fn(|i| Rect::new(t.margin, top + i as i32 * row_h, screen.w - 2 * t.margin, row_h));
+        let direction_row = comic.then(|| Rect::new(t.margin, top + 3 * row_h, screen.w - 2 * t.margin, row_h));
         // As in the text sheet: controls after the labels, at most 72 mm wide.
         let x = (t.margin + t.mm(32.0)).max(screen.w - t.margin - t.mm(72.0));
         let control = |r: Rect| Rect::new(x, r.y + (r.h - t.button_h) / 2, screen.w - t.margin - x, t.button_h);
-        let labels = views(l10n);
-        let label_refs: [&str; 3] = std::array::from_fn(|i| &*labels[i]);
-        let selected = VIEWS.iter().position(|&v| v == pdf.view).unwrap_or(0);
+        let labels = views(l10n, comic);
+        let label_refs: Vec<&str> = labels.iter().map(|l| l.as_ref()).collect();
+        // Panels is its own segment for comics; the underlying view is the
+        // one it returns to.
+        let views = views_for(comic);
+        let selected =
+            if comic && pdf.panels { views.len() } else { views.iter().position(|&v| v == pdf.view).unwrap_or(0) };
         let mut view = Segmented::texts(&label_refs, selected);
         view.place(control(rows[0]));
         let mut crop = Toggle::new(pdf.crop);
@@ -57,7 +90,13 @@ impl PageViewSheet {
         let sign = |text: &str| SideLabel { text: text.into(), style: t.heading };
         let mut contrast = Stepper::new(sign("−"), sign("+"), "");
         contrast.place(control(rows[2]), t.mm(16.0));
-        let mut s = Self { sheet, rows, view, crop, contrast };
+        let direction = direction_row.map(|r| {
+            let on = pdf.direction.is_some_and(|d| d == PageProgression::Rtl) || pdf.direction.is_none() && comic_rtl;
+            let mut toggle = Toggle::new(on);
+            toggle.place(screen.w - t.margin, r.center().y, t);
+            toggle
+        });
+        let mut s = Self { sheet, rows, direction_row, view, views, crop, contrast, direction };
         s.sync(pdf);
         s
     }
@@ -88,6 +127,11 @@ impl PageViewSheet {
     pub fn visual_state(&self) -> (bool, Option<Step>) {
         (self.sheet.is_pressed(), self.contrast.pressed())
     }
+    /// The centre of view segment `i`, for tests tapping it.
+    #[cfg(test)]
+    pub(crate) fn segment_center(&self, i: usize) -> crate::geom::Point {
+        self.view.segments().nth(i).unwrap().center()
+    }
 
     pub fn on_gesture(&mut self, g: &Gesture, pdf: &mut PdfView) -> Option<PageViewEvent> {
         if self.sheet.on_gesture(g) {
@@ -95,10 +139,20 @@ impl PageViewSheet {
         }
         let before = pdf.clone();
         if let Some(i) = self.view.on_gesture(g) {
-            pdf.view = VIEWS[i];
+            // The Panels segment (past the views) turns Panels on and keeps
+            // the underlying view; another segment clears it.
+            if let Some(&view) = self.views.get(i) {
+                pdf.view = view;
+                pdf.panels = false;
+            } else {
+                pdf.panels = true;
+            }
         }
         if self.crop.on_gesture(g).is_some() {
             pdf.crop = self.crop.on;
+        }
+        if let Some(on) = self.direction.as_mut().and_then(|t| t.on_gesture(g)) {
+            pdf.direction = Some(if on { PageProgression::Rtl } else { PageProgression::Ltr });
         }
         if let Some(step) = self.contrast.on_gesture(g) {
             self.step(step, pdf);
@@ -110,17 +164,34 @@ impl PageViewSheet {
         for (r, label) in self.rows.iter().zip(rows(cx.l10n)) {
             cx.line(&label, cx.theme.body, *r, HAlign::Left);
         }
+        if let (Some(r), Some(toggle)) = (self.direction_row, &self.direction) {
+            cx.line(&direction_row(cx.l10n), cx.theme.body, r, HAlign::Left);
+            toggle.draw(cx);
+        }
         self.view.draw(cx);
         self.crop.draw(cx);
         self.contrast.draw(cx);
     }
 }
 
-/// The sheet's rows, for `screens/fit_tests.rs`.
+/// The sheet's rows, for `screens/fit_tests.rs`: a PDF's three segments and
+/// a comic's five (Panels selected, Right to left on from ComicInfo).
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
-    let s = PageViewSheet::new(t, screen, &PdfView::default(), l10n);
-    vec![crate::ui::fit::Parts::new("PageViewSheet", s.sheet.rect(), [s.view.rect(), s.rows[1], s.contrast.rect()])]
+    let plain = PageViewSheet::new(t, screen, &PdfView::default(), false, false, l10n);
+    let comic = PageViewSheet::new(t, screen, &PdfView { panels: true, ..PdfView::default() }, true, true, l10n);
+    vec![
+        crate::ui::fit::Parts::new(
+            "PageViewSheet",
+            plain.sheet.rect(),
+            [plain.view.rect(), plain.rows[1], plain.contrast.rect()],
+        ),
+        crate::ui::fit::Parts::new(
+            "PageViewSheet-comic",
+            comic.sheet.rect(),
+            [comic.view.rect(), comic.rows[1], comic.contrast.rect(), comic.direction_row.unwrap()],
+        ),
+    ]
 }
 
 #[cfg(test)]
@@ -132,13 +203,14 @@ mod tests {
     fn controls_change_the_view_crop_and_contrast_within_its_steps() {
         let t = Theme::for_dpi(167);
         let mut pdf = PdfView { contrast: PdfView::CONTRAST.max - 1, ..PdfView::default() };
-        let mut s = PageViewSheet::new(&t, Rect::new(0, 0, 600, 800), &pdf, L10n::default());
+        let mut s = PageViewSheet::new(&t, Rect::new(0, 0, 600, 800), &pdf, false, false, L10n::default());
         let tap = |s: &mut PageViewSheet, pdf: &mut PdfView, p: Point| {
             s.on_gesture(&Gesture::Down(p), pdf);
             s.on_gesture(&Gesture::Tap(p), pdf)
         };
-        let v = s.view.rect();
-        let columns = Point::new(v.right() - v.w / 6, v.center().y);
+        // A PDF's sheet has no Panels segment.
+        assert_eq!(s.view.segments().count(), 3);
+        let columns = s.view.segments().nth(2).unwrap().center();
         assert!(matches!(tap(&mut s, &mut pdf, columns), Some(PageViewEvent::Changed)));
         assert_eq!(pdf.view, View::Columns);
         let crop = s.crop.rect().center();
@@ -149,5 +221,67 @@ mod tests {
         assert!(matches!(tap(&mut s, &mut pdf, more), Some(PageViewEvent::Changed)));
         assert_eq!(pdf.contrast, PdfView::CONTRAST.max);
         assert!(tap(&mut s, &mut pdf, more).is_none(), "no step past the darkest");
+    }
+
+    #[test]
+    fn a_comics_sheet_offers_panels_and_only_it_turns_panels_on() {
+        let t = Theme::for_dpi(167);
+        let tap = |s: &mut PageViewSheet, pdf: &mut PdfView, p: Point| {
+            s.on_gesture(&Gesture::Down(p), pdf);
+            s.on_gesture(&Gesture::Tap(p), pdf)
+        };
+        // Width underneath, Panels off: the Width segment is selected.
+        let mut pdf = PdfView { view: View::Width, ..PdfView::default() };
+        let mut s = PageViewSheet::new(&t, Rect::new(0, 0, 600, 800), &pdf, true, false, L10n::default());
+        assert_eq!(s.view.segments().count(), 5);
+        assert_eq!(s.view.selected, 1);
+        // Panels on: the underlying view stays, and the last segment is
+        // the selected one.
+        let panels = s.view.segments().nth(4).unwrap().center();
+        assert!(matches!(tap(&mut s, &mut pdf, panels), Some(PageViewEvent::Changed)));
+        assert_eq!((pdf.panels, pdf.view), (true, View::Width));
+        assert_eq!(s.view.selected, 4);
+        // Grid, a comic's fourth view, clears Panels like any view.
+        let grid = s.view.segments().nth(3).unwrap().center();
+        assert!(matches!(tap(&mut s, &mut pdf, grid), Some(PageViewEvent::Changed)));
+        assert_eq!((pdf.panels, pdf.view), (false, View::Grid));
+        tap(&mut s, &mut pdf, panels);
+        // Another segment clears Panels and sets the view.
+        let page = s.view.segments().next().unwrap().center();
+        assert!(matches!(tap(&mut s, &mut pdf, page), Some(PageViewEvent::Changed)));
+        assert_eq!((pdf.panels, pdf.view), (false, View::Page));
+        // Reopening with Panels on selects the Panels segment.
+        let pdf = PdfView { view: View::Columns, panels: true, ..PdfView::default() };
+        let s = PageViewSheet::new(&t, Rect::new(0, 0, 600, 800), &pdf, true, false, L10n::default());
+        assert_eq!(s.view.selected, 4);
+    }
+
+    #[test]
+    fn a_comics_sheet_right_to_left_switch_starts_from_comic_info_and_overrides() {
+        let t = Theme::for_dpi(167);
+        let tap = |s: &mut PageViewSheet, pdf: &mut PdfView, p: Point| {
+            s.on_gesture(&Gesture::Down(p), pdf);
+            s.on_gesture(&Gesture::Tap(p), pdf)
+        };
+        // ComicInfo says RTL, no override saved: the switch is on, and a tap
+        // saves an explicit LTR override.
+        let mut pdf = PdfView::default();
+        let mut s = PageViewSheet::new(&t, Rect::new(0, 0, 600, 800), &pdf, true, true, L10n::default());
+        assert!(s.direction.as_ref().unwrap().on, "ComicInfo RTL shows on");
+        let at = s.direction.as_ref().unwrap().rect().center();
+        assert!(matches!(tap(&mut s, &mut pdf, at), Some(PageViewEvent::Changed)));
+        assert_eq!(pdf.direction, Some(PageProgression::Ltr));
+        // A saved RTL override shows on even when ComicInfo says LTR, and a
+        // tap saves LTR.
+        let mut pdf = PdfView { direction: Some(PageProgression::Rtl), ..PdfView::default() };
+        let mut s = PageViewSheet::new(&t, Rect::new(0, 0, 600, 800), &pdf, true, false, L10n::default());
+        assert!(s.direction.as_ref().unwrap().on, "saved RTL override shows on");
+        let at = s.direction.as_ref().unwrap().rect().center();
+        assert!(matches!(tap(&mut s, &mut pdf, at), Some(PageViewEvent::Changed)));
+        assert_eq!(pdf.direction, Some(PageProgression::Ltr));
+        // A PDF's sheet has no direction switch.
+        let pdf = PdfView::default();
+        let s = PageViewSheet::new(&t, Rect::new(0, 0, 600, 800), &pdf, false, false, L10n::default());
+        assert!(s.direction.is_none());
     }
 }

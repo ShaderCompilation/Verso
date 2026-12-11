@@ -18,23 +18,25 @@ MENU = S.tap(S.w / 2, S.h / 2)
 PAGE_VIEW = S.tap(782, 1584)
 
 
-def sheet_point(row, segment=None):
-    """Row `row` of the Page view sheet (View, Crop margins, Contrast); for
-    the View row, `segment` 0-2 is Page, Width, Columns. Sizes from
-    `screens/page_view.rs`."""
-    height = S.mm(13.0 + 3 * 11.5 + 6.0)
+def sheet_point(row, segment=None, segments=3, comic=False):
+    """Row `row` of the Page view sheet (View, Crop margins, Contrast, and
+    Right to left last for a comic); for the View row, `segment` is
+    0..segments-1 (Page, Width, Columns, and Grid and Panels last for a
+    comic).
+    Sizes from `screens/page_view.rs`."""
+    height = S.mm(13.0 + (4 if comic else 3) * 11.5 + 6.0)
     y = S.h - height + S.mm(13.0) + row * S.mm(11.5) + S.mm(11.5) // 2
     margin = S.mm(5.0)
     x = max(margin + S.mm(32.0), S.w - margin - S.mm(72.0))
     width = S.w - margin - x
     if segment is None:
         return S.tap(S.w - margin - S.mm(5.0), y)
-    return S.tap(x + width * (2 * segment + 1) / 6, y)
+    return S.tap(x + width * (2 * segment + 1) / (2 * segments), y)
 
 
-def view(segment):
+def view(segment, segments=3, comic=False):
     """Open the sheet, pick a view and close the sheet with a tap above it."""
-    return [*MENU, *PAGE_VIEW, *sheet_point(0, segment), *S.tap(S.w / 2, S.mm(30.0))]
+    return [*MENU, *PAGE_VIEW, *sheet_point(0, segment, segments, comic), *S.tap(S.w / 2, S.mm(30.0))]
 
 
 NEXT = ['--key', 'next']
@@ -73,10 +75,29 @@ SCENES = {
     # right, dark mode leaving the page as it is, and the menu without
     # search and Contents.
     'comic-page': ('comic.cbz', {}, NEXT),
-    'comic-spread-columns': ('comic.cbz', {}, [*NEXT, *NEXT, *view(2)]),
-    'comic-spread-columns-right': ('comic.cbz', {}, [*NEXT, *NEXT, *view(2), *NEXT, *NEXT]),
+    'comic-spread-columns': ('comic.cbz', {}, [*NEXT, *NEXT, *view(2, comic=True)]),
+    'comic-spread-columns-right': ('comic.cbz', {}, [*NEXT, *NEXT, *view(2, comic=True), *NEXT, *NEXT]),
     'comic-dark': ('comic.cbz', {'dark_mode': True}, NEXT),
     'comic-menu': ('comic.cbz', {}, MENU),
+    # Panels: a fixture page's first panel, then one stepped in (the second
+    # of the 3x3 grid) and the sheet with Panels selected.
+    'comic-panels': ('panels.cbz', {}, view(4, 5, comic=True)),
+    'comic-panel-zoom': ('panels.cbz', {}, [*view(4, 5, comic=True), *NEXT]),
+    'comic-panels-sheet': ('panels.cbz', {}, [*view(4, 5, comic=True), *MENU, *PAGE_VIEW]),
+    # Grid: page 2's first quarter, the next one across, and the sheet.
+    'comic-grid': ('comic.cbz', {}, [*NEXT, *view(3, 5, comic=True)]),
+    'comic-grid-step': ('comic.cbz', {}, [*NEXT, *view(3, 5, comic=True), *NEXT]),
+    'comic-grid-sheet': ('comic.cbz', {}, [*NEXT, *view(3, 5, comic=True), *MENU, *PAGE_VIEW]),
+    # A long-press on the splash page (no panels) zooms into the pressed
+    # quarter, bottom right, and a second one goes back to Page.
+    'comic-grid-long-press': ('panels.cbz', {}, [*NEXT, *NEXT, *NEXT, *S.long_press(S.w * 0.8, S.h * 0.8)]),
+    'comic-grid-long-press-back': (
+        'panels.cbz',
+        {},
+        [*NEXT, *NEXT, *NEXT, *S.long_press(S.w * 0.8, S.h * 0.8), *S.long_press(S.w / 2, S.h / 2)],
+    ),
+    # The comic sheet's Right to left switch turned on.
+    'comic-rtl-sheet': ('panels.cbz', {}, [*MENU, *PAGE_VIEW, *sheet_point(3, comic=True)]),
 }
 
 
