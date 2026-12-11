@@ -1769,7 +1769,9 @@ mod tests {
             r#gen::constant_from([true, false]),
             r#gen::i32_range(-2..=2),
         ))
-        .map(|(view, crop, contrast)| Shape::PdfView(PdfView { view, crop, contrast, boxes: None }));
+        .map(|(view, crop, contrast)| {
+            Shape::PdfView(PdfView { view, panels: false, crop, direction: None, contrast, boxes: None })
+        });
         let hide = r#gen::constant_from([true, false]).map(Shape::HideNotes);
         let sections_cmd =
             r#gen::constant_from([vec![], vec![a.clone()], vec![a, b], vec![c]]).map(Shape::HiddenSections);
