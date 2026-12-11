@@ -294,6 +294,9 @@ pub struct Store {
     /// A Bluetooth reading found the radio (`App::sync_drawer`), so the
     /// Top Drawer editor lists its tile. Shared by every clone.
     bluetooth: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The startup reading found an ambient light sensor, so the Top Drawer
+    /// shows its Auto button. Shared by every clone.
+    light_sensor: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// `Orientation::ALL` index of the way the screen is turned now, set by
     /// the main loop; out of range until then.
     shown: std::sync::Arc<std::sync::atomic::AtomicU8>,
@@ -352,6 +355,7 @@ impl Store {
             page_animation: false,
             keeps_light: false,
             bluetooth: Default::default(),
+            light_sensor: Default::default(),
             shown: std::sync::Arc::new(u8::MAX.into()),
             ui_font_failed: Default::default(),
             fonts: None,
@@ -440,6 +444,15 @@ impl Store {
     /// Whether a reading this session found Bluetooth (`set_has_bluetooth`).
     pub fn has_bluetooth(&self) -> bool {
         self.bluetooth.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    pub fn set_has_light_sensor(&self) {
+        self.light_sensor.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    /// Whether the startup reading found an ambient light sensor
+    /// (`set_has_light_sensor`).
+    #[cfg_attr(not(test), allow(dead_code))] // the drawer's button reads it next phase
+    pub fn has_light_sensor(&self) -> bool {
+        self.light_sensor.load(std::sync::atomic::Ordering::Relaxed)
     }
     /// The way the screen is turned now: where auto-rotate turned it, which
     /// isn't saved, or else the saved orientation.
@@ -1099,6 +1112,7 @@ impl Store {
             page_animation: false,
             keeps_light: false,
             bluetooth: Default::default(),
+            light_sensor: Default::default(),
             shown: std::sync::Arc::new(u8::MAX.into()),
             ui_font_failed: Default::default(),
             fonts: None,

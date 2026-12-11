@@ -574,7 +574,10 @@ pub(super) mod tests {
         let mut d = drawer_app(true, true);
         tap(&mut d.app, Point::new(300, 600));
         assert!(d.app.drawer.as_ref().unwrap().layout().sliders.is_empty(), "no reading yet");
-        d.app.set_initial_frontlight(Some(Frontlight { brightness: 9, warmth: Some(4) }));
+        d.app.set_initial_frontlight(crate::platform::StartupLight {
+            light: Some(Frontlight { brightness: 9, warmth: Some(4) }),
+            sensor: false,
+        });
         assert_eq!(d.app.drawer.as_ref().unwrap().layout().sliders.len(), 2);
         // Dragging light reaches the hardware.
         let row = d.app.drawer.as_ref().unwrap().layout().sliders[0];
@@ -602,7 +605,10 @@ pub(super) mod tests {
             net: d.ops.clone(),
             wifi: d.ops.keeper(),
         });
-        d.app.set_initial_frontlight(Some(Frontlight { brightness: 9, warmth: Some(4) }));
+        d.app.set_initial_frontlight(crate::platform::StartupLight {
+            light: Some(Frontlight { brightness: 9, warmth: Some(4) }),
+            sensor: false,
+        });
         tap(&mut d.app, Point::new(300, 600));
         let row = d.app.drawer.as_ref().unwrap().layout().sliders[0];
         let p = Point::new(row.right() - d.app.theme.mm(8.0), row.center().y);

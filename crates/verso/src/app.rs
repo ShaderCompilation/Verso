@@ -14,7 +14,7 @@ use crate::geom::Rect;
 use crate::gfx::{Canvas, HAlign, IconRenderer, TextRenderer};
 use crate::platform::{
     Battery, DarkRefresh, DeviceInfo, Frontlight, KeyAction, KeyFrom, LightRange, Orientation, RefreshMode,
-    SleepRefusal, TextInput, TurnDirection, Update,
+    SleepRefusal, StartupLight, TextInput, TurnDirection, Update,
 };
 use crate::screens::prompts::{ExitChoice, ExitPrompt};
 use crate::screens::top_drawer::{DrawerWorker, TopDrawer};
@@ -1239,10 +1239,16 @@ impl App {
     }
 
     /// Delivers an asynchronous startup frontlight reading without overwriting
-    /// a value already set by the user.
-    pub fn set_initial_frontlight(&mut self, light: Option<Frontlight>) {
+    /// a value already set by the user. The reading also says whether the
+    /// device has an ambient light sensor, recorded in the store either way.
+    pub fn set_initial_frontlight(&mut self, reading: StartupLight) {
+        if reading.sensor
+            && let Some(services) = &self.services
+        {
+            services.store.set_has_light_sensor();
+        }
         if self.frontlight.is_none()
-            && let Some(light) = light
+            && let Some(light) = reading.light
         {
             self.frontlight = Some(light);
             if let Some(drawer) = &mut self.drawer

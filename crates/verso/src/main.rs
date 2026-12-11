@@ -495,8 +495,8 @@ fn run() -> Result<i32> {
             store.l10n(),
         ))));
     }
-    if let Some(light) = platform.initial_frontlight() {
-        app.frontlight = light;
+    if let Some(reading) = platform.initial_frontlight() {
+        app.set_initial_frontlight(reading);
     }
     // The light can't be read back: set the level Verso kept, else keep the
     // platform's starting one (Nickel's on a Kobo).
@@ -780,7 +780,10 @@ fn run() -> Result<i32> {
                         gestures.reset();
                     }
                 }
-                Some(Event::Frontlight(light)) => app.set_initial_frontlight(light),
+                Some(Event::Frontlight(reading)) => app.set_initial_frontlight(reading),
+                // Applying a reading to the light is the next phase; the log
+                // still sees it, so a tester's report shows the samples.
+                Some(Event::Ambient(lux)) => log::info!("ambient: alsLux={lux}"),
                 Some(Event::SleepRefused(why)) => app.on_sleep_refused(why),
                 Some(Event::Turned(orientation)) => app.on_turned(orientation),
                 #[cfg(feature = "desktop")]
