@@ -749,7 +749,7 @@ impl Screen for SetupScreen {
                         self.lang_menu = None;
                         if let Some(&loc) = i18n::locales().get(i)
                             && loc != self.l10n
-                            && self.save(cx, "settings-what-language", |s| s.language = loc.code().to_owned())
+                            && self.save(cx, "settings-what-language", |s| s.set_language(loc.code()))
                         {
                             return Action::Language;
                         }
@@ -1079,6 +1079,10 @@ mod tests {
         let action = tap(&mut s, &t, |_| ru_rect);
         assert!(matches!(action, Action::Language));
         assert_eq!(store.settings().language, "ru");
+        assert!(
+            store.settings().keyboard_layouts.contains(&crate::ui::widgets::KeyboardLayout::Ru),
+            "and its keyboard"
+        );
         Ok(())
     }
 

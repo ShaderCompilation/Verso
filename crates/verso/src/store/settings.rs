@@ -301,6 +301,14 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    /// Shows the interface in `code` and adds that language's keyboard
+    /// layout when Verso has one. Never removes a layout.
+    pub fn set_language(&mut self, code: &str) {
+        self.language = code.to_owned();
+        if let Some(layout) = KeyboardLayout::for_language(code) {
+            self.keyboard_layouts = fix_keyboard_layouts(self.keyboard_layouts.iter().copied().chain([layout]));
+        }
+    }
     /// Which page numbering the reader uses outside the page bars.
     pub fn page_numbers(&self) -> PageNumbers {
         self.page_numbers.unwrap_or(PageNumbers::Screen)
@@ -741,6 +749,23 @@ mod tests {
         let all = serde_json::to_string(&serde_json::json!({ "drawer_tiles": Tile::ALL }))?;
         assert_eq!(read(&all)?, Tile::ALL);
         Ok(())
+    }
+    /// A language adds its layout once, in the keyboard's order, and never
+    /// removes one; a language without a layout leaves the list alone.
+    #[test]
+    fn a_language_adds_its_keyboard_layout() {
+        use KeyboardLayout::{Ar, No, Ru, Sv};
+        let mut s = Settings { keyboard_layouts: vec![Ar], ..Default::default() };
+        let mut chose = |code| {
+            s.set_language(code);
+            (s.language.clone(), s.keyboard_layouts.clone())
+        };
+        assert_eq!(chose("ru"), ("ru".into(), vec![Ru, Ar]));
+        assert_eq!(chose("ru"), ("ru".into(), vec![Ru, Ar]), "once");
+        assert_eq!(chose("en"), ("en".into(), vec![Ru, Ar]), "English adds none, removes none");
+        assert_eq!(chose("hy"), ("hy".into(), vec![Ru, Ar]), "no Armenian layout");
+        assert_eq!(chose("nb-NO"), ("nb-NO".into(), vec![No, Ru, Ar]));
+        assert_eq!(chose("fi"), ("fi".into(), vec![No, Sv, Ru, Ar]));
     }
     #[test]
     fn keyboard_layouts_default_to_english_and_read_forgivingly() -> Result<()> {

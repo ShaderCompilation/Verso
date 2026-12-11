@@ -1112,7 +1112,8 @@ Two pages are worth a note:
   file comes back. Thin fonts can be hard to read at small sizes on e-ink.
 - **Language** (in Display → Interface) sets the language of Verso's menus,
   buttons and messages: English or Russian. The change applies at once, with
-  one full refresh. Text that isn't translated yet shows in English.
+  one full refresh. Text that isn't translated yet shows in English. Choosing a
+  language also adds its keyboard layout, when Verso has one.
 - **Wi-Fi & transfer** has Wi-Fi, Automatic Wi-Fi, Wi-Fi transfer, **Require
   code** for the web app, and the **SSH server**. The SSH server is Dropbear
   with `sftp-server`, on port 2222. It

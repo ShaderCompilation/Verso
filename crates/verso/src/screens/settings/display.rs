@@ -295,7 +295,7 @@ impl Screen for LanguageScreen {
             && let Some(&loc) = i18n::locales().get(i)
             && loc != cx.l10n
         {
-            if save(&self.env.store, cx, "settings-what-language", |s| s.language = loc.code().to_owned()) {
+            if save(&self.env.store, cx, "settings-what-language", |s| s.set_language(loc.code())) {
                 self.reload(cx.theme);
                 return Action::Language;
             }

@@ -36,6 +36,22 @@ impl KeyboardLayout {
     pub const ALL: [KeyboardLayout; 9] =
         [Self::En, Self::De, Self::Da, Self::No, Self::Sv, Self::Ru, Self::Uk, Self::Ar, Self::He];
 
+    /// The layout for interface language `code` (a tag like `ru` or
+    /// `nb-NO`), None when Verso has none or it is English's.
+    pub fn for_language(code: &str) -> Option<Self> {
+        let base = code.split(['-', '_']).next().unwrap_or(code).to_ascii_lowercase();
+        Some(match base.as_str() {
+            "de" => Self::De,
+            "da" => Self::Da,
+            "nb" | "nn" | "no" => Self::No,
+            // The Swedish keys are the Finnish ones.
+            "sv" | "fi" => Self::Sv,
+            "ru" => Self::Ru,
+            "uk" => Self::Uk,
+            _ => return None,
+        })
+    }
+
     /// Its name on the Space key and in Settings.
     pub fn name(self) -> &'static str {
         match self {
