@@ -797,13 +797,7 @@ fn gcide_collector_matches_oracle() {
 /// language (`None` = all), definitely-article words are present, and
 /// every synonym `(f, l)` has `l` among the articles, `fold(f) ≠ fold(l)`,
 /// and a usable `f` (≤255 B, no NUL, no space unless the lemma has one,
-/// `f ≠ "-"`).
-///
-/// KNOWN BUG (same as `kaikki_pointer_synonyms_are_usable` below): the
-/// pointer path inserts synonyms unguarded, so a form-of entry `Run`
-/// pointing at `run` yields `("Run", "run")` — fold-equal to its lemma.
-/// The pinned example below is that minimal case.
-#[should_panic(expected = "Minimal counterexample")]
+/// `f ≠ "-"`). The example is a form-of entry `Run` pointing at `run`.
 #[tear_pbt::test]
 fn kaikki_filters_partition_languages_and_synonym_forms_are_usable() {
     use tear_pbt::prelude::*;
@@ -966,15 +960,6 @@ fn kaikki_filters_partition_languages_and_synonym_forms_are_usable() {
 /// way, and a pointer synonym must not slip past it (a target that is a
 /// case variant of the entry word folds to the word itself; `"-"` and
 /// multiword targets are scaffolding, not forms).
-///
-/// KNOWN BUG (kaikki.rs `Collector::add`/`finish`, the pointer path):
-/// pointer synonyms are inserted with no hygiene at all — a form-of entry
-/// `run` pointing at `Run` yields the synonym `("run", "Run")`, which
-/// folds to its own lemma (the writer tolerates it, but the reader's
-/// fold-equality searches then return the article twice). Minimal
-/// counterexample: `run` (form-of `Run`) + definite `Run`. Replay token
-/// from the hunt: `tpbt1_VFBCVAEAcqrbivWMFc8CAAoAAQIAAwAAAgQAAgMAAb9uznE`.
-#[should_panic(expected = "Minimal counterexample")]
 #[tear_pbt::test]
 fn kaikki_pointer_synonyms_are_usable() {
     use tear_pbt::prelude::*;
@@ -1015,6 +1000,16 @@ fn kaikki_pointer_synonyms_are_usable() {
             prop_assert!(fold(f) != fold(l), "synonym {f:?} folds to its lemma {l:?}");
             prop_assert!(f.len() <= 255 && !f.contains('\0') && f != "-", "unusable synonym form {f:?}");
             prop_assert!(l.contains(' ') || !f.contains(' '), "multiword form {f:?} for lemma {l:?}");
+        }
+        // The entry stays reachable: as a synonym, through folding, or as its
+        // own article.
+        if oracle_usable(&word) {
+            prop_assert!(
+                dict.synonyms.iter().any(|(f, _)| f == &word)
+                    || (keys.contains(target.as_str()) && fold(&word) == fold(&target))
+                    || keys.contains(word.as_str()),
+                "form-of entry {word:?} -> {target:?} vanished"
+            );
         }
         cx.collect(if dict.synonyms.iter().any(|(f, l)| f == &word && l == &target) {
             "pointer synonym formed"
