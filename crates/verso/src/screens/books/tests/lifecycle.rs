@@ -598,6 +598,15 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
         books.library.set_sleep_pictures(Pictures { ready: list.to_vec(), skipped: 0 });
         let _ = std::fs::remove_file(cache.join(sleep::LAST));
     };
+    let show_selected = |books: &mut Books, show, list: &[Ready]| {
+        store
+            .update_settings(|s| {
+                (s.sleep_show, s.sleep_order, s.sleep_picture) = (show, SleepOrder::Selected, Some("b.png".into()));
+            })
+            .unwrap();
+        books.library.set_sleep_pictures(Pictures { ready: list.to_vec(), skipped: 0 });
+        let _ = std::fs::remove_file(cache.join(sleep::LAST));
+    };
     // (Show, reading, without reader, with reader).
     let table = [
         (SleepShow::BookCover, ["cover", "cover"]),
@@ -614,6 +623,29 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
         // No ready pictures, or one that doesn't load: the cover.
         for list in [&[][..], std::slice::from_ref(&bad)] {
             show(&mut books, setting, list);
+            books.reader = None;
+            assert_eq!(shown(&mut books), "cover", "{setting:?}");
+            books.open_book(book.clone(), &t);
+            assert_eq!(shown(&mut books), "cover", "{setting:?}");
+        }
+    }
+    // Selected shows the named picture where pictures show at all, and
+    // leaves LAST unwritten; an empty list or one that doesn't load (the
+    // list below also lacks the named b.png) falls back to the cover.
+    // Present the InOrder table's last pick first, as a real sleep would,
+    // so its pending name isn't written from under Selected.
+    books.after_sleep_present();
+    for (setting, expected) in table {
+        show_selected(&mut books, setting, &ready);
+        books.reader = None;
+        let home = shown(&mut books);
+        books.open_book(book.clone(), &t);
+        let reading = shown(&mut books);
+        assert_eq!([home, reading], expected.map(|cell| if cell == "a" { "b" } else { cell }), "{setting:?}");
+        books.after_sleep_present();
+        assert!(!cache.join(sleep::LAST).exists(), "LAST is not written for Selected");
+        for list in [&[][..], std::slice::from_ref(&bad)] {
+            show_selected(&mut books, setting, list);
             books.reader = None;
             assert_eq!(shown(&mut books), "cover", "{setting:?}");
             books.open_book(book.clone(), &t);

@@ -19,8 +19,9 @@
 //! skipped, counted and logged once a session. Nothing happens while
 //! Show is Book cover, and the cache is kept then.
 //!
-//! At sleep, [`Chooser`] picks the next ready picture (a shuffled deck, or
-//! the name after the one in `cache/sleep/last`) and [`load`] reads it back.
+//! At sleep, [`Chooser`] picks the next ready picture (a shuffled deck, the
+//! name after the one in `cache/sleep/last`, or the one the user selected)
+//! and [`load`] reads it back.
 
 use super::Stamp;
 use super::covers::{self, CoverImage};
@@ -470,8 +471,10 @@ fn letterbox(image: CoverImage, alpha: Option<GrayImage>, w: u32, h: u32) -> Pic
 /// random order and shows every picture once before dealing again; a new
 /// deck never starts with the picture just shown, and a changed list deals a
 /// new one. In order shows the name after the last one shown, wrapping, and
-/// starts from the first when that name is missing or gone. Nothing of the
-/// deck is saved.
+/// starts from the first when that name is missing or gone. Selected shows
+/// the one ready picture with the selected name, or none; it leaves the
+/// deck, the last shown and the rng untouched, so Shuffle and In order
+/// resume undisturbed. Nothing of the deck is saved.
 pub struct Chooser {
     /// Names still to show, the next one last.
     deck: Vec<String>,
@@ -492,10 +495,21 @@ impl Default for Chooser {
 
 impl Chooser {
     /// The next picture of `ready` (in natural order), or none when there
-    /// are none. `last` is the name in order shown last.
-    pub fn next<'a>(&mut self, ready: &'a [Ready], order: SleepOrder, last: Option<&str>) -> Option<&'a Ready> {
+    /// are none. `last` is the name in order shown last; `selected` is the
+    /// name `Selected` shows.
+    pub fn next<'a>(
+        &mut self,
+        ready: &'a [Ready],
+        order: SleepOrder,
+        last: Option<&str>,
+        selected: Option<&str>,
+    ) -> Option<&'a Ready> {
         if ready.is_empty() {
             return None;
+        }
+        if order == SleepOrder::Selected {
+            // Before the shared tail: no deck, shown or rng is touched.
+            return ready.iter().find(|r| Some(r.name.as_str()) == selected);
         }
         let name = match order {
             SleepOrder::InOrder => {
@@ -509,6 +523,7 @@ impl Chooser {
                 }
                 self.deck.pop()?
             }
+            SleepOrder::Selected => unreachable!("handled above"),
         };
         self.shown = Some(name.clone());
         ready.iter().find(|r| r.name == name)
@@ -784,7 +799,7 @@ mod tests {
         let mut chooser = Chooser::default();
         let mut shown = Vec::new();
         for _ in 0..names.len() * 40 {
-            shown.push(chooser.next(&list, SleepOrder::Shuffle, None).unwrap().name.clone());
+            shown.push(chooser.next(&list, SleepOrder::Shuffle, None, None).unwrap().name.clone());
         }
         for deck in shown.chunks(names.len()) {
             let mut deck = deck.to_vec();
@@ -794,13 +809,13 @@ mod tests {
         assert!(shown.windows(2).all(|w| w[0] != w[1]), "{shown:?}");
         // Two pictures alternate; a changed list deals again from it.
         let two = ready(&["x", "y"]);
-        let mut last = chooser.next(&two, SleepOrder::Shuffle, None).unwrap().name.clone();
+        let mut last = chooser.next(&two, SleepOrder::Shuffle, None, None).unwrap().name.clone();
         for _ in 0..20 {
-            let next = chooser.next(&two, SleepOrder::Shuffle, None).unwrap().name.clone();
+            let next = chooser.next(&two, SleepOrder::Shuffle, None, None).unwrap().name.clone();
             assert_ne!(next, last);
             last = next;
         }
-        assert!(chooser.next(&[], SleepOrder::Shuffle, None).is_none());
+        assert!(chooser.next(&[], SleepOrder::Shuffle, None, None).is_none());
     }
 
     #[test]
@@ -812,11 +827,38 @@ mod tests {
         }
         let list = done(Sleep::default().pass(&store, &|_| false)).ready;
         let mut chooser = Chooser::default();
-        let mut next = |last| chooser.next(&list, SleepOrder::InOrder, last).unwrap().name.clone();
+        let mut next = |last| chooser.next(&list, SleepOrder::InOrder, last, None).unwrap().name.clone();
         assert_eq!(next(None), "a.png");
         assert_eq!(next(Some("a.png")), "B2.png");
         assert_eq!(next(Some("B2.png")), "b10.png");
         assert_eq!(next(Some("b10.png")), "a.png");
         assert_eq!(next(Some("gone.png")), "a.png");
+    }
+
+    #[test]
+    fn selected_shows_the_named_picture_and_leaves_the_deck_alone() {
+        let list = ready(&["a", "b", "c"]);
+        let mut chooser = Chooser::default();
+        let before = chooser.next(&list, SleepOrder::Shuffle, None, None).unwrap().name.clone();
+        let state = (chooser.deck.clone(), chooser.shown.clone(), chooser.rng, chooser.dealt.clone());
+        assert_eq!(
+            chooser.next(&list, SleepOrder::Selected, None, Some("c")).unwrap().name,
+            "c",
+            "the named ready picture"
+        );
+        assert_eq!(
+            (chooser.deck.clone(), chooser.shown.clone(), chooser.rng, chooser.dealt.clone()),
+            state,
+            "a selected pick leaves the deck, shown and rng untouched"
+        );
+        assert!(chooser.next(&list, SleepOrder::Selected, None, Some("gone")).is_none(), "an unmatched name");
+        assert!(chooser.next(&list, SleepOrder::Selected, None, None).is_none(), "an unset name");
+        assert!(chooser.next(&[], SleepOrder::Selected, None, Some("c")).is_none(), "an empty list");
+        // Shuffle resumes where its deck left off: the rest of it comes out,
+        // none of it the pre-Selected picture. (A later fresh deal avoids
+        // whatever was shown last then, as the shuffle test above covers.)
+        let rest: Vec<_> =
+            (0..2).map(|_| chooser.next(&list, SleepOrder::Shuffle, None, None).unwrap().name.clone()).collect();
+        assert!(rest.iter().all(|name| name != &before) && rest[0] != rest[1], "{rest:?}");
     }
 }

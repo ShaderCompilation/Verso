@@ -157,6 +157,10 @@ pub struct Settings {
     pub sleep_show: SleepShow,
     /// Which sleep picture comes next.
     pub sleep_order: SleepOrder,
+    /// The sleep picture `Selected` always shows, by file name; unset
+    /// until one is picked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sleep_picture: Option<String>,
     /// How sleep pictures meet the screen's shape.
     pub sleep_fit: SleepFit,
     /// How the sleep screen's book cover meets the screen's shape: Fit by
@@ -277,6 +281,7 @@ impl Default for Settings {
             transfer_code: true,
             sleep_show: SleepShow::default(),
             sleep_order: SleepOrder::default(),
+            sleep_picture: None,
             sleep_fit: SleepFit::default(),
             sleep_cover_fit: SleepFit::Fit,
             sleep_background: SleepBackground::default(),
@@ -470,6 +475,8 @@ pub enum SleepOrder {
     Shuffle,
     /// By file name, in natural order.
     InOrder,
+    /// Always the one picture `sleep_picture` names.
+    Selected,
 }
 /// How a sleep picture meets the screen's shape.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -651,6 +658,25 @@ mod tests {
             (SleepShow::BookCover, SleepOrder::Shuffle, SleepFit::Fill, SleepBackground::Transparent)
         );
         assert_eq!(settings.sleep_cover_fit, SleepFit::Fit, "sleep covers keep their bars by default");
+        assert_eq!(settings.sleep_picture, None, "no picture is selected in an old file");
+        // Selected with a name round-trips; unset is omitted.
+        settings.sleep_order = SleepOrder::Selected;
+        settings.sleep_picture = Some("cat.png".into());
+        let json = serde_json::to_string(&settings)?;
+        assert!(
+            json.contains(r#""sleep_order":"selected""#) && json.contains(r#""sleep_picture":"cat.png""#),
+            "{json}"
+        );
+        let restored: Settings = serde_json::from_str(&json)?;
+        assert_eq!((restored.sleep_order, restored.sleep_picture), (SleepOrder::Selected, Some("cat.png".into())));
+        assert!(!serde_json::to_string(&Settings::default())?.contains("sleep_picture"));
+        // An unknown order (a hand-edited typo, or a rollback to a build
+        // without Selected) falls back to Shuffle, its neighbours kept.
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"sleep_order":"bogus","sleep_picture":"cat.png","page_flash":7}"#)?;
+        let s = read_settings(&path).unwrap();
+        assert_eq!((s.sleep_order, s.sleep_picture, s.page_flash), (SleepOrder::Shuffle, Some("cat.png".into()), 7));
         // Covers is disabled: a saved choice reads as Stack.
         let mut covers: Settings = serde_json::from_str(r#"{"folder_preview":"covers"}"#)?;
         covers.normalize();

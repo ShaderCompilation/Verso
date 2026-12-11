@@ -35,9 +35,13 @@ impl Books {
         let pictures = self.library.sleep_pictures();
         let last = match order {
             SleepOrder::InOrder => std::fs::read_to_string(self.store.sleep_cache_dir().join(sleep::LAST)).ok(),
-            SleepOrder::Shuffle => None,
+            SleepOrder::Shuffle | SleepOrder::Selected => None,
         };
-        let ready = self.sleep_chooser.next(&pictures.ready, order, last.as_deref().map(str::trim))?;
+        let selected = match order {
+            SleepOrder::Selected => settings.sleep_picture.as_deref(),
+            SleepOrder::Shuffle | SleepOrder::InOrder => None,
+        };
+        let ready = self.sleep_chooser.next(&pictures.ready, order, last.as_deref().map(str::trim), selected)?;
         if order == SleepOrder::InOrder {
             self.sleep_shown = Some(ready.name.clone());
         }
