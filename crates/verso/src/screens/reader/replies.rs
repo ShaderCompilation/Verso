@@ -450,8 +450,7 @@ impl Reader {
             // mode landing after the switch (no layout for the new mode
             // running yet, so `pdf_changed`'s anchor stands) must not move
             // the anchor back to its own part.
-            let panels_switched = !layout_changed
-                && self.pdf.as_ref().is_some_and(|v| v.panels) != self.shown.as_ref().is_some_and(|p| p.panels);
+            let panels_switched = !layout_changed && self.panels_on() != self.shown.as_ref().is_some_and(|p| p.panels);
             self.anchor = if panels_switched { pdf::position(page.number, 0) } else { page.position.clone() };
         }
         if let Some((request, _, rects)) = self.highlight_found.take_if(|(r, at, _)| {
@@ -496,7 +495,7 @@ impl Reader {
             // flash (the page's first part keeps today's comic refresh, a
             // `Clean` full flash in light mode); the flash cadence counts
             // the step as any turn.
-            let within_page = self.pdf.as_ref().is_some_and(|v| v.panels) && shown_page == Some(page.number);
+            let within_page = self.panels_on() && shown_page == Some(page.number);
             let mode = self.refresh.turn(page.images && !within_page, chapter_start, cx.dark, cx.now);
             // Only a plain turn: flashes stay as they are.
             if mode == RefreshMode::Page

@@ -74,6 +74,11 @@ impl Reader {
         self.overlay =
             Overlay::Text(Box::new(TextSheet::new(t, self.screen, &self.settings.typography, self.store.l10n())));
     }
+    /// Whether Panels view is on: saved on and the book a comic (`panels`
+    /// on a PDF acts as off, as on `verso-book`).
+    pub(super) fn panels_on(&self) -> bool {
+        self.kind() == BookKind::Comic && self.pdf.as_ref().is_some_and(|v| v.panels)
+    }
     /// A PDF's Page view sheet, in place of the text sheet. A comic's sheet
     /// also offers Panels and the Right to left switch (on from ComicInfo
     /// unless the saved view overrides it).

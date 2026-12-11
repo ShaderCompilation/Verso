@@ -408,6 +408,7 @@ fn a_long_press_zooms_into_the_pressed_panel_and_back_out() {
 fn a_panel_step_within_a_page_does_not_flash_but_a_new_page_does() {
     let theme = Theme::for_dpi(150);
     let (mut r, _commands) = test_reader("pdf-panels-refresh");
+    r.book_path = Some("comic.cbz".into());
     r.refresh = Refresh::new(0);
     let panels = PdfView { panels: true, ..PdfView::default() };
     let page = |number, part, parts| {
@@ -449,6 +450,14 @@ fn a_panel_step_within_a_page_does_not_flash_but_a_new_page_does() {
         r.display(page(3, 2, 3), cx)
     });
     assert!(forced.iter().any(|u| u.mode == RefreshMode::Clean), "Panels off: the image flash is back: {forced:?}");
+    // `panels` saved on a PDF acts as off: its image parts flash as before.
+    r.book_path = Some("book.pdf".into());
+    r.pdf = Some(panels.clone());
+    r.turn_pending = true;
+    let mut pdf_page = (*page(3, 1, 3)).clone();
+    pdf_page.panels = false;
+    let (forced, _) = refreshes(&theme, |cx| r.display(Arc::new(pdf_page), cx));
+    assert!(forced.iter().any(|u| u.mode == RefreshMode::Clean), "a PDF's parts flash: {forced:?}");
     remove_store("pdf-panels-refresh");
 }
 

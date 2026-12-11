@@ -243,7 +243,10 @@ pub fn page_parts(
             .map(|p| {
                 let (px0, py0) = (p.left * pw, p.top * ph);
                 let (pbw, pbh) = ((p.right - p.left) * pw, (p.bottom - p.top) * ph);
-                let scale = (vw as f32 / pbw).min(vh as f32 / pbh).min(whole * MAX_PANEL_ZOOM).max(whole);
+                // No floor at `whole`: a panel inside the cropped page fits at
+                // least that large anyway, and one bleeding past the crop
+                // (taken from other pages) must fit whole, not be cut off.
+                let scale = (vw as f32 / pbw).min(vh as f32 / pbh).min(whole * MAX_PANEL_ZOOM);
                 let (w, h) = (round(pbw * scale).clamp(1, vw), round(pbh * scale).clamp(1, vh));
                 let src = Rect::new(round(px0 * scale), round(py0 * scale), w, h);
                 Part { scale, src, at: Point::new((vw - w) / 2, (vh - h) / 2) }
@@ -962,7 +965,8 @@ impl PdfDocument {
             metadata: None,
         };
         if d.comic {
-            d.comic_rtl = crate::library::comic::read_metadata(path).ok().and_then(|m| m.page_progression);
+            // The metadata `Reply::Opened` carries anyway, read once.
+            d.comic_rtl = Document::metadata(&mut d).page_progression;
         }
         d.set_contrast(d.view.contrast);
         if d.view.boxes.is_none_or(|c| c.pages != pages) {
@@ -1635,6 +1639,14 @@ mod tests {
         assert!(parts[1].src.w < 600 && parts[1].src.h < 800, "tiny panel is capped, centred: {:?}", parts[1]);
         // Panels are parts whatever the underlying view.
         assert_eq!(page_parts(LETTER, None, View::Width, &panels, false, (600, 800)).len(), 3);
+        // A panel wider than the cropped page (art bleeding past a crop
+        // taken from other pages) fits whole instead of losing its right side.
+        let crop = CropBox { left: 0.1, top: 0.1, right: 0.9, bottom: 0.9 };
+        let bleed = CropBox { left: 0.0, top: 0.4, right: 1.0, bottom: 0.6 };
+        let [part] = page_parts(LETTER, Some(crop), View::Page, &[bleed], false, (600, 800))[..] else {
+            panic!("one part")
+        };
+        assert_eq!((part.src.x, part.src.w), (0, (LETTER.0 * part.scale).round() as i32), "{part:?}");
     }
 
     #[test]
