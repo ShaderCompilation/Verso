@@ -1000,6 +1000,12 @@ Two pages are worth a note:
   Inter. If the font's file is gone, for example after you remove a font
   pack, Verso uses Inter and the row says so. It uses your font again when the
   file comes back. Thin fonts can be hard to read at small sizes on e-ink.
+- **Advanced** has **Stop the Kindle Store** (off by default). While Verso
+  runs, Verso already turns off several of Amazon's background services to
+  free memory, and brings them back when you leave. This switch also turns off
+  the Kindle Store's helper, which frees about 10 MB more. The change takes
+  effect the next time you start Verso. The Store works again as soon as you
+  exit.
 - **Wi-Fi & transfer** has Wi-Fi, Automatic Wi-Fi, Wi-Fi transfer and the **SSH
   server**. The SSH server is Dropbear with `sftp-server`, on port 2222. It
   accepts only key logins, with the keys in
