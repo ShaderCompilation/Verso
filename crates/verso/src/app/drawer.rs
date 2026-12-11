@@ -137,7 +137,7 @@ impl App {
                 services.store.has_page_buttons().then_some(settings.swap_page_buttons),
             )
             .with_sync(&self.theme, settings.progress_sync.on)
-            .with_auto_brightness(&self.theme, services.store.has_light_sensor().then_some(settings.auto_brightness)),
+            .with_auto_brightness(&self.theme, services.store.has_light_sensor().then_some(self.auto_brightness)),
         );
         self.needs_redraw = true;
     }

@@ -203,14 +203,9 @@ impl TopDrawer {
         let light_parts = self.layout.sliders.first().map(|row| row_parts_auto(t, *row, wide, has_auto));
         for ((icon, label, slider, auto), row) in rows.into_iter().zip(&self.layout.sliders) {
             let Some(slider) = slider else { continue };
-            let mut parts = if auto { light_parts.unwrap() } else { row_parts(t, *row, wide) };
-            if !auto
-                && let Some(light) = &light_parts
-                && light.auto.is_some()
-            {
-                // Warmth's slider ends where Light's does.
-                parts.slider.w = light.slider.right() - parts.slider.x;
-            }
+            // The slider draws in the rect `place` gave it (Warmth's aligned
+            // with Light's there); only the icon, label and value come from here.
+            let parts = if auto { light_parts.unwrap() } else { row_parts(t, *row, wide) };
             cx.icon(icon, parts.icon, t.mm(3.7), INK);
             cx.line(&label, t.body, parts.label, HAlign::Left);
             slider.draw(cx);

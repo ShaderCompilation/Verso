@@ -285,9 +285,10 @@ impl TopDrawer {
             if let Some(s) = slider {
                 let parts = if i == 0 && has_auto {
                     row_parts_auto(t, row, wide, true)
-                } else if i == 1 && has_auto {
-                    // Warmth's slider ends where Light's does (the value
-                    // keeps its place at the row's right end).
+                } else if i == 1 && has_auto && row.x == rows[0].x {
+                    // Stacked rows: Warmth's slider ends where Light's does
+                    // (the value keeps its place at the row's right end).
+                    // Side by side (wide) it keeps its own row's slider.
                     let mut parts = row_parts(t, row, wide);
                     let light = row_parts_auto(t, rows[0], wide, true);
                     parts.slider.w = light.slider.right() - parts.slider.x;

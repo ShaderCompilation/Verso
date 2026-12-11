@@ -365,15 +365,24 @@ fn the_auto_button_shows_only_with_a_sensor_and_a_frontlight_and_fits() {
         let hit = d.auto_button_hit();
         assert!(hit.w >= t.target && hit.h >= t.target, "{hit:?} tap rect at least a target");
         assert!(hit.intersect(&auto).is_some(), "the tap rect covers the button");
+        for s in [d.light.as_ref(), d.warmth.as_ref()].into_iter().flatten() {
+            assert!(hit.intersect(&s.bounds()).is_none(), "{screen:?}: tap rect {hit:?} clear of {:?}", s.bounds());
+        }
         assert_eq!(auto.right(), light_row.right(), "{auto:?} at the row's right end");
         assert!(light_row.contains_rect(&auto), "{auto:?} drawn inside the row {light_row:?}");
         assert!(parts.value.right() <= auto.x, "clear of the value");
         assert!(parts.slider.right() <= parts.value.x, "clear of the slider");
-        // Warmth's slider ends where Light's does (its value keeps the row's end).
+        // Stacked, Warmth's slider ends where Light's does (its value keeps
+        // the row's end); side by side (wide) it keeps its own row's slider.
         let warmth_row = d.layout().sliders[1];
         let wparts = row_parts(&t, warmth_row, wide);
         let placed = d.warmth.as_ref().unwrap().rect();
-        assert_eq!(placed.right(), parts.slider.right(), "warmth aligns: {placed:?} vs {:?}", parts.slider);
+        if wide {
+            assert_eq!(placed, wparts.slider, "{screen:?}: warmth keeps its row");
+        } else {
+            assert_eq!(placed.right(), parts.slider.right(), "warmth aligns: {placed:?} vs {:?}", parts.slider);
+            assert_eq!(placed.x, wparts.slider.x);
+        }
         assert_eq!(wparts.value.right(), warmth_row.right(), "warmth value at the end");
         // A tap toggles and reports.
         assert_eq!(tap(&mut d, auto.center()), Some(DrawerEvent::AutoBrightness(true)));

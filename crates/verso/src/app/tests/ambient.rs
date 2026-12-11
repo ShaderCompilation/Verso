@@ -188,3 +188,24 @@ fn the_auto_button_tap_saves_resets_and_requests_the_platform() {
     assert_eq!(d.app.drawer.as_ref().unwrap().auto_brightness_on(), Some(false), "and the button turned off in place");
     d.app.on_gesture(Gesture::Tap(p));
 }
+
+#[test]
+fn a_drawer_opened_before_the_startup_reading_gets_the_auto_button_showing_the_apps_state() {
+    // Auto on in the app but not in the saved settings (as after a failed
+    // save): the button shows what the app does.
+    let mut d = drawer_app(true, true);
+    d.app.set_auto_brightness(true);
+    tap(&mut d.app, Point::new(300, 600));
+    assert_eq!(d.app.drawer.as_ref().unwrap().auto_brightness_on(), None, "no probe yet: no button");
+    d.app.set_initial_frontlight(StartupLight {
+        light: Some(Frontlight { brightness: 12, warmth: Some(4) }),
+        sensor: true,
+    });
+    let drawer = d.app.drawer.as_ref().unwrap();
+    assert!(drawer.auto_button_rect().is_some(), "the probe landed: the button shows");
+    assert_eq!(drawer.auto_brightness_on(), Some(true));
+    // Reopened, it still shows the app's state, not the saved one.
+    d.app.drawer = None;
+    tap(&mut d.app, Point::new(300, 600));
+    assert_eq!(d.app.drawer.as_ref().unwrap().auto_brightness_on(), Some(true));
+}

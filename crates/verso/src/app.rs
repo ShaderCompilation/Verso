@@ -1408,6 +1408,11 @@ impl App {
             && let Some(services) = &self.services
         {
             services.store.set_has_light_sensor();
+            // A drawer opened before the probe landed gets its Auto button.
+            if let Some(drawer) = self.drawer.take() {
+                self.drawer = Some(drawer.with_auto_brightness(&self.theme, Some(self.auto_brightness)));
+                self.needs_redraw = true;
+            }
         }
         if self.frontlight.is_none()
             && let Some(light) = reading.light
