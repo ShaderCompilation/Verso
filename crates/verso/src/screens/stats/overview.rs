@@ -649,13 +649,12 @@ struct Chart {
 
 impl Chart {
     fn title(&self, l10n: L10n) -> Cow<'static, str> {
-        let key = match self.span {
+        l10n.t(match self.span {
             Span::Week => "stats-chart-daily",
             Span::Month => "stats-chart-weekly",
             Span::Year => "stats-chart-monthly",
             Span::AllTime => "stats-chart-yearly",
-        };
-        l10n.t(key)
+        })
     }
 
     /// The dashed goal line shows on a week's days, in minutes.
