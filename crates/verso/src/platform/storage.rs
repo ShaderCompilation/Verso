@@ -20,6 +20,12 @@ pub struct DevicePaths {
     pub install_root: Option<PathBuf>,
     /// The library folders before the user changes them.
     pub library_folders: Vec<PathBuf>,
+    /// Folders of `storage` that belong to the device or to apps, lowercase:
+    /// the library scan and setup's discovery skip them when a library folder
+    /// is the storage root itself (`library::discovery::is_app_folder`).
+    /// Elsewhere such names are ordinary folders, as the Kindle's are on a
+    /// Kobo, whose library is the whole storage.
+    pub app_folders: &'static [&'static str],
     /// The folder picker never goes above `browse_root` and starts at
     /// `browse_start`.
     pub browse_root: PathBuf,
@@ -91,13 +97,15 @@ fn device() -> DevicePaths {
 /// the library is the whole storage, whose dot folders the scan skips.
 /// Components install relative to `.adds`, so `verso/` is that folder.
 #[cfg(any(feature = "kobo", test))]
-fn kobo(onboard: &Path) -> DevicePaths {
+pub(crate) fn kobo(onboard: &Path) -> DevicePaths {
     let adds = onboard.join(".adds");
     let verso = adds.join("verso");
     DevicePaths {
         storage: Some(onboard.into()),
         install_root: Some(adds.clone()),
         library_folders: vec![onboard.into()],
+        // Its apps keep to dot folders, which the scan skips anyway.
+        app_folders: &["fonts", "lost+found"],
         browse_root: onboard.into(),
         browse_start: onboard.into(),
         data: verso.join("data"),
@@ -118,6 +126,22 @@ fn kobo(onboard: &Path) -> DevicePaths {
     }
 }
 
+/// The Kindle's own and its apps' folders in `/mnt/us`.
+#[cfg(not(feature = "kobo"))]
+const KINDLE_APP_FOLDERS: [&str; 11] = [
+    "system",
+    "extensions",
+    "koreader",
+    "verso",
+    "fonts",
+    "audible",
+    "voice",
+    "screenshots",
+    "lost+found",
+    "mrpackages",
+    "libkh",
+];
+
 #[cfg(feature = "kindle")]
 fn device() -> DevicePaths {
     let us = Path::new("/mnt/us");
@@ -125,6 +149,7 @@ fn device() -> DevicePaths {
         storage: Some(us.into()),
         install_root: (!cfg!(test)).then(|| us.into()),
         library_folders: vec![us.join("documents")],
+        app_folders: &KINDLE_APP_FOLDERS,
         browse_root: us.into(),
         browse_start: us.into(),
         data: us.join("verso/data"),
@@ -159,6 +184,8 @@ fn device() -> DevicePaths {
         library_folders: vec![storage.as_ref().map_or_else(|| repo.join("testbooks"), |s| s.join("documents"))],
         storage,
         install_root: None,
+        // `$VERSO_STORAGE` plays the Kindle's storage.
+        app_folders: &KINDLE_APP_FOLDERS,
         browse_root: "/".into(),
         browse_start: home.unwrap_or_else(|| "/".into()),
         data: data_home.join("verso"),
@@ -221,6 +248,7 @@ mod tests {
         let p = kobo(onboard);
         assert_eq!(p.storage.as_deref(), Some(onboard));
         assert_eq!(p.library_folders, [onboard]);
+        assert!(!p.app_folders.contains(&"extensions"), "the Kindle's folder names are the user's on a Kobo");
         assert_eq!((p.browse_root.as_path(), p.browse_start.as_path()), (onboard, onboard));
         let verso = Path::new("/mnt/onboard/.adds/verso");
         for dir in [&p.data, &p.wordforms, &p.dictionary_downloads, &p.engine_data, &p.cache, &p.sleep, &p.sleep_cache]

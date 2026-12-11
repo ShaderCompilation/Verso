@@ -64,7 +64,7 @@ pub(super) fn fingerprint_status(path: &Path, result: Result<String>, errors: &m
 /// Book files below `root`. Text files are checked by name here; their size
 /// is checked once `scan_roots` has read it, so listing stats nothing. When
 /// the library folder is the storage root itself (`storage_root`), the
-/// Kindle's and the apps' own folders in it are skipped as setup's discovery
+/// device's and the apps' own folders in it are skipped as setup's discovery
 /// skips them, so Verso's reports and KOReader's files never become books.
 /// Anywhere else they are the user's folders: `documents/KOReader` holds
 /// books.
