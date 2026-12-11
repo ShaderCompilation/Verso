@@ -15,6 +15,11 @@
 //!   only), each part is one detected panel ([`panels`]), zoomed into the
 //!   viewport and capped at [`MAX_PANEL_ZOOM`] times the whole-page scale;
 //!   a page without panels is one `Page` part. See [`page_parts`].
+//!   Panels are found only while Panels is on or for a long-press, once
+//!   per page and direction, and kept in memory with the document.
+//! - **Direction:** a comic reads right to left when its `PdfView` says so,
+//!   or else its ComicInfo `Manga` is `YesAndRightToLeft`; that orders
+//!   panels and puts the right half first in `Columns`.
 //! - **Positions:** `pdf:<page>` or `pdf:<page>.<part>` (0-based), the same
 //!   for any view, crop or screen. A part that no longer exists reads as the
 //!   page's first.
