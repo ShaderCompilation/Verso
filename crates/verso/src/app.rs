@@ -1359,12 +1359,9 @@ impl App {
             }
             Action::Orientation(o) => self.lock_orientation(o),
             Action::DarkMode(dark) => self.switch_dark(dark),
-            Action::DarkRefresh(dark) => {
-                self.dark_refresh_request = Some(dark);
-                if self.dark_mode() {
-                    self.refresh_all(RefreshMode::Full);
-                }
-            }
+            // Only the waveforms change, from the next frame: the pixels on
+            // screen stay right, so nothing flashes.
+            Action::DarkRefresh(dark) => self.dark_refresh_request = Some(dark),
             Action::AutoRotate(mode) => self.auto_rotate_changed(mode),
             Action::UiFont(font) => {
                 self.relayout_blocked = false;
