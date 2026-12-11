@@ -1024,6 +1024,33 @@ impl PdfDocument {
         found
     }
 
+    /// The index of the panel of page `page` under `point` (fractions of
+    /// the page), or the nearest panel's when the point is in a gutter;
+    /// None when the page has no panels, or the point is off the page.
+    /// `rtl` orders the panels.
+    pub fn panel_at(&mut self, page: usize, point: (f32, f32), rtl: bool) -> Option<usize> {
+        let boxes = self.panels(page, rtl);
+        let (x, y) = point;
+        if boxes.is_empty() || !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+            return None;
+        }
+        let inside = |b: &CropBox| b.left <= x && x <= b.right && b.top <= y && y <= b.bottom;
+        if let Some(i) = boxes.iter().position(inside) {
+            return Some(i);
+        }
+        // In a gutter: the nearest box, by the gap to it.
+        boxes
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let dx = (b.left - x).max(x - b.right).max(0.0);
+                let dy = (b.top - y).max(y - b.bottom).max(0.0);
+                (i, dx * dx + dy * dy)
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+
     /// The parts of page `page` in the current view. With Panels on a comic
     /// they are its panels (left to right until Phase 4's direction); `panels`
     /// on a PDF acts as off, and Page, Width and Columns never detect.
@@ -1087,6 +1114,35 @@ impl PdfDocument {
         let part = parts.get(part).or(parts.first()).context("page without parts")?;
         let (x, y) = (self.viewport.x + part.at.x, self.viewport.y + part.at.y);
         Ok(part_rects(part, boxes).into_iter().map(|r| Rect { x: r.x + x, y: r.y + y, ..r }).collect())
+    }
+
+    /// Where the current part is drawn: its screen offset (viewport plus
+    /// its placement), its source rectangle, and its scale. None when the
+    /// page has no parts.
+    pub fn drawn_part(&mut self) -> Option<(i32, i32, Rect, f32)> {
+        let parts = self.parts(self.page).ok()?;
+        let part = parts.get(self.part().0)?;
+        Some((self.viewport.x + part.at.x, self.viewport.y + part.at.y, part.src, part.scale))
+    }
+
+    /// The index of the panel a long-press at screen point `at` landed on,
+    /// on part `part` of page `page` as shown: mapped back through the
+    /// viewport offset and the part's `at`, `src` and scale (the inverse
+    /// of `hit_rects`). The nearest panel when the point is in a gutter;
+    /// None when the page has no panels, or the press is off the page.
+    pub fn panel_at_screen(&mut self, page: usize, part: usize, at: Point, rtl: bool) -> Option<usize> {
+        let parts = self.parts(page).ok()?;
+        let part = parts.get(part).or_else(|| parts.first())?;
+        let drawn = Rect::new(self.viewport.x + part.at.x, self.viewport.y + part.at.y, part.src.w, part.src.h);
+        if !drawn.contains(at) {
+            return None;
+        }
+        let (pw, ph) = self.size(page).ok()?;
+        let point = (
+            (part.src.x as f32 + (at.x - drawn.x) as f32) / part.scale / pw,
+            (part.src.y as f32 + (at.y - drawn.y) as f32) / part.scale / ph,
+        );
+        self.panel_at(page, point, rtl)
     }
 
     /// `dark`: a comic's part is drawn pre-flipped, so the screen shows it
@@ -1559,6 +1615,59 @@ mod tests {
         // Panels off again: Page parts, one per page.
         d.set_view(PdfView { panels: false, ..PdfView::default() });
         assert_eq!(d.parts(0).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_long_press_maps_back_to_its_panel_and_the_nearest_in_a_gutter() {
+        let mut d = open("panels.cbz", View::Page, (600, 800));
+        let boxes = d.panels(0, false);
+        assert_eq!(boxes.len(), 9, "the 3x3 grid");
+        // A point inside a panel is that panel's index; one in a gutter is
+        // the nearest panel's; one off the page is none.
+        let centre = |b: &CropBox| ((b.left + b.right) / 2.0, (b.top + b.bottom) / 2.0);
+        for (i, b) in boxes.iter().enumerate() {
+            assert_eq!(d.panel_at(0, centre(b), false), Some(i), "panel {i}");
+        }
+        let (_, gy) = centre(&boxes[0]);
+        let gutter = (boxes[0].right + boxes[1].left) / 2.0;
+        assert!(gutter > boxes[0].right && gutter < boxes[1].left, "between panels 0 and 1");
+        assert_eq!(d.panel_at(0, (gutter, gy), false), Some(0), "nearer panel 0");
+        let gutter = boxes[0].right * 0.25 + boxes[1].left * 0.75;
+        assert_eq!(d.panel_at(0, (gutter, gy), false), Some(1), "nearer panel 1");
+        assert_eq!(d.panel_at(0, (-0.1, 0.5), false), None, "off the page");
+        assert_eq!(d.panel_at(0, (1.1, 0.5), false), None, "off the page");
+        // The splash page has no panels: none anywhere.
+        assert_eq!(d.panel_at(3, (0.5, 0.5), false), None);
+        // Screen points map through the viewport and the part, as drawn.
+        let (pw, ph) = d.size(0).unwrap();
+        let part = d.parts(0).unwrap()[0];
+        let drawn = Rect::new(d.viewport.x + part.at.x, d.viewport.y + part.at.y, part.src.w, part.src.h);
+        let on = |fx: f32, fy: f32| {
+            Point::new(
+                drawn.x + (fx * pw * part.scale - part.src.x as f32) as i32,
+                drawn.y + (fy * ph * part.scale - part.src.y as f32) as i32,
+            )
+        };
+        for (i, b) in boxes.iter().enumerate() {
+            let (fx, fy) = centre(b);
+            assert_eq!(d.panel_at_screen(0, 0, on(fx, fy), false), Some(i), "screen panel {i}");
+        }
+        // A gutter point on screen still picks the nearest panel.
+        assert_eq!(d.panel_at_screen(0, 0, on(gutter, gy), false), Some(1));
+        // Off the drawn part (in the bars' margin) is none.
+        assert_eq!(d.panel_at_screen(0, 0, Point::new(0, 0), false), None);
+        // Width parts map through their own slice too.
+        d.set_view(PdfView { view: View::Width, ..d.view().clone() });
+        let parts = d.parts(0).unwrap();
+        let last = parts.len() - 1;
+        let part = parts[last];
+        let drawn = Rect::new(d.viewport.x + part.at.x, d.viewport.y + part.at.y, part.src.w, part.src.h);
+        let (fx, fy) = centre(&boxes[8]);
+        let p = Point::new(
+            drawn.x + (fx * d.size(0).unwrap().0 * part.scale - part.src.x as f32) as i32,
+            drawn.y + (fy * d.size(0).unwrap().1 * part.scale - part.src.y as f32) as i32,
+        );
+        assert_eq!(d.panel_at_screen(0, last, p, false), Some(8), "the last Width part");
     }
 
     #[test]

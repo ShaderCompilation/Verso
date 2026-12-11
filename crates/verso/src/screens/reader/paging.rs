@@ -301,6 +301,71 @@ impl Reader {
         self.worker.send(Command::Image(request));
         true
     }
+    /// A long-press on a comic page: in Panels it goes back to the
+    /// underlying view at once; otherwise it asks the book thread which
+    /// detected panel is under the press (detection runs there, off the
+    /// UI thread, where the part geometry that maps the point back is).
+    /// False when there is nothing to do: not a comic, a layout under
+    /// way, or the press is off the drawn page.
+    pub(super) fn panel_long_press(&mut self, p: crate::geom::Point) -> bool {
+        if self.layout.busy() || self.kind() != BookKind::Comic {
+            return false;
+        }
+        if self.pdf.as_ref().is_some_and(|v| v.panels) {
+            let mut view = self.pdf.clone().unwrap_or_default();
+            view.panels = false;
+            self.pdf_changed(view);
+            self.panel_touch = true;
+            return true;
+        }
+        let Some(page) = self.shown.as_ref().filter(|page| page.generation == self.cache.generation) else {
+            return false;
+        };
+        let Some((at, src, _)) = page.part_at else { return false };
+        if !Rect::new(at.x, at.y, src.w, src.h).contains(p) {
+            return false;
+        }
+        self.next_panel += 1;
+        let request = PanelRequest {
+            generation: page.generation,
+            page: page.number,
+            part: page.part,
+            at: p,
+            id: self.next_panel,
+        };
+        self.panel_pending = Some(request);
+        self.panel_touch = true;
+        self.worker.send(Command::Panel(request));
+        true
+    }
+    /// The long-press's panel reply: switch Panels on at that panel, while
+    /// the page and part asked about are still shown with nothing over
+    /// them. A page without panels (None) toasts and changes nothing.
+    pub(super) fn panel_arrived(&mut self, request: PanelRequest, panel: Option<usize>, cx: &mut EventCx) {
+        if self.panel_pending.take_if(|pending| *pending == request).is_none() {
+            return;
+        }
+        let shown = self
+            .shown
+            .as_ref()
+            .is_some_and(|p| p.generation == request.generation && p.number == request.page && p.part == request.part);
+        if !shown || !matches!(self.overlay, Overlay::None) || self.selection.active() {
+            return;
+        }
+        match panel {
+            Some(part) => {
+                let mut view = self.pdf.clone().unwrap_or_default();
+                view.panels = true;
+                self.pdf_changed(view);
+                // After `pdf_changed`, whose Panels switch re-anchors to
+                // part 0: the layout it debounces goes to the pressed
+                // panel instead. (The guard in `display` keeps a stale
+                // page drawn in the other mode from moving it back.)
+                self.anchor = pdf::position(request.page, part);
+            }
+            None => cx.toast(cx.l10n.t("reader-no-panels-found"), None),
+        }
+    }
     /// The held picture opens full screen, while its page is still shown
     /// with nothing over it and no selection under way.
     pub(super) fn image_arrived(

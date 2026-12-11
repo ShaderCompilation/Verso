@@ -99,6 +99,7 @@ impl Reader {
             }
             Reply::Link { request, result } => self.link_arrived(request, result, cx),
             Reply::Image { request, result } => self.image_arrived(request, result, cx),
+            Reply::Panel { request, panel } => self.panel_arrived(request, panel, cx),
             Reply::Located { request, found } if self.pill_lookup(request) => self.pill_located(request, found, cx),
             Reply::Located { request, found } => self.offer_located(request, found, cx),
             Reply::Opening { request, result } => {

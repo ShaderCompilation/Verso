@@ -2191,6 +2191,7 @@ reader-book-fallback = Book
 reader-save-place-error = Couldn't save your place
 reader-save-text-error = Couldn't save text settings
 reader-open-picture-error = Couldn’t open this picture
+reader-no-panels-found = No panels found on this page
 reader-select-text-error = Couldn't select text
 reader-highlight-style-error = Couldn’t remember the highlight style
 reader-save-dict-set-error = Couldn’t save the dictionary set for this book

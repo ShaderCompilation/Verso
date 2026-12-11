@@ -282,6 +282,129 @@ fn switching_panels_reanchors_to_the_pages_first_part() {
 }
 
 #[test]
+fn a_long_press_zooms_into_the_pressed_panel_and_back_out() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("pdf-panel-long-press");
+    r.book_path = Some("comic.cbz".into());
+    let page_view = PdfView { view: pdf::View::Page, ..PdfView::default() };
+    let page = |panels: bool, part_at| {
+        let mut page = (*test_page(1, 2)).clone();
+        (page.position, page.panels, page.part_at) = (pdf::position(2, 0), panels, part_at);
+        Arc::new(page)
+    };
+    // The whole page drawn filling the screen, as Page view would.
+    let drawn = Some((crate::geom::Point::new(0, 0), Rect::new(0, 0, 600, 800), 1.0));
+    test_cx(&theme, |cx| {
+        r.receive(
+            Reply::Opened {
+                contents_pending: false,
+                generation: 1,
+                metadata: Default::default(),
+                toc: vec![],
+                page_map: Default::default(),
+                pages: 5,
+                current: 2,
+                part: 0,
+                lost: false,
+                pdf: Some(page_view.clone()),
+                flows: vec![],
+                starts: vec![],
+            },
+            cx,
+        );
+        r.receive(Reply::Page(page(false, drawn)), cx);
+    });
+    assert_eq!(r.shown.as_ref().map(|p| (p.number, p.part)), Some((2, 0)));
+    let _ = commands.try_iter().count();
+    // A long-press asks the book thread for the panel under it.
+    let press = crate::geom::Point::new(300, 400);
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(press), cx);
+        r.on_gesture(Gesture::LongPress(press), cx);
+    });
+    let sent: Vec<_> = commands.try_iter().collect();
+    let [Command::Panel(request)] = sent.as_slice() else { panic!("a panel query: {} commands", sent.len()) };
+    assert_eq!((request.generation, request.page, request.part, request.at), (1, 2, 0, press));
+    // Its lift is spent: no page turn.
+    test_cx(&theme, |cx| {
+        let _ = r.on_gesture(Gesture::End(press), cx);
+    });
+    assert_eq!(r.shown.as_ref().map(|p| (p.number, p.part)), Some((2, 0)), "the lift didn't turn");
+    // The reply switches Panels on at the pressed panel.
+    let request = *request;
+    test_cx(&theme, |cx| r.receive(Reply::Panel { request, panel: Some(2) }, cx));
+    assert!(r.pdf.as_ref().is_some_and(|v| v.panels), "Panels on");
+    assert_eq!(r.anchor, pdf::position(2, 2), "at the pressed panel");
+    r.layout.debounce(Instant::now() - std::time::Duration::from_secs(1));
+    test_cx(&theme, |cx| {
+        let _ = r.on_tick(cx);
+    });
+    let sent: Vec<_> = commands.try_iter().collect();
+    assert!(
+        sent.iter().any(|c| matches!(c, Command::Layout { position, pdf: Some(v), .. } if position == &pdf::position(2, 2) && v.panels)),
+        "lays out at the panel: {} commands",
+        sent.len()
+    );
+    r.persistence.flush().unwrap();
+    assert!(r.store.book("book").pdf.is_some_and(|v| v.panels), "saved");
+    // A reply whose page turned meanwhile is dropped.
+    r.layout = LayoutState::Idle { trying: false };
+    r.panel_pending = Some(PanelRequest { generation: 1, page: 2, part: 0, at: press, id: 99 });
+    r.shown = Some(page(true, Some((crate::geom::Point::new(0, 0), Rect::new(0, 0, 600, 800), 1.0))));
+    if let Some(shown) = &mut r.shown {
+        Arc::get_mut(shown).unwrap().part = 1;
+    }
+    let panels_before = r.pdf.clone();
+    test_cx(&theme, |cx| {
+        r.receive(
+            Reply::Panel {
+                request: PanelRequest { generation: 1, page: 2, part: 0, at: press, id: 99 },
+                panel: Some(3),
+            },
+            cx,
+        )
+    });
+    assert_eq!(r.pdf, panels_before, "a stale reply is dropped");
+    assert_eq!(r.anchor, pdf::position(2, 2));
+    // A page without panels: a toast, and nothing changes.
+    r.panel_pending = Some(PanelRequest { generation: 1, page: 2, part: 1, at: press, id: 100 });
+    r.pdf = Some(page_view.clone());
+    let mut toast = None;
+    let mut cx = EventCx {
+        theme: &theme,
+        screen: r.screen,
+        now: Instant::now(),
+        toast: &mut toast,
+        forced: &mut vec![],
+        needs_redraw: &mut false,
+        swipe: &mut None,
+        battery: None,
+        dark: false,
+        l10n: L10n::default(),
+    };
+    r.receive(
+        Reply::Panel { request: PanelRequest { generation: 1, page: 2, part: 1, at: press, id: 100 }, panel: None },
+        &mut cx,
+    );
+    assert!(toast.is_some(), "no panels toasts");
+    assert!(!r.pdf.as_ref().is_some_and(|v| v.panels), "Panels stays off");
+    // A long-press in Panels goes back to the previous view at part 0.
+    r.pdf = Some(PdfView { panels: true, ..page_view.clone() });
+    r.anchor = pdf::position(2, 3);
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(press), cx);
+        r.on_gesture(Gesture::LongPress(press), cx);
+    });
+    assert!(!r.pdf.as_ref().is_some_and(|v| v.panels), "Panels off");
+    assert_eq!(r.anchor, pdf::position(2, 0), "back at the first part");
+    test_cx(&theme, |cx| {
+        let _ = r.on_gesture(Gesture::End(press), cx);
+    });
+    assert_eq!(r.shown.as_ref().map(|p| (p.number, p.part)), Some((2, 1)), "the lift didn't turn");
+    remove_store("pdf-panel-long-press");
+}
+
+#[test]
 fn a_panel_step_within_a_page_does_not_flash_but_a_new_page_does() {
     let theme = Theme::for_dpi(150);
     let (mut r, _commands) = test_reader("pdf-panels-refresh");

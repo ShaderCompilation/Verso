@@ -21,8 +21,9 @@
 //! layout where the book allows it; the next full layout ends it, and any other
 //! command for that layout gets that full layout first. A prefetched page
 //! yields to a turn queued behind it (dropped; the reader asks again) and
-//! to a `Close`, `Layout`, `Contrast` or `Position` waiting behind the
-//! prefetches (see `schedule`); a `Position` drops the prefetches it overtook.
+//! to a `Close`, `Layout`, `Contrast`, `Position` or `Panel` (a long-press's
+//! panel query) waiting behind the prefetches (see `schedule`); a `Position`
+//! drops the prefetches it overtook.
 //!
 //! This file holds `Worker`, `Command`, `Reply` and the command loop
 //! (`EngineLoop`, with `schedule` picking what runs next);
@@ -41,7 +42,7 @@ use super::{
     SearchStatus, Selection, SelectionQuery, TextLine, TextShaping, TocEntry, Typography, ViewerImage,
 };
 use crate::annotations::{Annotation, Color as MarkColor, Kind, Style};
-use crate::geom::Rect;
+use crate::geom::{Point, Rect};
 use crate::gfx::{ColorMode, highlight_gray};
 use crate::library::format::BookFormat;
 use crate::lock::MutexExt;
@@ -49,8 +50,8 @@ use crate::page_layout::PageLayout;
 use crate::platform::Waker;
 use anyhow::Result;
 pub use paint::{
-    ImageRequest, LinkRequest, LocateRequest, OpeningRequest, Page, Paint, Resolved, SearchRequest, SelectionRequest,
-    SharedFonts,
+    ImageRequest, LinkRequest, LocateRequest, OpeningRequest, Page, Paint, PanelRequest, Resolved, SearchRequest,
+    SelectionRequest, SharedFonts,
 };
 use placement::{Painted, resolve_pdf, restyle, same_checks};
 pub(in crate::document) use placement::{holds, place};
@@ -122,6 +123,9 @@ pub enum Command {
     Link(LinkRequest),
     /// Decodes an image for the viewer; replies with `Reply::Image`.
     Image(ImageRequest),
+    /// Which detected panel of a comic page a long-press landed on;
+    /// replies with `Reply::Panel`.
+    Panel(PanelRequest),
     /// The page holding `position`; replies with `Reply::Located`.
     Locate {
         request: LocateRequest,
@@ -233,6 +237,12 @@ pub enum Reply {
     Image {
         request: ImageRequest,
         result: Result<ViewerImage, String>,
+    },
+    /// The panel under a long-press (`panel`: its index on the page, or
+    /// None when the page has no panels).
+    Panel {
+        request: PanelRequest,
+        panel: Option<usize>,
     },
     Opening {
         request: OpeningRequest,
@@ -791,6 +801,14 @@ impl EngineLoop {
                     self.out.send(reply);
                 }
             }
+            Command::Panel(request) => {
+                if request.generation == self.generation
+                    && let Some(Book::Pdf(d)) = &mut self.doc
+                {
+                    let panel = d.panel_at_screen(request.page, request.part, request.at, false);
+                    self.out.send(Reply::Panel { request, panel });
+                }
+            }
             Command::Locate { request, position } => {
                 if request.generation == self.generation
                     && let Some(d) = &mut self.doc
@@ -1217,7 +1235,11 @@ fn schedule(
         let yields_to = pending.iter().position(|p| !matches!(p, Command::Page { prefetch: true, .. })).filter(|&i| {
             matches!(
                 pending[i],
-                Command::Close | Command::Layout { .. } | Command::Contrast(_) | Command::Position { .. }
+                Command::Close
+                    | Command::Layout { .. }
+                    | Command::Contrast(_)
+                    | Command::Position { .. }
+                    | Command::Panel(_)
             )
         });
         if let Some(i) = yields_to {
@@ -1300,6 +1322,7 @@ fn needs_full_layout(c: &Command, generation: u64) -> bool {
         Command::Select { request, .. } => request.generation,
         Command::Link(r) => r.generation,
         Command::Image(r) => r.generation,
+        Command::Panel(r) => r.generation,
         Command::Locate { request, .. } => request.generation,
         Command::Search { request, .. } => request.generation,
         _ => return false,

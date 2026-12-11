@@ -42,9 +42,14 @@ impl Reader {
         // the viewer that opens under the finger.
         if matches!(g, Gesture::Down(_)) {
             self.image_touch = false;
+            self.panel_touch = false;
         }
         if self.image_touch {
             self.image_touch = !g.ends_touch();
+            return Action::None;
+        }
+        if self.panel_touch {
+            self.panel_touch = !g.ends_touch();
             return Action::None;
         }
         if self.reading_mark_touch(&g, cx) {
@@ -182,6 +187,16 @@ impl Reader {
             && matches!(self.overlay, Overlay::None)
             && self.selection.selected.is_none()
             && self.margin_long_press(p, cx)
+        {
+            return Action::None;
+        }
+        // A long-press on a comic page zooms into its panel (or, in
+        // Panels, back out to the previous view); the touch's lift is
+        // spent, so it doesn't turn the page under the new view.
+        if let Gesture::LongPress(p) = g
+            && matches!(self.overlay, Overlay::None)
+            && self.selection.selected.is_none()
+            && self.panel_long_press(p)
         {
             return Action::None;
         }

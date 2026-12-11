@@ -30,7 +30,7 @@ mod sync_pill;
 use crate::document::{
     FontFace, Link, Metadata, PageMap, PageNumbering, Position, SelectionQuery, TocEntry, Typography,
     pdf::{self, PdfView},
-    thread::{Command, ImageRequest, LAST_PART, LinkRequest, Page, Reply, SelectionRequest, Worker},
+    thread::{Command, ImageRequest, LAST_PART, LinkRequest, Page, PanelRequest, Reply, SelectionRequest, Worker},
 };
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
@@ -181,6 +181,11 @@ pub struct Reader {
     next_image: u64,
     /// The current touch held an image: its moves and lift are spent.
     image_touch: bool,
+    /// A long-press on a comic waiting for the panel under it.
+    panel_pending: Option<PanelRequest>,
+    next_panel: u64,
+    /// The current touch was a comic long-press: its lift is spent.
+    panel_touch: bool,
     /// Temporary mid-page reading mark (margin dot), auto-cleared on page turn.
     reading_mark: reading_mark::ReadingMarkState,
     /// The bookmark mark changed over the bare page: the next draw updates
@@ -502,6 +507,9 @@ impl Reader {
             image_pending: None,
             next_image: 0,
             image_touch: false,
+            panel_pending: None,
+            next_panel: 0,
+            panel_touch: false,
             reading_mark: reading_mark::ReadingMarkState::default(),
             offer: offer::Check::default(),
             sync: server_sync::State::default(),

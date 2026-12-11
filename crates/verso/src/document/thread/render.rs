@@ -77,9 +77,13 @@ pub(super) fn render(
         ColorMode::Color32 => d.doc().draw_rgba(pixels.as_mut_slice(), w as usize * 4, dark)?,
     }
     let info = d.doc().page_info()?;
-    let (part, parts) = match d {
-        Book::Cre(_) => (0, 1),
-        Book::Pdf(d) => d.part(),
+    let (part, parts, part_at) = match d {
+        Book::Cre(_) => (0, 1, None),
+        Book::Pdf(d) => {
+            let (part, parts) = d.part();
+            let part_at = d.drawn_part().map(|(x, y, src, scale)| (Point::new(x, y), src, scale));
+            (part, parts, part_at)
+        }
     };
     let contrast = d.doc().contrast();
     let (geometry, painted) = match d.cre().filter(|_| !annotations.records().is_empty()) {
@@ -135,6 +139,7 @@ pub(super) fn render(
         offset: info.offset,
         images: info.has_images,
         panels: info.panels,
+        part_at,
         annotation_revision: revision,
         contrast,
         dark,

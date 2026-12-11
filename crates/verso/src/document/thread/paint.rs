@@ -23,6 +23,10 @@ pub struct Page {
     pub images: bool,
     /// A PDF page shown as a panel (Panels view on a comic).
     pub panels: bool,
+    /// Where the part drawn is placed on the screen and which source
+    /// pixels (at `scale` per point) it holds; a long-press maps back
+    /// through it. None for books.
+    pub part_at: Option<(Point, Rect, f32)>,
     pub annotation_revision: u64,
     /// The `Typography::contrast` it was drawn with.
     pub contrast: i32,
@@ -158,6 +162,16 @@ pub struct ImageRequest {
     pub generation: u64,
     pub page: usize,
     pub image: usize,
+    pub id: u64,
+}
+/// A long-press on a comic page: which panel is under the screen point
+/// `at`, on the part `part` shown; IDs are never reused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PanelRequest {
+    pub generation: u64,
+    pub page: usize,
+    pub part: usize,
+    pub at: Point,
     pub id: u64,
 }
 /// A page whose opening words a new page bookmark needs; IDs are never reused.
