@@ -877,7 +877,7 @@ settings-kw-interface = интерфейс, язык, оформление
 settings-kw-interface-font = шрифт, интерфейс, меню
 settings-kw-progress-sync = синхронизация, сервер, позиция, прогресс
 settings-kw-sync-server = сервер, синхронизация, логин, пароль, адрес
-settings-kw-sync-options = синхронизация, интервал, wi-fi, батарея, пробуждение
+settings-kw-sync-options = синхронизация, интервал, wi-fi, батарея, пробуждение, сопоставление
 settings-kw-about = устройство, память, версия, модель, процессор
 settings-what-auto-rotate = автоповорот
 settings-what-auto-wifi = автоматический Wi-Fi
@@ -1445,6 +1445,12 @@ sync-opt-kw-check-open = открытие, синхронизация
 sync-opt-kw-check-wake = пробуждение, синхронизация
 sync-opt-kw-send-every = интервал, отправка
 sync-opt-kw-wifi = батарея, wi-fi
+sync-opt-match = Сопоставлять книги по
+sync-opt-match-contents = Содержимому файла
+sync-opt-match-filename = Имени файла
+sync-opt-match-note = Как на других ваших устройствах.
+sync-opt-by-filename = по имени файла
+sync-opt-kw-match = сопоставление, документ, имя файла, calibre
 
 ## Dictionaries & Lookup (#19)
 

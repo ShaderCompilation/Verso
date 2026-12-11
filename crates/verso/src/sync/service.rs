@@ -59,7 +59,7 @@ use super::{Config, Key, Local, Login, Preset, Remote, Seen, Server, SyncError, 
 use crate::lock::MutexExt;
 use crate::platform::wifi::{self, Hold, Keeper, Link};
 use crate::platform::{Battery, Waker};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
@@ -211,6 +211,9 @@ pub(crate) struct Hooks {
     /// Previously opened syncable books from `library.json` and
     /// `books/<id>.json`. `None` when the library index is empty.
     pub opened_books: Box<dyn Fn() -> Option<Vec<OpenedBook>> + Send>,
+    /// Each available library book's file by id, to name again a pending
+    /// book whose key no longer holds.
+    pub book_paths: Box<dyn Fn() -> HashMap<String, PathBuf> + Send>,
 }
 
 enum Message {
@@ -256,6 +259,7 @@ impl Service {
         let path = State::path(&store.root());
         let books = store.clone();
         let library = store.clone();
+        let paths = store.clone();
         let hooks = Hooks {
             config: Box::new(move || store.settings().progress_sync),
             server: Box::new(|config, device_id, total| {
@@ -269,6 +273,7 @@ impl Service {
             }),
             seen: Box::new(move |id| books.book(id).sync_seen),
             opened_books: Box::new(move || opened_books(&library)),
+            book_paths: Box::new(move || book_paths(&paths)),
         };
         Arc::new(Self::with(path, hooks))
     }
@@ -525,6 +530,18 @@ fn answer(shared: &Mutex<Shared>, reply: Reply) {
     if let Some(waker) = waker {
         waker.wake();
     }
+}
+
+/// The files of the library's available books, by id (the first of a
+/// duplicate id).
+pub(crate) fn book_paths(store: &crate::store::Store) -> HashMap<String, PathBuf> {
+    let mut paths = HashMap::new();
+    for book in store.library().books {
+        if book.available && !book.id.is_empty() {
+            paths.entry(book.id).or_insert(book.path);
+        }
+    }
+    paths
 }
 
 /// Reads previously opened syncable books from `library.json` and
@@ -824,7 +841,7 @@ impl Worker {
     }
 
     /// The book's key, computed from the file when its stamp changed. Does not
-    /// save `state`; returns `(key, computed)`.
+    /// save `state`; returns `(key, changed)`, whether `state` needs saving.
     fn ensure_key(&mut self, config: &Config, id: &str, path: &Path) -> Option<(Key, bool)> {
         let stamp = std::fs::metadata(path).and_then(|m| {
             if !m.is_file() {
@@ -841,13 +858,8 @@ impl Worker {
         };
         self.server(config);
         let server = &self.server.as_ref().expect("just built").2;
-        let mut computed = false;
-        let key = self.state.key(id, &stamp, || {
-            computed = true;
-            server.book_key(path)
-        });
-        match key {
-            Ok(key) => Some((key, computed)),
+        match self.state.key(id, path, &stamp, config.matching, || server.book_key(path)) {
+            Ok(named) => Some(named),
             Err(e) => {
                 log::warn!("sync: naming book {id}: {e}");
                 None
@@ -857,8 +869,8 @@ impl Worker {
 
     /// The book's key, computed from the file when its stamp changed.
     fn key(&mut self, config: &Config, book: &Book) -> Option<Key> {
-        let (key, computed) = self.ensure_key(config, &book.id, &book.path)?;
-        if computed {
+        let (key, changed) = self.ensure_key(config, &book.id, &book.path)?;
+        if changed {
             self.save();
         }
         Some(key)
@@ -875,13 +887,18 @@ impl Worker {
         };
         let mut queued = 0usize;
         for book in books {
-            if self.state.pending.contains_key(&book.id) || self.state.pushed.contains_key(&book.id) {
+            // A position queued under the other matching stays, named again.
+            let pending = self.state.pending.contains_key(&book.id);
+            let named = pending && self.state.known_key(&book.id, config.matching).is_some();
+            if named || self.state.pushed.contains_key(&book.id) {
                 continue;
             }
             if self.ensure_key(config, &book.id, &book.path).is_none() {
                 continue;
             }
-            self.state.pending.insert(book.id, book.local);
+            if !pending {
+                self.state.pending.insert(book.id, book.local);
+            }
             queued += 1;
         }
         self.state.backfilled = true;
@@ -923,9 +940,22 @@ impl Worker {
         let mut unsaved = 0usize;
         let mut succeeded = 0usize;
         let mut last_rejected: Option<SyncError> = None;
+        // Read once, only when a book needs naming again.
+        let mut paths: Option<HashMap<String, PathBuf>> = None;
         for id in ids {
-            let Some(key) = self.state.known_key(&id) else {
-                log::warn!("sync: book {id} has no key; dropping its position");
+            // After the matching changed or a file name key's file was
+            // renamed, the book is named again from its file now.
+            let key = self.state.known_key(&id, config.matching).or_else(|| {
+                let path = match open.filter(|book| book.id == id) {
+                    Some(book) => Some(book.path.clone()),
+                    None => paths.get_or_insert_with(|| (self.hooks.book_paths)()).get(&id).cloned(),
+                };
+                path.and_then(|path| self.ensure_key(config, &id, &path))
+                    .map(|(key, _)| key)
+                    .or_else(|| self.state.last_key(&id, config.matching))
+            });
+            let Some(key) = key else {
+                log::warn!("sync: book {id} can't be named; dropping its position");
                 self.state.pending.remove(&id);
                 unsaved += 1;
                 if unsaved >= SAVE_BATCH {
@@ -996,7 +1026,7 @@ impl Worker {
         let device_id = self.state.device_id.clone();
         let pushed = self.state.pushed.get(id).copied().unwrap_or(0);
         self.in_time()?;
-        let remote = self.server(config).pull(key)?;
+        let remote = self.server(config).pull(key)?.map(|r| r.read_under(config.matching, key));
         let outcome = match remote {
             Some(remote) if !may_push(Some(&remote), &device_id, seen, pushed) => {
                 log::info!("sync: book {id} was read further on another device; not sending");
@@ -1028,7 +1058,10 @@ impl Worker {
     /// with no reply, when the book can't be named.
     fn pull(&mut self, config: &Config, book: &Book, generation: u64) -> Result<bool, SyncError> {
         let Some(key) = self.key(config, book) else { return Ok(false) };
-        let result = self.in_time().and_then(|()| self.server(config).pull(&key));
+        let result = self
+            .in_time()
+            .and_then(|()| self.server(config).pull(&key))
+            .map(|remote| remote.map(|r| r.read_under(config.matching, &key)));
         self.outcome(config, result.as_ref().map(|_| ()).map_err(Clone::clone));
         let remote = result?;
         if self.check_due == Some(generation) {
@@ -1052,6 +1085,13 @@ impl Worker {
     /// Needs no key and no network.
     fn remembered(&mut self, book: &Book, generation: u64) {
         let Some(remote) = self.state.refused.get(&book.id).cloned() else { return };
+        // Read under a key the book no longer has (a renamed file's name).
+        let current = self.state.known_key(&book.id, remote.matching);
+        if remote.key.is_some() && remote.key != current {
+            self.state.refused.remove(&book.id);
+            self.save();
+            return;
+        }
         let pushed = self.state.pushed.get(&book.id).copied().unwrap_or(0);
         let ours = self.state.device_id.clone();
         let stored = (self.hooks.seen)(&book.id);

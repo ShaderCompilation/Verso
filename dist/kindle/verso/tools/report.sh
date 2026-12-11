@@ -530,7 +530,7 @@ settings_summary() {
             if (key == "progress_sync") {
                 # The switches and preset only: never the address, username or key.
                 shown = ""
-                sync_n = split("on check send send_every wifi preset", sync_names, " ")
+                sync_n = split("on check send send_every wifi preset matching", sync_names, " ")
                 for (sync_f = 1; sync_f <= sync_n; sync_f++) {
                     if (match(val, "\"" sync_names[sync_f] "\" ?: ?(\"[a-z0-9_]*\"|true|false|[0-9]+)")) {
                         shown = shown (shown == "" ? "" : ", ") substr(val, RSTART, RLENGTH)

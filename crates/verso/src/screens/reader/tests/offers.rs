@@ -65,6 +65,7 @@ fn remote(position: Option<&str>, percent: f64) -> crate::sync::Remote {
         device: "Phone".into(),
         device_id: "PHONE".into(),
         timestamp: KOREADER_AT + 60,
+        ..Default::default()
     }
 }
 

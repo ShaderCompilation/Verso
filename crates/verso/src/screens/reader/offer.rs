@@ -670,6 +670,7 @@ mod tests {
             device: "Phone".into(),
             device_id: "P".into(),
             timestamp: 100,
+            ..Default::default()
         };
         let card = Card::new(Source::Server(remote.clone(), 0), 213, "214", true, 62, (1, 4), None, &t, area, l10n);
         assert_eq!((card.title.as_str(), card.jump.as_ref()), ("Phone: p. 214 · 62%", None));
