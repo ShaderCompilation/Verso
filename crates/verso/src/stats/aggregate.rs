@@ -16,6 +16,13 @@
 //! nearest, so 29 min 50 s is 30 min in the totals, the goal line, the bars,
 //! the calendar and its shades, and meets a 30 min goal.
 //!
+//! The daily goal is one [`Goal`]: a measure (time or screen pages) and a
+//! target, from settings (`Goal::from_settings`). Under a page goal the
+//! streaks, chart bars and calendar cells count pages (`Measure::amount`);
+//! with no goal (target 0) everything is time. "Read" checks stay on time
+//! (`secs > 0`), so a day with time but no pages is shade 1 and shows "0 p"
+//! under a page goal.
+//!
 //! The loaded history is fixed while the screen is open, so what a view
 //! asks for on every touch is cheap: the Books lists are built once, and a
 //! day's sessions are found by binary search.

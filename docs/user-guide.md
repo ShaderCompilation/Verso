@@ -115,13 +115,34 @@ counts only while a page is on screen with no menu or card over it, and only
 for pages you stay on for between 2 seconds and 5 minutes; a page left longer
 than that means you stepped away, so it doesn't count at all.
 
+Pages count the same way: a page counts once when you leave it after staying
+between 2 seconds and 5 minutes (and at sleep, close or quit), including back
+turns and pages with pictures. These are screen pages, not the book's printed
+pages, so a bigger font needs fewer pages for the same text and landscape
+holds more text per page than portrait.
+
 The stats have three tabs:
 
 - **Overview:** totals from this week up to all time, a chart, your streaks and
-  an optional daily **goal** of up to 8 hours, set in steps of 15 minutes.
+  an optional daily **goal**. The goal is in time (up to 8 hours, in steps of
+  15 minutes) or in pages (up to 1,000 pages: steps of 5 up to 50, of 10 up to
+  200, then of 50). Tap **Goal** to open the picker, choose **Time** or
+  **Pages**, and step the value; each kind keeps its own value, and holding a
+  stepper side repeats on screen and saves when you lift your finger. With a
+  goal set, the Overview shows today's progress against it (*Goal met* once
+  you've reached it). A page goal also changes what the streaks, the chart
+  (bars, values and the week's goal line) and the Calendar count in: pages
+  instead of time. The totals box, the Calendar's month summary and the day and
+  book sheets still show time. With the goal **Off**, everything is in time.
 - **Calendar:** swipe between months, and tap a day to see its reading
-  sessions.
+  sessions. Under a page goal, each day shows its page count and is shaded by
+  pages; otherwise days show time.
 - **Books:** **All** or **Finished** books, including books you've deleted.
+
+With any goal set, the Home card shows today against it (*20 / 30 min today*,
+*32 / 50 pages today*), or *Goal met* once you've reached it. On a day nothing
+has been read yet it shows this week's total instead. With no goal, the card
+shows today's time, or this week's when nothing was read today.
 
 A book's *Details* also show its stats, and the **Finished** sheet shows how
 long you spent reading the book.

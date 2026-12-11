@@ -7,9 +7,11 @@
 //!   deleted book keeps both. Written by `verso-position`, `Store::set_finished`,
 //!   the KOReader import and the library worker (`sync_books`: names, and
 //!   once the books finished before statistics existed), under one lock.
-//! - `summary.json`: today's and this week's time, for Home. Derived; written
-//!   only by `verso-position`, once its queue is idle, so sleep doesn't wait
-//!   for it. It is current once the book's writer has stopped.
+//! - `summary.json`: today's and this week's time and pages, for Home.
+//!   Derived; written only by `verso-position`, once its queue is idle, so
+//!   sleep doesn't wait for it. It is current once the book's writer has
+//!   stopped. The page fields are `Option`: a summary from an older build
+//!   (or no page goal) reads as unknown, and Home falls back to time.
 //!
 //! `Recorder` takes cumulative `Sitting` snapshots. It remembers where each
 //! sitting went (its own session, or the one it continued) and what it last

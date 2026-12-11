@@ -1,8 +1,8 @@
 //! Reading Stats: the statistics files summed up for reading, in three tabs
 //! under one top bar: Overview (a period's totals, the streaks, the daily
-//! goal and a bar chart), Calendar (a month of days shaded by time read, and
-//! a day's sessions) and Books (every book read or finished, and one book's
-//! sessions).
+//! goal and a bar chart), Calendar (a month of days shaded by time read — or
+//! by pages, under a page goal — and a day's sessions) and Books (every book
+//! read or finished, and one book's sessions).
 //!
 //! Everything is read once, when the screen opens, the day changes under
 //! it, or a screen opened over it (Settings, Wi-Fi transfer) closes

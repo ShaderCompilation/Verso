@@ -1,8 +1,10 @@
 //! Reading Stats' Calendar tab: a month (stepped with ‹ ›, or by swiping
 //! the grid) as a Monday-first grid of days shaded by the time read on
 //! them, in three grays (`aggregate::shade`: half an hour or the daily
-//! goal). Tapping a day shows its sessions, newest first: in a paged Day
-//! sheet in portrait, and in landscape in a panel beside the grid, which
+//! goal). Under a page goal the cells show pages and are shaded by pages
+//! instead; the month subtitle stays in time. Tapping a day shows its
+//! sessions, newest first: in a paged Day sheet in portrait, and in
+//! landscape in a panel beside the grid, which
 //! always shows a day (the one tapped, else today or the month's last day
 //! read). Days after today can't be tapped.
 //!
