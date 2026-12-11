@@ -360,6 +360,11 @@ pub(super) struct PageJump {
     /// Where each marker's label is drawn: under the slider, clear of the
     /// `Fast` area it hints at while dragging. Empty when `markers` is.
     pub(super) marker_rects: Vec<Rect>,
+    /// Which of `markers` are drawn (the rest dropped for overlap) and
+    /// where: each placed label's tap target and its marker's index,
+    /// worked out when the sheet opens. A marker with no label isn't
+    /// tappable.
+    placed: Vec<(Rect, usize)>,
 }
 pub(super) enum JumpEvent {
     Close,
@@ -400,33 +405,50 @@ impl PageJump {
                 Rect::new(x, row.y, slot, row.h)
             })
             .collect();
-        Self { sheet, slider, label, start, markers, marker_rects }
+        let mut this = Self { sheet, slider, label, start, markers, marker_rects, placed: vec![] };
+        let style = t.caption.gray(INK2);
+        // Measure with a renderer of the same face the draw uses, so the
+        // placed labels (and their tap targets) are the drawn ones even
+        // before the first draw.
+        let mut text = crate::gfx::TextRenderer::new();
+        let widths: Vec<i32> =
+            this.markers.iter().map(|(letter, _)| text.width(&letter.to_string(), style).ceil() as i32).collect();
+        this.placed = this.layout_markers_with(&widths).into_iter().map(|(_, rect, index)| (rect, index)).collect();
+        this
     }
     pub(super) fn page(&self) -> usize {
         self.slider.value as usize
     }
     /// The markers to draw: each at its page's place on the track, dropping
     /// any that would overlap the one before it. `width` measures a letter.
-    pub(super) fn layout_markers(&self, mut width: impl FnMut(char) -> i32) -> Vec<(char, Rect)> {
+    pub(super) fn layout_markers(&self, mut width: impl FnMut(char) -> i32) -> Vec<(char, Rect, usize)> {
+        let widths: Vec<i32> = self.markers.iter().map(|(letter, _)| width(*letter)).collect();
+        self.layout_markers_with(&widths)
+    }
+    /// `layout_markers` with each letter's drawn width already measured.
+    fn layout_markers_with(&self, widths: &[i32]) -> Vec<(char, Rect, usize)> {
         let (x0, x1) = (self.slider.rect().x, self.slider.rect().right());
         let last = (self.slider.max as usize).max(1);
-        let mut placed: Vec<(char, Rect)> = Vec::new();
-        for (&(letter, page), &row) in self.markers.iter().zip(&self.marker_rects) {
+        let mut placed: Vec<(char, Rect, usize)> = Vec::new();
+        for (index, (&(letter, page), &row)) in self.markers.iter().zip(&self.marker_rects).enumerate() {
             let cx = if self.slider.max > 0.0 {
                 x0 + ((x1 - x0) as f32 * page as f32 / last as f32).round() as i32
             } else {
                 x0
             };
-            let w = width(letter);
+            // A label is one glyph wide at most the row's height; the
+            // glyph's drawn width can be narrower, and dropping to
+            // overlap must use the drawn width, not this tap width.
+            let w = widths[index].max(row.h).max(1);
             let rect = Rect::new((cx - w / 2).max(row.x).min(row.right() - w), row.y, w, row.h);
-            if placed.last().is_some_and(|(_, r)| rect.x < r.right()) {
+            if placed.last().is_some_and(|(_, r, _)| rect.x < r.right()) {
                 continue;
             }
-            placed.push((letter, rect));
+            placed.push((letter, rect, index));
         }
         placed
     }
-    pub(super) fn draw(&self, cx: &mut DrawCx, pages: usize, start: &str) {
+    pub(super) fn draw(&mut self, cx: &mut DrawCx, pages: usize, start: &str) {
         let t = cx.theme;
         self.sheet.draw(cx);
         let page_lbl = cx.l10n.fmt("library-page-of", &[("page", (self.page() + 1).into()), ("pages", pages.into())]);
@@ -437,20 +459,27 @@ impl PageJump {
         }
         self.slider.draw(cx);
         let style = t.caption.gray(INK2);
-        let placed = self.layout_markers(|c| cx.text.width(&c.to_string(), style).ceil() as i32);
-        for (letter, rect) in placed {
-            cx.line(&letter.to_string(), style, rect, HAlign::Center);
-        }
+        // Draw each kept label and keep its marker index as its tap
+        // target: taps land on a drawn label, not on its slot.
+        self.placed = self
+            .layout_markers(|c| cx.text.width(&c.to_string(), style).ceil() as i32)
+            .into_iter()
+            .map(|(letter, rect, index)| {
+                cx.line(&letter.to_string(), style, rect, HAlign::Center);
+                (rect, index)
+            })
+            .collect();
     }
     pub(super) fn on_gesture(&mut self, g: &Gesture) -> Option<JumpEvent> {
         if self.sheet.on_gesture(g) {
             return Some(JumpEvent::Close);
         }
-        // A tap on a letter jumps to its page.
+        // A tap on a drawn letter jumps to its page; a dropped one has no
+        // label and isn't tappable.
         if let Gesture::Tap(p) = *g {
-            for ((_, page), rect) in self.markers.iter().zip(&self.marker_rects) {
+            for (rect, index) in &self.placed {
                 if rect.contains(p) {
-                    return Some(JumpEvent::Go(*page));
+                    return Some(JumpEvent::Go(self.markers[*index].1));
                 }
             }
         }

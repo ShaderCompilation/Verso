@@ -24,6 +24,27 @@ fn with_cx<R>(t: &Theme, screen: Rect, f: impl FnOnce(&mut EventCx) -> R) -> R {
         l10n: L10n::default(),
     })
 }
+/// Runs `f` with its own toast slot and returns the toast text it raised,
+/// if any.
+fn with_toast(t: &Theme, screen: Rect, f: impl FnOnce(&mut EventCx)) -> Option<String> {
+    let mut toast = None;
+    let mut forced = vec![];
+    let mut needs_redraw = false;
+    let mut swipe = None;
+    f(&mut EventCx {
+        theme: t,
+        screen,
+        now: Instant::now(),
+        toast: &mut toast,
+        forced: &mut forced,
+        needs_redraw: &mut needs_redraw,
+        swipe: &mut swipe,
+        battery: None,
+        dark: false,
+        l10n: L10n::default(),
+    });
+    toast.map(|t| t.text)
+}
 fn wait(s: &mut Dictionaries, t: &Theme) {
     let until = Instant::now() + Duration::from_secs(5);
     while s.pending {
@@ -359,27 +380,43 @@ fn deleting_another_folders_dictionary_is_not_offered() {
 }
 
 #[test]
-fn a_newer_request_clears_a_superseded_delete() {
+fn a_newer_request_does_not_clear_a_running_delete() {
     let (root, store) = temp_store("management-delete-superseded");
     install(&store, &["a"]);
     let t = Theme::for_dpi(300);
     let mut s = Dictionaries::new(&t, Rect::new(0, 0, 1272, 1696), store.clone(), Waker::new(|| {}), Some(DEFAULT));
     wait(&mut s, &t);
     row(&mut s, 0, &t);
+    assert_eq!(s.list.rows[3].label, "Delete…");
+    assert!(s.list.rows[..3].iter().any(|r| r.enabled), "On/Off starts enabled");
     row(&mut s, 3, &t);
     let confirm = s.confirm.as_ref().unwrap().delete.rect().center();
     tap(&mut s, confirm, &t);
     assert_eq!(s.list.rows[3].label, "Deleting…");
-    // A newer request of this screen's own supersedes the delete, whose
-    // reply the worker then drops: sending it clears the deleting state, so
-    // the page returns when that newer reply arrives instead of hanging.
+    // While the delete runs the page takes no other actions: not On/Off,
+    // not Retry, not Deleting… again, and not Rescan or Folders either.
+    assert!(!s.list.rows[1].enabled && !s.list.rows[2].enabled, "other rows are grayed while deleting");
+    assert!(!s.folders.enabled, "Folders is grayed while deleting");
+    row(&mut s, 1, &t);
+    assert_eq!(s.request, s.delete_request.unwrap(), "tapping On/Off sent no newer request");
+    row(&mut s, 2, &t);
+    assert_eq!(s.request, s.delete_request.unwrap(), "tapping Retry sent no newer request");
+    // A newer request sent anyway (the code path that used to clear the
+    // state at once) leaves Deleting… up until a reply at or after the
+    // delete's lands; its reply reflects the finished delete, so the page
+    // returns quietly, with no “unavailable” toast.
     s.catalog(false);
-    assert!(s.deleting.is_none(), "sending a newer request clears deleting");
-    assert!(s.delete_request.is_some(), "the delete's id is still tracked until a reply lands");
-    s.layout(&t);
-    assert_eq!(s.list.rows[3].label, "Delete…", "the row no longer says deleting");
+    assert_eq!(s.deleting.as_deref(), Some("a.ifo"), "sending a newer request keeps deleting");
+    assert_eq!(s.list.rows[3].label, "Deleting…");
+    let toast = with_toast(&t, s.screen, |cx| s.on_background(cx));
     wait(&mut s, &t);
-    assert!(s.deleting.is_none());
+    assert!(
+        matches!(&s.view, View::Set(id) if id == DEFAULT),
+        "a post-delete reply that finds it gone returns to the list"
+    );
+    assert!(s.dictionaries.is_empty(), "the dictionary is gone");
+    assert!(s.deleting.is_none() && s.delete_request.is_none());
+    assert!(toast.is_none(), "no unavailable toast: {toast:?}");
     drop(s);
     let _ = fs::remove_dir_all(root);
 }

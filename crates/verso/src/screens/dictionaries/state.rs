@@ -68,7 +68,9 @@ impl Dictionaries {
         self.current_set()?.dictionaries.iter().position(|p| p.id == *neighbor)
     }
     /// Leave views whose set or dictionary disappeared, e.g. after a rescan.
-    pub(super) fn settle_view(&mut self, cx: &mut EventCx) {
+    /// `quiet` after a delete: the screen already knows the page went away
+    /// because this dictionary was deleted, so no "unavailable" toast.
+    pub(super) fn settle_view(&mut self, cx: &mut EventCx, quiet: bool) {
         let view = match &self.view {
             View::Sets | View::WordForms | View::Card => return,
             View::Set(set) | View::Languages(set) | View::Dictionary(set, _)
@@ -77,7 +79,9 @@ impl Dictionaries {
                 View::Sets
             }
             View::Dictionary(set, _) if self.dictionary_index().is_none() => {
-                cx.toast(cx.l10n.t("dicts-unavailable"), None);
+                if !quiet {
+                    cx.toast(cx.l10n.t("dicts-unavailable"), None);
+                }
                 View::Set(set.clone())
             }
             _ => return,
@@ -95,16 +99,15 @@ impl Dictionaries {
         self.track(request);
         self.pending = true;
     }
-    /// Records the newest request. A reply to an older one is dropped by the
-    /// worker mailbox, so a delete it superseded must stop showing deleting.
+    /// Records the newest request. Sending one never clears a running
+    /// delete: the worker handles commands in order, so a reply with an id
+    /// at or after the delete's reflects the finished delete and is where
+    /// the deleting state ends.
     pub(super) fn track(&mut self, request: u64) {
-        if self.delete_request.is_some_and(|delete| delete != request) {
-            self.deleting = None;
-        }
         self.request = request;
     }
     /// Starts deleting the dictionary named in `view`; the row shows it until
-    /// the delete reply, or a newer reply, arrives.
+    /// a reply with an id at or after the delete's arrives.
     pub(super) fn delete_dictionary(&mut self, set: String, dictionary: String) {
         let request = self.worker.delete(&set, &dictionary);
         self.delete_request = Some(request);

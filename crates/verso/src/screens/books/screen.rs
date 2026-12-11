@@ -430,9 +430,15 @@ impl Screen for Books {
         if let Some(search) = &self.search {
             search.keyboard.draw(cx);
         }
-        if let Some(Overlay::Jump(jump)) = &self.overlay {
-            let start = self.page_start(jump.page());
-            jump.draw(cx, self.pager.pages, &start);
+        if matches!(self.overlay, Some(Overlay::Jump(_))) {
+            let page = match &self.overlay {
+                Some(Overlay::Jump(jump)) => jump.page(),
+                _ => unreachable!(),
+            };
+            let start = self.page_start(page);
+            if let Some(Overlay::Jump(jump)) = &mut self.overlay {
+                jump.draw(cx, self.pager.pages, &start);
+            }
         }
         match &mut self.overlay {
             Some(Overlay::Menu(_, menu) | Overlay::Sort(menu) | Overlay::Browse(menu)) => menu.draw(cx),

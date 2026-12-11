@@ -32,6 +32,13 @@ impl TopBar {
         }
     }
 
+    /// Whether the back arrow takes taps (drawn gray while it does not).
+    pub fn set_back_enabled(&mut self, enabled: bool) {
+        if let Some(back) = &mut self.back {
+            back.enabled = enabled;
+        }
+    }
+
     /// Places the bar across the top of `screen`.
     pub fn place(&mut self, screen: Rect, theme: &Theme) {
         self.rect = screen.split_top(theme.top_bar).0;

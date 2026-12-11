@@ -50,7 +50,6 @@ impl Screen for Dictionaries {
         let card = matches!(self.view, View::Card);
         let dictionary_note = match self.dictionary() {
             Some(Item::Found(d)) if self.pack(d) => Some("dicts-note-dictionary-pack"),
-            Some(Item::Found(d)) if !self.native(d) => Some("dicts-note-dictionary-other"),
             _ => None,
         };
         let note_key = if card {
@@ -58,8 +57,7 @@ impl Screen for Dictionaries {
         } else if self.pending {
             "dicts-note-checking"
         } else if !self.warnings.is_empty() {
-            // Before the dictionary page's note: a tap on the note opens
-            // the problems whenever there are warnings.
+            // A tap on the note opens the problems whenever there are warnings.
             "dicts-note-warnings"
         } else if let Some(key) = dictionary_note {
             key
@@ -174,13 +172,14 @@ impl Screen for Dictionaries {
             ));
             return Action::None;
         }
-        if self.top.on_gesture(&g) {
+        // Back from a running delete would open the set and send a catalog.
+        if self.deleting.is_none() && self.top.on_gesture(&g) {
             return self.back(cx.theme);
         }
         if let Some(i) = self.toolbar.iter_mut().position(|b| b.on_gesture(&g)) {
             return self.toolbar(i, cx);
         }
-        if !matches!(self.view, View::Card) && self.folders.on_gesture(&g) {
+        if self.deleting.is_none() && !matches!(self.view, View::Card) && self.folders.on_gesture(&g) {
             self.returning = true;
             return Action::Push(Box::new(DictionaryFolders::new(
                 cx.theme,
@@ -240,15 +239,15 @@ impl Screen for Dictionaries {
         if let Some(reply) = self.worker.receive()
             && reply.id == self.request
         {
-            // The delete's reply, or a newer request's reply that superseded
-            // it, ends the deleting state. A successful delete then leaves
-            // the dictionary's page for its set's list.
-            let deleting = self.deleting.take();
-            let was_delete = self.delete_request == Some(reply.id) && deleting.is_some();
-            if was_delete {
+            // The delete's reply, or a newer request's reply that reached it
+            // in the worker's order, ends the deleting state. A successful
+            // delete then leaves the dictionary's page for its set's list.
+            let after_delete = self.delete_request.is_some_and(|delete| reply.id >= delete);
+            let deleted = after_delete && self.deleting.is_some() && reply.change_error.is_none();
+            if after_delete {
+                self.deleting = None;
                 self.delete_request = None;
             }
-            let deleted = was_delete && reply.change_error.is_none();
             self.pending = false;
             self.sets = reply.sets;
             self.unprepared = reply.unprepared;
@@ -279,7 +278,11 @@ impl Screen for Dictionaries {
                 self.view = View::Set(set.clone());
                 self.list.page = 0;
             }
-            self.settle_view(cx);
+            // A post-delete reply may find the dictionary gone without the
+            // delete's own reply having landed; that is the delete finishing,
+            // not a disappearance to announce.
+            let quiet = after_delete && self.dictionary_index().is_none();
+            self.settle_view(cx, quiet);
             self.layout(cx.theme);
             cx.redraw();
         }

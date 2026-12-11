@@ -1245,7 +1245,9 @@ impl Service {
         let (tx, rx) = mpsc::channel();
         self.revision.fetch_add(1, Ordering::Relaxed);
         self.send(Command::Delete { request: None, set: String::new(), dictionary: id.into(), done: Some(tx) });
-        rx.recv().map_err(|_| DeleteError::Unreadable)?
+        // A stopped service drops the command without answering; that's
+        // not the installed dictionaries being unreadable.
+        rx.recv().map_err(|_| DeleteError::Stopped)?
     }
     /// Triggers a catalog rescan on the worker thread without tying it to a
     /// short-lived client mailbox.
@@ -1322,6 +1324,8 @@ pub enum DeleteError {
     NotNative,
     /// The installed dictionaries couldn't be read to find it.
     Unreadable,
+    /// The dictionary service stopped before answering.
+    Stopped,
     /// Deleting its files failed; the detail is technical text.
     Failed(String),
 }
@@ -1333,6 +1337,7 @@ impl DeleteError {
             Self::Unreadable => {
                 l10n.fmt("dicts-err-delete-failed", &[("error", l10n.t("dicts-err-delete-read-detail").into())])
             }
+            Self::Stopped => l10n.t("dicts-err-delete-stopped").into_owned(),
             Self::Failed(error) => l10n.fmt("dicts-err-delete-failed", &[("error", error.as_str().into())]),
         }
     }
@@ -1343,6 +1348,7 @@ impl std::fmt::Display for DeleteError {
             Self::NotFound => write!(f, "Dictionary not found."),
             Self::NotNative => write!(f, "Only dictionaries in Verso's folder can be deleted."),
             Self::Unreadable => write!(f, "Couldn't read the installed dictionaries."),
+            Self::Stopped => write!(f, "The dictionary service stopped."),
             Self::Failed(error) => write!(f, "{error}"),
         }
     }
