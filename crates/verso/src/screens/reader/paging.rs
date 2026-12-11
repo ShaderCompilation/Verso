@@ -1,14 +1,25 @@
 //! Moving through the book. Turns: `step`, `go`, `go_to`, `go_to_part`,
 //! `commit_turn`. The end: `at_end`, `turned_forward_onto`, `mark_finished`,
-//! `open_end`, `leave_book`. Jumps and the way back: `jump_position`,
+//! `open_end`, `send_page_status`, `leave_book`. Jumps and the way back: `jump_position`,
 //! `here`, `jump_away`, `back_visible`, `back_label`, `go_back`. Links and
 //! pictures on the page: `follow_link`, `link_arrived`, `hold_image`,
 //! `image_arrived`.
 use super::*;
 
+/// A status change that waits for its page or sheet to reach the screen,
+/// like the page's position: a sleep or close before then must not save
+/// "finished" over a place the reader never saw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum PageStatus {
+    /// The shown page came by a forward turn (`turned_forward_onto`).
+    TurnedForward,
+    /// The end sheet opened (`mark_finished`).
+    End,
+}
+
 impl Reader {
     /// A page turn: one part or page back, or forward, or past the last
-    /// page, which opens the end-of-book sheet.
+    /// page, which opens the end-of-book sheet (but not in the user guide).
     pub(super) fn step(&mut self, step: isize, cx: &mut EventCx) {
         if let LayoutState::Finalizing { pending_step } = &mut self.layout {
             // Pages are known once the layout lands; "Laying out…" shows until then.
@@ -18,29 +29,34 @@ impl Reader {
             return;
         }
         if step > 0 && self.at_end() {
-            self.open_end(cx);
+            // The user guide is never finished, so it has no end sheet (`crate::guide`).
+            if !crate::guide::is(&self.id) {
+                self.open_end(cx);
+            }
         } else if let Some((page, part)) = self.neighbour(step > 0) {
             self.go_to_part(page, part, true, cx);
         }
     }
-    /// The last page is on screen, laid out, with no turn under way.
+    /// The last page a turn reaches (the last main page when skipping
+    /// hidden sections from it) is on screen, laid out, with no turn under way.
     fn at_end(&self) -> bool {
         !self.layout.busy()
             && !self.pending_turn
             && self.pages > 0
-            && self.target + 1 == self.pages
+            && self.turn_page(true).is_none()
             && self
                 .shown
                 .as_ref()
                 .is_some_and(|p| p.generation == self.cache.generation && self.is_target(p) && p.part + 1 >= p.parts)
     }
     /// A forward page turn showed `page`. Onto the last part of the last
-    /// page it marks the book finished (like `at_end`); the session's first
-    /// one elsewhere in a finished book starts a re-read, and in a did-not-finish
-    /// book resumes it. Jumps never come here.
+    /// main page, or a hidden page after it, it marks the book finished; the
+    /// session's first one elsewhere in a finished book starts a re-read, and
+    /// in a did-not-finish book resumes it. Jumps never come here.
     pub(super) fn turned_forward_onto(&mut self, page: &Page) {
         let first = !std::mem::replace(&mut self.turned_forward, true);
-        if page.number + 1 >= self.pages && page.part + 1 >= page.parts {
+        let last = self.bars.hidden.last_main_page(self.pages);
+        if page.number > last || page.number == last && page.part + 1 >= page.parts {
             self.mark_finished();
         } else if first && self.finished && !self.rereading {
             self.rereading = true;
@@ -53,7 +69,8 @@ impl Reader {
     /// Marks the book finished through the position writer, unless it
     /// already is (and isn't being re-read).
     fn mark_finished(&mut self) {
-        if self.finished && !self.rereading {
+        // The user guide is never finished (`crate::guide`).
+        if self.finished && !self.rereading || crate::guide::is(&self.id) {
             return;
         }
         self.finished = true;
@@ -61,8 +78,22 @@ impl Reader {
         self.did_not_finish = false;
         self.persistence.status(Status::Finished(crate::update::unix_now()));
     }
+    /// Sends the status the presented page or sheet set; called from
+    /// `after_present` after its position.
+    pub(super) fn send_page_status(&mut self) {
+        match self.page_status.take() {
+            Some(PageStatus::TurnedForward) => {
+                if let Some(page) = self.shown.clone() {
+                    self.turned_forward_onto(&page);
+                }
+            }
+            Some(PageStatus::End) => self.mark_finished(),
+            None => {}
+        }
+    }
     fn open_end(&mut self, cx: &mut EventCx) {
-        self.mark_finished();
+        self.clear_reading_mark();
+        self.page_status = Some(PageStatus::End);
         let next_title = self.next_book.as_ref().map(book_title);
         let title = if self.metadata.title.is_empty() {
             self.book_path.as_deref().map(file_title).unwrap_or_default()
@@ -71,9 +102,9 @@ impl Reader {
         };
         // The sheet covers the page: its dwell ends now and counts.
         self.stats.pause(Moment::now());
-        let read = end::read_line(&self.stats_saved.with(&self.stats.sittings()));
+        let read = end::read_line(&self.stats_saved.with(&self.stats.sittings()), cx.l10n);
         self.overlay =
-            Overlay::End(Box::new(EndSheet::new(cx.theme, self.screen, &title, read, next_title.as_deref())));
+            Overlay::End(Box::new(EndSheet::new(cx.theme, self.screen, &title, read, next_title.as_deref(), cx.l10n)));
         cx.redraw();
     }
     /// Closes the book for `leave`, unless saving fails.
@@ -221,7 +252,8 @@ impl Reader {
     }
     /// A footnote opens over the page it's marked on; any other link jumps,
     /// with the way back offered. Only for the tap still waiting, while its
-    /// page is shown with nothing over it.
+    /// page is shown with nothing over it and no selection under way (a hold
+    /// that started meanwhile keeps its touch).
     pub(super) fn link_arrived(
         &mut self,
         request: LinkRequest,
@@ -230,12 +262,13 @@ impl Reader {
     ) {
         let Some((_, marker)) = self.link_pending.take_if(|(pending, _)| *pending == request) else { return };
         let shown = self.shown.as_ref().is_some_and(|p| p.generation == request.generation && p.number == request.page);
-        if !shown || !matches!(self.overlay, Overlay::None) || self.selection.selected.is_some() {
+        if !shown || !matches!(self.overlay, Overlay::None) || self.selection.active() {
             return;
         }
         match result {
             Ok(Some(Link { target, note: Some(note) })) => {
-                self.overlay = Overlay::Footnote(Box::new(Footnote::new(&note, target, cx.theme, self.screen, marker)));
+                self.overlay =
+                    Overlay::Footnote(Box::new(Footnote::new(&note, target, cx.theme, self.screen, marker, cx.l10n)));
                 cx.redraw();
             }
             Ok(Some(link)) => self.jump_away(None, link.target, cx),
@@ -269,7 +302,7 @@ impl Reader {
         true
     }
     /// The held picture opens full screen, while its page is still shown
-    /// with nothing over it.
+    /// with nothing over it and no selection under way.
     pub(super) fn image_arrived(
         &mut self,
         request: ImageRequest,
@@ -280,7 +313,7 @@ impl Reader {
             return;
         }
         let shown = self.shown.as_ref().is_some_and(|p| p.generation == request.generation && p.number == request.page);
-        if !shown || !matches!(self.overlay, Overlay::None) || self.selection.selected.is_some() {
+        if !shown || !matches!(self.overlay, Overlay::None) || self.selection.active() {
             return;
         }
         match result {
@@ -291,7 +324,7 @@ impl Reader {
             }
             Err(message) => {
                 log::warn!("image: {message}");
-                cx.toast("Couldn’t open this picture", None);
+                cx.toast(cx.l10n.t("reader-open-picture-error"), None);
             }
         }
     }
@@ -307,18 +340,19 @@ impl Reader {
             })
     }
     pub(super) fn back_label(&self) -> String {
+        let l10n = self.store.l10n();
         let Some(origin) = &self.back else { return String::new() };
         if origin.generation != self.cache.generation {
             // Page numbers changed with the layout; the place itself didn't.
-            return "Back to where you were".into();
+            return l10n.t("reader-back-previous").into_owned();
         }
         let Some(page) = self.page_numbering().point_label(origin.page) else {
-            return "Back to where you were".into();
+            return l10n.t("reader-back-previous").into_owned();
         };
-        let mut label = format!("Back to p. {page}");
-        if let Some(i) = reader::chapter(&self.toc, origin.page) {
+        let mut label = l10n.fmt("reader-back-page", &[("page", page.into())]);
+        if let Some(title) = reader::chapter_title(&self.toc, origin.page) {
             label.push_str(" · ");
-            label.push_str(&crate::gfx::isolate_bidi(&self.toc[i].title));
+            label.push_str(&crate::gfx::isolate_bidi(&title));
         }
         label
     }

@@ -4,7 +4,7 @@
 //! every top-level folder of the storage root with supported books anywhere below
 //! it, counting each folder's books up to [`COUNT_CAP`]. It walks like the
 //! library scanner (no dot entries, `.sdr` folders or symlinks) and skips
-//! the Kindle's and the apps' own folders. [`Discovery`] runs it on its own
+//! the device's and the apps' own folders. [`Discovery`] runs it on its own
 //! thread; the page fills in as folders arrive. Then it counts the books
 //! lying loose in the storage root ([`loose_books`]), which no top-level
 //! folder holds. Text files count only when the library would list them
@@ -13,6 +13,7 @@ use super::collections::normalize;
 use super::format::{BookFormat, TextFiles};
 use crate::annotations::lua;
 use crate::platform::Waker;
+use crate::platform::storage::on_storage;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -21,27 +22,13 @@ use std::sync::mpsc::{self, Receiver};
 /// Counting stops here ("1,000+ books").
 pub const COUNT_CAP: usize = 1000;
 
-/// Folders of the storage root that belong to the Kindle or to apps,
-/// lowercase. The library scan skips them too when a library folder is the
-/// storage root itself ([`is_app_folder`]); below the root, such names are
-/// the user's own folders (`documents/KOReader`).
-const SKIPPED: [&str; 11] = [
-    "system",
-    "extensions",
-    "koreader",
-    "verso",
-    "fonts",
-    "audible",
-    "voice",
-    "screenshots",
-    "lost+found",
-    "mrpackages",
-    "libkh",
-];
-
-/// Whether a storage root folder's name is one of [`SKIPPED`], in any case.
+/// Whether a storage root folder's name, in any case, is one of the
+/// device's or its apps' folders (`DevicePaths::app_folders`). The library
+/// scan skips them too when a library folder is the storage root itself;
+/// below the root, such names are the user's own folders
+/// (`documents/KOReader`).
 pub fn is_app_folder(name: &str) -> bool {
-    SKIPPED.iter().any(|skipped| name.eq_ignore_ascii_case(skipped))
+    crate::platform::storage::paths().app_folders.iter().any(|skipped| name.eq_ignore_ascii_case(skipped))
 }
 
 /// A folder for the Library page.
@@ -70,12 +57,15 @@ pub struct Sources {
     pub text_files: TextFiles,
 }
 
-/// KOReader's home folder, read as data. None when KOReader has no
-/// settings file or no `home_dir` in it.
+/// KOReader's home folder, read as data and spelled under the storage
+/// (`/mnt/base-us/…` as `/mnt/us/…`) so it matches the folder the walk
+/// finds. None when KOReader has no settings file or no `home_dir` in it.
 pub fn koreader_home(settings: &Path, cancelled: &dyn Fn() -> bool) -> Option<PathBuf> {
     let bytes = std::fs::read(settings).ok()?;
     match lua::fields_cancellable(&bytes, &["home_dir"], cancelled) {
-        Ok(fields) => fields.get("home_dir")?.string().filter(|s| !s.is_empty()).map(|s| normalize(Path::new(s))),
+        Ok(fields) => {
+            fields.get("home_dir")?.string().filter(|s| !s.is_empty()).map(|s| on_storage(&normalize(Path::new(s))))
+        }
         Err(e) => {
             log::warn!("reading KOReader's home folder from {}: {e:#}", settings.display());
             None

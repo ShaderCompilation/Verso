@@ -6,11 +6,25 @@
 use super::*;
 
 impl Reader {
+    /// Page numbers as the reader shows them: main pages when notes are
+    /// left out of progress.
     pub(super) fn page_numbering(&self) -> PageNumbering<'_> {
-        PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() }
+        PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: &self.bars.hidden }
+    }
+    /// Page numbers for highlights and notes, which keep raw numbers.
+    pub(super) fn notes_numbering(&self) -> PageNumbering<'_> {
+        PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: Hidden::none() }
     }
     pub(super) fn open_contents(&mut self, theme: &Theme) {
-        self.overlay = Overlay::Contents(Box::new(Contents::new(
+        let hide_notes =
+            self.bars.text.as_ref().is_some_and(|t| t.has_non_linear_flows).then(|| self.effective_hide_notes());
+        // PDFs have no text offsets to leave an entry out by.
+        let left_out = self.pdf.is_none().then(|| {
+            let hidden: std::collections::HashSet<(&str, usize)> =
+                self.hidden_sections.iter().map(|s| (s.position.as_str(), s.level)).collect();
+            self.toc.iter().map(|e| hidden.contains(&(e.position.0.as_str(), e.level))).collect()
+        });
+        let mut contents = Contents::new(
             theme,
             self.screen,
             &self.toc,
@@ -18,15 +32,20 @@ impl Reader {
             self.target,
             self.pages,
             self.bars.pages_stale,
-        )));
+            hide_notes,
+            left_out,
+            self.store.l10n(),
+        );
+        contents.set_pending(self.contents_pending);
+        self.overlay = Overlay::Contents(Box::new(contents));
     }
     pub(super) fn menu(&mut self, cx: &EventCx) {
         self.overlay = Overlay::Menu(Box::new(ReaderMenu::new(
             cx.theme,
             self.screen,
             &self.metadata.title,
-            self.target,
-            self.pages,
+            self.bars.hidden.main_index(self.target, self.pages),
+            self.bars.hidden.main_total(self.pages),
             self.kind(),
             self.is_rtl(),
         )));
@@ -52,12 +71,13 @@ impl Reader {
         }
     }
     pub(super) fn text(&mut self, t: &Theme) {
-        self.overlay = Overlay::Text(Box::new(TextSheet::new(t, self.screen, &self.settings.typography)));
+        self.overlay =
+            Overlay::Text(Box::new(TextSheet::new(t, self.screen, &self.settings.typography, self.store.l10n())));
     }
     /// A PDF's Page view sheet, in place of the text sheet.
     pub(super) fn page_view(&mut self, t: &Theme) {
         let view = self.pdf.clone().unwrap_or_default();
-        self.overlay = Overlay::PageView(Box::new(PageViewSheet::new(t, self.screen, &view)));
+        self.overlay = Overlay::PageView(Box::new(PageViewSheet::new(t, self.screen, &view, self.store.l10n())));
     }
     /// The view saved for this book, which it opens in.
     pub fn saved_pdf_view(&mut self, view: Option<PdfView>) {
@@ -107,7 +127,6 @@ impl Reader {
         } else {
             self.save_text_settings();
         }
-        self.book_pages_changed();
     }
     /// Text settings and the page layout are saved together; a failure stays
     /// pending, shows a message and is retried on the next change, sleep and exit.
@@ -181,7 +200,7 @@ impl Reader {
         self.highlight_pending = None;
         self.highlight_found = None;
         // A short debounce makes several quick taps one layout.
-        self.annotations.invalidate_import("Text layout changed. Preview the import again.");
+        self.annotations.invalidate_import(&self.store.l10n().t("notes-import-text-changed"));
         self.cache.reset(self.cache.generation + 1);
         self.layout.debounce(Instant::now() + Duration::from_millis(180));
     }
@@ -198,7 +217,7 @@ impl Reader {
             })
             .map_err(|e| {
                 log::error!("saving typography: {e:#}");
-                anyhow::anyhow!("Couldn't save text settings: {e:#}")
+                anyhow::anyhow!("{}: {e:#}", self.store.l10n().t("reader-save-text-error"))
             })?;
         self.settings_save_pending = false;
         // Includes any other screen's saves read above.
@@ -213,17 +232,27 @@ impl Reader {
         self.settings_seen = self.store.settings_saves();
         self.settings.tap_zones = saved.tap_zones;
         self.settings.bookmark_corner = saved.bookmark_corner;
+        self.settings.reading_mark = saved.reading_mark;
         self.settings.rtl_page_turns = saved.rtl_page_turns;
         self.sync_overlay_rtl();
         let page_numbers_changed = self.settings.page_numbers() != saved.page_numbers();
         self.settings.page_numbers = saved.page_numbers;
         if page_numbers_changed {
-            let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
             match &mut self.overlay {
                 Overlay::Contents(contents) => {
+                    let numbering = PageNumbering {
+                        map: &self.page_map,
+                        mode: self.settings.page_numbers(),
+                        hidden: &self.bars.hidden,
+                    };
                     contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
                 }
                 Overlay::Highlights(view) => {
+                    let numbering = PageNumbering {
+                        map: &self.page_map,
+                        mode: self.settings.page_numbers(),
+                        hidden: Hidden::none(),
+                    };
                     view.refresh_keep(&self.annotations, numbering);
                 }
                 _ => {}
@@ -281,6 +310,23 @@ impl Reader {
             self.settings.dark_chapter_flash = saved.dark_chapter_flash;
             self.refresh.set_dark(saved.dark_page_flash, saved.dark_chapter_flash);
         }
-        self.book_pages_changed();
+        if self.settings.skip_hidden != saved.skip_hidden {
+            self.settings.skip_hidden = saved.skip_hidden;
+            // The next turns land elsewhere: render those pages ahead.
+            self.prefetch_settled();
+        }
+        if saved.hide_notes != self.settings.hide_notes {
+            self.settings.hide_notes = saved.hide_notes;
+            if self.hide_notes.is_none() {
+                self.rebuild_hidden();
+                if self.bars.text.as_ref().is_some_and(|t| !t.marked_hidden.is_empty()) {
+                    self.save_pending = true;
+                }
+                let on = self.effective_hide_notes();
+                if let Overlay::Contents(contents) = &mut self.overlay {
+                    contents.set_hide_notes(on);
+                }
+            }
+        }
     }
 }

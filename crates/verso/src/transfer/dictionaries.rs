@@ -380,7 +380,7 @@ impl Dictionaries {
         {
             return response;
         }
-        if let Err(e) = part.sync_and_close() {
+        if let Err(e) = part.sync() {
             return write_error("Couldn't finish writing dictionary file", e);
         }
         // The same name in other letter case is one file on the Kindle's
@@ -547,7 +547,7 @@ impl Dictionaries {
             .map_err(|e| write_error("Couldn't start saving dictionary archive", e))?;
         receive(body, &mut part, &mut vec![0u8; BUFFER], "the dictionary archive", &mut reserved, |_| {})?;
         drop(reserved);
-        part.sync_and_close().map_err(|e| write_error("Couldn't finish saving dictionary archive", e))?;
+        part.sync().map_err(|e| write_error("Couldn't finish saving dictionary archive", e))?;
 
         let file = File::open(part.path()).map_err(|e| write_error("Couldn't open dictionary archive", e))?;
         let mut archive =
@@ -1196,8 +1196,9 @@ fn copy_charged(
     }
 }
 
+/// True also when the folder can't be listed, so a shared `res/` stays.
 fn folder_has_other_dictionary(dir: &Path) -> bool {
-    let Ok(entries) = fs::read_dir(dir) else { return false };
+    let Ok(entries) = fs::read_dir(dir) else { return true };
     let mut seen = HashSet::new();
     for entry in entries.flatten() {
         let path = entry.path();

@@ -1,4 +1,4 @@
-//! The Translate tab API: read and update the translation provider and DeepL
+//! The Settings tab's Translation API: read and update the translation provider and DeepL
 //! API key over Wi-Fi so readers can paste a 39-character key from a phone or
 //! computer instead of typing it on e-ink. The stored key is never written to
 //! logs, and responses carry only its last four characters (`key_hint`) so the
@@ -8,10 +8,10 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::Activity;
 use super::http::{Body, Response};
-use super::upload::{ActivitySink, err, read_json};
-use crate::online::translate::{deepl_tier, parse_deepl_key};
+use super::upload::{ActivitySink, err, read_json, restart_first};
+use super::{Activity, SettingChange};
+use crate::online::translate::{KeyError, deepl_tier, parse_deepl_key};
 use crate::store::{Settings, Store, TranslateProvider};
 
 const MAX_BODY: usize = 1024;
@@ -37,7 +37,7 @@ impl Translate {
             return Response::json(
                 409,
                 &json!({
-                    "error": format!("Restart Verso to apply your edits first: tap Done on the {}.", crate::platform::device_name()),
+                    "error": restart_first(&self.store),
                     "restart": true,
                 }),
             );
@@ -54,31 +54,28 @@ impl Translate {
         let parsed_key = match update.api_key {
             Some(raw_key) => match parse_deepl_key(&raw_key) {
                 Ok(parsed) => Some(parsed),
-                Err(msg) => return err(400, msg),
+                Err(why) => return err(400, &self.store.l10n().t(key_error(why))),
             },
             None => None,
         };
-        let mut activity_label = None;
+        let mut change = None;
         let mut updated = None;
         if let Err(e) = self.store.update_settings(|settings| {
             if let Some(parsed) = parsed_key {
-                activity_label = Some(if parsed.is_some() {
-                    "DeepL API key saved".to_owned()
-                } else {
-                    "DeepL API key removed".to_owned()
-                });
+                change =
+                    Some(if parsed.is_some() { SettingChange::DeepLKeySaved } else { SettingChange::DeepLKeyRemoved });
                 settings.deepl_api_key = parsed;
             }
             if let Some(provider) = update.provider {
-                if activity_label.is_none() && settings.translate_provider != provider {
-                    activity_label = Some(format!("Translate: {}", provider.service_name()));
+                if change.is_none() && settings.translate_provider != provider {
+                    change = Some(SettingChange::TranslateProvider(provider));
                 }
                 settings.translate_provider = provider;
             }
             updated = Some(settings.clone());
         }) {
             log::error!("web app: saving translation settings: {e:#}");
-            return err(500, "Couldn't save translation settings.");
+            return err(500, &self.store.l10n().t("web-translate-save-failed"));
         }
         let settings = updated.unwrap();
         log::info!(
@@ -86,8 +83,8 @@ impl Translate {
             settings.translate_provider,
             settings.deepl_api_key.is_some()
         );
-        if let Some(label) = activity_label {
-            self.activity.push(Activity::Setting { label });
+        if let Some(change) = change {
+            self.activity.push(Activity::Setting(change));
         }
         Response::json(200, &self.state(&settings))
     }
@@ -116,6 +113,14 @@ fn key_hint(key: &str) -> String {
     format!("{tail}{suffix}")
 }
 
+/// The message the web app shows for a refused key, the device's own.
+fn key_error(why: KeyError) -> &'static str {
+    match why {
+        KeyError::TooLong => "translate-key-too-long",
+        KeyError::Invalid => "translate-key-invalid",
+    }
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
@@ -141,7 +146,7 @@ pub(super) mod tests {
         }
     }
 
-    /// A web app with the Translate and Sync tabs, signed in.
+    /// A web app with the Settings tab's Translation and Sync handlers, signed in.
     pub(crate) struct Env {
         dir: tempfile::TempDir,
         pub store: Store,
@@ -168,6 +173,7 @@ pub(super) mod tests {
                     dictionaries: None,
                     files: None,
                     translate: Some(translate),
+                    screenshots: None,
                     progress_sync: Some(progress_sync),
                 },
             ));

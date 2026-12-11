@@ -45,7 +45,7 @@ fn long_text_reaches_the_dictionaries_and_is_never_cut() {
     // From the book, and from a definition; only Wikipedia has a limit.
     for (word, wikipedia) in [(chemical, Tab::Wikipedia), (long.as_str(), Tab::Dictionary)] {
         let mut chained = card("boxes");
-        chained.look_up_word(word.into());
+        chained.look_up_word(word.into(), None);
         wait(&mut chained, &t, screen);
         for mut lookup in [card(word), chained] {
             assert!(found(&lookup) && lookup.on_dictionary(), "{word}");
@@ -105,8 +105,15 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
         let lower = line(h - t.mm(20.0));
         let longest = "x".repeat(QUERY_LIMIT);
         let whole = Rect::new(t.mm(4.0), t.mm(8.0), w - t.mm(8.0), h - t.mm(12.0));
+        let mut text = crate::gfx::TextRenderer::new();
+        for &l10n in crate::i18n::locales() {
+            let bar = SelectionActions::new(&t, screen, upper, &longest, l10n);
+            let wide: Vec<_> =
+                bar.label_fits(&t, &mut text).into_iter().filter(|(_, needed, room)| needed > room).collect();
+            assert!(wide.is_empty(), "{w}×{h} ({}): labels wider than their cells: {wide:?}", l10n.code());
+        }
         for (selection, placement) in [(upper, "below"), (lower, "above"), (whole, "docked")] {
-            let mut bar = SelectionActions::new(&t, screen, selection, &longest);
+            let mut bar = SelectionActions::new(&t, screen, selection, &longest, L10n::default());
             let r = bar.rect();
             assert!(r.w <= t.mm(115.0) && r.w <= w - 2 * t.margin, "{w}×{h}");
             assert!(r.x >= t.margin && r.right() <= w - t.margin && r.y >= t.margin && r.bottom() <= h - t.margin);
@@ -184,7 +191,7 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
                 // Coloured swatches never go out as black-and-white Fast.
                 let mut canvas = Canvas::new(w as u32, h as u32);
                 let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), vec![]);
-                bar.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+                bar.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
                 assert!(hints.iter().all(|u| u.mode != crate::platform::RefreshMode::Fast));
                 assert_eq!(tap(&mut bar, outside), None);
                 assert!(bar.picker().is_none());
@@ -192,7 +199,7 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
             }
         }
         // One character more: too long for Wikipedia, so Wiki ignores taps.
-        let mut bar = SelectionActions::new(&t, screen, upper, &format!("{longest}x"));
+        let mut bar = SelectionActions::new(&t, screen, upper, &format!("{longest}x"), L10n::default());
         for (action, works) in [
             (SelectionAction::Dictionary, true),
             (SelectionAction::Wikipedia, false),
@@ -206,7 +213,7 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
             let mut canvas = Canvas::new(w as u32, h as u32);
             canvas.fill(crate::ui::theme::PAPER);
             let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
-            bar.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+            bar.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
             save_capture(&canvas, w, h, "passage-bar-long");
             let style = t.caption.weight(Weight::SemiBold);
             for (label, action) in
@@ -216,11 +223,11 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
             }
         }
         // Drawn: the primary cell is ink, with its label in paper.
-        let mut bar = SelectionActions::new(&t, screen, upper, &longest);
+        let mut bar = SelectionActions::new(&t, screen, upper, &longest, L10n::default());
         let mut canvas = Canvas::new(w as u32, h as u32);
         canvas.fill(crate::ui::theme::PAPER);
         let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), vec![]);
-        bar.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+        bar.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
         let gray = |canvas: &Canvas, p: crate::geom::Point| canvas.gray_data()[(p.y * w + p.x) as usize];
         let highlight = bar.cell(SelectionAction::Highlight);
         assert_eq!(
@@ -233,7 +240,7 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
         let note = bar.cell(SelectionAction::Note).center();
         bar.on_gesture(&Gesture::Down(note));
         let mut pressed = vec![];
-        bar.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut pressed));
+        bar.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut pressed));
         assert!(pressed.iter().any(|u| u.mode == crate::platform::RefreshMode::Fast && u.rect.contains(note)));
     }
 }

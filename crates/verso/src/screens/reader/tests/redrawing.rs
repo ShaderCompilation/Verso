@@ -15,7 +15,7 @@ fn bars_take_the_clock_and_battery_only_on_reader_redraws() {
     let (mut canvas, mut text, mut icons) = (Canvas::new(600, 800), TextRenderer::new(), IconRenderer::default());
     let mut draw = |r: &mut Reader, percent| {
         let mut hints = vec![];
-        let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints);
+        let mut cx = DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints);
         cx.battery = Some(Battery { percent, charging: false });
         r.draw(&mut cx);
     };
@@ -26,7 +26,7 @@ fn bars_take_the_clock_and_battery_only_on_reader_redraws() {
     draw(&mut r, 79);
     assert_eq!(r.bars.battery.map(|b| b.percent), Some(80));
     // Closing an overlay, a new page and wake take fresh values.
-    r.overlay = Overlay::Text(Box::new(TextSheet::new(&theme, r.screen, &r.settings.typography)));
+    r.overlay = Overlay::Text(Box::new(TextSheet::new(&theme, r.screen, &r.settings.typography, L10n::default())));
     draw(&mut r, 78);
     assert!(!r.shows_live_battery(), "so a battery change doesn't redraw under a sheet");
     r.overlay = Overlay::None;
@@ -143,7 +143,7 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
     use crate::geom::Point;
     let theme = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let (worker, commands) = Worker::recording_stub();
+    let (worker, _commands) = Worker::recording_stub();
     let mut r = Reader::new(
         screen,
         Rc::new(worker),
@@ -164,6 +164,7 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     };
     let page = |generation, number| {
         Reply::Page(Arc::new(Page {
@@ -188,6 +189,7 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
     };
     r.receive(
         Reply::Opened {
+            contents_pending: false,
             generation: 1,
             metadata: Metadata::default(),
             toc: Vec::new(),
@@ -197,6 +199,8 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
             part: 0,
             pdf: None,
             lost: false,
+            flows: vec![],
+            starts: vec![],
         },
         &mut cx,
     );
@@ -205,32 +209,6 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
     assert!(*cx.needs_redraw);
     *cx.needs_redraw = false;
     cx.forced.clear();
-    // Opened without a page map: it is asked for once reading pauses, not
-    // behind the first page, and a touch puts it off.
-    let sent: Vec<_> = commands.try_iter().collect();
-    assert!(matches!(sent.as_slice(), [Command::Page { prefetch: true, .. }]));
-    let asked = r.map_at.expect("the map waits for a pause");
-    cx.now = asked - Duration::from_millis(1);
-    r.on_gesture(Gesture::Down(Point::new(636, 800)), &mut cx);
-    cx.now = asked;
-    r.on_tick(&mut cx);
-    assert!(commands.try_recv().is_err(), "put off by the touch");
-    cx.now = r.map_at.unwrap();
-    r.on_tick(&mut cx);
-    let sent: Vec<_> = commands.try_iter().collect();
-    assert!(matches!(sent.as_slice(), [Command::PageMap { generation: 1 }]));
-    assert!(r.map_at.is_none());
-    // The map is kept, with no redraw while no book pages show; a redraw
-    // once they do (turned on since the layout was asked for).
-    let map = PageMap { publisher: false, entries: vec![crate::document::PageMapEntry { label: "1".into(), page: 0 }] };
-    r.receive(Reply::PageMap { generation: 1, map: map.clone() }, &mut cx);
-    assert_eq!(r.page_map, map);
-    assert!(!*cx.needs_redraw);
-    r.settings.page_numbers = Some(crate::page_layout::PageNumbers::Book);
-    r.receive(Reply::PageMap { generation: 1, map: map.clone() }, &mut cx);
-    assert!(*cx.needs_redraw);
-    r.settings.page_numbers = None;
-    *cx.needs_redraw = false;
     for reply in [page(1, 0), page(1, 1), page(0, 2)] {
         r.receive(reply, &mut cx);
         assert!(!*cx.needs_redraw);
@@ -317,26 +295,6 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
         r.on_gesture(g, &mut cx);
         assert!(*cx.needs_redraw, "slider must update before release");
     }
-    // An empty map (a picture book) is remembered: a relayout neither asks
-    // for it nor builds it first, even with book pages showing.
-    r.receive(Reply::PageMap { generation: 1, map: PageMap::default() }, &mut cx);
-    r.cache.reset(2);
-    let opened = |generation| Reply::Opened {
-        generation,
-        metadata: Metadata::default(),
-        toc: Vec::new(),
-        page_map: Default::default(),
-        pages: 10,
-        current: 0,
-        part: 0,
-        pdf: None,
-        lost: false,
-    };
-    r.receive(opened(2), &mut cx);
-    assert!(r.map_wanted.is_none());
-    r.settings.page_numbers = Some(crate::page_layout::PageNumbers::Book);
-    r.send_layout(false);
-    assert!(commands.try_iter().any(|c| matches!(c, Command::Layout { book_pages: false, .. })));
 }
 
 #[test]
@@ -359,6 +317,7 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         };
         r.receive(reply, &mut cx);
         needs_redraw
@@ -458,6 +417,7 @@ fn non_visual_reader_ticks_do_not_redraw_but_stepper_repeat_does() {
         needs_redraw: &mut needs_redraw,
         swipe: &mut None,
         dark: false,
+        l10n: L10n::default(),
     };
     r.on_tick(&mut cx);
     assert!(r.layout.running() && r.layout.due().is_none());
@@ -481,6 +441,7 @@ fn non_visual_reader_ticks_do_not_redraw_but_stepper_repeat_does() {
             needs_redraw: &mut needs_redraw,
             swipe: &mut None,
             dark: false,
+            l10n: L10n::default(),
         };
         r.on_tick(&mut cx);
         assert!(needs_redraw, "held {label} stepper tick updates its visible setting");
@@ -565,6 +526,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
         end_visible: true,
         start_rtl: false,
         end_rtl: false,
+        context: None,
     });
     r.cache.insert(test_page(1, 4), (3, 0));
     let _: Vec<_> = commands.try_iter().collect();
@@ -589,7 +551,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     let (mut text, mut icons, mut hints) =
         (crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default(), Vec::new());
     {
-        let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints);
+        let mut cx = DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints);
         r.draw(&mut cx);
     }
     assert_eq!(canvas.gray_data()[100 * 600 + 100], crate::ui::theme::PAPER, "timeout shows paper, not old page");
@@ -637,6 +599,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         },
     );
     assert!(redraw && !r.waiting_for_dark() && r.fills_canvas());
@@ -670,6 +633,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         },
     );
     assert!(redraw2 && !opening.waiting_for_open() && !opening.keeps_canvas());
@@ -710,6 +674,7 @@ fn plain_page_turns_ask_for_a_swipe_in_their_direction() {
                 swipe: &mut swipe,
                 battery: None,
                 dark: false,
+                l10n: L10n::default(),
             },
         );
         (forced.last().map(|u| u.mode), swipe)
@@ -750,6 +715,7 @@ fn slow_book_open_animates_dots_after_five_seconds_and_stops_on_page_or_error() 
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         });
         needs_redraw
     };
@@ -765,7 +731,7 @@ fn slow_book_open_animates_dots_after_five_seconds_and_stops_on_page_or_error() 
     assert_eq!(r.deadline(), Some(anim_start + Duration::from_secs(1)));
     let mut canvas = Canvas::new(600, 800);
     let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
-    r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+    r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
     assert_eq!(hints.len(), 1);
     assert_eq!(hints[0].mode, RefreshMode::Fast);
 

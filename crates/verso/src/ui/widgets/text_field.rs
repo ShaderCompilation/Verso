@@ -20,12 +20,12 @@ pub struct TextField {
     /// The most characters typing can reach.
     pub limit: Option<usize>,
     /// Shown while empty and unfocused.
-    pub placeholder: &'static str,
+    pub placeholder: Cow<'static, str>,
 }
 
 impl TextField {
-    pub fn new(placeholder: &'static str) -> Self {
-        Self { placeholder, ..Self::default() }
+    pub fn new(placeholder: impl Into<Cow<'static, str>>) -> Self {
+        Self { placeholder: placeholder.into(), ..Self::default() }
     }
     pub fn value(&self) -> &str {
         &self.value
@@ -50,7 +50,7 @@ impl TextField {
         cx.canvas.stroke_rounded_rect(self.rect, t.radius, t.border as f32, INK);
         let inner = self.rect.inset_xy(t.mm(2.0), 0);
         if self.value.is_empty() && !self.focused {
-            cx.line(self.placeholder, t.body.gray(INK2), inner, HAlign::Left);
+            cx.line(&self.placeholder, t.body.gray(INK2), inner, HAlign::Left);
             return;
         }
         let budget = (inner.w - t.mm(2.0)).max(1) as f32;
@@ -156,10 +156,10 @@ mod tests {
         let mut icons = IconRenderer::default();
         let mut unfocused = Canvas::new(w, h);
         f.focused = false;
-        f.draw(&mut DrawCx::new(&mut unfocused, text, &mut icons, t, &mut Vec::new()));
+        f.draw(&mut DrawCx::english(&mut unfocused, text, &mut icons, t, &mut Vec::new()));
         let mut focused = Canvas::new(w, h);
         f.focused = true;
-        f.draw(&mut DrawCx::new(&mut focused, text, &mut icons, t, &mut Vec::new()));
+        f.draw(&mut DrawCx::english(&mut focused, text, &mut icons, t, &mut Vec::new()));
 
         let mut u_gray = vec![0u8; (w * h) as usize];
         let mut f_gray = vec![0u8; (w * h) as usize];

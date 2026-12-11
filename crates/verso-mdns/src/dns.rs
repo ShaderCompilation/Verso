@@ -340,4 +340,214 @@ mod tests {
         p.extend(b"\x45\x00\x00\x01\x00\x01");
         assert_eq!(Message::parse(&p), None);
     }
+
+    // ---- Tear property tests (packet parse/encode only) ----
+
+    use tear_pbt::prelude::*;
+
+    /// Labels of 1..=63 ASCII bytes; mixed case exercises parse's lowercasing
+    /// against encode_name's, so generated names are already in normal form.
+    fn label_gen() -> Gen<String> {
+        r#gen::string_of(r#gen::char_from(Charset::Ascii), 1..=63)
+    }
+
+    /// Uncompressed wire-format names via `encode_name`, total wire length
+    /// <= 255 (0xFF is the root). Length is biased: ~1/4 of names target the
+    /// 240..=255 boundary (four 63-byte labels = 254 + root = 255), and the
+    /// rest sum random labels capped at 255 — over-long draws are truncated
+    /// to a label prefix that still fits, never filtered away.
+    fn name_gen() -> Gen<Vec<u8>> {
+        let near_max =
+            r#gen::tuple((r#gen::vec(label_gen(), 4..=4), r#gen::usize_range(0..=12))).map(|(labels, keep)| {
+                let mut labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+                // Trim the tail label so total wire length <= 255 (sheds `keep` bytes).
+                let mut total: usize = labels.iter().map(|l| l.len() + 1).sum::<usize>() + 1;
+                while total > 255usize.saturating_sub(keep) {
+                    match labels.last_mut() {
+                        Some(last) if last.len() > 1 => {
+                            *last = &last[..last.len() - 1];
+                            total -= 1;
+                        }
+                        _ => break,
+                    }
+                }
+                encode_name(&labels)
+            });
+        let typical = r#gen::vec(label_gen(), 0..=5).map(|labels| {
+            let mut kept: Vec<&str> = Vec::new();
+            let mut total = 1usize; // root zero
+            for label in &labels {
+                if total + label.len() + 1 > MAX_NAME {
+                    break;
+                }
+                total += label.len() + 1;
+                kept.push(label);
+            }
+            encode_name(&kept)
+        });
+        r#gen::frequency([(1, near_max), (3, typical)])
+    }
+
+    /// Record classes live below 0x8000: parse strips the top bit (:94/:179)
+    /// and encode re-adds it from `cache_flush` (:126/:131), so generated
+    /// values are already in that normal form.
+    fn class_gen() -> Gen<u16> {
+        r#gen::u16_range(0..=0x7FFF)
+    }
+
+    fn question_gen() -> Gen<Question> {
+        r#gen::tuple((name_gen(), r#gen::u16_range(0..=u16::MAX), class_gen(), r#gen::bool()))
+            .map(|(name, qtype, class, unicast)| Question { name, qtype, class, unicast })
+    }
+
+    fn record_gen() -> Gen<Record> {
+        r#gen::tuple((
+            name_gen(),
+            r#gen::u16_range(0..=u16::MAX),
+            class_gen(),
+            r#gen::bool(),
+            r#gen::u32_range(0..=u32::MAX),
+            r#gen::bytes_len(0..=64),
+        ))
+        .map(|(name, rtype, class, cache_flush, ttl, data)| Record {
+            name,
+            rtype,
+            class,
+            cache_flush,
+            ttl,
+            data,
+        })
+    }
+
+    /// Well-formed messages: 0..=4 entries per section. Counts and data
+    /// lengths stay in range on purpose — `encode` silently truncates them
+    /// via `as u16` (:116-119, :133), so the parse/encode symmetry contract
+    /// only applies within those bounds.
+    fn message_gen() -> Gen<Message> {
+        r#gen::tuple((
+            r#gen::u16_range(0..=u16::MAX),
+            r#gen::u16_range(0..=u16::MAX),
+            r#gen::vec(question_gen(), 0..=4),
+            r#gen::vec(record_gen(), 0..=4),
+            r#gen::vec(record_gen(), 0..=4),
+            r#gen::vec(record_gen(), 0..=4),
+        ))
+        .map(|(id, flags, questions, answers, authority, additional)| Message {
+            id,
+            flags,
+            questions,
+            answers,
+            authority,
+            additional,
+        })
+    }
+
+    /// Property A: for generated well-formed messages,
+    /// `parse(encode(m)) == Some(m)`.
+    #[tear_pbt::test]
+    fn prop_round_trips_well_formed() {
+        property(message_gen(), |cx, m: Message| {
+            let total = m.questions.len() + m.answers.len() + m.authority.len() + m.additional.len();
+            if total == 0 {
+                cx.collect("empty");
+            }
+            if m.questions.len() + m.answers.len() + m.authority.len() + m.additional.len() >= 13 {
+                cx.collect("many-entries");
+            }
+            let wire = m.encode();
+            if wire.len() >= 12 + 255 {
+                cx.collect("near-max-name");
+            }
+            if m.records().any(|r| r.name.len() >= 240 || r.data.len() == 64) {
+                cx.collect("boundary-record");
+            }
+            prop_assert_eq!(Message::parse(&wire), Some(m));
+        })
+        .check();
+    }
+
+    /// Semi-structured packet: a plausible header with small counts plus a
+    /// random tail with injected 0xC0 pointer bytes, so parse reaches the
+    /// name reader (labels, pointers, the 255 bound) instead of dying at
+    /// the header. Total length stays <= ~300.
+    fn semi_structured_gen() -> Gen<Vec<u8>> {
+        let counts = r#gen::tuple((
+            r#gen::u16_range(0..=6),
+            r#gen::u16_range(0..=6),
+            r#gen::u16_range(0..=6),
+            r#gen::u16_range(0..=6),
+        ));
+        let tail_byte = r#gen::frequency([
+            (6, r#gen::u8_range(0..=255)),
+            (2, r#gen::constant_from([0xC0u8, 0xC0, 0x00, 0x3F, 0xFF, 0x40, 0x80])),
+        ]);
+        r#gen::tuple((
+            r#gen::u16_range(0..=u16::MAX),
+            r#gen::u16_range(0..=u16::MAX),
+            counts,
+            r#gen::vec(tail_byte, 0..=280),
+        ))
+        .map(|(id, flags, counts, tail)| {
+            let mut p = Vec::with_capacity(12 + tail.len());
+            p.extend(id.to_be_bytes());
+            p.extend(flags.to_be_bytes());
+            for c in [counts.0, counts.1, counts.2, counts.3] {
+                p.extend(c.to_be_bytes());
+            }
+            p.extend(tail);
+            p
+        })
+    }
+
+    /// Pointer-chain packet: `n` questions (1..=4), each a 63-byte label
+    /// followed by a pointer to the previous question's name (the first ends
+    /// in the root zero). Expanded names grow 65, 129, 193, 257 bytes, so
+    /// `n = 4` sits exactly on the 255-byte name bound: parse must reject it
+    /// whole, and must never accept a name longer than 255 (re-encoding an
+    /// over-long accepted name would not parse back).
+    fn chain_gen() -> Gen<Vec<u8>> {
+        r#gen::tuple((r#gen::constant_from([4u16, 4, 4, 3, 2, 1]), r#gen::bytes_len(63))).map(|(n, content)| {
+            let mut p = header(0, 0);
+            p[4..6].copy_from_slice(&n.to_be_bytes());
+            let mut prev_start = 0usize;
+            for i in 0..n {
+                let here = p.len();
+                p.push(63);
+                p.extend(&content);
+                if i == 0 {
+                    p.push(0);
+                } else {
+                    p.extend((0xC000u16 | prev_start as u16).to_be_bytes());
+                }
+                p.extend([0, 1, 0, 1]); // qtype A, class IN
+                prev_start = here;
+            }
+            p
+        })
+    }
+
+    /// Property B: arbitrary bytes never panic or hang parse; and every
+    /// accepted packet is a fixed point of parse ∘ encode, with total
+    /// entries <= 256 (MAX_ENTRIES).
+    #[tear_pbt::test]
+    fn prop_arbitrary_bytes_robust() {
+        let input = r#gen::frequency([(2, semi_structured_gen()), (2, chain_gen()), (1, r#gen::bytes_len(0..=64))]);
+        property(input, |cx, packet: Vec<u8>| {
+            if packet.len() >= 200 {
+                cx.collect("long");
+            }
+            if packet.len() >= 290 {
+                cx.collect("chain-sized");
+            }
+            if let Some(m) = Message::parse(&packet) {
+                cx.collect("parsed");
+                let total = m.questions.len() + m.answers.len() + m.authority.len() + m.additional.len();
+                prop_assert!(total <= MAX_ENTRIES, "entries {total} > MAX_ENTRIES");
+                prop_assert_eq!(Message::parse(&m.encode()), Some(m));
+            } else {
+                cx.collect("rejected");
+            }
+        })
+        .check();
+    }
 }

@@ -57,6 +57,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     };
     // Neighbour prefetches are covered elsewhere.
     let drain = || commands.try_iter().filter(|c| !matches!(c, Command::Page { .. })).collect::<Vec<_>>();
@@ -104,6 +105,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
         end_visible: true,
         start_rtl: false,
         end_rtl: false,
+        context: None,
         range: TextRange { start: Position("hit-3".into()), end: Position("end-3".into()) },
         text: "Ada".into(),
         rects: rects.clone(),
@@ -190,6 +192,25 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     assert!(folded(&r));
     assert_eq!(r.search.current, Some(1));
 
+    // A new query from Results drops the old hit's mark but keeps the bar
+    // and the way back; until one of its hits opens, › opens the first.
+    r.on_search(SearchEvent::Submit("Lovelace".into()), &mut cx);
+    let request = match drain().as_slice() {
+        [Command::Search { request, query }] if query == "Lovelace" => *request,
+        _ => panic!("expected the new search"),
+    };
+    let batch =
+        SearchBatch { hits: vec![hit(3), hit(7)], searched_pages: 10, pages: 10, status: SearchStatus::Finished };
+    r.receive(Reply::Search { request, result: Ok(batch) }, &mut cx);
+    assert!(r.highlight.is_none() && r.highlight_pending.is_none() && r.highlight_found.is_none());
+    assert!(r.search_bar.is_some() && r.search.origin.is_some());
+    r.on_bar(BarEvent::Next, &mut cx);
+    assert_eq!(r.search.current, Some(0));
+    assert!(drain().iter().any(|c| matches!(c, Command::Select { request, .. } if request.page == 3)));
+    r.on_bar(BarEvent::Next, &mut cx);
+    assert_eq!(r.search.current, Some(1));
+    drain();
+
     r.on_bar(BarEvent::Return, &mut cx);
     let jump = match drain().as_slice() {
         [Command::Position { position, jump, .. }] if *position == Position("page-2".into()) => *jump,
@@ -219,7 +240,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     r.on_tick(&mut cx);
     match drain().as_slice() {
         [Command::Layout { generation: 2, .. }, Command::Search { request, query }] => {
-            assert_eq!((request.generation, query.as_str()), (2, "Ada"));
+            assert_eq!((request.generation, query.as_str()), (2, "Lovelace"));
         }
         _ => panic!("expected a relayout and a fresh search"),
     }
@@ -245,8 +266,10 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     };
     let opened = Reply::Opened {
+        contents_pending: false,
         generation: 1,
         metadata: Default::default(),
         toc: vec![],
@@ -256,6 +279,8 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
         part: 0,
         lost: false,
         pdf: Some(PdfView { view: pdf::View::Width, ..PdfView::default() }),
+        flows: vec![],
+        starts: vec![],
     };
     r.receive(opened, &mut cx);
     r.receive(Reply::Page(Arc::new(Page { parts: 2, ..(*test_page(1, 0)).clone() })), &mut cx);
@@ -293,6 +318,7 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
         end_visible: true,
         start_rtl: false,
         end_rtl: false,
+        context: None,
     };
     r.receive(Reply::Jumped { jump, page: shown(1) }, &mut cx);
     r.receive(Reply::Selection { request, result: Ok(Some(found)) }, &mut cx);
@@ -315,6 +341,7 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
         end_visible: true,
         start_rtl: false,
         end_rtl: false,
+        context: None,
     };
     r.receive(Reply::Selection { request, result: Ok(Some(found)) }, &mut cx);
     assert!(r.highlight.is_none() && r.highlight_found.is_some());

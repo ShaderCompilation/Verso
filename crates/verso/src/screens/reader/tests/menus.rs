@@ -132,12 +132,29 @@ fn page_buttons_turn_pages_in_plain_reading_and_page_open_lists() {
     });
     // Over Contents they page its list as a swipe would, not the book.
     let toc: Vec<_> = (0..100)
-        .map(|i| TocEntry { title: format!("Chapter {i}"), level: 1, page: i / 5, position: Position(format!("{i}")) })
+        .map(|i| TocEntry {
+            title: format!("Chapter {i}"),
+            level: 1,
+            page: i / 5,
+            position: Position(format!("{i}")),
+            y: None,
+        })
         .collect();
     let numbering = r.page_numbering();
-    r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &toc, numbering, 0, r.pages, false)));
+    r.overlay = Overlay::Contents(Box::new(Contents::new(
+        &theme,
+        r.screen,
+        &toc,
+        numbering,
+        0,
+        r.pages,
+        false,
+        None,
+        None,
+        L10n::default(),
+    )));
     let contents_page = |r: &Reader| match &r.overlay {
-        Overlay::Contents(contents) => contents.visual_state().1.0,
+        Overlay::Contents(contents) => contents.visual_state().2.0,
         _ => panic!("Contents closed"),
     };
     test_cx(&theme, |cx| {
@@ -186,21 +203,21 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
         let (mut canvas, mut text, mut icons) =
             (crate::gfx::Canvas::new(600, 800), crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default());
         let mut hints = vec![];
-        r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+        r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
         let mark = r.mark_rect(&theme);
         let inked = canvas.gray_data()[(mark.center().y * 600 + mark.center().x) as usize] == INK;
-        (inked, hints.iter().any(|h| h.rect == mark && h.mode == RefreshMode::Fast))
+        assert!(hints.iter().all(|h| h.mode != RefreshMode::Fast), "a tapped mark gets a grayscale refresh");
+        inked
     };
-    assert_eq!(draw(&mut r), (false, false));
+    assert!(!draw(&mut r));
     // The corner tap asks for the page's opening words, then shows the mark,
-    // updating just the corner, fast. The page stays the cached one.
+    // The page stays the cached one.
     test_cx(&theme, |cx| tap(&mut r, corner, cx));
     let request = opening(&commands).expect("asks for the opening words");
     assert_eq!((request.page, r.target), (3, 3), "a corner tap never turns the page");
     test_cx(&theme, |cx| r.receive(reply(request), cx));
     assert!(r.annotations.bookmarked(3));
-    assert_eq!(draw(&mut r), (true, true));
-    assert_eq!(draw(&mut r), (true, false), "the fast update happens once");
+    assert!(draw(&mut r));
     assert!(!commands.try_iter().any(|c| matches!(c, Command::Page { .. } | Command::Resolve { .. })));
     r.annotations.pending = false;
     // The menu's ribbon shows the state and removes it; the menu stays.
@@ -211,7 +228,6 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
         tap(&mut r, ribbon, cx);
     });
     assert!(matches!(r.overlay, Overlay::Menu(_)) && !r.annotations.bookmarked(3));
-    assert!(!r.mark_fast, "under the menu the page is drawn again when it closes");
     // Tapping again while the removal saves says it isn't ready yet.
     let mut toast = None;
     let Overlay::Menu(menu) = &r.overlay else { unreachable!() };
@@ -228,6 +244,7 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         },
     );
     r.on_gesture(
@@ -242,9 +259,10 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         },
     );
-    assert_eq!(toast.map(|t| t.text).as_deref(), Some(annotations::NOT_READY));
+    assert_eq!(toast.map(|t| t.text).as_deref(), Some("Highlights aren't ready to save yet. Try again in a moment."));
     r.annotations.pending = false;
     r.overlay = Overlay::None;
     // A bookmark with a note is removed only after asking.
@@ -318,7 +336,7 @@ fn menu_opens_quick_settings_and_the_drawer_only_in_plain_reading() {
     r.text(&theme);
     assert!(!r.allows_top_drawer(), "a sheet is open");
     r.overlay = Overlay::None;
-    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen));
+    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen, L10n::default()));
     assert!(!r.allows_top_drawer(), "extending a highlight");
     r.extension = None;
     r.selection.extending = true;
@@ -412,11 +430,10 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     r.pages = 25;
     r.target = 7;
     r.toc = vec![
-        TocEntry { title: "Cover".into(), level: 1, page: 0, position: Position("cover".into()) },
-        TocEntry { title: "Chapter 1".into(), level: 1, page: 7, position: Position("ch1".into()) },
+        TocEntry { title: "Cover".into(), level: 1, page: 0, position: Position("cover".into()), y: None },
+        TocEntry { title: "Chapter 1".into(), level: 1, page: 7, position: Position("ch1".into()), y: None },
     ];
     r.page_map = PageMap {
-        publisher: true,
         entries: vec![
             crate::document::PageMapEntry { page: 7, label: "12".into() },
             crate::document::PageMapEntry { page: 20, label: "340".into() },
@@ -441,6 +458,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     });
     assert!(needs_redraw);
     assert_eq!(r.settings.typography.size_pt, 18.0);
@@ -476,25 +494,12 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     test_cx(&theme, |cx| r.on_return(cx));
     let Overlay::Highlights(view) = &r.overlay else { unreachable!() };
     assert_eq!(view.row_subs(), vec![Some("Chapter 1 · p. 8 (book 12)")]);
-    // Book pages turned on while the map waits for reading to pause: it
-    // is asked for at once.
-    r.map_wanted = Some(r.cache.generation);
-    r.map_at = Some(Instant::now() + Duration::from_secs(60));
-    while commands.try_recv().is_ok() {}
-    settings.page_numbers = Some(crate::page_layout::PageNumbers::Book);
-    r.store.save_settings(&settings)?;
-    test_cx(&theme, |cx| r.on_return(cx));
-    let generation = r.cache.generation;
-    assert!(commands.try_iter().any(|c| matches!(c, Command::PageMap { generation: g } if g == generation)));
-    assert!(r.map_at.is_none());
-    settings.page_numbers = Some(crate::page_layout::PageNumbers::Screen);
-    r.store.save_settings(&settings)?;
-    test_cx(&theme, |cx| r.on_return(cx));
     // A relayout's Reply::Opened refreshes an open Highlights list so stale
     // page numbers switch to "Locating…" while annotations re-resolve.
     let mut opened_redraw = false;
     r.receive(
         Reply::Opened {
+            contents_pending: false,
             generation: r.cache.generation,
             metadata: Metadata::default(),
             toc: vec![],
@@ -504,6 +509,8 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
             part: 0,
             lost: false,
             pdf: None,
+            flows: vec![],
+            starts: vec![],
         },
         &mut EventCx {
             theme: &theme,
@@ -515,6 +522,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         },
     );
     assert!(opened_redraw);
@@ -556,6 +564,7 @@ fn menu_ignores_noop_outside_down_but_redraws_on_press_drag_and_close() {
             needs_redraw: &mut needs_redraw,
             swipe: &mut None,
             dark: false,
+            l10n: L10n::default(),
         };
         r.on_gesture(g, &mut cx);
         needs_redraw

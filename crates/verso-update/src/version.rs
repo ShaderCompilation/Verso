@@ -133,6 +133,7 @@ impl<'de> Deserialize<'de> for Version {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tear_pbt::prelude::*;
 
     fn v(s: &str) -> Version {
         s.parse().unwrap()
@@ -179,5 +180,179 @@ mod tests {
         assert_eq!(serde_json::to_string(&v("0.3.0")).unwrap(), "\"0.3.0\"");
         assert_eq!(serde_json::from_str::<Version>("\"0.3.0-rc.2\"").unwrap(), v("0.3.0-rc.2"));
         assert!(serde_json::from_str::<Version>("\"three\"").is_err());
+    }
+
+    // --- Tear PBT: version round-trip, canonical spelling and ordering ---
+
+    /// A valid pre-release identifier: from a small pool (including one numeric
+    /// id too large for `u64`, 20 digits above `u64::MAX`, which `cmp_pre` then
+    /// treats as alphanumeric), or an occasional 19-25 digit numeric id with no
+    /// leading zero.
+    fn valid_pre_id() -> Gen<String> {
+        let pool = r#gen::constant_from([
+            "0".to_string(),
+            "1".to_string(),
+            "2".to_string(),
+            "11".to_string(),
+            "alpha".to_string(),
+            "beta".to_string(),
+            "rc".to_string(),
+            "0a".to_string(),
+            "a1".to_string(),
+            "20000000000000000000".to_string(),
+        ]);
+        let huge =
+            r#gen::tuple((r#gen::char_range('1'..='9'), r#gen::string_of(r#gen::char_range('0'..='9'), 18..=24)))
+                .map(|(first, rest)| format!("{first}{rest}"));
+        r#gen::frequency([(8, pool), (2, huge)])
+    }
+
+    /// A core component in `0..=20`, biased to `0..=2` so two generated
+    /// versions often share a core and reach the pre-release comparison.
+    fn core_num() -> Gen<u64> {
+        r#gen::frequency([(3, r#gen::u64_range(0..=2)), (1, r#gen::u64_range(0..=20))])
+    }
+
+    fn valid_version_gen() -> Gen<Version> {
+        r#gen::tuple((core_num(), core_num(), core_num(), r#gen::vec(valid_pre_id(), 0..=3)))
+            .map(|(major, minor, patch, pre)| Version { major, minor, patch, pre })
+    }
+
+    /// Two versions that share one core draw with probability 1/2 (otherwise
+    /// fully independent): same-core pairs are the only ones that reach
+    /// `cmp_pre`, and independent 0..=20 cores would almost never collide.
+    /// `flat_map` keeps the shared core on the choice tape, so shrinking and
+    /// replay still work.
+    fn version_pair_gen() -> Gen<(Version, Version)> {
+        let shared = r#gen::tuple((core_num(), core_num(), core_num())).flat_map(|(ma, mi, pa)| {
+            r#gen::tuple((r#gen::vec(valid_pre_id(), 0..=3), r#gen::vec(valid_pre_id(), 0..=3))).map(
+                move |(pre_a, pre_b)| {
+                    (
+                        Version { major: ma, minor: mi, patch: pa, pre: pre_a },
+                        Version { major: ma, minor: mi, patch: pa, pre: pre_b },
+                    )
+                },
+            )
+        });
+        let mixed = r#gen::tuple((valid_version_gen(), valid_version_gen()));
+        r#gen::frequency([(1, shared), (1, mixed)])
+    }
+
+    #[tear_pbt::test]
+    fn version_round_trips_and_orders() {
+        property(version_pair_gen(), |cx, (a, b)| {
+            let same_core = (a.major, a.minor, a.patch) == (b.major, b.minor, b.patch);
+            if same_core && !a.pre.is_empty() && !b.pre.is_empty() {
+                cx.collect("both-pre-same-core");
+            }
+            if same_core {
+                cx.collect("same-core");
+            }
+            // Round-trip: parse(to_string(v)) == v, and Display is canonical
+            // (re-parsing and re-printing is a fixed point).
+            for ver in [&a, &b] {
+                let text = ver.to_string();
+                let back: Version = match text.parse() {
+                    Ok(back) => back,
+                    Err(e) => {
+                        prop_assert!(false, "Display output {text:?} does not parse: {e}");
+                        unreachable!()
+                    }
+                };
+                prop_assert_eq!(&back, ver);
+                prop_assert_eq!(back.to_string(), text);
+            }
+            // A version always equals itself, and compares Equal to itself.
+            prop_assert!(a == a);
+            prop_assert_eq!(a.cmp(&a), Ordering::Equal);
+            // Antisymmetry: reversing the operands reverses the order.
+            prop_assert_eq!(a.cmp(&b), b.cmp(&a).reverse());
+            // cmp agrees with Eq.
+            prop_assert_eq!(a == b, a.cmp(&b) == Ordering::Equal);
+            prop_assert_eq!(a != b, a.cmp(&b) != Ordering::Equal);
+            // Core ordering dominates any pre-release difference.
+            let core = (a.major, a.minor, a.patch).cmp(&(b.major, b.minor, b.patch));
+            if core != Ordering::Equal {
+                prop_assert_eq!(a.cmp(&b), core);
+            }
+            // SemVer: a release outranks each of its pre-releases.
+            if a.pre.is_empty() && !b.pre.is_empty() && (a.major, a.minor, a.patch) == (b.major, b.minor, b.patch) {
+                prop_assert_eq!(a.cmp(&b), Ordering::Greater);
+                prop_assert_eq!(b.cmp(&a), Ordering::Less);
+            }
+            if b.pre.is_empty() && !a.pre.is_empty() && (a.major, a.minor, a.patch) == (b.major, b.minor, b.patch) {
+                prop_assert_eq!(b.cmp(&a), Ordering::Greater);
+                prop_assert_eq!(a.cmp(&b), Ordering::Less);
+            }
+            // SemVer pre rules on equal cores with both pre non-empty: compare
+            // identifier-wise; numeric < alphanumeric; a shorter prefix is less.
+            if a.pre.is_empty() || b.pre.is_empty() || (a.major, a.minor, a.patch) != (b.major, b.minor, b.patch) {
+                return;
+            }
+            // Find the first differing identifier, if any.
+            let mut i = 0;
+            while i < a.pre.len() && i < b.pre.len() && a.pre[i] == b.pre[i] {
+                i += 1;
+            }
+            if i >= a.pre.len() && i >= b.pre.len() {
+                prop_assert_eq!(a.cmp(&b), Ordering::Equal);
+                return;
+            }
+            prop_assert_ne!(a.cmp(&b), Ordering::Equal);
+            if i >= a.pre.len() {
+                // a is a proper prefix of b: the shorter pre-release is less.
+                prop_assert_eq!(a.cmp(&b), Ordering::Less);
+                prop_assert_eq!(b.cmp(&a), Ordering::Greater);
+                return;
+            }
+            if i >= b.pre.len() {
+                prop_assert_eq!(a.cmp(&b), Ordering::Greater);
+                prop_assert_eq!(b.cmp(&a), Ordering::Less);
+                return;
+            }
+            let (x, y) = (&a.pre[i], &b.pre[i]);
+            match (x.parse::<u64>(), y.parse::<u64>()) {
+                (Ok(xn), Ok(yn)) => prop_assert_eq!(a.cmp(&b), xn.cmp(&yn)),
+                (Ok(_), Err(_)) => {
+                    prop_assert_eq!(a.cmp(&b), Ordering::Less);
+                    prop_assert_eq!(b.cmp(&a), Ordering::Greater);
+                }
+                (Err(_), Ok(_)) => {
+                    prop_assert_eq!(a.cmp(&b), Ordering::Greater);
+                    prop_assert_eq!(b.cmp(&a), Ordering::Less);
+                }
+                (Err(_), Err(_)) => prop_assert_eq!(a.cmp(&b), x.cmp(y)),
+            }
+        })
+        .check();
+    }
+
+    #[tear_pbt::test]
+    fn version_parse_never_panics_and_reparse_matches() {
+        let alphabet = r#gen::constant_from(['0', '1', '2', '9', 'a', '.', '-', '+', 'v']);
+        property(r#gen::string_of(alphabet, 0..=16), |cx, s| {
+            let _ = cx;
+            // Parsing arbitrary short strings must never panic (a panic here
+            // fails the case loudly, which is the point).
+            let parsed: Result<Version, _> = s.parse();
+            match parsed {
+                Ok(ver) => {
+                    // Success implies Display re-parses to the same value.
+                    let text = ver.to_string();
+                    let again: Version = match text.parse() {
+                        Ok(again) => again,
+                        Err(_) => {
+                            prop_assert!(false, "Display {text:?} of parsed {s:?} does not re-parse");
+                            unreachable!()
+                        }
+                    };
+                    prop_assert_eq!(&again, &ver);
+                }
+                Err(_) => {
+                    // No obligation, but record the mix so coverage is visible.
+                }
+            }
+        })
+        .check();
     }
 }

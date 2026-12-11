@@ -4,6 +4,8 @@
 use crate::document::PageNumbering;
 use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, TextRenderer, TextStyle, Weight};
+#[cfg(test)]
+use crate::i18n::L10n;
 use crate::platform::RefreshMode;
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
@@ -59,6 +61,8 @@ pub enum BookKind {
 /// Book state `ReaderMenu::draw` formats for the slider's current page.
 pub struct MenuBook<'a> {
     pub chapter: &'a str,
+    /// The raw page the slider stands for (it runs over main pages).
+    pub page: usize,
     pub pages: usize,
     pub percent: Option<u32>,
     pub pages_ready: bool,
@@ -285,15 +289,14 @@ impl ReaderMenu {
         cx.canvas.fill_rounded_rect(h, h.h as f32 / 2.0, LINE);
         cx.fill(self.panel, PAPER);
         cx.hline(self.panel.y, 0, self.panel.right(), t.border, INK);
-        let progress =
-            progress_label(book.numbering, self.progress.value as usize, book.pages, book.percent, book.pages_stale);
+        let progress = progress_label(book.numbering, book.page, book.pages, book.percent, book.pages_stale);
         let reserve = if progress.is_empty() { 0 } else { cx.text.width(&progress, t.small).ceil() as i32 + t.mm(2.0) };
         cx.line(book.chapter, t.body, Rect { w: (self.info.w - reserve).max(0), ..self.info }, HAlign::Left);
         cx.line(&progress, t.small.gray(INK2), self.info, HAlign::Right);
         if book.pages_ready {
             self.progress.draw(cx);
         } else {
-            cx.line("Laying out…", t.small.gray(INK2), self.progress.bounds(), HAlign::Center);
+            cx.line(&cx.l10n.t("reader-laying-out"), t.small.gray(INK2), self.progress.bounds(), HAlign::Center);
         }
         self.prev.draw(cx);
         self.next.draw(cx);
@@ -311,9 +314,9 @@ impl ReaderMenu {
         let gap = t.mm(NAV_ICON_GAP_MM);
         let items: Vec<_> = self
             .contents_rect
-            .map(|rect| (rect, &self.contents_press, Icon::List, "Contents"))
+            .map(|rect| (rect, &self.contents_press, Icon::List, cx.l10n.t("reader-menu-contents")))
             .into_iter()
-            .chain([(self.notes_rect, &self.notes_press, Icon::Highlighter, "Notes")])
+            .chain([(self.notes_rect, &self.notes_press, Icon::Highlighter, cx.l10n.t("reader-menu-notes"))])
             .collect();
         for (rect, press, icon, label) in items {
             let fg = if press.is_down() {
@@ -326,10 +329,10 @@ impl ReaderMenu {
             };
             if self.narrow && self.contents_rect.is_some() {
                 let pad = t.mm(1.2) + t.border / 2;
-                let style = nav_label_style(t, cx.text, label, rect.w - 2 * pad).gray(fg);
-                cx.line(label, style, rect.inset_xy(pad, 0), HAlign::Center);
+                let style = nav_label_style(t, cx.text, &label, rect.w - 2 * pad).gray(fg);
+                cx.line(&label, style, rect.inset_xy(pad, 0), HAlign::Center);
             } else {
-                draw_icon_label(cx, rect, icon, icon_sz, gap, label, t.button, fg, true);
+                draw_icon_label(cx, rect, icon, icon_sz, gap, &label, t.button, fg, true);
             }
         }
         if self.contents_rect.is_some() && !self.contents_press.is_down() && !self.notes_press.is_down() {
@@ -361,11 +364,11 @@ impl ReaderMenu {
             PAPER
         };
         let (cap_label, cap_style) = match self.kind {
-            BookKind::Text => ("Aa", aa_style(t)),
-            BookKind::Pdf | BookKind::Comic => ("View", t.button),
+            BookKind::Text => (std::borrow::Cow::Borrowed("Aa"), aa_style(t)),
+            BookKind::Pdf | BookKind::Comic => (cx.l10n.t("reader-menu-view"), t.button),
         };
         if self.narrow {
-            cx.line(cap_label, cap_style.gray(aa_fg), self.text_rect, HAlign::Center);
+            cx.line(&cap_label, cap_style.gray(aa_fg), self.text_rect, HAlign::Center);
         } else {
             draw_icon_label(
                 cx,
@@ -373,7 +376,7 @@ impl ReaderMenu {
                 Icon::ChevronUp,
                 t.mm(CHEVRON_MM),
                 t.mm(APP_ICON_GAP_MM),
-                cap_label,
+                &cap_label,
                 cap_style,
                 aa_fg,
                 false,
@@ -399,7 +402,7 @@ impl ReaderMenu {
                 Icon::Layout,
                 icon_sz,
                 t.mm(APP_ICON_GAP_MM),
-                "Layout",
+                &cx.l10n.t("reader-menu-layout"),
                 t.button,
                 lay_fg,
                 true,
@@ -541,7 +544,7 @@ fn progress_label(
 
 /// The menu's two panels, for `screens/fit_tests.rs`.
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer) -> Vec<crate::ui::fit::Parts> {
+pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::Parts;
     let m =
         ReaderMenu::new(t, screen, "A long book title that will not fit the top bar", 10, 100, BookKind::Text, false);
@@ -553,11 +556,44 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer) -> V
     let long_label = "Introductio… · 100%";
     let needed = text.width(long_label, t.small).ceil() as i32;
     let progress_room = Rect { w: t.mm(36.0).min(m.info.w / 2), ..m.info };
-    vec![
+    let mut samples = vec![
         Parts::new("ReaderMenu top", m.top_panel, top),
         Parts::new("ReaderMenu", m.panel, buttons),
         Parts::new("ReaderMenu progress", m.panel, []).title(progress_room, needed),
-    ]
+    ];
+    // The pills' labels in this language, each in its part of the pill:
+    // text only on narrow portrait (shrunk if need be), with an icon
+    // otherwise. Layout is icon-only when narrow.
+    let width = |text: &mut TextRenderer, key: &str, style| text.width(&l10n.t(key), style).ceil() as i32;
+    let room = |r: Rect, pad: i32| r.inset_xy(pad, 0);
+    let cap = m.text_rect.inset(t.mm(PILL_INSET_MM));
+    let contents = m.contents_rect.expect("a text book has Contents");
+    let nav = [
+        ("ReaderMenu Contents", contents, "reader-menu-contents"),
+        ("ReaderMenu Notes", m.notes_rect, "reader-menu-notes"),
+    ];
+    let view = width(text, "reader-menu-view", t.button);
+    if m.narrow {
+        let pad = t.mm(1.2) + t.border / 2;
+        for (name, rect, key) in nav {
+            let label = l10n.t(key);
+            let style = nav_label_style(t, text, &label, rect.w - 2 * pad);
+            let needed = text.width(&label, style).ceil() as i32;
+            samples.push(Parts::new(name, m.panel, []).title(room(rect, pad), needed));
+        }
+        samples.push(Parts::new("ReaderMenu View", m.panel, []).title(room(cap, t.mm(1.0)), view));
+    } else {
+        let (icon, nav_gap, app_gap) = (t.mm(ACTION_ICON_MM), t.mm(NAV_ICON_GAP_MM), t.mm(APP_ICON_GAP_MM));
+        for (name, rect, key) in nav {
+            let needed = icon + nav_gap + width(text, key, t.button);
+            samples.push(Parts::new(name, m.panel, []).title(room(rect, t.mm(1.2)), needed));
+        }
+        let view_needed = view + app_gap + t.mm(CHEVRON_MM);
+        samples.push(Parts::new("ReaderMenu View", m.panel, []).title(room(cap, t.mm(1.0)), view_needed));
+        let layout = icon + app_gap + width(text, "reader-menu-layout", t.button);
+        samples.push(Parts::new("ReaderMenu Layout", m.panel, []).title(room(m.layout_rect, t.mm(1.2)), layout));
+    }
+    samples
 }
 
 #[cfg(test)]
@@ -604,41 +640,16 @@ mod tests {
                     assert!(a.intersect(b).is_none(), "{w}x{h}@{dpi}: {a:?} overlaps {b:?}");
                 }
             }
-            let inset = t.mm(PILL_INSET_MM);
+            // Aa in its cap; the labels, in every language, are in `fit_samples`.
+            let cap = text_r.inset(t.mm(PILL_INSET_MM)).w - 2 * t.mm(1.0);
             let aa_w = text.width("Aa", aa_style(&t)).ceil() as i32;
-            let view_w = text.width("View", t.button).ceil() as i32;
             if expect_narrow {
-                // Narrow portrait: text-only nav, chevronless Aa/View, icon-only Layout >= 11.5 mm.
+                // Narrow portrait: chevronless Aa, icon-only Layout >= 11.5 mm.
                 assert!(layout.w >= t.mm(11.5), "{w}x{h}@{dpi}: layout width {}", layout.w);
-                assert!(aa_w <= text_r.inset(inset).w - 2 * t.mm(1.0), "{w}x{h}@{dpi}: Aa too wide");
-                assert!(view_w <= text_r.inset(inset).w - 2 * t.mm(1.0), "{w}x{h}@{dpi}: View too wide");
-                let pad = t.mm(1.2) + t.border / 2;
-                for (rect, label) in [(contents, "Contents"), (notes, "Notes")] {
-                    let style = nav_label_style(&t, &mut text, label, rect.w - 2 * pad);
-                    let lw = text.width(label, style).ceil() as i32;
-                    assert!(lw <= rect.w - 2 * pad, "{w}x{h}@{dpi}: {label} ({lw}px) overflows {rect:?}");
-                }
+                assert!(aa_w <= cap, "{w}x{h}@{dpi}: Aa too wide");
             } else {
-                let icon_sz = t.mm(ACTION_ICON_MM);
-                let nav_gap = t.mm(NAV_ICON_GAP_MM);
-                let app_gap = t.mm(APP_ICON_GAP_MM);
-                for (rect, label) in [(contents, "Contents"), (notes, "Notes")] {
-                    let needed = icon_sz + nav_gap + text.width(label, t.button).ceil() as i32;
-                    assert!(needed <= rect.w - 2 * t.mm(1.2), "{w}x{h}@{dpi}: {label} ({needed}px) overflows {rect:?}");
-                }
-                for (name, cap_w) in [("Aa", aa_w), ("View", view_w)] {
-                    let cap_needed = cap_w + app_gap + t.mm(CHEVRON_MM);
-                    assert!(
-                        cap_needed <= text_r.inset(inset).w - 2 * t.mm(1.0),
-                        "{w}x{h}@{dpi}: {name}+chevron ({cap_needed}px) overflows {:?}",
-                        text_r.inset(inset)
-                    );
-                }
-                let lay_needed = icon_sz + app_gap + text.width("Layout", t.button).ceil() as i32;
-                assert!(
-                    lay_needed <= layout.w - 2 * t.mm(1.2),
-                    "{w}x{h}@{dpi}: Layout ({lay_needed}px) overflows {layout:?}"
-                );
+                let cap_needed = aa_w + t.mm(APP_ICON_GAP_MM) + t.mm(CHEVRON_MM);
+                assert!(cap_needed <= cap, "{w}x{h}@{dpi}: Aa+chevron ({cap_needed}px) overflows {cap}px");
             }
         }
     }
@@ -728,7 +739,8 @@ mod tests {
         use crate::document::{PageMap, PageMapEntry};
         use crate::page_layout::PageNumbers;
         let empty = PageMap::default();
-        let screen = PageNumbering { map: &empty, mode: PageNumbers::Screen };
+        let screen =
+            PageNumbering { map: &empty, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
         assert_eq!(progress_label(screen, 111, 438, Some(26), false), "112 / 438 · 26%");
         assert_eq!(progress_label(screen, 0, 438, Some(0), false), "1 / 438 · 0%");
         assert_eq!(progress_label(screen, 437, 438, Some(100), false), "438 / 438 · 100%");
@@ -736,7 +748,6 @@ mod tests {
         assert_eq!(progress_label(screen, 111, 438, None, false), "112 / 438");
 
         let map = PageMap {
-            publisher: true,
             entries: vec![
                 PageMapEntry { page: 2, label: "iv".into() },
                 PageMapEntry { page: 7, label: "12".into() },
@@ -744,7 +755,7 @@ mod tests {
                 PageMapEntry { page: 20, label: "340".into() },
             ],
         };
-        let book = PageNumbering { map: &map, mode: PageNumbers::Book };
+        let book = PageNumbering { map: &map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
         assert_eq!(progress_label(book, 7, 25, Some(26), false), "12–13 / 340 · 26%");
         assert_eq!(progress_label(book, 7, 25, None, false), "12–13 / 340");
         assert_eq!(progress_label(book, 2, 25, Some(5), false), "iv · 5%");

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use super::keeper::{Core, GRACE};
+use super::keeper::{Core, GRACE, ROUTE_WAIT};
 use super::*;
 
 /// A switch `target` asks for at `now`, run as if it worked.
@@ -182,7 +182,7 @@ fn a_failed_switch_leaves_the_manual_switch_off_and_retries_an_off_after_a_grace
     assert_eq!(step(&mut c, t), Some(true));
     c.release(hold, t);
     assert!(!failed(&mut c, t, true));
-    assert_eq!(c.errors, ["Couldn't turn Wi-Fi off"]);
+    assert_eq!(c.errors, [crate::platform::NetError::WifiOff]);
     assert_eq!(step(&mut c, t + GRACE - Duration::from_secs(1)), None);
     assert!(!failed(&mut c, t + GRACE, true));
     assert_eq!(c.errors.len(), 1, "the retry isn't reported again");
@@ -318,6 +318,15 @@ fn wait_connected_times_out() {
     radio.routeless.store(2, Ordering::SeqCst);
     assert_eq!(hold.wait_connected(Duration::from_secs(5)), Ok(()));
     assert_eq!(radio.routeless.load(Ordering::SeqCst), 0);
+    // Right after joining, a route still missing when the caller's time is
+    // up means wait longer, not go ahead into "network unreachable".
+    radio.routeless.store(usize::MAX, Ordering::SeqCst);
+    assert_eq!(hold.wait_connected(Duration::from_millis(50)), Err(Wait::TimedOut));
+    // Long enough after joining it's a network without a gateway: no wait.
+    keeper.joined_ago(ROUTE_WAIT);
+    let started = Instant::now();
+    assert_eq!(hold.wait_connected(Duration::from_secs(5)), Ok(()));
+    assert!(started.elapsed() < Duration::from_secs(1), "waited {:?}", started.elapsed());
 }
 
 #[test]

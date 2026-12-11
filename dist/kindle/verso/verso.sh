@@ -56,6 +56,9 @@ TRANSFER_PORT=80
 WIFI_RESTORE="${TMP}/verso-wifi-restore"
 # Amazon's screensaver modules Verso unloaded, one per line (see stop_drawing).
 SCREENSAVER_MARKER="${TMP}/verso-screensaver-unloaded"
+# The Voyage's page-press settings at launch (see enable_page_keys).
+PAGE_KEYS_MARKER="${TMP}/verso-page-keys"
+PAGE_KEYS="fsrkeypadEnable fsrkeypadPrevEnable fsrkeypadNextEnable"
 
 # Amazon's background jobs the reader doesn't need while Verso runs: store
 # helpers, the KFX renderer, sync, the indexer, metrics and audio. Pausing
@@ -210,6 +213,48 @@ restore_wifi() {
     log "restored Wi-Fi to its launch state (wirelessEnable ${wireless}, wifid ${wifi})"
 }
 
+# The Voyage's page-press buttons answer only while deviced's fsrkeypad
+# settings are on, and outside Amazon's reader the back ones are usually off.
+# Turns them all on, as KOReader does, after noting the launch values (once:
+# a marker left by a killed launch already holds them). Other models don't
+# have the settings, so the first read fails and nothing changes.
+enable_page_keys() {
+    if [ ! -f "${PAGE_KEYS_MARKER}" ]; then
+        values=""
+        for prop in ${PAGE_KEYS}; do
+            v="$(lipc-get-prop com.lab126.deviced "${prop}" 2>/dev/null)" || return 0
+            case "${v}" in 0 | 1) ;; *) return 0 ;; esac
+            values="${values}${values:+ }${v}"
+        done
+        echo "${values}" >"${PAGE_KEYS_MARKER}"
+    fi
+    for prop in ${PAGE_KEYS}; do
+        lipc-set-prop -i com.lab126.deviced "${prop}" 1 2>>"${LOG}" || true
+    done
+    log "turned on the page-press buttons (launch state: $(cat "${PAGE_KEYS_MARKER}" 2>/dev/null))"
+}
+
+# Puts back the page-press settings enable_page_keys noted.
+restore_page_keys() {
+    [ -f "${PAGE_KEYS_MARKER}" ] || return 0
+    values="$(cat "${PAGE_KEYS_MARKER}" 2>/dev/null)"
+    rm -f "${PAGE_KEYS_MARKER}"
+    case "${values}" in
+        [01]" "[01]" "[01]) ;;
+        *)
+            log "not restoring the page-press buttons: unreadable launch state"
+            return 0
+            ;;
+    esac
+    # shellcheck disable=SC2086 # one word per setting
+    set -- ${values}
+    for prop in ${PAGE_KEYS}; do
+        lipc-set-prop -i com.lab126.deviced "${prop}" "$1" 2>>"${LOG}" || true
+        shift
+    done
+    log "restored the page-press buttons to their launch state (${values})"
+}
+
 restore() {
     # Nothing may interrupt this.
     trap '' INT TERM HUP USR1 USR2
@@ -219,6 +264,7 @@ restore() {
     launcher_alive "${STOPPER}" && kill "${STOPPER}" 2>/dev/null
     log "restoring the Kindle UI"
     resume_drawing
+    restore_page_keys
     # Put back what was on screen before, so there's no flash of our UI
     # while the home screen loads.
     if [ -f "${FB_DUMP}" ]; then
@@ -445,6 +491,7 @@ unlock_with_device_ui() {
     PILLOW_DISABLED=yes
     lipc-set-prop com.lab126.pillow disableEnablePillow disable
     stop_drawing
+    enable_page_keys
     return 0
 }
 trap restore EXIT
@@ -584,6 +631,7 @@ if [ -n "${FIRMWARE}" ] && [ "${FIRMWARE}" -lt 5012004 ] && [ -x "${APP_DIR}/bin
     fi
 fi
 stop_drawing
+enable_page_keys
 VOLUMD_STOPPED=yes
 killall -STOP volumd 2>/dev/null  # USB: keeps /mnt/us mounted if a cable is plugged in
 # Once per launch: Verso restarting in run_loop doesn't stop or start them.

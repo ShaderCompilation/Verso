@@ -109,13 +109,13 @@ fn worker_leaves_wifi_on_when_ssh_wont_stop_and_reports_failures() {
     assert_eq!(ops.calls(), ["ssh stop"], "Wi-Fi is left alone");
     let state = worker.state();
     assert_eq!((state.wifi, state.ssh.running, state.wifi_pending), (Some(true), true, None));
-    assert_eq!(worker.take_errors(), ["Couldn't stop SSH. Wi-Fi left on."]);
+    assert_eq!(worker.take_errors(), [NetError::SshStopWifiLeftOn]);
     assert!(worker.take_errors().is_empty(), "each failure is shown once");
     ops.fail_wifi.store(true, Ordering::SeqCst);
     *ops.ssh.lock().unwrap() = false;
     worker.set_wifi(false);
     settle(&worker);
-    assert_eq!(worker.take_errors(), ["Couldn't turn Wi-Fi off"]);
+    assert_eq!(worker.take_errors(), [NetError::WifiOff]);
     assert_eq!(worker.state().wifi, Some(true));
 }
 
@@ -179,7 +179,7 @@ fn a_running_ssh_server_holds_wifi_in_automatic_mode() {
 fn wifi_tile(d: &mut TopDrawer, t: &Theme, worker: &DrawerWorker) -> (TileState, String) {
     settle(worker);
     d.set_net(t, worker.state(), Instant::now());
-    let view = d.tile_view(Tile::Wifi);
+    let view = d.tile_view(Tile::Wifi, L10n::default());
     (view.0, view.3.into_owned())
 }
 

@@ -27,6 +27,7 @@ fn opened_reader(name: &str, theme: &Theme, koreader: bool) -> (Reader, std::syn
     test_cx(theme, |cx| {
         r.receive(
             Reply::Opened {
+                contents_pending: false,
                 generation: 1,
                 metadata: Metadata::default(),
                 toc: vec![],
@@ -36,6 +37,8 @@ fn opened_reader(name: &str, theme: &Theme, koreader: bool) -> (Reader, std::syn
                 part: 0,
                 pdf: None,
                 lost: false,
+                flows: vec![],
+                starts: vec![],
             },
             cx,
         );
@@ -62,6 +65,7 @@ fn remote(position: Option<&str>, percent: f64) -> crate::sync::Remote {
         device: "Phone".into(),
         device_id: "PHONE".into(),
         timestamp: KOREADER_AT + 60,
+        ..Default::default()
     }
 }
 
@@ -217,6 +221,7 @@ fn positions_without_a_card_are_recorded() {
     test_cx(&theme, |cx| {
         r.receive(
             Reply::Opened {
+                contents_pending: false,
                 generation: 1,
                 metadata: Metadata::default(),
                 toc: vec![],
@@ -226,6 +231,8 @@ fn positions_without_a_card_are_recorded() {
                 part: 0,
                 pdf: None,
                 lost: false,
+                flows: vec![],
+                starts: vec![],
             },
             cx,
         )
@@ -238,6 +245,7 @@ fn positions_without_a_card_are_recorded() {
 fn an_imported_position_not_in_the_book_says_so() {
     let theme = Theme::for_dpi(150);
     let opened = |lost| Reply::Opened {
+        contents_pending: false,
         generation: 1,
         metadata: Metadata::default(),
         toc: vec![],
@@ -247,6 +255,8 @@ fn an_imported_position_not_in_the_book_says_so() {
         part: 0,
         pdf: None,
         lost,
+        flows: vec![],
+        starts: vec![],
     };
     let toast_for = |saved: &BookState, lost: bool| {
         let (mut r, _commands) = test_reader("koreader-lost");
@@ -264,6 +274,7 @@ fn an_imported_position_not_in_the_book_says_so() {
                 swipe: &mut None,
                 battery: None,
                 dark: false,
+                l10n: L10n::default(),
             },
         );
         toast.map(|t| t.text)
@@ -273,7 +284,10 @@ fn an_imported_position_not_in_the_book_says_so() {
         koreader_seen: Some(koreader_progress("/k").seen()),
         ..Default::default()
     };
-    assert_eq!(toast_for(&imported, true).as_deref(), Some(offer::LOST));
+    assert_eq!(
+        toast_for(&imported, true).as_deref(),
+        Some("Couldn't find your KOReader position. Opened at the start.")
+    );
     assert_eq!(toast_for(&imported, false), None, "found");
     let own = BookState { position: Position("/v".into()), ..imported.clone() };
     assert_eq!(toast_for(&own, true), None, "Verso's own position falls back quietly, as before");

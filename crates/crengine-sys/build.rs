@@ -698,6 +698,55 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
         "        lUInt32 newCRC = buf.getCRC();",
         "        lUInt32 newCRC = lStr_crc32( 0, buf.buf(), buf.pos() - 4 );",
     ),
+    // A book reopened from its cache reads its node data first, and
+    // loadNodeData() resets every element's font index before the style
+    // storage is read. That fills zeroed style chunks the load then replaces,
+    // so the reset never has an effect, except past the storage's in-memory
+    // limit (about 290,000 nodes, a huge FB2): there compact() swaps the
+    // zeroed chunks into the cache file over the saved styles. The reopen
+    // then finds no styles, its style hash never matches and every open lays
+    // the whole book out again (GitHub #40).
+    ("crengine/src/lvtinydom.cpp", "                setNodeFontIndex( list[i][j]._handle._dataIndex, 0 );\n", ""),
+    // Whether the last Render() laid the book out, or reused the cached layout
+    // (or the one it already had), for Verso's open timings.
+    (
+        "crengine/include/lvdocview.h",
+        "    LVDocViewCallback * getCallback( ) { return m_callback; }",
+        "    LVDocViewCallback * getCallback( ) { return m_callback; }\n    /// Verso: whether the last Render() laid the book out.\n    bool versoLaidOut() const { return m_verso_laid_out; }\n    bool m_verso_laid_out = false;",
+    ),
+    (
+        "crengine/src/lvdocview.cpp",
+        "\t\tif ( did_rerender ) {",
+        "\t\tm_verso_laid_out = did_rerender;\n\t\tif ( did_rerender ) {",
+    ),
+    // Background pre-layout must not evict or displace MRU index 0 (the reader's
+    // open or last-read book): keep index 0 pinned while keep-top mode is on,
+    // inserting/moving other books at index 1 instead.
+    (
+        "crengine/include/lvtinydom.h",
+        "    /// returns true if cache is enabled (successfully initialized)\n    static bool enabled();",
+        "    /// returns true if cache is enabled (successfully initialized)\n    static bool enabled();\n    /// Verso: keep MRU index 0 pinned (used by background pre-layout).\n    static void setKeepTop( bool keep );",
+    ),
+    (
+        "crengine/src/lvtinydom.cpp",
+        "static const char * doccache_magic = \"CoolReader3 Document Cache Directory Index\\nV1.01\\n\";",
+        "static const char * doccache_magic = \"CoolReader3 Document Cache Directory Index\\nV1.01\\n\";\nstatic bool _cacheKeepTop = false;",
+    ),
+    (
+        "crengine/src/lvtinydom.cpp",
+        "                if ( (i>0 || allocSize>0) && dirsize+_files[i]->size > _maxSize ) {",
+        "                if ( (i>0 || (allocSize>0 && !_cacheKeepTop)) && dirsize+_files[i]->size > _maxSize ) {",
+    ),
+    (
+        "crengine/src/lvtinydom.cpp",
+        "    bool moveFileToTop( lString32 filename, lUInt32 size )\n    {\n        int index = findFileIndex( filename );\n        if ( index<0 ) {\n            FileItem * item = new FileItem();\n            item->filename = filename;\n            item->size = size;\n            _files.insert( 0, item );\n        } else {\n            _files.move( 0, index );\n            _files[0]->size = size;\n        }\n        return writeIndex();\n    }",
+        "    bool moveFileToTop( lString32 filename, lUInt32 size )\n    {\n        int target = (_cacheKeepTop && _files.length() > 0 && _files[0]->filename != filename) ? 1 : 0;\n        int index = findFileIndex( filename );\n        if ( index<0 ) {\n            FileItem * item = new FileItem();\n            item->filename = filename;\n            item->size = size;\n            _files.insert( target, item );\n        } else {\n            if ( index != target )\n                _files.move( target, index );\n            _files[target]->size = size;\n        }\n        return writeIndex();\n    }",
+    ),
+    (
+        "crengine/src/lvtinydom.cpp",
+        "bool ldomDocCache::enabled()\n{\n    return _cacheInstance!=NULL;\n}",
+        "bool ldomDocCache::enabled()\n{\n    return _cacheInstance!=NULL;\n}\n\nvoid ldomDocCache::setKeepTop( bool keep )\n{\n    _cacheKeepTop = keep;\n}",
+    ),
     // crengine writes the index from a copy taken before the write. When the
     // index has grown, the write moves it into a free block, and the saved
     // copy still lists that block as free: a later layout puts data there and
@@ -1253,8 +1302,68 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
     ),
     // Bump the formatting version when a fix changes layout, so cached .cr3
     // layouts invalidate cleanly (0x0037: FriBidi; 0x0038: no indent on
-    // centered paragraphs).
-    ("crengine/src/lvtinydom.cpp", "#define FORMATTING_VERSION_ID 0x0036", "#define FORMATTING_VERSION_ID 0x0038"),
+    // centered paragraphs; 0x0039: non-linear-combining test; 0x003A: small
+    // caps synthesized outside full shaping).
+    ("crengine/src/lvtinydom.cpp", "#define FORMATTING_VERSION_ID 0x0036", "#define FORMATTING_VERSION_ID 0x003A"),
+    // HarfBuzz light and FreeType shaping draw the original codepoints, so a
+    // font's own 'smcp' never applies there and font-variant: small-caps came
+    // out as plain lowercase. Synthesize small caps unless shaping is full.
+    (
+        "crengine/src/lvfntman.cpp",
+        "                               && !face.has_small_caps;",
+        "                               && (!face.has_small_caps || GetKerningMode() != KERNING_MODE_HARFBUZZ);",
+    ),
+    // That choice is made when an instance is cached, and another open book
+    // (one promoted to full shaping, say) can keep it cached, so drop the
+    // small-caps instances when shaping crosses full.
+    (
+        "crengine/src/lvfntman.cpp",
+        "    virtual void SetKerningMode( kerning_mode_t mode )\n    {\n        FONT_MAN_GUARD\n        _kerningMode = mode;",
+        "    virtual void SetKerningMode( kerning_mode_t mode )\n    {\n        FONT_MAN_GUARD\n        if ((_kerningMode == KERNING_MODE_HARFBUZZ) != (mode == KERNING_MODE_HARFBUZZ))\n            _instance_cache.evictFeatures(LFNT_OT_FEATURES_P_SMCP | LFNT_OT_FEATURES_P_C2SC);\n        _kerningMode = mode;",
+    ),
+    (
+        "crengine/src/lvfntman.cpp",
+        "    // Full reset used only in the destructor.\n    void clearAll() {",
+        "    // Verso: evict instances requested with any of these features.\n    void evictFeatures(int mask) {\n        for (int i = _entries.length() - 1; i >= 0; i--)\n            if (_entries[i].key.features & mask)\n                _entries.remove(i);\n    }\n    // Full reset used only in the destructor.\n    void clearAll() {",
+    ),
+    // Word's list bullets come from its Symbol and Wingdings fonts as private
+    // codes (U+F0xx) that only those fonts draw, so a book that doesn't embed
+    // them showed "?". When no font has the code, draw the Unicode character
+    // Word means. Wingdings' meaning wins where the two fonts differ: these
+    // codes are its bullets.
+    (
+        "crengine/src/lvfntman.cpp",
+        "    case 0x1F5F2:// LIGHTNING MOOD\n        return '+';\n",
+        "    case 0x1F5F2:// LIGHTNING MOOD\n        return '+';\n    case 0xF0B7: // Symbol bullet\n        return 0x2022;\n    case 0xF0A7: // Wingdings small square\n        return 0x25AA;\n    case 0xF0A8: // Wingdings white square\n        return 0x25FB;\n    case 0xF076: // Wingdings diamond\n        return 0x2756;\n    case 0xF0D8: // Wingdings arrowhead\n        return 0x27A2;\n    case 0xF0FC: // Wingdings check mark\n        return 0x2714;\n",
+    ),
+    // Alpha blends divided by 256, so a translucent white background over
+    // white came out 254: a grey band on MTK panels. Round by 255 instead.
+    (
+        "crengine/src/lvdrawbuf.cpp",
+        "        const lUInt8 v = ((dst * alpha + src * opaque) >> 8);",
+        "        const lUInt8 v = DIV255(dst * alpha + src * opaque);",
+    ),
+    (
+        "crengine/src/lvdrawbuf.cpp",
+        "        const lUInt32 n1 = (((dst & 0xFF00FF) * alpha + (src & 0xFF00FF) * opaque) >> 8) & 0xFF00FF;\n        const lUInt32 n2 = (((dst & 0x00FF00) * alpha + (src & 0x00FF00) * opaque) >> 8) & 0x00FF00;\n        dst = n1 | n2;",
+        "        const lUInt32 r = DIV255(((dst >> 16) & 0xFF) * alpha + ((src >> 16) & 0xFF) * opaque);\n        const lUInt32 g = DIV255(((dst >> 8) & 0xFF) * alpha + ((src >> 8) & 0xFF) * opaque);\n        const lUInt32 b = DIV255((dst & 0xFF) * alpha + (src & 0xFF) * opaque);\n        dst = (r << 16) | (g << 8) | b;",
+    ),
+    // CSS_CR_HINT_NON_LINEAR_COMBINING is two bits, one of them plain
+    // non-linear's, so STYLE_HAS_CR_HINT() also sees a plain non-linear element
+    // (a linear="no" DocFragment) as combining. Footnote asides inside it then
+    // close its flow at every non-aside sibling (a group heading), and the rest
+    // of the file is split between the main flow and new non-linear ones.
+    // Require both bits. (Replaces the start check and both sibling checks.)
+    (
+        "crengine/src/lvrend.cpp",
+        "STYLE_HAS_CR_HINT(style, NON_LINEAR_COMBINING)",
+        "((style->cr_hint.value & CSS_CR_HINT_NON_LINEAR_COMBINING) == CSS_CR_HINT_NON_LINEAR_COMBINING)",
+    ),
+    (
+        "crengine/src/lvrend.cpp",
+        "STYLE_HAS_CR_HINT(sibling->getStyle(), NON_LINEAR_COMBINING)",
+        "((sibling->getStyle()->cr_hint.value & CSS_CR_HINT_NON_LINEAR_COMBINING) == CSS_CR_HINT_NON_LINEAR_COMBINING)",
+    ),
     // A first-line indent on a centered or end-aligned paragraph only pushes
     // it off its axis: chapter numbers and scene breaks drift right when a
     // book or the Paragraphs setting indents every <p>. Hanging and negative
@@ -1294,6 +1403,19 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
     }
 
     // See if lang= attribute"#,
+    ),
+    // Contents pages: resolve each entry's position once, not twice, and let
+    // the shim update entries one at a time (verso_cre_toc_resolve) so the
+    // book thread can work them out in steps after the first page.
+    (
+        "crengine/include/lvdocview.h",
+        "    void updatePageNumbers( LVTocItem * item );",
+        "    void updatePageNumbers( LVTocItem * item );\n    /// Verso: updates one item's page, not its children's\n    void updatePageNumber( LVTocItem * item );",
+    ),
+    (
+        "crengine/src/lvdocview.cpp",
+        "/// update page numbers for items\nvoid LVDocView::updatePageNumbers(LVTocItem * item) {\n\tif (!item->getXPointer().isNull()) {\n\t\tlvPoint p = item->getXPointer().toPoint();\n\t\tint y = p.y;\n\t\tint h = GetFullHeight();\n\t\tint page = getBookmarkPage(item->_position);\n\t\tif (page >= 0 && page < getPageCount())\n\t\t\titem->_page = page;\n\t\telse\n\t\t\titem->_page = -1;\n\t\tif (y >= 0 && y < h && h > 0)\n\t\t\titem->_percent = (int) ((lInt64) y * 10000 / h); // % * 100\n\t\telse\n\t\t\titem->_percent = -1;\n\t} else {\n\t\t//CRLog::error(\"Page position is not found for path %s\", LCSTR(item->getPath()) );\n\t\t// unknown position\n                // Don't update _page of root toc item, as it carries the alternative TOC flag\n                if (item->_level > 0)\n                    item->_page = -1;\n\t\t// And have its _percent carries the number of visible page numbers\n\t\t// with which toc item pages have been computed\n\t\titem->_percent = - getVisiblePageNumberCount(); // (as a negative number to make sure it's not used as %)\n\t}\n\tfor (int i = 0; i < item->getChildCount(); i++) {\n\t\tupdatePageNumbers(item->getChild(i));\n\t}\n}",
+        "/// update page numbers for items\nvoid LVDocView::updatePageNumbers(LVTocItem * item) {\n\tupdatePageNumber(item);\n\tfor (int i = 0; i < item->getChildCount(); i++) {\n\t\tupdatePageNumbers(item->getChild(i));\n\t}\n}\n\n/// Verso: one item's page, without its children. Resolves the item's\n/// position once (getBookmarkPage() resolved it a second time).\nvoid LVDocView::updatePageNumber(LVTocItem * item) {\n\tif (!item->getXPointer().isNull()) {\n\t\tlvPoint p = item->getXPointer().toPoint();\n\t\tint y = p.y;\n\t\tint h = GetFullHeight();\n\t\tint page = y < 0 ? 0 : getExternalPageNumber(m_pages.FindNearestPage(y, 0));\n\t\tif (page >= 0 && page < getPageCount())\n\t\t\titem->_page = page;\n\t\telse\n\t\t\titem->_page = -1;\n\t\tif (y >= 0 && y < h && h > 0)\n\t\t\titem->_percent = (int) ((lInt64) y * 10000 / h); // % * 100\n\t\telse\n\t\t\titem->_percent = -1;\n\t} else {\n\t\t// Don't update _page of root toc item, as it carries the alternative TOC flag\n\t\tif (item->_level > 0)\n\t\t\titem->_page = -1;\n\t\t// And have its _percent carries the number of visible page numbers\n\t\t// with which toc item pages have been computed\n\t\titem->_percent = - getVisiblePageNumberCount(); // (as a negative number to make sure it's not used as %)\n\t}\n}",
     ),
 ];
 

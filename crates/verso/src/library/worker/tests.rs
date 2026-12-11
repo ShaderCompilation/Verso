@@ -110,6 +110,11 @@ fn incremental_discovery_failures_moves_and_missing_subtrees() -> Result<()> {
     let changed = run(&root, &moved.index, false);
     assert_eq!(changed.metadata_reads, 1);
     assert_eq!(changed.index.books.iter().find(|b| b.path == moved_path).unwrap().id, id);
+    // A changed book whose metadata can't be read keeps what was shown.
+    std::fs::write(&moved_path, b"broken mid-edit")?;
+    let unreadable = run(&root, &changed.index, false);
+    let book = unreadable.index.books.iter().find(|b| b.path == moved_path).unwrap();
+    assert_eq!((book.metadata.title.as_str(), book.error.is_some()), ("Edited", true));
     let hidden_root = root.with_extension("unavailable");
     std::fs::rename(&root, &hidden_root)?;
     let inaccessible = run(&root, &changed.index, false);
@@ -481,7 +486,14 @@ fn sleep_covers_prepare_while_reading_pauses_the_library() -> Result<()> {
     let worker = Worker::new(store.clone(), vec![books], Waker::new(|| {}));
     worker.pause(true);
     worker.prepare_sleep_cover(book.clone());
-    let fit = covers::sleep_path(&store, &covers::key(&book, store.color_mode(), false), 60, 80, false);
+    let fit = covers::sleep_path(
+        &store,
+        &covers::key(&book, store.color_mode(), false),
+        60,
+        80,
+        false,
+        crate::store::SleepBackground::Black,
+    );
     let deadline = Instant::now() + Duration::from_secs(20);
     while !fit.exists() {
         assert!(Instant::now() < deadline, "paused worker never prepared the opening book's cover");
@@ -489,17 +501,50 @@ fn sleep_covers_prepare_while_reading_pauses_the_library() -> Result<()> {
     }
     assert!(worker.paused());
     assert!(covers::load_sleep(&fit, 60, 80, store.color_mode()).is_ok());
-    assert!(!covers::prepare_sleep(&book, &store, 60, 80, false)?, "a valid cache is not rendered again");
+    assert!(
+        !covers::prepare_sleep(&book, &store, 60, 80, false, crate::store::SleepBackground::Black)?,
+        "a valid cache is not rendered again"
+    );
 
     // Launch and the cover-fit setting use the last-read Home entry.
     store.update_settings(|settings| settings.sleep_cover_fit = crate::store::SleepFit::Fill)?;
     worker.prepare_last_sleep_cover();
-    let fill = covers::sleep_path(&store, &covers::key(&book, store.color_mode(), false), 60, 80, true);
+    let fill = covers::sleep_path(
+        &store,
+        &covers::key(&book, store.color_mode(), false),
+        60,
+        80,
+        true,
+        crate::store::SleepBackground::Black,
+    );
     while !fill.exists() {
         assert!(Instant::now() < deadline, "paused worker never prepared the last-read book's cover");
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(covers::load_sleep(&fill, 60, 80, store.color_mode()).is_ok());
+
+    // Only with a cover prepared: the background comes from the settings
+    // too. (Library3's 2:3 cover leaves bars at 60x80: corners carry it.)
+    store.update_settings(|settings| {
+        settings.sleep_cover_fit = crate::store::SleepFit::Fit;
+        settings.sleep_cover_background = crate::store::SleepBackground::White;
+    })?;
+    worker.prepare_last_sleep_cover();
+    let white = covers::sleep_path(
+        &store,
+        &covers::key(&book, store.color_mode(), false),
+        60,
+        80,
+        false,
+        crate::store::SleepBackground::White,
+    );
+    while !white.exists() {
+        assert!(Instant::now() < deadline, "paused worker never prepared the white last-read cover");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let white = covers::load_sleep(&white, 60, 80, store.color_mode())?;
+    let covers::CoverImage::Gray(white) = white else { panic!("the white sleep cover should be gray") };
+    assert_eq!(white.get_pixel(0, 0)[0], 255, "the white cover's bars are white");
     Ok(())
 }
 
@@ -535,6 +580,44 @@ fn checkpoints_can_resume_and_worker_stops_without_consuming_results() -> Result
     }
     drop(worker); // Does not block on an unconsumed result channel.
     std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn an_index_that_cant_be_read_is_never_saved_over() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let library = dir.path().join("library");
+    std::fs::create_dir_all(&library)?;
+    fixture(&library.join("book.epub"), "<package/>", &[])?;
+    let store = Store::at(dir.path().join("state"));
+    let saved = dir.path().join("state/library.json");
+    std::fs::create_dir_all(saved.parent().unwrap())?;
+    // A newer Verso's index, which doesn't parse as this one.
+    let newer = br#"{"version":99,"books":[{"renamed":true}]}"#;
+    std::fs::write(&saved, newer)?;
+    let worker = Worker::new(store.clone(), vec![library.clone()], Waker::new(|| {}));
+    let finished = |errors: bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = worker.take_status()
+                && !status.working
+                && status.errors.is_empty() != errors
+            {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "the pass never finished");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let status = finished(true);
+    assert!(status.errors.iter().any(|e| e.contains("Couldn't read the library index")), "{:?}", status.errors);
+    assert_eq!(std::fs::read(&saved)?, newer, "neither the checkpoint nor the pass saved");
+    // The next pass reads the file again; gone now, the scan is saved.
+    std::fs::remove_file(&saved)?;
+    worker.rescan();
+    finished(false);
+    drop(worker);
+    assert_eq!(store.library().books.len(), 1);
     Ok(())
 }
 

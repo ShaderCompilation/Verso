@@ -13,6 +13,7 @@ pub(super) fn same_pixels(shown: &Page, next: &Page) -> bool {
         && *shown.pixels == *next.pixels
 }
 /// What the bars show for `page` (or the target page before one is shown).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn bar_data<'a>(
     toc: &'a [TocEntry],
     metadata: &'a Metadata,
@@ -21,6 +22,7 @@ pub(super) fn bar_data<'a>(
     target: usize,
     pages: usize,
     bars: &'a BarState,
+    l10n: crate::i18n::L10n,
 ) -> reader::bars::BarData<'a> {
     let measured = bars.speed.value().or_else(|| bars.global_speed.value());
     reader::bars::BarData {
@@ -32,9 +34,10 @@ pub(super) fn bar_data<'a>(
         // progress counts text, the same in any layout.
         page: page.filter(|_| !bars.pages_stale).map_or(target, |p| p.number),
         pages,
-        progress: page.map_or(0, |p| p.progress),
+        progress: page.map_or(0, |p| bars.progress(p)),
         offset: page.and_then(|p| p.offset),
         text: bars.text.as_deref(),
+        hidden: Some(&bars.hidden),
         ticks: bars.ticks.as_deref(),
         // The book's own speed, else the one carried over from other books
         // (a book with a few samples of its own has started from neither),
@@ -45,5 +48,6 @@ pub(super) fn bar_data<'a>(
         clock: bars.clock,
         battery: bars.battery,
         pages_stale: bars.pages_stale,
+        l10n,
     }
 }

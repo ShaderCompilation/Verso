@@ -47,10 +47,14 @@ fn source_problems_are_warnings_next_to_working_lookups() {
         matches!(&reply.state, Some(State::Definition { entries: t, .. }) if t.iter().any(|e| e.blocks.iter().any(|b| b.text.contains("Native text"))))
     );
     assert!(reply.dictionaries.iter().any(|d| d.name == "broken" && d.error.is_some()), "broken stays listed");
-    assert!(reply.warnings[0].contains("gone") && reply.warnings[0].contains("not available"));
+    let english = |w: &Warning| w.text(L10n::english());
+    assert!(english(&reply.warnings[0]).contains("gone") && english(&reply.warnings[0]).contains("not available"));
+    // The screen words it in its own language, so a switch shows the new one.
+    let russian = reply.warnings[0].text(crate::i18n::locale("ru"));
+    assert!(russian.contains("gone") && russian != english(&reply.warnings[0]), "{russian}");
     if !readable {
         assert_eq!(reply.warnings.len(), 2);
-        assert!(reply.warnings[1].contains("locked"), "{:?}", reply.warnings);
+        assert!(english(&reply.warnings[1]).contains("locked"), "{:?}", reply.warnings);
     }
 
     // An invalid configuration is a warning; the native folder still works.
@@ -58,7 +62,7 @@ fn source_problems_are_warnings_next_to_working_lookups() {
     let reply = f.reply(f.worker.lookup("word".into(), true)).0;
     assert!(matches!(reply.state, Some(State::Definition { .. })));
     assert_eq!(reply.sources.len(), 2, "Verso's folder and Downloads");
-    assert!(reply.warnings[0].contains("only Verso's folder"), "{:?}", reply.warnings);
+    assert!(english(&reply.warnings[0]).contains("only Verso's folder"), "{:?}", reply.warnings);
 
     // Only broken sources: Missing, with the reasons alongside.
     fs::remove_dir_all(f.store.dictionary_dir()).unwrap();
@@ -209,7 +213,7 @@ fn worker_forms_exceptions_possessives_function_words_and_non_english_exact() {
         let reply = f.lookup(query);
         let Some(State::Definition { entries, base_forms }) = reply.state else { panic!("no forms for {query}") };
         assert_eq!(entries.iter().map(|e| e.headword.as_str()).collect::<Vec<_>>(), expected, "{query}");
-        assert_eq!(base_forms, Some(BaseForms { query: query.into(), count: expected.len() }));
+        assert_eq!(base_forms, Some(BaseForms { query: query.into(), count: expected.len(), parts: false }));
     }
     for query in ["zzqxyings", "his", "against", "this", "two words"] {
         assert_eq!(f.lookup(query).state, Some(State::NoResult), "{query}");

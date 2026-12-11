@@ -47,6 +47,9 @@ impl Reader {
             self.image_touch = !g.ends_touch();
             return Action::None;
         }
+        if self.reading_mark_touch(&g, cx) {
+            return Action::None;
+        }
         // The KOReader card's buttons answer it. A touch elsewhere counts as
         // Stay here, and does what it would have done anyway.
         if self.card_visible()
@@ -172,6 +175,16 @@ impl Reader {
             }
             return Action::None;
         }
+        // Long-pressing the left or right margin places/moves/clears the
+        // temporary mid-page reading dot without starting text selection.
+        if let Gesture::LongPress(p) = g
+            && self.settings.reading_mark
+            && matches!(self.overlay, Overlay::None)
+            && self.selection.selected.is_none()
+            && self.margin_long_press(p, cx)
+        {
+            return Action::None;
+        }
         // A selection handle beside the dictionary card or the passage bar:
         // the overlay closes and the drag adjusts the selection, which
         // reopens the card for a single word or the bar for a passage on
@@ -208,17 +221,17 @@ impl Reader {
                 if let Some(event) = lookup.on_gesture(&g, cx) {
                     cx.redraw();
                     if let LookupEvent::Set(set) = event {
-                        if let Err(error) = self.save_choice(|state| state.dictionary_set = Some(set)) {
+                        if let Err(error) = self.save_choice(crate::store::position::Choice::DictionarySet(set)) {
                             log::error!("saving dictionary set: {error:#}");
-                            cx.toast("Couldn’t save the dictionary set for this book", None);
+                            cx.toast(cx.l10n.t("reader-save-dict-set-error"), None);
                         }
                         return Action::None;
                     }
                     if let LookupEvent::Edition(edition) = event {
                         let code = edition.code().to_owned();
-                        if let Err(error) = self.save_choice(|state| state.wikipedia_language = Some(code)) {
+                        if let Err(error) = self.save_choice(crate::store::position::Choice::WikipediaLanguage(code)) {
                             log::error!("saving the Wikipedia language: {error:#}");
-                            cx.toast("Couldn’t save the Wikipedia language for this book", None);
+                            cx.toast(cx.l10n.t("reader-save-wiki-lang-error"), None);
                         }
                         return Action::None;
                     }
@@ -227,7 +240,7 @@ impl Reader {
                             self.store.update_settings(|settings| settings.translate_language = Some(code.to_owned()))
                         {
                             log::error!("saving the translation language: {error:#}");
-                            cx.toast("Couldn’t save the translation language", None);
+                            cx.toast(cx.l10n.t("reader-save-translate-lang-error"), None);
                         }
                         return Action::None;
                     }
@@ -236,7 +249,7 @@ impl Reader {
                             self.store.update_settings(|settings| settings.translate_provider = provider)
                         {
                             log::error!("saving the translation service: {error:#}");
-                            cx.toast("Couldn’t save the translation service", None);
+                            cx.toast(cx.l10n.t("reader-save-translate-service-error"), None);
                         }
                         return Action::None;
                     }
@@ -245,7 +258,7 @@ impl Reader {
                             self.store.update_settings(|settings| settings.dictionary_expanded = expanded)
                         {
                             log::error!("saving the lookup card size: {error:#}");
-                            cx.toast("Couldn’t save the card size", None);
+                            cx.toast(cx.l10n.t("reader-save-card-size-error"), None);
                         }
                         return Action::None;
                     }
@@ -271,12 +284,17 @@ impl Reader {
                         LookupEvent::Search(query) => self.open_search(Some(&query), cx),
                         LookupEvent::Extend => {
                             self.selection.extend();
-                            self.extension = Some(annotations::ExtendBar::new(cx.theme, self.screen));
+                            self.extension = Some(annotations::ExtendBar::new(cx.theme, self.screen, cx.l10n));
                             self.overlay = Overlay::None;
                         }
                         LookupEvent::Install(module) => {
-                            self.overlay =
-                                Overlay::Install(Box::new(ModuleSheet::new(cx.theme, self.screen, module, false)));
+                            self.overlay = Overlay::Install(Box::new(ModuleSheet::new(
+                                cx.theme,
+                                self.screen,
+                                module,
+                                false,
+                                cx.l10n,
+                            )));
                             self.selection.clear();
                         }
                         _ => {
@@ -307,7 +325,7 @@ impl Reader {
                     Some(SelectionAction::Note) => self.note_selection(cx),
                     Some(SelectionAction::Extend) => {
                         self.selection.extend();
-                        self.extension = Some(annotations::ExtendBar::new(cx.theme, self.screen));
+                        self.extension = Some(annotations::ExtendBar::new(cx.theme, self.screen, cx.l10n));
                         self.overlay = Overlay::None;
                     }
                     Some(
@@ -336,7 +354,8 @@ impl Reader {
             }
             Overlay::Highlights(view) => {
                 cx.redraw();
-                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                let numbering =
+                    PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: Hidden::none() };
                 if let Some(event) = view.gesture(&g, &self.annotations, numbering, cx.theme) {
                     self.annotation_event(event, cx);
                 }
@@ -384,6 +403,7 @@ impl Reader {
                                 self.screen,
                                 &self.settings.page_layout,
                                 &self.settings.typography,
+                                cx.l10n,
                             )
                         } else {
                             LayoutView::new(
@@ -391,6 +411,7 @@ impl Reader {
                                 self.screen,
                                 &self.settings.page_layout,
                                 &self.settings.typography,
+                                cx.l10n,
                             )
                         }
                         .with_rtl(self.is_rtl());
@@ -400,8 +421,13 @@ impl Reader {
                         self.overlay = Overlay::None;
                         return Action::OpenTopDrawer;
                     }
-                    Some(MenuEvent::Page(page)) => {
+                    Some(MenuEvent::Page(index)) => {
                         let origin = self.back.take().or_else(|| self.here());
+                        // The slider runs over main pages; at the page on
+                        // screen's place it stands for that page (as drawn).
+                        let hidden = &self.bars.hidden;
+                        let here = (self.shown.as_ref()).filter(|p| hidden.main_index(p.number, self.pages) == index);
+                        let page = here.map_or_else(|| hidden.main_page(index, self.pages), |p| p.number);
                         self.go_to(page, false, cx);
                         self.back = origin;
                     }
@@ -436,7 +462,7 @@ impl Reader {
                             if self.metadata.publisher_fonts { FirstFont::Publisher } else { FirstFont::None },
                             &self.settings.typography.font,
                             &self.book_language(),
-                            MoreFonts::new(&self.store.updates().offers()),
+                            MoreFonts::new(&self.store.updates().offers(), cx.l10n),
                         )))
                     }
                     Some(TextEvent::Changed) => self.text_changed(&typography),
@@ -465,6 +491,7 @@ impl Reader {
                     self.target,
                     self.pages,
                     &self.bars,
+                    cx.l10n,
                 );
                 let before = view.visual_state();
                 let event = view.on_gesture(&g, cx.theme, &data);
@@ -568,6 +595,7 @@ impl Reader {
                     Some(EndEvent::Close) => self.overlay = Overlay::None,
                     Some(EndEvent::Undo) => {
                         self.overlay = Overlay::None;
+                        self.page_status = None;
                         self.finished = false;
                         self.rereading = false;
                         self.did_not_finish = false;
@@ -588,7 +616,7 @@ impl Reader {
             }
             Overlay::Contents(contents) => {
                 let before = contents.visual_state();
-                let event = contents.on_gesture(&g);
+                let event = contents.on_gesture(&g, cx.theme);
                 if event.is_some() || contents.visual_state() != before {
                     cx.redraw();
                 }
@@ -597,6 +625,16 @@ impl Reader {
                     Some(ContentsEvent::Position(position)) => {
                         self.overlay = Overlay::None;
                         self.jump_away(None, position, cx);
+                    }
+                    Some(ContentsEvent::HideNotes(on)) => {
+                        self.set_hide_notes(on);
+                    }
+                    Some(ContentsEvent::LeaveOut(section, hide)) => {
+                        if self.set_section_hidden(&section, hide)
+                            && let Overlay::Contents(contents) = &mut self.overlay
+                        {
+                            contents.set_left_out(&section, hide);
+                        }
                     }
                     None => {}
                 }

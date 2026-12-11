@@ -31,12 +31,16 @@ impl Fixture {
     }
 
     fn start(&self, device: Device) -> Session {
+        self.start_code(device, true)
+    }
+
+    fn start_code(&self, device: Device, require_code: bool) -> Session {
         let store = crate::store::Store::at(self.dir.path().join("data"));
         let books = self.dir.path().join("books");
         let _ = std::fs::create_dir_all(&books);
         let _ = store.save_library_folders(vec![books]);
         let library = store.library_worker(Waker::new(|| {}));
-        Session::start(Arc::new(device), store, library, Waker::new(|| {}), "verso".into(), false)
+        Session::start(Arc::new(device), store, library, Waker::new(|| {}), "verso".into(), false, require_code)
     }
 
     /// What the device was asked to do, once Wi-Fi is done switching.
@@ -86,8 +90,9 @@ fn starts_everything_and_puts_it_all_back() {
     let ready = wait_for(&session, "ready", |s| s.phase == Phase::Ready && s.hostname.is_some());
     assert_eq!(ready.address, Some(IP));
     assert_eq!(ready.name_url().as_deref(), Some(&*format!("http://verso.local:{port}")));
-    assert_eq!(ready.qr_url(), Some(format!("http://192.168.1.42:{port}/#code={}", ready.code)));
-    assert!(ready.code.len() == 4);
+    let code = ready.code.clone().expect("a code this session");
+    assert_eq!(ready.qr_url(), Some(format!("http://192.168.1.42:{port}/#code={code}")));
+    assert!(code.len() == 4);
     assert_eq!(f.calls(), ["wifi true", "firewall true", "responder verso"]);
     assert!(f.marker());
     assert!(request(port).unwrap().starts_with("HTTP/1.1 401"), "the server answers");
@@ -108,6 +113,19 @@ fn starts_everything_and_puts_it_all_back() {
     assert!(session.shared.lock().running.server.is_none(), "nothing serves after closing");
     session.close();
     assert!(f.calls().is_empty(), "closing twice does nothing more");
+}
+
+#[test]
+fn without_a_code_nothing_is_shown_or_asked() {
+    let f = Fixture::new(Net { address: Some(IP), ..Net::default() });
+    let device = f.device();
+    let port = device.listen.port();
+    let mut session = f.start_code(device, false);
+    let ready = wait_for(&session, "ready", |s| s.phase == Phase::Ready && s.hostname.is_some());
+    assert_eq!(ready.code, None);
+    assert_eq!(ready.qr_url(), Some(format!("http://192.168.1.42:{port}/")));
+    assert!(request(port).unwrap().starts_with("HTTP/1.1 200"), "signed in at once, no cookie");
+    session.close();
 }
 
 #[test]
@@ -206,6 +224,7 @@ fn sleep_stops_everything_but_wifi_and_a_new_start_has_a_new_code() {
     session.restart();
     let second = wait_for(&session, "ready again", |s| s.phase == Phase::Ready && s.hostname.is_some());
     assert_ne!(first.code, second.code);
+    assert!(first.code.is_some() && second.code.is_some());
     assert_eq!(f.calls(), ["firewall true", "responder verso"], "Wi-Fi is still on");
     session.close();
     assert_eq!(f.calls(), ["firewall false", "stop responder 4242", "wifi false"]);

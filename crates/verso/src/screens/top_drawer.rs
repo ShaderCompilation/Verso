@@ -3,7 +3,7 @@
 //!
 //! The app owns the drawer (`App`), drawn above the screen stack and below
 //! its prompts and toasts. It shows the clock, battery, Light and Warmth, and
-//! a grid of up to 8 tiles the reader chooses in Settings → Display → Interface →
+//! a grid of up to 12 tiles the reader chooses in Settings → Display → Interface →
 //! Top Drawer (`Settings::drawer_tiles`, read each time the drawer opens),
 //! Settings always last. A Bluetooth tile shows
 //! once a reading finds the device has it, a Page turn animation tile
@@ -38,8 +38,9 @@ use std::time::{Duration, Instant};
 
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, Weight};
-use crate::platform::{Edge, Frontlight, LightRange, Orientation, RefreshMode, Waker, bluetooth, ssh, wifi};
-use crate::screens::TopDrawerBook;
+use crate::i18n::L10n;
+use crate::platform::{Edge, Frontlight, LightRange, NetError, Orientation, RefreshMode, Waker, bluetooth, ssh, wifi};
+use crate::screens::{TopDrawerBook, format};
 use crate::store::{AutoRotate, MAX_DRAWER_TILES};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
@@ -51,6 +52,8 @@ use crate::ui::widgets::{IconButton, RotationPicker, Segmented, Slider, rotation
 /// for this long. Shared by the Top Drawer and Settings → Wi-Fi & transfer.
 pub const SSH_RECHECK: Duration = Duration::from_secs(2);
 pub const SSH_RECHECK_FOR: Duration = Duration::from_secs(90);
+/// How long the Screenshot tile's tap waits before capturing.
+pub const SCREENSHOT_DELAY: Duration = Duration::from_secs(3);
 
 /// State machine for re-reading an incomplete SSH status (running with Wi-Fi
 /// on, no switch pending, and missing address or hostname), plus a one-shot
@@ -80,6 +83,7 @@ pub enum Tile {
     PageAnimation,
     SwapPageButtons,
     Sync,
+    Screenshot,
     /// Opens the About page. Saved as `system_info`, its first name, so
     /// drawers that already show it keep it.
     #[serde(rename = "system_info")]
@@ -136,6 +140,8 @@ pub enum DrawerEvent {
     SwapPageButtons(bool),
     /// Progress sync's *Sync now*.
     Sync,
+    /// A tap on Screenshot: save one after a short delay.
+    Screenshot,
     /// Turn the screen.
     Orientation(Orientation),
     /// The rotation panel's Auto-rotate choice.
@@ -250,7 +256,7 @@ enum Job {
 struct Shared {
     state: NetState,
     /// Failures to show as toasts.
-    errors: Vec<&'static str>,
+    errors: Vec<NetError>,
 }
 
 struct WorkerThread {
@@ -309,6 +315,11 @@ pub struct TopDrawer {
     clock_due: Instant,
     /// The current touch started below the drawer.
     outside: bool,
+    /// Active UI locale.
+    l10n: L10n,
+    /// The network state when the current touch went down: a tile acts on
+    /// what the finger saw, even if a switch finished while it was held.
+    press_net: Option<NetState>,
     ssh_recheck: SshRecheck,
 }
 

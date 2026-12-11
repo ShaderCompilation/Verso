@@ -1,6 +1,10 @@
 //! The tiles: their names, pictures, and which of the saved ones a device
 //! shows.
 
+use std::borrow::Cow;
+
+use crate::i18n::L10n;
+
 use super::*;
 
 impl TileSupport {
@@ -30,7 +34,7 @@ pub fn shown_tiles(saved: &[Tile], support: TileSupport) -> Vec<Tile> {
 
 impl Tile {
     /// Every tile, in the order the Top Drawer editor lists those not shown.
-    pub const ALL: [Tile; 15] = [
+    pub const ALL: [Tile; 16] = [
         Tile::Wifi,
         Tile::Bluetooth,
         Tile::Ssh,
@@ -40,6 +44,7 @@ impl Tile {
         Tile::PageAnimation,
         Tile::SwapPageButtons,
         Tile::Sync,
+        Tile::Screenshot,
         Tile::Transfer,
         Tile::Sleep,
         Tile::Exit,
@@ -48,24 +53,25 @@ impl Tile {
         Tile::Settings,
     ];
 
-    /// Its name in the Top Drawer editor.
-    pub fn name(self) -> &'static str {
+    /// Its localized name in the Top Drawer editor.
+    pub fn label(self, l10n: L10n) -> Cow<'static, str> {
         match self {
-            Tile::Wifi => "Wi-Fi",
-            Tile::Bluetooth => "Bluetooth",
-            Tile::Ssh => "SSH",
-            Tile::DarkMode => "Dark mode",
-            Tile::Orientation => "Orientation",
-            Tile::Refresh => "Refresh",
-            Tile::Transfer => "Wi-Fi transfer",
-            Tile::Settings => "Settings",
-            Tile::Sleep => "Sleep",
-            Tile::Exit => "Exit",
-            Tile::Report => "Report",
-            Tile::PageAnimation => "Page turn animation",
-            Tile::SwapPageButtons => "Swap page buttons",
-            Tile::Sync => "Progress sync",
-            Tile::About => "About",
+            Tile::Wifi => "Wi-Fi".into(),
+            Tile::Bluetooth => "Bluetooth".into(),
+            Tile::Ssh => "SSH".into(),
+            Tile::DarkMode => l10n.t("tile-dark-mode"),
+            Tile::Orientation => l10n.t("tile-orientation"),
+            Tile::Refresh => l10n.t("tile-refresh"),
+            Tile::Transfer => l10n.t("tile-transfer"),
+            Tile::Settings => l10n.t("tile-settings"),
+            Tile::Sleep => l10n.t("tile-sleep"),
+            Tile::Exit => l10n.t("tile-exit"),
+            Tile::Report => l10n.t("tile-report"),
+            Tile::PageAnimation => l10n.t("tile-page-animation"),
+            Tile::SwapPageButtons => l10n.t("tile-swap-page-buttons"),
+            Tile::Sync => l10n.t("tile-sync"),
+            Tile::Screenshot => l10n.t("tile-screenshot"),
+            Tile::About => l10n.t("tile-about"),
         }
     }
 
@@ -86,6 +92,7 @@ impl Tile {
             Tile::PageAnimation => Icon::BookOpen,
             Tile::SwapPageButtons => Icon::Sort,
             Tile::Sync => Icon::Sync,
+            Tile::Screenshot => Icon::Camera,
             Tile::About => Icon::Info,
         }
     }

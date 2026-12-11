@@ -5,14 +5,17 @@ use super::*;
 use crate::gfx::{Canvas, IconRenderer, TextRenderer};
 
 /// The Text sheet (both tabs) and a font list of several pages, for `screens/fit_tests.rs`.
-pub(in crate::screens) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
+pub(in crate::screens) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::Parts;
-    let text = TextSheet::new(t, screen, &Typography::default());
+    let text = TextSheet::new(t, screen, &Typography::default(), l10n);
     let fonts: Vec<_> = (0..40).map(|i| FontFace { name: format!("Font {i:02}"), file: None }).collect();
-    let more = MoreFonts::new(&[
-        module("fonts-serif", "Charis, Source Serif 4 and EB Garamond"),
-        module("fonts-sans", "Atkinson Hyperlegible"),
-    ]);
+    let more = MoreFonts::new(
+        &[
+            module("fonts-serif", "Charis, Source Serif 4 and EB Garamond"),
+            module("fonts-sans", "Atkinson Hyperlegible"),
+        ],
+        l10n,
+    );
     let list = FontList::new(t, screen, &fonts, FirstFont::Publisher, "Font 20", "", more);
     // More fonts… ends the last page, two lines in a row.
     let per = (list.area.h / t.row).max(1) as usize;
@@ -84,8 +87,9 @@ fn fits_all_device_sizes_portrait_and_landscape() {
     for (w, h, dpi) in devices {
         let t = Theme::for_dpi(dpi);
         let screen = Rect::new(0, 0, w, h);
-        let mut sheet = TextSheet::new(&t, screen, &Typography::default());
-        for parts in fit_samples(&t, screen) {
+        let l10n = L10n::default();
+        let mut sheet = TextSheet::new(&t, screen, &Typography::default(), l10n);
+        for parts in fit_samples(&t, screen, l10n) {
             let errs = crate::ui::fit::check(&t, screen, &parts);
             assert!(errs.is_empty(), "{w}x{h}@{dpi}: {}", errs.join("\n"));
         }
@@ -104,12 +108,16 @@ fn fits_all_device_sizes_portrait_and_landscape() {
             assert!(less.w >= t.target && more.w >= t.target, "{w}x{h} {}: side < target", n.label);
         }
         for (labels, rect) in [
-            (&["Text", "Format"][..], sheet.tabs_rects[TAB_TEXT]),
-            (&["Book", "Left", "Justify"][..], sheet.alignment.rect()),
-            (&["Book", "Indent", "Spaced", "Both"][..], sheet.paragraphs.rect()),
+            (&[l10n.t("text-sheet-tab-text"), l10n.t("text-sheet-tab-format")][..], sheet.tabs_rects[TAB_TEXT]),
+            (
+                &[l10n.t("text-sheet-align-book"), l10n.t("text-sheet-align-left"), l10n.t("text-sheet-align-justify")]
+                    [..],
+                sheet.alignment.rect(),
+            ),
+            (&paragraph_labels(l10n)[..], sheet.paragraphs.rect()),
         ] {
             for (label, seg) in labels.iter().zip(rect.columns(labels.len(), 0)) {
-                assert!(Segmented::label_fits(&t, &mut text, label, seg), "{w}x{h}@{dpi}: {label:?}");
+                assert!(Segmented::label_fits(&t, &mut text, label.as_ref(), seg), "{w}x{h}@{dpi}: {label:?}");
             }
         }
         // Smoke-draw both tabs and FontList (with a selected row).
@@ -117,13 +125,13 @@ fn fits_all_device_sizes_portrait_and_landscape() {
         for tab in [TAB_TEXT, TAB_FORMAT] {
             sheet.set_tab(tab);
             sheet.draw(
-                &mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()),
+                &mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()),
                 &Typography::default(),
             );
         }
         let fonts: Vec<_> = (0..12).map(|i| FontFace { name: format!("Font {i:02}"), file: None }).collect();
         let mut list = FontList::new(&t, screen, &fonts, FirstFont::Publisher, "Font 01", "", None);
-        list.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        list.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     }
 }
 
@@ -132,10 +140,9 @@ fn tab_switching_by_tap_and_swipe_isolates_touches() {
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let mut typography = Typography::default();
-    let mut sheet = TextSheet::new(&t, screen, &typography);
+    let mut sheet = TextSheet::new(&t, screen, &typography, L10n::default());
 
     assert_eq!(sheet.active_tab(), TAB_TEXT);
-    assert!(sheet.sheets[TAB_FORMAT].rect().h <= sheet.sheets[TAB_TEXT].rect().h);
 
     // On Text tab, tapping Format's controls never mutates Format settings.
     let ws_more = sheet.stepper_parts("Word spacing").2.center();
@@ -223,7 +230,7 @@ fn all_eleven_controls_edit_typography_and_hold_repeats() {
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let mut typography = Typography::default();
-    let mut sheet = TextSheet::new(&t, screen, &typography);
+    let mut sheet = TextSheet::new(&t, screen, &typography, L10n::default());
 
     // 1. Font pill opens font picker.
     let p = sheet.font_rect().center();
@@ -284,10 +291,15 @@ fn all_eleven_controls_edit_typography_and_hold_repeats() {
     assert!(matches!(tap(&mut sheet, &mut typography, align_left), Some(TextEvent::Changed)));
     assert_eq!(typography.alignment, Alignment::Left);
 
-    // 10. Paragraphs segmented ("Both" = Spaced + spaced_indent).
+    // 10. Paragraphs segmented ("Both" = Spaced + spaced_indent), and the
+    // spacing stepper that only works with a gap.
+    let spacing_more = sheet.stepper_parts("Paragraph spacing").2.center();
+    assert!(tap(&mut sheet, &mut typography, spacing_more).is_none(), "no gap to space");
     let para_both = sheet.segmented_rect("Paragraphs").columns(4, 0)[3].center();
     assert!(matches!(tap(&mut sheet, &mut typography, para_both), Some(TextEvent::Changed)));
     assert_eq!((typography.paragraphs, typography.spaced_indent), (Paragraphs::Spaced, true));
+    assert!(matches!(tap(&mut sheet, &mut typography, spacing_more), Some(TextEvent::Changed)));
+    assert_eq!(typography.paragraph_spacing, 70);
 
     // 11. Book margins toggle.
     let p = sheet.toggle_rect("Book margins").center();
@@ -304,9 +316,12 @@ fn more_fonts_ends_the_last_page() {
     let t = Theme::for_dpi(300);
     let fonts: Vec<_> = (0..12).map(|i| FontFace { name: format!("Font {i:02}"), file: None }).collect();
     let words = Module { install: "verso/wordforms".into(), ..module("wordforms-ru", "Lookup") };
-    assert!(MoreFonts::new(std::slice::from_ref(&words)).is_none());
-    let more =
-        MoreFonts::new(&[module("fonts-serif", "Charis and EB Garamond"), words, module("fonts-sans", "Atkinson")]);
+    let l10n = L10n::default();
+    assert!(MoreFonts::new(std::slice::from_ref(&words), l10n).is_none());
+    let more = MoreFonts::new(
+        &[module("fonts-serif", "Charis and EB Garamond"), words, module("fonts-sans", "Atkinson")],
+        l10n,
+    );
     let more = more.unwrap();
     assert_eq!((more.faces.join(", "), more.download.as_str()), ("Charis, EB Garamond, Atkinson".into(), "5.1 MB"));
     let mut list = FontList::new(&t, Rect::new(0, 0, 1272, 1696), &fonts, FirstFont::None, "Font 00", "", Some(more));

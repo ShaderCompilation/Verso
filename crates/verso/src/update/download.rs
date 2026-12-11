@@ -21,8 +21,8 @@ pub const MIN_BATTERY: u8 = 20;
 pub const SPACE_MARGIN: u64 = 20_000_000;
 
 /// [`SPACE_MARGIN`], or `VERSO_UPDATE_MARGIN` bytes: raised to test "not
-/// enough space" without filling the storage.
-fn space_margin() -> u64 {
+/// enough space" without filling the storage. Screenshots keep it free too.
+pub(crate) fn space_margin() -> u64 {
     std::env::var("VERSO_UPDATE_MARGIN").ok().and_then(|m| m.trim().parse().ok()).unwrap_or(SPACE_MARGIN)
 }
 
@@ -108,82 +108,6 @@ impl DownloadError {
     /// Whether Try again could end differently.
     pub fn retry_helps(&self) -> bool {
         !matches!(self, DownloadError::UpToDate | DownloadError::Module(_) | DownloadError::NotInstalled)
-    }
-
-    /// The update screen's heading for this failure.
-    pub fn title(&self) -> &'static str {
-        use FetchError as F;
-        match self {
-            DownloadError::Check(CheckError::WifiOff) => "Wi-Fi is off",
-            DownloadError::Check(CheckError::NotConnected) => "Wi-Fi isn’t connected",
-            DownloadError::Check(CheckError::NoConnection) => "Couldn’t connect to Wi-Fi",
-            DownloadError::Check(CheckError::Fetch(F::Tls(_))) => "Couldn’t connect securely",
-            DownloadError::Check(CheckError::Fetch(_)) => "Couldn’t reach the update server",
-            DownloadError::Check(CheckError::Release(_)) | DownloadError::Damaged(_) => {
-                "The update failed verification"
-            }
-            DownloadError::Check(CheckError::Refused(_)) => "This update can’t be installed",
-            DownloadError::LowBattery(_) => "The battery is low",
-            DownloadError::NotEnoughSpace { .. } | DownloadError::DiskFull => "Not enough space",
-            DownloadError::UpToDate => "Already up to date",
-            DownloadError::ReleaseChanged(_) => "A newer version came out",
-            DownloadError::Module(ModuleRefusal::UpdateFirst) => "Update Verso first",
-            DownloadError::Module(ModuleRefusal::Installed) => "Already installed",
-            DownloadError::Module(ModuleRefusal::Unknown) => "Not available",
-            DownloadError::NotInstalled => "Already removed",
-            DownloadError::Network(_) => "The download stopped",
-            DownloadError::Storage(_) => "Couldn’t save the update",
-            DownloadError::Cancelled => "Update cancelled",
-        }
-    }
-
-    /// For the update screen: what happened and, where it helps, what to do.
-    pub fn plain(&self) -> String {
-        match self {
-            DownloadError::Check(CheckError::WifiOff) => {
-                "Turn on Wi-Fi in Settings → Wi-Fi & transfer, then try again.".into()
-            }
-            DownloadError::Check(CheckError::NotConnected) => {
-                "Wi-Fi is on but hasn’t joined a network yet. Try again in a moment.".into()
-            }
-            DownloadError::Check(CheckError::Release(verso_update::Error::Manifest(_))) => {
-                "The release information was damaged, so nothing was downloaded. Try again later.".into()
-            }
-            DownloadError::Check(CheckError::Release(_)) => {
-                "The release isn’t signed by Verso, so nothing was downloaded.".into()
-            }
-            DownloadError::Check(e) => e.plain(),
-            DownloadError::LowBattery(percent) => {
-                format!("The battery is at {percent}%. Charge it to {MIN_BATTERY}% or plug in a charger to update.")
-            }
-            DownloadError::NotEnoughSpace { needed, free } => format!(
-                "The update needs {} more space on the {}. Remove some books and try again.",
-                super::file_size(needed.saturating_sub(*free)),
-                crate::platform::device_name()
-            ),
-            DownloadError::DiskFull => {
-                format!(
-                    "The {}’s storage filled up during the download. Remove some books and try again.",
-                    crate::platform::device_name()
-                )
-            }
-            DownloadError::UpToDate => "Verso is already up to date.".into(),
-            DownloadError::ReleaseChanged(v) => format!("Verso {v} came out in the meantime. Update again to get it."),
-            DownloadError::Module(ModuleRefusal::UpdateFirst) => {
-                "This download needs the newest Verso. Update Verso, then try again.".into()
-            }
-            DownloadError::Module(ModuleRefusal::Installed) => "This download is already installed.".into(),
-            DownloadError::Module(ModuleRefusal::Unknown) => "This download isn’t offered any more.".into(),
-            DownloadError::NotInstalled => "This download isn’t installed.".into(),
-            DownloadError::Network(_) => "The download was interrupted. Try again to continue it.".into(),
-            DownloadError::Damaged(_) => {
-                "The downloaded update was damaged, so nothing was changed. Try again later.".into()
-            }
-            DownloadError::Storage(_) => {
-                format!("Couldn’t save the update on the {}’s storage.", crate::platform::device_name())
-            }
-            DownloadError::Cancelled => "Update cancelled.".into(),
-        }
     }
 }
 

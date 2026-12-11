@@ -60,10 +60,11 @@ behaviour on other models is **(to verify)**.
   but never animates them **(measured)**; another model animates the GLKW16
   one **(reports)**.
 - **Upright `rotate` differs by model (reports):** 0 on Oasis 3, Colorsoft, PW6;
-  3 on PW4, PW5, Basic 3, Basic 5. Amazon's UI on the Oasis turns it when held
-  upside down (seen at launch too), so on the Oasis 3 Verso sets 0 at launch and
-  hands the found value back at exit; elsewhere the launch value is upright. A
-  wake restores the session's value.
+  3 on PW3, PW4, PW5, Voyage, Basic 3, Basic 5, Scribe 2. Amazon's UI turns it
+  with the Kindle and can leave it turned at launch (Oasis 3 held upside down;
+  PW5 left in landscape), so Verso sets the model's `Profile::upright` at launch
+  and hands the found value back at exit. A model without one takes the launch
+  value as upright. A wake restores the session's value.
 - **Waveforms:** monochrome uses `DU` (`Fast`), `GL16` (MTK) / non-flashing
   `GC16` (i.MX; `GL16` is from-white-only) (`Ui`), `REAGL` (`Page`); colour
   `GLRC16`/`GCC16` with `CFA_DEFAULT` **(to verify)**. Full flashes take
@@ -105,6 +106,10 @@ behaviour on other models is **(to verify)**.
   upside down and counter-clockwise reverse portrait and landscape, all but
   portrait **(to verify)**. A device that also exposes `KEY_POWER` (116) is
   **never grabbed**, so `powerd` keeps the power button.
+- **Voyage page-press buttons (report, #42):** they send keys only while
+  `com.lab126.deviced`'s `fsrkeypadEnable`, `fsrkeypadPrevEnable` and
+  `fsrkeypadNextEnable` are 1; outside Amazon's reader the back ones are off.
+  The launcher turns them on and restores them at exit, as KOReader does.
 - **Motion sensor (Oasis 3 report):** `bma2x2` is silent (sysfs `enable` 0; wrong
   evdev range), but its sysfs `value` reads live x y z (1 g ≈ 1024).
   `bma_interrupt` sends `ABS_PRESSURE` 15–22 (15 + orientation, bit 2 face down),
@@ -255,8 +260,9 @@ stops its background upstart jobs, but leaves `cvm` and `KPPMainApp` running:
   `com.lab126.wifid enable` (reversed when disabling), then polls `wifid` up to
   2 s because it applies asynchronously. From airplane mode an address takes
   5–9 s and the default route can follow it, so a request in between gets
-  "network unreachable" (one network). `wlan0`'s IP is read via `getifaddrs` so
-  gateway-less networks work. After wake Wi-Fi takes ~50–60 s to reconnect.
+  "network unreachable" (one network). After a wake on a PW6, the route
+  followed the address by more than 3 s. `wlan0`'s IP is read via
+  `getifaddrs` so gateway-less networks work. After wake Wi-Fi takes ~50–60 s to reconnect.
   `wifid enable 0` alone doesn't stay off while `wirelessEnable` is 1 (back on
   within 1 s), and `wirelessEnable 1` alone sets `wifid enable` back to 1
   **(all measured)**.
@@ -273,6 +279,9 @@ stops its background upstart jobs, but leaves `cvm` and `KPPMainApp` running:
   a crash), and `verso-mdns` manages UDP 5353 on `wlan0`. Older kernels lack
   `conntrack` (`-m state` instead) and older `iptables` lacks `-C` (exit 2);
   `verso_mdns::iptables` falls back for both.
+- **`/mnt/us` is FUSE (`fsp`) over the ext4 `/mnt/base-us`:** other apps
+  (KOReader's `home_dir`) may name a folder through either; respell with
+  `platform::storage::on_storage` before comparing paths.
 - **Dropbear keys workaround (measured):** `/mnt/us` (FUSE `0777`), `/tmp` and
   `/tmp/root` all fail Dropbear's strict ancestor permission check, so Verso
   copies `verso/ssh/authorized_keys` into a `0700` `/tmp/verso-ssh` and runs

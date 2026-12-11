@@ -59,7 +59,12 @@ impl Opened {
         }
         let old = self.books.iter().position(|(other, _)| other == id);
         let entry = old.map(|i| self.books.remove(i)).filter(|(_, saved)| *saved == at);
-        let place = self.books.iter().position(|(_, other)| *other <= at).unwrap_or(self.books.len());
+        // The order `select` gives: newest first, ties by id, descending.
+        let place = self
+            .books
+            .iter()
+            .position(|(other_id, other)| *other < at || (*other == at && other_id.as_str() < id))
+            .unwrap_or(self.books.len());
         let changed = old != Some(place) || entry.is_none();
         self.books.insert(place, (id.to_owned(), at));
         self.books.truncate(MAX_OPENED);
@@ -235,7 +240,7 @@ impl Previews {
             }
         }
     }
-    /// The groups of `view` (a `Browse` label) changed: the Status view's
+    /// The groups of `view` (a `Browse::place_key`) changed: the Status view's
     /// follow reading states, which leave the index as it is.
     pub fn forget_groups(&mut self, view: &str) {
         self.group_picks.retain(|place, _| place.split('\u{1f}').next() != Some(view));
@@ -444,6 +449,81 @@ mod tests {
         let mut invalid = full.clone();
         invalid.books.push(("new".into(), 1));
         assert!(!invalid.valid());
+    }
+
+    /// `record` keeps `select`'s order (newest first, ties by id descending),
+    /// and a save at an unchanged time neither moves the book nor reports a
+    /// change.
+    #[tear_pbt::test]
+    fn opened_select_and_record_keep_id_tiebreak_order() {
+        use std::collections::HashMap as StdHashMap;
+        use tear_pbt::prelude::*;
+
+        fn sorted_desc(books: &[(String, u64)]) -> bool {
+            books.windows(2).all(|w| (w[0].1, &w[0].0) >= (w[1].1, &w[1].0))
+        }
+
+        // Tiny id pool + tiny times: duplicates and equal times are constant.
+        let id = r#gen::constant_from(["a".to_string(), "b".to_string(), "aa".to_string(), "c".to_string()]);
+        let at = r#gen::u64_range(0..=5);
+        let entries = r#gen::vec(r#gen::tuple((id.clone(), at.clone())), 0..=12);
+        let record = r#gen::tuple((id, at));
+        let inputs = r#gen::tuple((entries, record));
+
+        tear_pbt::property(inputs, |cx, (entries, (record_id, record_at))| {
+            let _ = cx;
+            let mut opened = Opened::select(entries.iter().cloned());
+
+            // select: valid, sorted by (at desc, id desc), one entry per
+            // distinct id with its max positive time, capped at MAX_OPENED.
+            prop_assert!(opened.valid(), "select output invalid: {:?}", opened.books);
+            prop_assert!(sorted_desc(&opened.books), "select not (at,id) desc: {:?}", opened.books);
+            let mut best: StdHashMap<&str, u64> = StdHashMap::new();
+            for (id, at) in &entries {
+                if *at > 0 {
+                    let e = best.entry(id.as_str()).or_insert(0);
+                    *e = (*e).max(*at);
+                }
+            }
+            prop_assert_eq!(opened.books.len(), best.len().min(MAX_OPENED));
+            for (id, at) in &opened.books {
+                prop_assert_eq!(best.get(id.as_str()), Some(at), "select kept {id}@{at}, want max");
+            }
+
+            // record: a leader save or a zero time changes nothing.
+            let before = opened.books.clone();
+            if record_at == 0 || opened.leader() == Some(record_id.as_str()) {
+                prop_assert!(!opened.record(&record_id, record_at), "no-op record reported a change");
+                prop_assert_eq!(opened.books, before, "no-op record changed the order");
+                return;
+            }
+
+            // On a clone, check the unchanged-time and ordering contracts.
+            let mut check = Opened { books: before.clone(), ..Opened::default() };
+            let unchanged = before.iter().any(|(id, at)| id == &record_id && *at == record_at);
+            let changed = check.record(&record_id, record_at);
+            if unchanged && check.leader() != Some(record_id.as_str()) {
+                prop_assert!(!changed, "unchanged record reported a change");
+                prop_assert_eq!(check.books, before, "unchanged record moved the book");
+            }
+
+            // After a real record the order stays valid and (at desc, id desc).
+            prop_assert!(check.valid(), "record output invalid: {:?}", check.books);
+            prop_assert!(
+                sorted_desc(&check.books),
+                "record broke (at,id) desc order: before {:?}, record {record_id}@{record_at}, after {:?}",
+                before,
+                check.books
+            );
+            if let Some(pos) = check.books.iter().position(|(id, _)| id == &record_id) {
+                prop_assert_eq!(check.books[pos].1, record_at, "recorded time not stored");
+            } else {
+                prop_assert!(check.books.len() == MAX_OPENED, "recorded book vanished below the cap");
+            }
+        })
+        // The minimal case the property found, checked on every run.
+        .example((vec![("b".to_string(), 1u64)], ("a".to_string(), 1u64)))
+        .check();
     }
 
     #[test]

@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use verso_update::check::{self, Module, ModuleRefusal, ModuleState, Offer, Outcome, Refusal, State};
-use verso_update::launcher::{self, Reason, Rollback};
+use verso_update::launcher::{self, Rollback};
 use verso_update::stage::{AWAKE_MARKER, Staged};
 use verso_update::{INSTALLED_PATH, Installed, MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, Manifest, Version};
 
@@ -42,8 +42,7 @@ use download::{DownloadError, Pacer, Step};
 use whats_new::{Due, WhatsNew};
 
 use checking::fetch_release;
-pub use launch::{can_install, mark_started, mark_started_soon, rollback_details, rollback_reason};
-pub use status::file_size;
+pub use launch::{can_install, mark_started, mark_started_soon, rollback_details};
 #[cfg(test)]
 use status::offered;
 
@@ -70,9 +69,6 @@ fn manifest_url(configured: Option<&str>, kobo: bool) -> String {
         None => format!("{RELEASES_URL}{}", manifest_path(kobo)),
     }
 }
-/// Whose releases this build takes: the manifest's signature must name it.
-const PLATFORM: verso_update::Platform =
-    if cfg!(feature = "kobo") { verso_update::Platform::Kobo } else { verso_update::Platform::Kindle };
 /// A check is two small files; give up rather than keep a thread waiting.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -139,7 +135,10 @@ impl Source {
     /// simulator also trusts the public key file named by `VERSO_UPDATE_KEY`,
     /// for testing against a local server with a throwaway key.
     pub fn configured() -> Self {
-        let url = manifest_url(std::env::var("VERSO_UPDATE_URL").ok().as_deref(), cfg!(feature = "kobo"));
+        let url = manifest_url(
+            std::env::var("VERSO_UPDATE_URL").ok().as_deref(),
+            crate::platform::release_platform() == verso_update::Platform::Kobo,
+        );
         let keys = verso_update::release_keys().into_iter().map(str::to_owned).chain(test_key()).collect();
         Self { url, keys }
     }
@@ -203,42 +202,35 @@ pub enum CheckError {
     /// The manifest or its signature was refused.
     Release(verso_update::Error),
     Refused(Refusal),
+    /// `installed.json` or `state.json` couldn't be read.
+    Unread,
 }
 
 impl CheckError {
-    /// Said in Settings: what happened and, where it helps, what to do.
-    pub fn plain(&self) -> String {
+    /// What `state.json` remembers of it.
+    pub fn failure(&self) -> CheckFailure {
         use verso_update::Error as R;
-        let text = match self {
-            CheckError::WifiOff => "Wi-Fi is off. Turn it on to check.",
-            CheckError::NotConnected => "Wi-Fi hasn’t connected to a network yet.",
-            CheckError::NoConnection => "Couldn’t connect to Wi-Fi. Check that a saved network is in range.",
-            CheckError::Fetch(FetchError::Timeout) => "The update server took too long to answer.",
-            CheckError::Fetch(FetchError::Unreachable(_)) => "Couldn’t reach the update server. Is the network online?",
-            CheckError::Fetch(FetchError::Tls(_)) => {
-                return format!(
-                    "Couldn’t connect securely. Check the {}’s date and time.",
-                    crate::platform::device_name()
-                );
-            }
-            CheckError::Fetch(FetchError::Status(404)) => "No release was found on the update server.",
-            CheckError::Fetch(FetchError::Status(code)) => {
-                return format!("The update server had a problem (error {code}).");
-            }
-            CheckError::Fetch(FetchError::TooLarge(_)) => "The update server sent an unexpectedly large file.",
-            CheckError::Fetch(FetchError::Insecure(_)) => "The update address isn’t secure (HTTPS).",
-            CheckError::Fetch(FetchError::Other(_)) => "Couldn’t download the release information.",
-            CheckError::Release(R::NoKeys) => "This build has no release keys, so it can’t check.",
+        match self {
+            CheckError::WifiOff => CheckFailure::WifiOff,
+            CheckError::NotConnected => CheckFailure::NotConnected,
+            CheckError::NoConnection => CheckFailure::NoConnection,
+            CheckError::Fetch(FetchError::Timeout) => CheckFailure::Timeout,
+            CheckError::Fetch(FetchError::Unreachable(_)) => CheckFailure::Unreachable,
+            CheckError::Fetch(FetchError::Tls(_)) => CheckFailure::Tls,
+            CheckError::Fetch(FetchError::Status(404)) => CheckFailure::NotFound,
+            CheckError::Fetch(FetchError::Status(code)) => CheckFailure::Status(*code),
+            CheckError::Fetch(FetchError::TooLarge(_)) => CheckFailure::TooLarge,
+            CheckError::Fetch(FetchError::Insecure(_)) => CheckFailure::Insecure,
+            CheckError::Fetch(FetchError::Other(_)) => CheckFailure::Download,
+            CheckError::Release(R::NoKeys) => CheckFailure::NoKeys,
             CheckError::Release(R::UnsupportedFormat(_)) | CheckError::Refused(Refusal::NeedsNewerApp { .. }) => {
-                "This release needs a newer Verso. Install it by hand."
+                CheckFailure::NeedsNewer
             }
-            CheckError::Release(R::Manifest(_)) => "The release information is damaged.",
-            CheckError::Release(_) => "The release isn’t signed by Verso, so it was ignored.",
-            CheckError::Refused(Refusal::Stale { .. }) => {
-                "The server offered an older release than before, so it was ignored."
-            }
-        };
-        text.to_owned()
+            CheckError::Release(R::Manifest(_)) => CheckFailure::Manifest,
+            CheckError::Release(_) => CheckFailure::Unsigned,
+            CheckError::Refused(Refusal::Stale { .. }) => CheckFailure::Stale,
+            CheckError::Unread => CheckFailure::Unread,
+        }
     }
 
     /// Wi-Fi wasn't ready, so nothing was tried.
@@ -249,6 +241,71 @@ impl CheckError {
     /// The network didn't answer, which is usual while Wi-Fi reconnects.
     fn no_answer(&self) -> bool {
         matches!(self, CheckError::Fetch(FetchError::Timeout | FetchError::Unreachable(_)))
+    }
+}
+
+/// A failed check as `state.json` keeps it (`State::error`): a code
+/// in no language, which the screens put in words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckFailure {
+    WifiOff,
+    NotConnected,
+    NoConnection,
+    Timeout,
+    Unreachable,
+    Tls,
+    NotFound,
+    /// Any other HTTP error status.
+    Status(u16),
+    TooLarge,
+    Insecure,
+    Download,
+    NoKeys,
+    NeedsNewer,
+    Manifest,
+    Unsigned,
+    Stale,
+    Unread,
+    /// A code this version doesn't know, or the English sentence that
+    /// Verso 0.x saved before the codes.
+    Unknown,
+}
+
+impl CheckFailure {
+    const CODES: [(CheckFailure, &str); 16] = [
+        (CheckFailure::WifiOff, "wifi-off"),
+        (CheckFailure::NotConnected, "not-connected"),
+        (CheckFailure::NoConnection, "no-connection"),
+        (CheckFailure::Timeout, "timeout"),
+        (CheckFailure::Unreachable, "unreachable"),
+        (CheckFailure::Tls, "tls"),
+        (CheckFailure::NotFound, "not-found"),
+        (CheckFailure::TooLarge, "too-large"),
+        (CheckFailure::Insecure, "insecure"),
+        (CheckFailure::Download, "download"),
+        (CheckFailure::NoKeys, "no-keys"),
+        (CheckFailure::NeedsNewer, "needs-newer"),
+        (CheckFailure::Manifest, "manifest"),
+        (CheckFailure::Unsigned, "unsigned"),
+        (CheckFailure::Stale, "stale"),
+        (CheckFailure::Unread, "unread"),
+    ];
+
+    /// Saved in `state.json`: never change one.
+    pub fn code(self) -> String {
+        match self {
+            CheckFailure::Status(status) => format!("http-{status}"),
+            CheckFailure::Unknown => "unknown".to_owned(),
+            known => Self::CODES.iter().find(|(f, _)| *f == known).map_or("unknown", |(_, code)| code).to_owned(),
+        }
+    }
+
+    /// The failure `code` names; `Unknown` for anything else.
+    pub fn parse(code: &str) -> Self {
+        if let Some(status) = code.strip_prefix("http-").and_then(|s| s.parse().ok()) {
+            return CheckFailure::Status(status);
+        }
+        Self::CODES.iter().find(|(_, c)| *c == code).map_or(CheckFailure::Unknown, |(f, _)| *f)
     }
 }
 
@@ -306,6 +363,8 @@ struct Inner {
     /// None until `installed.json` and `state.json` were read.
     installed: Option<Option<Installed>>,
     state: State,
+    /// When reading them last failed (`Updates::lock`).
+    read_failed: Option<Instant>,
     /// A worker thread exists (a check or a download).
     running: bool,
     /// The worker is a download.
@@ -322,6 +381,12 @@ struct Inner {
 }
 
 impl Inner {
+    /// The files couldn't be read: `state` is the default and
+    /// `installed` unknown, so nothing may be saved or staged from them.
+    fn unread(&self) -> bool {
+        self.installed.is_none()
+    }
+
     /// Whether an automatic check should run. Never on development installs.
     fn auto_due(&self, now: u64) -> bool {
         let dev = self.installed.as_ref().and_then(Option::as_ref).is_none_or(|i| i.dev);
@@ -407,6 +472,7 @@ impl Updates {
         let inner = Inner {
             installed: None,
             state: State::default(),
+            read_failed: None,
             running: false,
             downloading: false,
             download: None,

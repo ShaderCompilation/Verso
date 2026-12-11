@@ -64,7 +64,7 @@ pub(super) fn fingerprint_status(path: &Path, result: Result<String>, errors: &m
 /// Book files below `root`. Text files are checked by name here; their size
 /// is checked once `scan_roots` has read it, so listing stats nothing. When
 /// the library folder is the storage root itself (`storage_root`), the
-/// Kindle's and the apps' own folders in it are skipped as setup's discovery
+/// device's and the apps' own folders in it are skipped as setup's discovery
 /// skips them, so Verso's reports and KOReader's files never become books.
 /// Anywhere else they are the user's folders: `documents/KOReader` holds
 /// books.
@@ -256,11 +256,17 @@ pub fn scan_roots(
         };
         let mut metadata_pending = true;
         let mut error = None;
-        if changed && cached.is_some() {
+        if let Some(cached) = cached.filter(|_| changed) {
             reads += 1;
             match read_metadata(&path) {
                 Ok(parsed) => metadata = parsed,
-                Err(e) => error = Some(format!("{e:#}")),
+                // Keeps what was shown, like the dirty loop below: a read that
+                // failed in passing would otherwise leave a filename title
+                // that later scans reuse. The error retries on a manual rescan.
+                Err(e) => {
+                    metadata = cached.metadata.clone();
+                    error = Some(format!("{e:#}"));
+                }
             }
             metadata_pending = false;
         } else {

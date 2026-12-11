@@ -31,12 +31,18 @@ SYNC = {'drawer_tiles': [*TILES[:5], 'sync', *TILES[5:]],
                           'address': 'http://127.0.0.1:9', 'username': 'reader', 'key': '5f4dcc3b5aa765d61d8327deb882cf99'}}
 # With the About tile, opt-in, saved by its first name (4 + 4).
 ABOUT = {'drawer_tiles': [*TILES[:5], 'system_info', *TILES[5:]]}
+# With the Screenshot tile, opt-in, put before Transfer so every other tap
+# coordinate in this script stays put.
+SHOT = {'drawer_tiles': [*TILES[:5], 'screenshot', *TILES[5:]]}
 # About's readings fixed, as in capture-settings-pages.py, so the page it opens
 # looks the same on any machine.
 SYSINFO = {'VERSO_SIM_SYSINFO': 'mem_total=254828;mem_available=68920;mem_estimated=1;rss=22052;'
                                 'uptime=147657;firmware=5.12.2.2 (379151 038);'
                                 'storage_free=1932735283;storage_total=3435973836;'
                                 'cpu_system=8;cpu_verso=3;load=0.24 1.04 0.92'}
+# Every tile the simulator shows, the most there can be: 4 + 4 + 4 upright,
+# 6 + 6 in landscape.
+TWELVE = {'drawer_tiles': [*OLD_TILES[:-1], 'sleep', 'exit', 'report', 'system_info', 'settings']}
 # A trimmed set: 3 + 2 in portrait, a shorter drawer.
 FIVE = {'drawer_tiles': ['wifi', 'dark_mode', 'ssh', 'exit', 'settings']}
 
@@ -104,6 +110,9 @@ def main():
         'portrait-home-bluetooth': ({}, [*P['swipe'], *tap(P, 'bluetooth')]),
         'portrait-home-ssh': (OLD, [*P['swipe'], *tap(P, 'ssh')]),
         'portrait-home-five': (FIVE, P['swipe']),
+        'portrait-home-twelve': (TWELVE, P['swipe']),
+        'landscape-home-twelve': ({**TWELVE, **land}, L['swipe']),
+        'small-home-twelve': (TWELVE, ['--swipe', '300,10,300,500'], SMALL),
         'portrait-library': ({}, [*P['library'], *P['swipe']]),
         'portrait-reader': ({}, in_drawer),
         'portrait-reader-ssh': (OLD, [*in_drawer, *tap(P, 'ssh', True)]),
@@ -158,6 +167,12 @@ def main():
     # About, the same place: the tile over a book, then the page it opens there.
     for name, steps in [('portrait-reader-about', in_drawer), ('portrait-reader-about-tapped', [*in_drawer, '--tap', '489,647'])]:
         states[name] = capture(name, ABOUT, steps, books, SYSINFO)
+    # Screenshot, the same place: the tile, then a tap on it. The headless run
+    # waits out the 3-second countdown (App::busy), so the shot is really taken
+    # and saved; the countdown toast has gone by the time the run captures.
+    states['portrait-home-screenshot'] = capture('portrait-home-screenshot', SHOT, P['swipe'], books, {})
+    states['portrait-home-screenshot-taken'] = capture(
+        'portrait-home-screenshot-taken', SHOT, [*P['swipe'], '--tap', '489,613'], books, {})
     check(states)
     print(OUT)
 
@@ -176,6 +191,8 @@ def check(states):
     assert settings('portrait-library-turned')['orientation'] == 'landscape'
     assert settings('dark-portrait-switched-reader')['dark_mode'] is True
     assert settings('pw6-animation-on')['page_animation'] is True
+    taken = list((states['portrait-home-screenshot-taken'] / 'screenshots').glob('*.png'))
+    assert len(taken) == 1, taken
     assert settings('oasis3-swap-on')['swap_page_buttons'] is True
 
 

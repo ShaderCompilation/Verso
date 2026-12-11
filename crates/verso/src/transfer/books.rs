@@ -23,9 +23,11 @@ use super::Activity;
 use super::http::{BUFFER, Body, Request, Response, ScratchPath};
 use super::server::PartFile;
 use super::upload::{
-    ActivitySink, Reservation, Space, UploadGuard, create_part, err, read_error, read_json, receive, write_error,
+    ActivitySink, Reservation, Space, UploadGuard, create_part, err, read_error, read_json, receive, restart_first,
+    write_error,
 };
 use crate::annotations::{self, Collection, Manifest, export};
+use crate::i18n::L10n;
 use crate::library::collections::{self, Collections};
 use crate::library::format::BookFormat;
 use crate::library::{self, Book, Cover, LibraryIndex, PathChange, epub, files, search};
@@ -65,6 +67,7 @@ impl Books {
         let roots = self.store.library_folders();
         let index = self.library.current();
         let query = request.param("q").map(|q| search::fold(q.trim())).unwrap_or_default();
+        let l10n = self.store.l10n();
 
         let (default_folder, folders) = destination_folders(&index, &roots);
         // One listing each of the saved states and annotations, then only
@@ -77,7 +80,7 @@ impl Books {
         let mut out = Vec::with_capacity(books.len());
         for book in books {
             let folder = book.path.parent().unwrap_or_else(|| Path::new(""));
-            let group = group_label(folder, &roots);
+            let (group, loose) = group_label(folder, &roots, l10n);
             let filename = book.path.file_name().unwrap_or_default().to_string_lossy();
             if !query.is_empty() && !matches_query(book, &filename, &group, &query) {
                 continue;
@@ -85,7 +88,7 @@ impl Books {
             let state = saved.as_ref().is_none_or(|ids| ids.contains(&book.id)).then(|| self.store.book(&book.id));
             let ann_id = annotation_id_of(book);
             let highlight_count = if annotated.contains(ann_id) { highlight_count(&self.store, ann_id) } else { 0 };
-            out.push(book_json(book, folder, &group, &filename, state.as_ref(), highlight_count));
+            out.push(book_json(book, folder, (&group, loose), &filename, state.as_ref(), highlight_count));
         }
 
         let folder_list: Vec<Value> = folders
@@ -111,7 +114,7 @@ impl Books {
             Response::json(
                 409,
                 &json!({
-                    "error": format!("Restart Verso to apply your edits first: tap Done on the {}.", crate::platform::device_name()),
+                    "error": restart_first(&self.store),
                     "restart": true,
                 }),
             )
@@ -138,7 +141,7 @@ impl Books {
             return Err(err(400, "Missing file name."));
         };
         let roots = self.store.library_folders();
-        let dest_dir = match validate_destination(&folder_param, &roots) {
+        let dest_dir = match validate_destination(&folder_param, &roots, super::files::list_names) {
             Ok(dir) => dir,
             Err((status, msg)) => return Err(err(status, &msg)),
         };
@@ -152,7 +155,7 @@ impl Books {
         }
         let plain_xml = format == BookFormat::Fb2 && !is_zipped_fb2(&name);
         if (plain_xml || format == BookFormat::Text) && size > library::fb2::XML_LIMIT {
-            return Err(err(413, "FB2 and text files can be at most 64 MB."));
+            return Err(err(413, "FB2 and text files can be at most 256 MB."));
         }
         if format == BookFormat::Text {
             text_shown(&self.store.settings().text_files(), &name, size).map_err(|msg| err(400, &msg))?;
@@ -198,6 +201,12 @@ impl Books {
                 Ok(received) => received,
                 Err(response) => return response,
             };
+        // Live data can be edited (another browser's Files tab) while the
+        // body streams in; adding the book would save over that edit. The
+        // file stays, and the scan after Restart finds it.
+        if let Some(locked) = self.locked() {
+            return locked;
+        }
         let book = match library_book(&target, metadata, fingerprint) {
             Ok(book) => book,
             Err(response) => return response,
@@ -209,10 +218,10 @@ impl Books {
         let activity_folder = activity_folder_label(&dest_dir, &roots);
         guard.finish(Activity::Received { name: book.metadata.title.clone(), folder: activity_folder });
 
-        let group = group_label(&dest_dir, &roots);
+        let (group, loose) = group_label(&dest_dir, &roots, self.store.l10n());
         let filename = book.path.file_name().unwrap_or_default().to_string_lossy();
         log::info!("web app: received {} (id {})", book.path.display(), book.id);
-        Response::json(201, &book_json(&book, &dest_dir, &group, &filename, None, 0))
+        Response::json(201, &book_json(&book, &dest_dir, (&group, loose), &filename, None, 0))
     }
 
     /// `POST /api/books/mkdir`
@@ -230,7 +239,7 @@ impl Books {
             Err(response) => return response,
         };
         let roots = self.store.library_folders();
-        let parent = match validate_destination(&input.parent, &roots) {
+        let parent = match validate_destination(&input.parent, &roots, super::files::list_names) {
             Ok(dir) => dir,
             Err((status, msg)) => return err(status, &msg),
         };
@@ -258,7 +267,7 @@ impl Books {
         let Some(book) = index.books.iter().find(|b| b.available && b.id == id) else {
             return err(404, "Book not found.");
         };
-        let (file, len) = match super::files::open_regular(&book.path) {
+        let (file, len) = match super::files::open_regular(&book.path, true) {
             Ok(Some(opened)) => opened,
             Ok(None) => return err(400, "Only regular files can be downloaded."),
             Err(e) if e.kind() == io::ErrorKind::NotFound => return err(404, "Book file no longer exists."),
@@ -298,27 +307,63 @@ impl Books {
         Response::json(200, &json!({ "ok": true, "warning": warning }))
     }
 
+    /// A library book's title, author, annotation identity and records in
+    /// saved order, or the error response: 404 for an unknown book or one
+    /// without highlights. Only the library index is looked in, which keeps
+    /// the user guide's highlights (`crate::guide`) out of the web app.
+    fn book_highlights(&self, id: &str) -> Result<(String, String, String, Collection), Response> {
+        let index = self.library.current();
+        let Some(book) = index.books.iter().find(|b| b.available && b.id == id) else {
+            return Err(err(404, "Book not found."));
+        };
+        let ann_id = annotation_id_of(book);
+        let collection = Collection::load(&self.store, ann_id).map_err(|e| {
+            log::warn!("web app: reading highlights for {}: {e:#}", book.id);
+            err(500, "Couldn't read this book's highlights.")
+        })?;
+        if collection.records.is_empty() {
+            return Err(err(404, "This book has no highlights."));
+        }
+        Ok((book.metadata.title.clone(), book.metadata.authors.clone(), ann_id.to_owned(), collection))
+    }
+
+    /// `GET /api/highlights/<id>/preview`: the records the Markdown download
+    /// holds, as JSON for the web app's preview, in saved order. Dates are
+    /// local time like the download's; there are no pages (no layout here).
+    pub fn highlights_preview(&self, id: &str) -> Response {
+        let (title, author, _, collection) = match self.book_highlights(id) {
+            Ok(found) => found,
+            Err(response) => return response,
+        };
+        let records: Vec<Value> = collection
+            .records
+            .iter()
+            .map(|a| {
+                json!({
+                    "kind": a.kind,
+                    "style": a.style,
+                    "color": a.color,
+                    "quotation": a.quotation,
+                    "chapter": a.chapter,
+                    "note": a.note.as_deref().map(str::trim).filter(|n| !n.is_empty()),
+                    "created": annotations::created_local(&a.created),
+                })
+            })
+            .collect();
+        Response::json(200, &json!({ "title": title, "author": author, "records": records }))
+    }
+
     /// `GET /api/highlights/<id>`: one book's highlights, bookmarks and notes as UTF-8
     /// Markdown, in saved order (looked up by `annotation_id`).
     pub fn highlights(&self, id: &str) -> Response {
-        let index = self.library.current();
-        let Some(book) = index.books.iter().find(|b| b.available && b.id == id) else {
-            return err(404, "Book not found.");
+        let (title, author, ann_id, collection) = match self.book_highlights(id) {
+            Ok(found) => found,
+            Err(response) => return response,
         };
-        let ann_id = annotation_id_of(book);
-        let collection = match Collection::load(&self.store, ann_id) {
-            Ok(c) => c,
-            Err(e) => {
-                log::warn!("web app: reading highlights for {}: {e:#}", book.id);
-                return err(500, "Couldn't read this book's highlights.");
-            }
-        };
-        if collection.records.is_empty() {
-            return err(404, "This book has no highlights.");
-        }
+        let ann_id = ann_id.as_str();
         let exp = export::Export {
-            title: book.metadata.title.clone(),
-            author: book.metadata.authors.clone(),
+            title,
+            author,
             records: collection.records,
             // No layout here: entries are listed without a page.
             pages: vec![],
@@ -420,7 +465,7 @@ const SCRATCH_SUFFIX: &str = ".tmp";
 /// A file for scratch work in `dir` and the guard that removes it. Kept
 /// until the file is closed: Kindle FUSE storage doesn't tolerate unlinking
 /// an open file. One left by a crash goes in `sweep_scratch`.
-fn scratch_file(dir: &Path) -> io::Result<(std::fs::File, ScratchPath)> {
+pub(super) fn scratch_file(dir: &Path) -> io::Result<(std::fs::File, ScratchPath)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let path = dir.join(format!("{SCRATCH_PREFIX}{}-{n}{SCRATCH_SUFFIX}", std::process::id()));
@@ -531,7 +576,7 @@ fn receive_book(
     part.write_all(&buf[..first_len]).map_err(|e| write_error("Couldn't write the book", e))?;
     reserved.wrote(first_len as u64);
     receive(body, &mut part, buf, "the book", reserved, |chunk| hasher.update(chunk))?;
-    part.sync_and_close().map_err(|e| write_error("Couldn't finish writing the book", e))?;
+    part.sync().map_err(|e| write_error("Couldn't finish writing the book", e))?;
 
     let metadata = match format {
         BookFormat::Epub => epub::read_metadata(part.path()).map_err(|e| err(400, &format!("Not a valid EPUB: {e:#}"))),
@@ -654,7 +699,16 @@ fn finish_book_part(part: &mut PartFile, dir: &Path, name: &str) -> io::Result<P
 /// Validates that `folder` is an existing directory inside one of the
 /// configured library roots, with no `..`, symlink escapes, dotfiles or `.sdr`
 /// segments. Returns the normalized path under the configured root.
-pub(crate) fn validate_destination(folder: &str, roots: &[PathBuf]) -> Result<PathBuf, (u16, String)> {
+///
+/// The hidden check goes by name, so every folder under the root must be
+/// spelled as its parent lists it (`list`, `files::list_names` outside
+/// tests): on FAT, `ADDS~1` reaches `.adds` and `canonicalize` keeps the
+/// short name.
+pub(crate) fn validate_destination(
+    folder: &str,
+    roots: &[PathBuf],
+    list: fn(&Path) -> io::Result<Vec<String>>,
+) -> Result<PathBuf, (u16, String)> {
     let folder = folder.trim();
     if folder.is_empty() || folder.contains('\0') {
         return Err((400, "Choose a destination folder.".into()));
@@ -680,10 +734,32 @@ pub(crate) fn validate_destination(folder: &str, roots: &[PathBuf]) -> Result<Pa
         }
         // Also check the lexical components under the root so a hidden symlink
         // pointing at a visible folder is refused too.
-        if let Ok(raw_rel) = collections::normalize(raw).strip_prefix(root)
-            && has_hidden_or_sidecar(raw_rel)
-        {
+        let raw_rel = collections::normalize(raw).strip_prefix(root).ok().map(Path::to_path_buf);
+        if raw_rel.as_deref().is_some_and(has_hidden_or_sidecar) {
             return Err((403, "That folder isn't part of the library.".into()));
+        }
+        let unlisted = |base: &Path, rel: &Path| -> io::Result<bool> {
+            let mut dir = base.to_path_buf();
+            for c in rel.components() {
+                let name = c.as_os_str().to_string_lossy();
+                if super::files::unlisted_alias(list, &dir, &name)? {
+                    return Ok(true);
+                }
+                dir.push(c);
+            }
+            Ok(false)
+        };
+        let spelled = unlisted(&canon_root, rel).and_then(|canon_alias| match &raw_rel {
+            Some(raw_rel) if !canon_alias => unlisted(root, raw_rel),
+            _ => Ok(canon_alias),
+        });
+        match spelled {
+            Ok(false) => {}
+            Ok(true) => {
+                log::info!("web app: refusing a destination not spelled as listed: {}", raw.display());
+                return Err((400, "Use the folder's name as the library lists it.".into()));
+            }
+            Err(_) => return Err((400, "Couldn't open that folder.".into())),
         }
         return Ok(collections::normalize(&root.join(rel)));
     }
@@ -768,27 +844,32 @@ fn folder_label(folder: &Path, roots: &[PathBuf]) -> String {
     collections::name(folder)
 }
 
-fn group_label(folder: &Path, roots: &[PathBuf]) -> String {
+/// The heading a folder's books are listed under, and whether they are
+/// loose at the top of a library folder (the page lists those last).
+fn group_label(folder: &Path, roots: &[PathBuf], l10n: L10n) -> (String, bool) {
     let roots = collections::distinct_roots(roots);
     let labels = root_labels(&roots);
     for root in &roots {
         if let Ok(rel) = folder.strip_prefix(root) {
             if rel.as_os_str().is_empty() {
-                return if roots.len() == 1 {
-                    "Loose books".into()
+                let label = if roots.len() == 1 {
+                    l10n.t("web-books-group-loose").into_owned()
                 } else {
-                    format!("{} (loose)", labels.get(root).cloned().unwrap_or_else(|| collections::name(root)))
+                    let root = labels.get(root).cloned().unwrap_or_else(|| collections::name(root));
+                    l10n.fmt("web-books-group-root-loose", &[("root", root.into())])
                 };
+                return (label, true);
             }
             let tail = rel_joined(rel);
-            return if roots.len() == 1 {
+            let label = if roots.len() == 1 {
                 tail
             } else {
                 format!("{} / {tail}", labels.get(root).cloned().unwrap_or_else(|| collections::name(root)))
             };
+            return (label, false);
         }
     }
-    collections::name(folder)
+    (collections::name(folder), false)
 }
 
 fn activity_folder_label(folder: &Path, roots: &[PathBuf]) -> String {
@@ -866,7 +947,7 @@ fn matches_query(book: &Book, filename: &str, group: &str, folded_query: &str) -
 fn book_json(
     book: &Book,
     folder: &Path,
-    group: &str,
+    (group, loose): (&str, bool),
     filename: &str,
     state: Option<&BookState>,
     highlight_count: usize,
@@ -884,6 +965,7 @@ fn book_json(
         "filename": filename,
         "folder": folder.to_string_lossy(),
         "group": group,
+        "loose": loose,
         "size": book.stamp.size,
         "progress": progress,
         "finished": finished,

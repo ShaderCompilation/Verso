@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::App;
-use crate::platform::{RefreshMode, SleepRefusal, Waker, wifi};
+use crate::platform::{RefreshMode, SleepRefusal, Update, Waker, wifi};
 use crate::screens::TopDrawerBookAction;
 use crate::screens::top_drawer::{self, DrawerEvent, DrawerWorker, NetOps, TopDrawer};
 use crate::store::{AutoRotate, Store};
@@ -128,6 +128,7 @@ impl App {
                 tiles,
                 book,
                 now,
+                self.l10n,
             )
             .with_auto_rotate(&self.theme, services.store.has_accelerometer().then_some(self.auto_rotate))
             .with_page_animation(&self.theme, services.store.has_page_animation().then_some(settings.page_animation))
@@ -140,7 +141,20 @@ impl App {
         self.needs_redraw = true;
     }
 
+    /// Closes the drawer back to the screen below and flashes the area it
+    /// covered: the normal `Ui` pass leaves its ghost there, worst after
+    /// `Fast` slider drags (#38).
     pub(super) fn close_drawer(&mut self) {
+        if let Some(drawer) = self.drawer.take() {
+            self.forced.push(Update { rect: drawer.rect(), mode: RefreshMode::Full });
+            self.needs_redraw = true;
+        }
+        self.keep_light();
+    }
+
+    /// Closes the drawer without its flash, for a new screen, a full-screen
+    /// refresh or sleep that repaints the whole screen anyway.
+    pub(super) fn drop_drawer(&mut self) {
         if self.drawer.take().is_some() {
             self.needs_redraw = true;
         }
@@ -215,11 +229,11 @@ impl App {
                 self.sync_drawer();
             }
             DrawerEvent::DarkMode(dark) => {
-                self.close_drawer();
+                self.drop_drawer();
                 let Some(services) = &self.services else { return };
                 if let Err(e) = services.store.update_settings(|s| s.dark_mode = dark) {
                     log::error!("saving dark mode: {e:#}");
-                    self.toast = Some(Toast::new("Couldn't save dark mode", None, Instant::now()));
+                    self.toast = Some(Toast::new(self.l10n.t("toast-save-dark-mode-failed"), None, Instant::now()));
                     self.needs_redraw = true;
                     return;
                 }
@@ -231,7 +245,8 @@ impl App {
                 let Some(services) = &self.services else { return };
                 if let Err(e) = services.store.update_settings(|s| s.page_animation = on) {
                     log::error!("saving page turn animation: {e:#}");
-                    self.toast = Some(Toast::new("Couldn't save page turn animation", None, Instant::now()));
+                    self.toast =
+                        Some(Toast::new(self.l10n.t("toast-save-page-animation-failed"), None, Instant::now()));
                     if let Some(drawer) = &mut self.drawer {
                         drawer.set_page_animation(!on);
                     }
@@ -242,14 +257,14 @@ impl App {
                 let Some(services) = &self.services else { return };
                 if let Err(e) = services.store.update_settings(|s| s.swap_page_buttons = on) {
                     log::error!("saving swap page buttons: {e:#}");
-                    self.toast = Some(Toast::new("Couldn't save the page buttons", None, Instant::now()));
+                    self.toast = Some(Toast::new(self.l10n.t("toast-save-page-buttons-failed"), None, Instant::now()));
                     if let Some(drawer) = &mut self.drawer {
                         drawer.set_swap_page_buttons(!on);
                     }
                 }
             }
             DrawerEvent::Orientation(orientation) => {
-                self.close_drawer();
+                self.drop_drawer();
                 // ▲ in the rotation panel: the way it already is, which
                 // only locks it when auto-rotate is on.
                 if orientation == self.orientation && !self.auto_rotate.is_on() {
@@ -264,7 +279,8 @@ impl App {
                     Ok(_) => self.lock_orientation(orientation),
                     Err(e) => {
                         log::error!("saving orientation: {e:#}");
-                        self.toast = Some(Toast::new("Couldn't save orientation", None, Instant::now()));
+                        self.toast =
+                            Some(Toast::new(self.l10n.t("toast-save-orientation-failed"), None, Instant::now()));
                     }
                 }
             }
@@ -277,11 +293,11 @@ impl App {
                 }
             }
             DrawerEvent::Refresh => {
-                self.close_drawer();
+                self.drop_drawer();
                 self.refresh_all(RefreshMode::Full);
             }
             DrawerEvent::Sleep => {
-                self.close_drawer();
+                self.drop_drawer();
                 if self.services.as_ref().is_some_and(|s| s.store.updates().keeping_awake()) {
                     // powerd would ignore the request.
                     self.on_sleep_refused(SleepRefusal::KeptAwake);
@@ -290,7 +306,7 @@ impl App {
                 }
             }
             DrawerEvent::Exit => {
-                self.close_drawer();
+                self.drop_drawer();
                 self.request_exit();
             }
             DrawerEvent::Report => {
@@ -300,23 +316,27 @@ impl App {
                     let data = services.store.root();
                     self.report = Some(crate::report::Building::start(data, services.waker.clone()));
                 }
-                self.toast = Some(Toast::new("Creating problem report…", None, Instant::now()));
+                self.toast = Some(Toast::new(self.l10n.t("toast-creating-report"), None, Instant::now()));
             }
             DrawerEvent::Sync => {
                 self.close_drawer();
                 self.sync_now();
             }
-            DrawerEvent::Settings => {
+            DrawerEvent::Screenshot => {
                 self.close_drawer();
+                self.arm_screenshot();
+            }
+            DrawerEvent::Settings => {
+                self.drop_drawer();
                 self.open_settings(None);
             }
             DrawerEvent::About => {
-                self.close_drawer();
+                self.drop_drawer();
                 // Straight over the open book, so the figures reflect it.
                 self.open_settings(Some(crate::screens::settings::PageId::About));
             }
             DrawerEvent::Transfer => {
-                self.close_drawer();
+                self.drop_drawer();
                 let Some(services) = &self.services else { return };
                 let (store, waker) = (services.store.clone(), services.waker.clone());
                 let screen = Box::new(crate::screens::transfer::TransferScreen::new(&self.theme, bounds, store, waker));
@@ -332,14 +352,14 @@ impl App {
     fn sync_now(&mut self) {
         let Some(services) = &self.services else { return };
         let message = if !services.store.settings().progress_sync.has_login() {
-            "Set up progress sync in Settings first"
+            self.l10n.t("toast-sync-setup-first")
         } else {
             if self.syncing.is_none() {
                 let sync = services.store.sync();
                 sync.set_waker(services.waker.clone());
                 self.syncing = Some(sync.ask(Asker::Drawer, Ask::SyncNow));
             }
-            "Syncing…"
+            self.l10n.t("toast-syncing")
         };
         self.toast = Some(Toast::new(message, None, Instant::now()));
         self.needs_redraw = true;
@@ -352,8 +372,8 @@ impl App {
         let Some(result) = services.store.sync().answer(id) else { return };
         self.syncing = None;
         let message = match result {
-            Ok(()) => "Synced".to_owned(),
-            Err(e) => e.to_string(),
+            Ok(()) => self.l10n.t("toast-synced").into_owned(),
+            Err(e) => crate::screens::format::sync_error(&e, self.l10n),
         };
         self.toast = Some(Toast::new(message, None, Instant::now()));
         self.needs_redraw = true;
@@ -366,7 +386,7 @@ impl App {
         let Some(net) = &self.net else { return };
         let now = Instant::now();
         if let Some(message) = net.take_errors().pop() {
-            self.toast = Some(Toast::new(message, None, now));
+            self.toast = Some(Toast::new(crate::screens::format::net_error(message, self.l10n), None, now));
             self.needs_redraw = true;
         }
         let state = net.state();
@@ -512,7 +532,11 @@ pub(super) mod tests {
         tap(&mut d.app, Point::new(300, 780));
         assert!(d.app.drawer.is_none());
         assert_eq!(d.taps.get(), 0);
-        assert!(!d.app.frame().is_empty(), "closing redraws the screen below");
+        assert_eq!(
+            d.app.frame(),
+            vec![Update { rect: panel, mode: RefreshMode::Full }],
+            "closing flashes only the drawer's area"
+        );
         tap(&mut d.app, Point::new(300, 780));
         assert_eq!(d.taps.get(), 1);
         // Swipe up on the drawer closes it too.
@@ -613,7 +637,8 @@ pub(super) mod tests {
         // screen is.
         tap(&mut d.app, Point::new(300, 600));
         let view = |d: &DrawerApp| {
-            let (state, _, _, sub) = d.app.drawer.as_ref().unwrap().tile_view(Tile::Orientation);
+            let (state, _, _, sub) =
+                d.app.drawer.as_ref().unwrap().tile_view(Tile::Orientation, crate::i18n::L10n::default());
             (state, sub.into_owned())
         };
         assert_eq!(view(&d), (TileState::On, "Auto".to_owned()));
@@ -904,7 +929,7 @@ pub(super) mod tests {
         assert!(app.drawer.is_none(), "the About tile closes the drawer");
         assert_eq!((app.stack.len(), under.get()), (2, Some(true)), "over the covered screen");
         let about = crate::screens::settings::PageId::About;
-        assert_eq!(app.stack.last().unwrap().name(), about.title());
+        assert_eq!(app.stack.last().unwrap().name(), about.title(app.l10n));
         assert_eq!(app.relayout_state().settings, [crate::screens::settings::SettingsScreen::Page(about)]);
         // And Back from it returns to that screen, with nothing in between.
         let back = {
@@ -1072,6 +1097,134 @@ pub(super) mod tests {
         sync.service.wait_idle();
         d.app.on_background();
         assert_eq!(d.app.toast.as_ref().map(|t| t.text.as_str()), Some("Synced"));
+    }
+
+    /// Opens the drawer and returns the Screenshot tile's centre. The tile is
+    /// opt-in, so insert it first.
+    fn open_for_screenshot(d: &mut DrawerApp) -> Point {
+        d.store
+            .update_settings(|s| s.drawer_tiles.insert(s.drawer_tiles.len() - 1, top_drawer::Tile::Screenshot))
+            .unwrap();
+        tap(&mut d.app, Point::new(300, 600));
+        tile(&d.app, top_drawer::Tile::Screenshot)
+    }
+
+    /// A tap arms the countdown and its toast; nothing is captured yet.
+    #[test]
+    fn screenshot_tile_tap_arms_a_delay() {
+        let mut d = drawer_app(true, true);
+        let p = open_for_screenshot(&mut d);
+        let panel = d.app.drawer.as_ref().unwrap().rect();
+        // Drain the drawer's net probe so `busy()` shows only the countdown.
+        settle(&mut d.app);
+        assert!(!d.app.busy());
+        tap(&mut d.app, p);
+        assert!(d.app.drawer.is_none(), "the drawer closes");
+        let due = d.app.screenshot_due.expect("armed");
+        let toast = d.app.toast.as_ref().unwrap();
+        assert_eq!(toast.text, "Screenshot in 3 seconds — tap to cancel");
+        assert_eq!(toast.until, due, "the pill lasts as long as the countdown");
+        assert!(!d.app.screenshot_pending && d.app.screenshot.is_none(), "nothing captured yet");
+        assert_eq!(d.app.deadline(), Some(due));
+        assert!(d.app.busy(), "a headless run waits for the timer");
+        let full = Update { rect: panel, mode: RefreshMode::Full };
+        assert!(d.app.frame().contains(&full), "the tap closes the drawer with its Full flash");
+
+        d.app.on_tick(due - Duration::from_millis(1));
+        assert!(d.app.screenshot_due.is_some() && d.app.toast.is_some() && !d.app.screenshot_pending);
+        d.app.on_tick(due);
+        assert!(d.app.screenshot_pending && d.app.screenshot_due.is_none() && d.app.toast.is_none());
+        d.app.frame();
+        assert!(d.app.screenshot.is_some(), "the frame took it");
+    }
+
+    /// Only tapping the countdown's own toast cancels it.
+    #[test]
+    fn only_a_tap_on_the_countdown_toast_cancels_it() {
+        let arm = |d: &mut DrawerApp| {
+            let p = open_for_screenshot(d);
+            tap(&mut d.app, p);
+            d.app.frame();
+            d.app.screenshot_due.unwrap()
+        };
+        let toast_centre = |d: &DrawerApp| d.app.toast_rect.center();
+
+        // Replaced by another toast.
+        let mut d = drawer_app(true, true);
+        let due = arm(&mut d);
+        d.app.toast = Some(Toast::new("Syncing…", None, Instant::now()));
+        d.app.frame();
+        assert_eq!(d.app.screenshot_due, Some(due));
+        d.app.on_tick(due);
+        assert!(d.app.screenshot_pending, "the replacement didn't cancel it");
+
+        // A capture with another toast up leaves that toast up.
+        let mut d = drawer_app(true, true);
+        arm(&mut d);
+        let other = Toast::new("Synced", None, Instant::now());
+        let other_until = other.until;
+        d.app.toast = Some(other);
+        d.app.screenshot();
+        assert!(d.app.screenshot_due.is_none() && d.app.screenshot_pending);
+        assert_eq!(d.app.toast.as_ref().map(|t| t.until), Some(other_until), "the replacement stays up");
+
+        // The exit prompt clears the pill.
+        let mut d = drawer_app(true, true);
+        let due = arm(&mut d);
+        d.app.show_exit_prompt(false);
+        assert!(d.app.toast.is_none());
+        // The timer remains, so the loop must still wake for it.
+        assert_eq!(d.app.deadline(), Some(due));
+        d.app.on_tick(due);
+        assert!(d.app.screenshot_pending);
+
+        // Tapping another toast leaves it armed.
+        let mut d = drawer_app(true, true);
+        let due = arm(&mut d);
+        d.app.toast = Some(Toast::new("Synced", None, Instant::now()));
+        d.app.frame();
+        let p = toast_centre(&d);
+        tap(&mut d.app, p);
+        assert!(d.app.toast.is_none(), "the tap dismissed it");
+        assert_eq!(d.app.screenshot_due, Some(due));
+        d.app.on_tick(due);
+        assert!(d.app.screenshot_pending);
+
+        // Tapping its own toast cancels it.
+        let mut d = drawer_app(true, true);
+        let due = arm(&mut d);
+        let p = toast_centre(&d);
+        tap(&mut d.app, p);
+        assert!(d.app.toast.is_none() && d.app.screenshot_due.is_none());
+        d.app.on_tick(due + Duration::from_secs(10));
+        d.app.frame();
+        assert!(!d.app.screenshot_pending && d.app.screenshot.is_none());
+        assert_eq!(d.app.deadline(), None);
+        // Drain the net probe so `busy()` shows only the countdown.
+        settle(&mut d.app);
+        assert!(!d.app.busy(), "a cancelled countdown doesn't hold a headless run");
+    }
+
+    #[test]
+    fn a_tap_while_armed_starts_the_countdown_again_and_sleep_ends_it() {
+        let mut d = drawer_app(true, true);
+        let p = open_for_screenshot(&mut d);
+        tap(&mut d.app, p);
+        let first = d.app.screenshot_due.unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        let p = open_for_screenshot(&mut d);
+        tap(&mut d.app, p);
+        let second = d.app.screenshot_due.unwrap();
+        assert!(second > first, "re-armed, not stacked");
+        assert_eq!(d.app.toast.as_ref().unwrap().until, second);
+        d.app.on_sleep();
+        assert!(d.app.screenshot_due.is_none(), "sleep ends the countdown");
+        assert!(d.app.toast.is_none(), "and takes the pill down");
+        // Wake first: only then do `deadline()` and `on_tick` use the timer.
+        d.app.on_wake();
+        d.app.on_tick(second + Duration::from_secs(10));
+        d.app.frame();
+        assert!(!d.app.screenshot_pending && d.app.screenshot.is_none(), "nothing fires into the wake frame");
     }
 
     #[test]

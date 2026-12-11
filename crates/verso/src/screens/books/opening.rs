@@ -62,11 +62,15 @@ impl Books {
             self.library.pause(true);
             self.clear_thumbnails();
             self.generation = self.generation.max(reader.generation());
-            reader.interface_changed();
+            reader.interface_changed(t);
             self.reader = Some(reader);
             self.reader_path = Some(path);
             self.fill_reader_next_book();
             return;
+        }
+        // The guide is outside the library: opened again by its path.
+        if crate::guide::is(id) {
+            return self.open_guide(t);
         }
         // A book opened from search or another page isn't displayed now.
         let find = |index: &LibraryIndex| index.books.iter().find(|b| &b.id == id).cloned();
@@ -115,15 +119,25 @@ impl Books {
         );
         Ok(())
     }
+    /// Opens the user guide, which stays out of Home, the opened order,
+    /// statistics and the sleep cover (`crate::guide`).
+    pub fn open_guide(&mut self, t: &Theme) {
+        self.open_book(crate::guide::book(), t);
+    }
     pub(super) fn open_book(&mut self, book: Book, t: &Theme) {
         let id = book.id.clone();
         let path = book.path.clone();
         let annotation_book = book.clone();
-        self.store.select_home_book(&book);
+        let guide = crate::guide::is(&id);
+        if !guide {
+            self.store.select_home_book(&book);
+        }
         self.save_navigation();
         self.warm_seq = self.warm_seq.wrapping_add(1);
         self.warm_touched.insert(id.clone());
-        self.library.prepare_sleep_cover(book.clone());
+        if !guide {
+            self.library.prepare_sleep_cover(book.clone());
+        }
         self.library.pause(true);
         self.clear_thumbnails();
         let settings = self.store.settings();
@@ -146,11 +160,15 @@ impl Books {
         self.reader_path = Some(path.clone());
         self.reader.as_mut().unwrap().annotations(annotation_book, &saved);
         self.reader.as_mut().unwrap().reading_speed(saved.reading_speed, self.store.reading_speed());
+        let raw_progress = saved.raw_progress();
         self.reader.as_mut().unwrap().detected_language(saved.language);
         // The end-of-book sheet's Next, from an index already in memory; if no
         // complete snapshot has arrived yet, `receive` fills it when one does.
         self.fill_reader_next_book();
         self.reader.as_mut().unwrap().saved_pdf_view(saved.pdf.clone());
+        self.reader.as_mut().unwrap().hide_notes(saved.hide_notes);
+        self.reader.as_mut().unwrap().hidden_sections(saved.hidden_sections.clone());
+        self.reader.as_mut().unwrap().reading_mark(saved.reading_mark.clone());
         self.worker.send(Command::Open {
             generation: self.generation,
             path,
@@ -159,9 +177,8 @@ impl Books {
             typography,
             page,
             position: saved.position,
-            progress: saved.progress,
+            progress: raw_progress,
             pdf: saved.pdf,
-            book_pages: settings.shows_book_pages(),
         });
     }
     fn complete_index(&self) -> Option<&LibraryIndex> {
@@ -423,18 +440,22 @@ impl Books {
         // Only the reader writes reading state while it is open, so its book
         // is the only cached state that can be stale.
         self.reader_path = None;
+        let mut guide = false;
         if let Some(r) = self.reader.take() {
             self.generation = r.generation();
             let id = r.book_id();
+            guide = crate::guide::is(id);
             self.set_book_state(id.to_owned(), self.store.book(id));
             // The book now leads the opened order, unless it already did.
-            if !self.previews.leads(id) {
+            if !guide && !self.previews.leads(id) {
                 self.previews.forget_order();
                 self.opened_touched = true;
             }
         }
         // The reader is dropped, which joined its writer: the summary is current.
-        self.reload_stats_card();
+        if !guide {
+            self.reload_stats_card();
+        }
         self.apply_pending(cx);
         self.refresh(cx.theme);
         self.save_navigation();

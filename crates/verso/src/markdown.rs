@@ -6,7 +6,8 @@
 //! or unparseable), extracts [`Metadata`] / synopses / plain-text language
 //! samples, validates relative `cover:` paths inside the document's parent
 //! directory, and renders CommonMark + GFM + footnotes into deterministic XHTML
-//! for crengine.
+//! for crengine. Headings get GitHub-style ids ([`HeadingIds`]), so a
+//! `[text](#section)` link jumps there as it does on GitHub.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
@@ -15,13 +16,17 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail, ensure};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 
-use crate::library::Metadata;
+use crate::library::{Metadata, squash};
 
 /// Maximum Markdown file size Verso will open or index (16 MiB).
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 /// Maximum YAML frontmatter size (64 KiB).
 pub const MAX_FRONTMATTER_BYTES: usize = 64 * 1024;
+
+/// The most of a title kept, from the frontmatter or the first heading: it
+/// is stored whole in `books/<id>.json`.
+const MAX_TITLE_BYTES: usize = 1024;
 
 const GFM_OPTIONS: Options = Options::ENABLE_TABLES
     .union(Options::ENABLE_FOOTNOTES)
@@ -437,7 +442,7 @@ fn text_length(body: &str) -> u32 {
 
 fn resolve_title(fm: &Frontmatter, body: &str, fallback_title: &str) -> String {
     if let Some(title) = fm.scalar("title") {
-        return title.to_owned();
+        return floor_char_boundary_slice(title, MAX_TITLE_BYTES).trim_end().to_owned();
     }
     if let Some(h1) = first_h1_text(body) {
         return h1;
@@ -464,16 +469,17 @@ fn first_h1_text(body: &str) -> Option<String> {
             }
             Event::Start(Tag::Image { .. }) if in_h1 => image_depth += 1,
             Event::End(TagEnd::Image) if in_h1 => image_depth = image_depth.saturating_sub(1),
-            Event::Text(text) | Event::Code(text) if in_h1 && image_depth == 0 => raw.push_str(&text),
-            Event::SoftBreak | Event::HardBreak if in_h1 && image_depth == 0 => raw.push(' '),
+            Event::Text(text) | Event::Code(text) if in_h1 && image_depth == 0 => {
+                let room = MAX_TITLE_BYTES.saturating_sub(raw.len());
+                raw.push_str(floor_char_boundary_slice(&text, room));
+            }
+            Event::SoftBreak | Event::HardBreak if in_h1 && image_depth == 0 && raw.len() < MAX_TITLE_BYTES => {
+                raw.push(' ')
+            }
             _ => {}
         }
     }
     None
-}
-
-fn squash(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn floor_char_boundary_slice(s: &str, max_bytes: usize) -> &str {
@@ -847,24 +853,41 @@ impl FootnoteTracker {
     }
 }
 
+/// The most events kept for footnote definitions (10 MiB on the Kindle). A
+/// definition that doesn't fit is dropped whole, so its references read as
+/// plain `[label]` text.
+const MAX_FOOTNOTE_EVENTS: usize = 1 << 18;
+
+/// Renders in two passes over the parser so the body's events are never all
+/// held at once: a token-dense file has about one event per byte, 40 bytes
+/// each on the Kindle. The first pass keeps only footnote definitions, which
+/// references need before the definition appears; the second streams the rest.
 fn render_body(body: &str, base_dir: Option<&Path>) -> String {
-    let all_events: Vec<Event<'_>> = Parser::new_ext(body, GFM_OPTIONS).collect();
-    let (main_events, defs) = partition_footnotes(all_events);
+    let mut defs = footnote_definitions(body);
     let mut tracker = FootnoteTracker::new(&defs);
+    let mut ids = HeadingIds::default();
 
     let mut out = String::with_capacity(body.len() + body.len() / 4);
-    render_events(&main_events, &mut tracker, base_dir, &mut out);
+    render_events(
+        without_footnote_definitions(Parser::new_ext(body, GFM_OPTIONS)),
+        &mut tracker,
+        &mut ids,
+        base_dir,
+        &mut out,
+    );
 
     // Render referenced footnote definitions in order of first reference (a loop
     // handles footnotes referencing other footnotes). Unreferenced and duplicate
-    // definitions are omitted (matching GFM/Pandoc).
+    // definitions are omitted (matching GFM/Pandoc). Each definition is
+    // referenced at most once in `ref_order`, so its events can be taken.
     let mut endnotes = String::new();
     let mut cursor = 0usize;
     while cursor < tracker.ref_order.len() {
         let def_idx = tracker.ref_order[cursor];
         let num = cursor + 1;
         cursor += 1;
-        write_footnote_aside(num, &defs[def_idx].events, &mut tracker, base_dir, &mut endnotes);
+        let events = std::mem::take(&mut defs[def_idx].events);
+        write_footnote_aside(num, events, &mut tracker, &mut ids, base_dir, &mut endnotes);
     }
 
     if !endnotes.is_empty() {
@@ -877,45 +900,101 @@ fn render_body(body: &str, base_dir: Option<&Path>) -> String {
 
 fn write_footnote_aside<'a>(
     num: usize,
-    events: &[Event<'a>],
+    events: Vec<Event<'a>>,
     tracker: &mut FootnoteTracker,
+    ids: &mut HeadingIds,
     base_dir: Option<&Path>,
     out: &mut String,
 ) {
     use std::fmt::Write;
     let _ = writeln!(out, "<aside id=\"fn-{num}\" role=\"doc-footnote\">");
-    render_events(events, tracker, base_dir, out);
+    render_events(events.into_iter(), tracker, ids, base_dir, out);
     out.push_str("</aside>\n");
 }
 
-fn partition_footnotes<'a>(events: Vec<Event<'a>>) -> (Vec<Event<'a>>, Vec<FootnoteDef<'a>>) {
-    let mut main = Vec::with_capacity(events.len());
+/// The body's footnote definitions with their events, up to
+/// [`MAX_FOOTNOTE_EVENTS`] in all.
+fn footnote_definitions(body: &str) -> Vec<FootnoteDef<'_>> {
     let mut defs = Vec::new();
-    let mut iter = events.into_iter();
+    // Every definition starts with `[^`: most files skip the extra pass.
+    if !body.contains("[^") {
+        return defs;
+    }
+    let mut budget = MAX_FOOTNOTE_EVENTS;
+    let mut iter = Parser::new_ext(body, GFM_OPTIONS);
     while let Some(event) = iter.next() {
-        match event {
-            Event::Start(Tag::FootnoteDefinition(label)) => {
-                let mut fn_events = Vec::new();
-                let mut depth = 1usize;
-                for inner in iter.by_ref() {
-                    match &inner {
-                        Event::Start(Tag::FootnoteDefinition(_)) => depth += 1,
-                        Event::End(TagEnd::FootnoteDefinition) => {
-                            depth -= 1;
-                            if depth == 0 {
-                                break;
-                            }
-                        }
-                        _ => {}
+        let Event::Start(Tag::FootnoteDefinition(label)) = event else { continue };
+        let mut events = Vec::new();
+        let mut fits = budget > 0;
+        let mut depth = 1usize;
+        for inner in iter.by_ref() {
+            match &inner {
+                Event::Start(Tag::FootnoteDefinition(_)) => depth += 1,
+                Event::End(TagEnd::FootnoteDefinition) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
                     }
-                    fn_events.push(inner);
                 }
-                defs.push(FootnoteDef { label: label.into_string(), events: fn_events });
+                _ => {}
             }
-            other => main.push(other),
+            if !fits {
+                continue;
+            }
+            if events.len() < budget {
+                events.push(inner);
+            } else {
+                fits = false;
+                events = Vec::new();
+            }
+        }
+        if fits {
+            budget = (budget - events.len()).saturating_sub(1);
+            defs.push(FootnoteDef { label: label.into_string(), events });
         }
     }
-    (main, defs)
+    defs
+}
+
+/// The events outside footnote definitions.
+fn without_footnote_definitions<'a>(mut events: impl Iterator<Item = Event<'a>>) -> impl Iterator<Item = Event<'a>> {
+    std::iter::from_fn(move || {
+        loop {
+            match events.next()? {
+                Event::Start(Tag::FootnoteDefinition(_)) => {
+                    let mut depth = 1usize;
+                    while depth > 0 {
+                        match events.next()? {
+                            Event::Start(Tag::FootnoteDefinition(_)) => depth += 1,
+                            Event::End(TagEnd::FootnoteDefinition) => depth -= 1,
+                            _ => {}
+                        }
+                    }
+                }
+                event => return Some(event),
+            }
+        }
+    })
+}
+
+/// An event stream that can look a couple of events ahead.
+struct Lookahead<'a, I: Iterator<Item = Event<'a>>> {
+    iter: I,
+    ahead: std::collections::VecDeque<Event<'a>>,
+}
+
+impl<'a, I: Iterator<Item = Event<'a>>> Lookahead<'a, I> {
+    fn next(&mut self) -> Option<Event<'a>> {
+        self.ahead.pop_front().or_else(|| self.iter.next())
+    }
+
+    /// The event `n` places after the last one taken.
+    fn peek(&mut self, n: usize) -> Option<&Event<'a>> {
+        while self.ahead.len() <= n {
+            self.ahead.push_back(self.iter.next()?);
+        }
+        self.ahead.get(n)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -930,17 +1009,29 @@ struct TableContext {
     cell_index: usize,
 }
 
-fn render_events<'a>(events: &[Event<'a>], footnotes: &mut FootnoteTracker, base_dir: Option<&Path>, out: &mut String) {
+fn render_events<'a>(
+    events: impl Iterator<Item = Event<'a>>,
+    footnotes: &mut FootnoteTracker,
+    ids: &mut HeadingIds,
+    base_dir: Option<&Path>,
+    out: &mut String,
+) {
     let mut table_stack: Vec<TableContext> = Vec::new();
-    let mut i = 0usize;
+    let mut events = Lookahead { iter: events, ahead: Default::default() };
 
-    while i < events.len() {
-        match &events[i] {
+    while let Some(event) = events.next() {
+        match &event {
             Event::Start(tag) => match tag {
                 Tag::Paragraph => out.push_str("<p>"),
                 Tag::Heading { level, .. } => {
                     out.push('<');
                     out.push_str(heading_tag(*level));
+                    let id = ids.heading(&heading_text(&mut events));
+                    if !id.is_empty() {
+                        out.push_str(" id=\"");
+                        escape_attr(out, &id);
+                        out.push('"');
+                    }
                     out.push('>');
                 }
                 Tag::BlockQuote(_) => out.push_str("<blockquote>\n"),
@@ -964,9 +1055,9 @@ fn render_events<'a>(events: &[Event<'a>], footnotes: &mut FootnoteTracker, base
                     let _ = writeln!(out, "<ol start=\"{start}\">");
                 }
                 Tag::Item => {
-                    let is_task = matches!(events.get(i + 1), Some(Event::TaskListMarker(_)))
-                        || (matches!(events.get(i + 1), Some(Event::Start(Tag::Paragraph)))
-                            && matches!(events.get(i + 2), Some(Event::TaskListMarker(_))));
+                    let is_task = matches!(events.peek(0), Some(Event::TaskListMarker(_)))
+                        || (matches!(events.peek(0), Some(Event::Start(Tag::Paragraph)))
+                            && matches!(events.peek(1), Some(Event::TaskListMarker(_))));
                     if is_task {
                         out.push_str("<li class=\"task-item\">");
                     } else {
@@ -1035,7 +1126,7 @@ fn render_events<'a>(events: &[Event<'a>], footnotes: &mut FootnoteTracker, base
                     out.push_str("\">");
                 }
                 Tag::Image { dest_url, title, .. } => {
-                    let (alt, consumed) = collect_image_alt(&events[i + 1..]);
+                    let alt = collect_image_alt(&mut events);
                     let src = sanitize_image_src(dest_url, base_dir).unwrap_or_default();
                     out.push_str("<img src=\"");
                     escape_attr(out, &src);
@@ -1046,7 +1137,6 @@ fn render_events<'a>(events: &[Event<'a>], footnotes: &mut FootnoteTracker, base
                         escape_attr(out, title);
                     }
                     out.push_str("\"/>");
-                    i += consumed;
                 }
                 Tag::MetadataBlock(_) => {}
             },
@@ -1138,27 +1228,102 @@ fn render_events<'a>(events: &[Event<'a>], footnotes: &mut FootnoteTracker, base
                 out.push_str(if *checked { "[x] " } else { "[ ] " });
             }
         }
-        i += 1;
     }
 }
 
-fn collect_image_alt<'a>(rest: &[Event<'a>]) -> (String, usize) {
+/// The text of the heading just started, read ahead up to its end without
+/// taking the events: image alt text is left out, as GitHub does.
+fn heading_text<'a, I: Iterator<Item = Event<'a>>>(events: &mut Lookahead<'a, I>) -> String {
+    let mut text = String::new();
+    let mut image_depth = 0usize;
+    let mut n = 0;
+    while let Some(event) = events.peek(n) {
+        n += 1;
+        match event {
+            Event::End(TagEnd::Heading(_)) => break,
+            Event::Start(Tag::Image { .. }) => image_depth += 1,
+            Event::End(TagEnd::Image) => image_depth = image_depth.saturating_sub(1),
+            Event::Text(t) | Event::Code(t) if image_depth == 0 => text.push_str(t),
+            Event::SoftBreak | Event::HardBreak if image_depth == 0 => text.push(' '),
+            _ => {}
+        }
+    }
+    text
+}
+
+/// GitHub-style heading ids, so `[Downloads](#downloads)` works here as on
+/// GitHub: the text lowercased, everything but letters, digits, marks, `-`,
+/// `_` and spaces dropped, each space a `-`. A repeat gets `-1`, `-2`, …
+/// (github-slugger's rule, which also steps past a heading that already took
+/// `foo-1`). A slug shaped like a footnote's id (`fn-N`, `fnref-N`,
+/// `fnref-N-M`) gets `-heading` added, so a heading never takes a note's
+/// target; numbering it instead would keep `fnref-N-M` footnote-shaped.
+#[derive(Default)]
+struct HeadingIds {
+    seen: HashMap<String, usize>,
+}
+
+impl HeadingIds {
+    /// The id for a heading with `text`, or empty when nothing is left of it.
+    fn heading(&mut self, text: &str) -> String {
+        let mut slug = slug(text);
+        if slug.is_empty() {
+            return slug;
+        }
+        if is_footnote_id(&slug) {
+            slug.push_str("-heading");
+        }
+        let mut id = slug.clone();
+        while self.seen.contains_key(&id) {
+            let count = self.seen.entry(slug.clone()).or_insert(0);
+            *count += 1;
+            id = format!("{slug}-{count}");
+        }
+        self.seen.insert(id.clone(), 0);
+        id
+    }
+}
+
+fn slug(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .filter_map(|c| match c {
+            ' ' => Some('-'),
+            '-' | '_' => Some(c),
+            c if c.is_alphanumeric() || unicode_normalization::char::is_combining_mark(c) => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether `id` has the shape of an id the footnotes use.
+fn is_footnote_id(id: &str) -> bool {
+    let numbers = |rest: &str, most: usize| {
+        let parts: Vec<&str> = rest.split('-').collect();
+        parts.len() <= most && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    };
+    id.strip_prefix("fn-").is_some_and(|rest| numbers(rest, 1))
+        || id.strip_prefix("fnref-").is_some_and(|rest| numbers(rest, 2))
+}
+
+/// Takes an image's events up to its end, returning their text.
+fn collect_image_alt<'a, I: Iterator<Item = Event<'a>>>(events: &mut Lookahead<'a, I>) -> String {
     let mut alt = String::new();
     let mut nest = 0usize;
-    for (idx, event) in rest.iter().enumerate() {
+    while let Some(event) = events.next() {
         match event {
             Event::Start(_) => nest += 1,
             Event::End(_) => {
                 if nest == 0 {
-                    return (alt, idx + 1);
+                    return alt;
                 }
                 nest -= 1;
             }
-            Event::Text(t) | Event::Code(t) | Event::InlineHtml(t) => alt.push_str(t),
+            Event::Text(t) | Event::Code(t) | Event::InlineHtml(t) => alt.push_str(&t),
             Event::SoftBreak | Event::HardBreak | Event::Rule => alt.push(' '),
             Event::FootnoteReference(label) => {
                 alt.push('[');
-                alt.push_str(label);
+                alt.push_str(&label);
                 alt.push(']');
             }
             Event::TaskListMarker(true) => alt.push_str("[x]"),
@@ -1166,7 +1331,7 @@ fn collect_image_alt<'a>(rest: &[Event<'a>]) -> (String, usize) {
             Event::Html(_) | Event::InlineMath(_) | Event::DisplayMath(_) => {}
         }
     }
-    (alt, rest.len())
+    alt
 }
 
 fn heading_tag(level: HeadingLevel) -> &'static str {
@@ -1295,6 +1460,17 @@ Body
         std::fs::write(&plain, "## Subheading only\n\nJust prose.\n")?;
         assert_eq!(read_metadata(&plain)?.title, "");
         assert_eq!(read(&plain)?.title, "untitled-notes");
+
+        // Long titles are cut at a character, from either source.
+        let long = "é".repeat(MAX_TITLE_BYTES);
+        for (name, text) in
+            [("long-fm.md", format!("---\ntitle: {long}\n---\n")), ("long-h1.md", format!("# a{long}\n"))]
+        {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text)?;
+            let title = read(&path)?.title;
+            assert!(title.len() <= MAX_TITLE_BYTES && title.len() > MAX_TITLE_BYTES - 4, "{name}: {}", title.len());
+        }
         Ok(())
     }
 
@@ -1516,10 +1692,60 @@ Body
         assert!(!html.contains("Orphan."));
         assert!(!html.contains("id=\"fn-4\""));
 
+        // A definition past the event budget is dropped whole; its reference reads as text.
+        let huge = format!("Small[^s] big[^b].\n\n[^s]: Kept.\n\n[^b]: {}\n", "*a* ".repeat(MAX_FOOTNOTE_EVENTS));
+        let huge_html = to_xhtml(&huge, "fn").xhtml;
+        assert!(huge_html.contains("<aside id=\"fn-1\" role=\"doc-footnote\">\n<p>Kept.</p>"));
+        assert!(huge_html.contains("big[b]."));
+        assert!(!huge_html.contains("<em>a</em>"));
+
         let unref_only = "Plain text.\n\n[^u1]: Calls[^u2].\n\n[^u2]: Orphan.\n";
         let unref_html = to_xhtml(unref_only, "fn").xhtml;
         assert!(!unref_html.contains("doc-endnotes"));
         assert!(!unref_html.contains("id=\"fn-"));
+    }
+
+    #[test]
+    fn headings_get_github_style_ids() {
+        let md = "# Hello, World!\n\n## 11. Settings, sleep screen\n\n## Café *crème* `x_y`\n\n\
+                  ## Ünïcode ![logo](a.png) Привет 日本\n\n## Hello, World\n\n## hello-world-1\n\n## Hello World\n\n\
+                  ## fn 1\n\n## fnref 1\n\n## !!!\n\n## a - b\n\nNote[^n].\n\n[^n]: ### In a note\n";
+        let html = to_xhtml(md, "ids").xhtml;
+        let ids: Vec<&str> =
+            html.match_indices(" id=\"").map(|(i, _)| html[i + 5..].split('"').next().unwrap()).collect();
+        assert_eq!(
+            ids,
+            [
+                "hello-world",
+                "11-settings-sleep-screen",
+                "café-crème-x_y",
+                "ünïcode--привет-日本",
+                "hello-world-1",
+                // github-slugger steps past an id a heading already took.
+                "hello-world-1-1",
+                "hello-world-2",
+                // Footnote-shaped ids are left to the footnotes.
+                "fn-1-heading",
+                "fnref-1-heading",
+                "a---b",
+                "fnref-1",
+                "fn-1",
+                "in-a-note",
+            ],
+            "{html}"
+        );
+        assert!(html.contains("<h2>!!!</h2>"), "no id when nothing is left: {html}");
+    }
+
+    #[test]
+    fn user_guide_links_reach_its_headings() {
+        let html = to_xhtml(include_str!("../../../docs/user-guide.md"), "guide").xhtml;
+        let targets: Vec<&str> =
+            html.match_indices("href=\"#").map(|(i, _)| html[i + 7..].split('"').next().unwrap()).collect();
+        assert!(!targets.is_empty());
+        for target in targets {
+            assert!(html.contains(&format!(" id=\"{target}\"")), "no heading for #{target}");
+        }
     }
 
     #[test]

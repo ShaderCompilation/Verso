@@ -67,7 +67,8 @@ const FLOWING: [&str; 4] = ["epub", "fb2", "fbz", "txt"];
 /// EPUB, FB2, TXT, PDF or comic. KOReader names both by the last extension
 /// only: `Book.fb2.zip` keeps `Book.fb2.sdr/metadata.zip.lua`. Each format
 /// keeps its own file there, so a sidecar shared by `Book.epub` and
-/// `Book.pdf` works too. None for other books (Markdown).
+/// `Book.pdf` works too. None for other books (Markdown, which also keeps
+/// the user guide, `crate::guide`, out of KOReader's positions).
 pub fn metadata_path(book: &Path) -> Option<PathBuf> {
     let ext = book.extension()?.to_str()?;
     let known = FLOWING.iter().chain(&PAGED).any(|p| ext.eq_ignore_ascii_case(p))
@@ -405,6 +406,8 @@ pub fn import(state: &BookState, sidecar: &Sidecar, opened: Option<u64>) -> Impo
     if matches!(found, Found::NotStarted | Found::NewerInKoreader) {
         next.position = progress.position.clone();
         next.progress = progress.progress();
+        // KOReader's is the whole text's: no main-text split until the next open.
+        next.raw_progress = None;
         // Unknown until the first open lays the book out.
         next.page = 0;
         next.last_opened = opened.unwrap_or(progress.modified);
@@ -644,11 +647,13 @@ mod tests {
         // Newer in KOReader: imported; without a history entry, the sidecar's time.
         let mut hidden = state("/v", 50);
         hidden.hidden_from_continue = true;
+        hidden.raw_progress = Some(1234);
         hidden.reading_speed = Some(crate::reader::speed::ReadingSpeed::default());
         let i = imp(&hidden, &p, None);
         assert_eq!(i.found, Found::NewerInKoreader);
         let s = i.state.unwrap();
         assert_eq!((s.position.0.as_str(), s.page, s.last_opened, s.hidden_from_continue), ("/k", 0, 100, false));
+        assert_eq!((s.progress, s.raw_progress), (6200, None), "KOReader's percentage is the whole text's");
         assert!(s.reading_speed.is_some(), "the rest of the state is kept");
         // Newer in Verso: kept, nothing written.
         let i = imp(&state("/v", 150), &p, Some(90));

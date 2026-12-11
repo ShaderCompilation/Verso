@@ -52,10 +52,10 @@ fn styled_lookup_orders_content_and_pages_identically_in_both_orientations() -> 
                 },
                 Entry { headword: "leave".into(), blocks: vec![Block::plain("To depart.")] },
             ],
-            base_forms: Some(BaseForms { query: "leaves".into(), count: 2 }),
+            base_forms: Some(BaseForms { query: "leaves".into(), count: 2, parts: false }),
         };
-        lookup.warnings = vec!["/gone is not available.".into()];
-        let input = content(&lookup.state, false, false, &lookup.warnings, false, &t);
+        lookup.warnings = vec![crate::dictionary::worker::Warning::Plain("/gone is not available.".into())];
+        let input = content(&lookup.state, false, false, &lookup.warnings, false, &t, L10n::default());
         let StyledBlock::Paragraph(p) = &input[3] else { panic!("definition paragraph") };
         assert_eq!(p.indent, (4 * t.dictionary_indent) as f32);
         assert_eq!(p.muted, INK2);
@@ -70,7 +70,7 @@ fn styled_lookup_orders_content_and_pages_identically_in_both_orientations() -> 
         let mut icons = IconRenderer::default();
         let draw = |lookup: &mut Lookup, canvas: &mut Canvas, text: &mut TextRenderer, icons: &mut IconRenderer| {
             canvas.fill(crate::ui::theme::PAPER);
-            lookup.draw(&mut DrawCx::new(canvas, text, icons, &t, &mut Vec::new()));
+            lookup.draw(&mut DrawCx::english(canvas, text, icons, &t, &mut Vec::new()));
             let r = lookup.body;
             (r.y..r.bottom())
                 .flat_map(|y| {
@@ -113,6 +113,7 @@ fn styled_lookup_orders_content_and_pages_identically_in_both_orientations() -> 
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         };
         let swipe = |dir| Gesture::Swipe { dir, from: screen.center(), to: screen.center() };
         lookup.on_gesture(&swipe(Direction::Left), &mut cx);
@@ -167,6 +168,7 @@ fn query_editing_switching_preferences_and_stale_replies() -> anyhow::Result<()>
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     };
     let wait = |lookup: &mut Lookup, cx: &mut EventCx| {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -183,15 +185,17 @@ fn query_editing_switching_preferences_and_stale_replies() -> anyhow::Result<()>
     assert!(matches!(&lookup.state, State::Definition { entries, .. } if entries[0].blocks[0].text == "meaning"));
     let exact = lookup.state.clone();
     let first_paragraph = |state: &State| {
-        let StyledBlock::Paragraph(p) = content(state, false, false, &[], false, &t).remove(0) else {
+        let StyledBlock::Paragraph(p) = content(state, false, false, &[], false, &t, L10n::default()).remove(0) else {
             panic!("first paragraph")
         };
         p.text
     };
     assert_eq!(first_paragraph(&exact), "Hello");
-    for (count, label) in [(1, "Base form of “axes”"), (2, "Base forms of “axes”")] {
+    for (count, parts, label) in
+        [(1, false, "Base form of “axes”"), (2, false, "Base forms of “axes”"), (2, true, "Parts of “axes”")]
+    {
         if let State::Definition { base_forms, .. } = &mut lookup.state {
-            *base_forms = Some(crate::dictionary::worker::BaseForms { query: "axes".into(), count });
+            *base_forms = Some(crate::dictionary::worker::BaseForms { query: "axes".into(), count, parts });
         }
         assert_eq!(first_paragraph(&lookup.state), label);
     }

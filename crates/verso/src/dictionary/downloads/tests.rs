@@ -324,6 +324,43 @@ fn a_hash_mismatch_installs_nothing() {
 }
 
 #[test]
+fn records_are_never_rewritten_from_a_failed_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = Folder::new(dir.path().join("downloads"));
+    let cache = dir.path().join("cache");
+    let (a, _) = pack("a", "en", "1111111111111111", "word", "text");
+    let install = |p: &Pack| {
+        let staged = dir.path().join("staged");
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(staged.join("pack.json"), format!(r#"{{"id":"{}","version":"{}"}}"#, p.id, p.version)).unwrap();
+        swap_in(&folder, p, &staged, &cache).unwrap();
+    };
+    // Unreadable, or from a newer Verso: left as it is.
+    fs::create_dir_all(folder.installed()).unwrap();
+    install(&a);
+    assert!(folder.installed().is_dir());
+    fs::remove_dir(folder.installed()).unwrap();
+    fs::write(folder.installed(), r#"{"format":2,"records":[]}"#).unwrap();
+    remove(&folder, "a", &cache).unwrap();
+    assert_eq!(fs::read_to_string(folder.installed()).unwrap(), r#"{"format":2,"records":[]}"#);
+    // Damaged: set aside, and the install recorded.
+    fs::write(folder.installed(), "{broken").unwrap();
+    install(&a);
+    assert!(dir.path().join("downloads/installed.json.bad").exists());
+    assert!(Installed::read(&folder).pack("a").is_some());
+    // A pack.json that can't be read keeps its record; a pack gone drops it.
+    let mut b = a.clone();
+    b.id = "b".into();
+    install(&b);
+    fs::remove_file(folder.pack("a").join("pack.json")).unwrap();
+    fs::create_dir(folder.pack("a").join("pack.json")).unwrap();
+    fs::remove_dir_all(folder.pack("b")).unwrap();
+    recover(&folder);
+    let ids: Vec<_> = Installed::read(&folder).packs.into_iter().map(|p| p.id).collect();
+    assert_eq!(ids, ["a"]);
+}
+
+#[test]
 fn removing_during_a_lookup_is_safe() {
     let b = Bench::new();
     let p = pack("en-test", "en", "1111111111111111", "word", "text");
@@ -387,6 +424,15 @@ fn the_catalog_is_verified_saved_and_shown_offline() {
     b.downloads.run(&Job::Catalog, None);
     assert!(matches!(b.downloads.status().catalog_error, Some(InstallError::Catalog(_))));
 
+    // Validly signed but older than the catalog shown: a replay, refused.
+    let shown = b.downloads.status().catalog.unwrap();
+    b.downloads.set_catalog(Arc::new(Catalog { generated: "2026-12-02".into(), ..(*shown).clone() }));
+    serve(CATALOG_SIG);
+    b.downloads.run(&Job::Catalog, None);
+    let status = b.downloads.status();
+    assert_eq!(status.catalog.unwrap().generated, "2026-12-02");
+    assert_eq!(status.catalog_error, Some(InstallError::Stale("2026-12-01".into(), "2026-12-02".into())));
+
     // Offline, a new session shows the saved catalog.
     b.files.lock().unwrap().clear();
     let downloads = Bench::downloads(&b.store, &b.server, &b.free);
@@ -396,5 +442,8 @@ fn the_catalog_is_verified_saved_and_shown_offline() {
     assert!(!status.fresh);
     let error = status.catalog_error.unwrap();
     assert_eq!(error, InstallError::Network(CheckError::Fetch(FetchError::Status(404))));
-    assert_eq!(error.plain(), "The dictionary list wasn’t found on the server.");
+    assert_eq!(
+        crate::screens::format::install_error_plain(&error, crate::i18n::L10n::default()),
+        "The dictionary list wasn’t found on the server."
+    );
 }

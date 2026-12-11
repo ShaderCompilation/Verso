@@ -17,6 +17,7 @@ impl Reader {
                 };
                 let bookmarked = self.page_bookmarked();
                 if current && self.annotations.receive(reply) {
+                    let removed = std::mem::take(&mut self.annotations.removed);
                     if !preview {
                         // Pages painted under another revision are rendered
                         // again only where highlights were or now are; the
@@ -42,7 +43,12 @@ impl Reader {
                         self.prefetch();
                     }
                     if let Overlay::Highlights(view) = &mut self.overlay {
-                        let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                        let numbering = PageNumbering {
+                            map: &self.page_map,
+                            mode: self.settings.page_numbers(),
+                            hidden: Hidden::none(),
+                        };
+                        view.records_removed(&removed, cx.theme);
                         view.refresh_keep(&self.annotations, numbering);
                     }
                     self.redraw_for_annotations(bookmarked, cx);
@@ -96,15 +102,10 @@ impl Reader {
             Reply::Located { request, found } if self.pill_lookup(request) => self.pill_located(request, found, cx),
             Reply::Located { request, found } => self.offer_located(request, found, cx),
             Reply::Opening { request, result } => {
-                let chapter =
-                    reader::chapter(&self.toc, request.page).map(|i| self.toc[i].title.clone()).unwrap_or_default();
-                let before = self.annotations.bookmarked(request.page);
+                let chapter = reader::chapter_title(&self.toc, request.page).unwrap_or_default().into_owned();
                 if let Some(message) = self.annotations.receive_opening(request, result, self.cache.generation, chapter)
                 {
                     cx.toast(message, None);
-                }
-                if self.annotations.bookmarked(request.page) != before {
-                    self.mark_changed();
                 }
                 cx.redraw();
             }
@@ -118,9 +119,20 @@ impl Reader {
                     cx.redraw();
                 }
             }
-            Reply::Opened { generation, metadata, toc, page_map, pages, current, part, lost, pdf }
-                if generation == self.cache.generation =>
-            {
+            Reply::Opened {
+                generation,
+                metadata,
+                toc,
+                page_map,
+                pages,
+                current,
+                part,
+                lost,
+                pdf,
+                contents_pending,
+                flows,
+                starts,
+            } if generation == self.cache.generation => {
                 self.metadata = metadata;
                 // Untitled books (common for PDFs) show their file name, as
                 // in the library, rather than the bars' "Book".
@@ -130,16 +142,14 @@ impl Reader {
                     self.metadata.title = file_title(path);
                 }
                 self.toc = toc;
+                self.contents_pending = contents_pending;
                 self.bars.ticks = None;
-                // None yet (a PDF has none to build): asked for once reading
-                // pauses. Empty although built first: the book has none.
-                let unbuilt = page_map.is_empty() && pdf.is_none();
-                self.map_none |= unbuilt && self.map_first;
-                self.map_wanted = (unbuilt && !self.map_none).then_some(generation);
-                self.map_at = None;
                 self.page_map = page_map;
                 self.pages = pages.max(1);
+                self.bars.flows = flows;
+                self.bars.starts = starts;
                 self.pdf = pdf;
+                self.rebuild_hidden();
                 // The crop computed on first open, or a view the book thread
                 // corrected: saved in order with positions.
                 if let Some(view) = &self.pdf
@@ -150,7 +160,7 @@ impl Reader {
                 }
                 // Not lost progress: a KOReader position that doesn't fit.
                 if lost && generation == self.bars.opened && self.offer.saved_from_koreader() {
-                    cx.toast(offer::LOST, None);
+                    cx.toast(offer::lost(cx.l10n), None);
                 }
                 self.offer_locate(cx);
                 self.annotations.resolve(generation, &self.worker);
@@ -160,17 +170,44 @@ impl Reader {
                     self.open_contents(cx.theme);
                     cx.redraw();
                 } else if let Overlay::Highlights(view) = &mut self.overlay {
-                    let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                    let numbering = PageNumbering {
+                        map: &self.page_map,
+                        mode: self.settings.page_numbers(),
+                        hidden: Hidden::none(),
+                    };
                     view.refresh_keep(&self.annotations, numbering);
                     cx.redraw();
                 } else if matches!(self.overlay, Overlay::Menu(_)) {
                     cx.redraw();
                 }
             }
-            Reply::TextMap { generation, map } if generation == self.bars.opened => {
+            Reply::Contents { generation, toc } if generation == self.cache.generation => {
+                // The bars' chapter items and marks, the Contents list and
+                // chapter names now have it; the redraw shows what changed.
+                self.toc = toc;
+                self.contents_pending = false;
+                self.bars.ticks = None;
+                if matches!(self.overlay, Overlay::Contents(_)) {
+                    self.open_contents(cx.theme);
+                }
+                cx.redraw();
+            }
+            Reply::TextMap { generation, map } if generation >= self.bars.opened => {
                 self.bars.text = Some(map);
                 self.bars.ticks = None;
-                // Time left and ticks can now show; the first page is often up already.
+                self.rebuild_hidden();
+                if matches!(self.overlay, Overlay::Contents(_))
+                    && self.bars.text.as_ref().is_some_and(|t| t.has_non_linear_flows)
+                {
+                    self.open_contents(cx.theme);
+                    cx.redraw();
+                }
+                let has_hidden = !self.bars.hidden.is_empty();
+                if has_hidden {
+                    self.save_pending = true;
+                }
+                // Time left, ticks and (with hidden ranges) percentage can now show;
+                // the first page is often up already.
                 let layout = &self.settings.page_layout;
                 let uses = |bar: &crate::page_layout::Bar| {
                     bar.on
@@ -179,19 +216,14 @@ impl Reader {
                                 i,
                                 crate::page_layout::BarItem::TimeLeftChapter
                                     | crate::page_layout::BarItem::TimeLeftBook
-                            )
+                            ) || (has_hidden && *i == crate::page_layout::BarItem::Percent)
                         })
                 };
-                let time_left = uses(&layout.top) || uses(&layout.bottom);
-                if self.shown.is_some() && (time_left || layout.progress != crate::page_layout::ProgressLine::Off) {
-                    cx.redraw();
-                }
-            }
-            Reply::PageMap { generation, map } if generation == self.cache.generation => {
-                self.map_none = map.is_empty();
-                self.page_map = map;
-                // Book pages turned on since the layout was asked for.
-                if self.shown.is_some() && self.settings.shows_book_pages() {
+                let bars_need = uses(&layout.top)
+                    || uses(&layout.bottom)
+                    || layout.progress != crate::page_layout::ProgressLine::Off
+                    || (has_hidden && matches!(self.overlay, Overlay::Menu(_)));
+                if self.shown.is_some() && bars_need {
                     cx.redraw();
                 }
             }
@@ -222,14 +254,13 @@ impl Reader {
             {
                 self.cache.insert(page.clone(), (self.target, self.target_part));
                 if self.is_target(&page) && !self.pending_turn {
-                    self.annotations.paint_pending = false;
                     self.display(page, cx);
                 }
             }
             // Painted under a resolution since replaced: asked for again if
             // wanted now, and never left in `requested`.
             Reply::Page(page) if page.generation == self.cache.generation => {
-                self.cache.failed(page.number);
+                self.cache.dropped(page.number, page.part);
                 if page.number == self.target && !self.pending_turn && self.cache.request(page.number, page.part) {
                     self.worker.send(Command::Page {
                         generation: page.generation,
@@ -255,11 +286,13 @@ impl Reader {
                     self.prefetch();
                 }
             }
-            Reply::PageFailed { generation, number, message } if generation == self.cache.generation => {
-                self.cache.failed(number);
+            Reply::PageFailed { generation, number, part, message } if generation == self.cache.generation => {
+                self.cache.dropped(number, part);
                 log::error!("page {}: {message}", number + 1);
                 // A speculative failure must not abandon another pending turn.
-                if number == self.target {
+                if number == self.target
+                    && self.cache.resolve(number, part) == self.cache.resolve(number, self.target_part)
+                {
                     self.target_shown();
                     self.turn_pending = false;
                     self.pending_turn = false;
@@ -307,6 +340,11 @@ impl Reader {
         }
     }
     pub(super) fn display(&mut self, page: Arc<Page>, cx: &mut EventCx) {
+        // A page of the current revision is up, whether it came from a
+        // repaint or the cache: nothing is left to repaint.
+        if page.number == self.target {
+            self.annotations.paint_pending = false;
+        }
         let layout_changed = self.layout.running();
         // The full layout after closing the Text sheet: usually the same
         // pixels as the preview on screen, which then stays without a flash.
@@ -342,10 +380,7 @@ impl Reader {
                 let contrast_changed = shown.contrast != page.contrast;
                 let same = !polarity_changed && !contrast_changed && unmarked(shown) && unmarked(&page);
                 self.shown = Some(page);
-                if contrast_changed && self.pdf.is_some() {
-                    // Like a PDF's other Page view changes.
-                    cx.refresh(self.screen, RefreshMode::Full);
-                } else if !same {
+                if !same {
                     cx.redraw();
                 }
                 if polarity_changed {
@@ -361,6 +396,9 @@ impl Reader {
             self.layout.landed(true);
             self.bars.pages_stale = false;
         }
+        // A page turn rather than a jump (links, Contents, Back), however
+        // many pages a quick run of turns skipped.
+        let stepped = self.bars.stepping && !layout_changed;
         let turn = match self.shown.as_deref() {
             Some(p) if std::mem::take(&mut self.bars.stepping) && !layout_changed => {
                 let last = p.part + 1 >= p.parts;
@@ -379,9 +417,9 @@ impl Reader {
             _ => Turn::Jump,
         };
         self.stats_turn = turn;
-        if turn == Turn::Forward {
-            self.turned_forward_onto(&page);
-        }
+        // Sent once the page is on screen; a page displayed before then
+        // replaces it.
+        self.page_status = (turn == Turn::Forward).then_some(paging::PageStatus::TurnedForward);
         if let Some(sample) = self.bars.sampler.shown(cx.now, page.offset, turn) {
             self.bars.speed.add(sample);
             self.bars.global_speed.add(sample);
@@ -391,6 +429,11 @@ impl Reader {
         self.bars.live_due = true;
         if !self.selection.extending {
             self.selection.clear();
+        }
+        // The reading mark lasts until the reader turns the page; a jump
+        // away and back keeps it.
+        if stepped && self.shown.is_some() {
+            self.clear_reading_mark();
         }
         self.highlight = None;
         if !self.trying_text() {
@@ -424,8 +467,11 @@ impl Reader {
         let mode = if unchanged {
             // Only the bars change: `FrameDiff` finds them.
             None
-        } else if finalized && page.images || layout_changed && !finalized && !self.trying_text() {
+        } else if layout_changed && !finalized && !self.trying_text() {
             Some(RefreshMode::Full)
+        } else if finalized && page.images {
+            // Like a turn onto an image page: dark mode follows `dark_pictures`.
+            Some(RefreshMode::Clean)
         } else if layout_changed {
             // Trying text settings, and the layout after: calm, no flash.
             Some(RefreshMode::Ui)
@@ -450,17 +496,14 @@ impl Reader {
             None => cx.redraw(),
         }
         self.prefetch();
-        // Building a synthetic map can take seconds with every command
-        // queued behind it waiting: asked for once reading pauses (`on_tick`).
-        if self.map_wanted == Some(page.generation) && self.map_at.is_none() {
-            self.map_at = Some(cx.now + MAP_IDLE);
-        }
         if let Overlay::Menu(menu) = &mut self.overlay {
-            menu.progress.value = page.number as f32;
-            menu.progress.max = self.pages.saturating_sub(1) as f32;
+            // The slider runs over main pages.
+            menu.progress.value = self.bars.hidden.main_index(page.number, self.pages) as f32;
+            menu.progress.max = self.bars.hidden.main_total(self.pages).saturating_sub(1) as f32;
         }
         if layout_changed && let Overlay::Contents(contents) = &mut self.overlay {
-            let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+            let numbering =
+                PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: &self.bars.hidden };
             contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
         }
         if layout_changed && let Some(position) = self.pending_position.take() {
@@ -499,7 +542,6 @@ impl Reader {
         if !preview {
             self.language.pending_shaping_relayout = false;
         }
-        self.map_first = self.settings.shows_book_pages() && !self.map_none;
         self.worker.send(Command::Layout {
             generation: self.cache.generation,
             typography: self.settings.typography.clone(),
@@ -507,7 +549,6 @@ impl Reader {
             position: self.anchor.clone(),
             pdf: self.pdf.clone(),
             preview,
-            book_pages: self.map_first,
             shaping: Some(self.effective_shaping()),
             language: Some(self.book_language()),
         });
@@ -530,26 +571,9 @@ impl Reader {
         self.layout = LayoutState::Finalizing { pending_step: None };
         self.send_layout(false);
     }
-    /// Asks for the wanted page map now, if this layout still wants one.
-    pub(super) fn send_page_map(&mut self) {
-        self.map_at = None;
-        if let Some(generation) = self.map_wanted.take_if(|g| *g == self.cache.generation) {
-            self.worker.send(Command::PageMap { generation });
-        }
-    }
-    /// Book pages turned on while the map is wanted: it shows, so ask now.
-    pub(super) fn book_pages_changed(&mut self) {
-        if self.settings.shows_book_pages() {
-            self.send_page_map();
-        }
-    }
-    /// A key or touch: reading goes on, so the page map waits.
-    pub(super) fn postpone_page_map(&mut self, now: Instant) {
-        if self.map_at.is_some() {
-            self.map_at = Some(now + MAP_IDLE);
-        }
-    }
-    fn prefetch(&mut self) {
+    pub(super) fn prefetch(&mut self) {
+        // Skipping turns land beyond the next page: keep what they render.
+        self.cache.ahead = [self.neighbour(true), self.neighbour(false)];
         self.cache.retain_neighbours((self.target, self.target_part));
         // Forward first: it is the common direction.
         for (number, part) in [self.neighbour(true), self.neighbour(false)].into_iter().flatten() {
@@ -566,21 +590,26 @@ impl Reader {
     }
     /// The page and part one turn forward or back from the target: the
     /// next part of a PDF page, else the next page (onto its last part going
-    /// back). A page whose parts aren't known yet turns as a whole.
+    /// back), over hidden sections with `skip_hidden`. A page whose parts
+    /// aren't known yet turns as a whole.
     pub(super) fn neighbour(&self, forward: bool) -> Option<(usize, usize)> {
         let (page, part) = (self.target, self.cache.resolve(self.target, self.target_part));
         let parts = self.cache.parts(page);
         if forward {
             match parts {
                 Some(parts) if part + 1 < parts => Some((page, part + 1)),
-                _ => (page + 1 < self.pages).then_some((page + 1, 0)),
+                _ => self.turn_page(true).map(|p| (p, 0)),
             }
         } else if part > 0 && part != LAST_PART {
             Some((page, part - 1))
         } else {
             let last = if self.pdf.is_some() { LAST_PART } else { 0 };
-            page.checked_sub(1).map(|p| (p, last))
+            self.turn_page(false).map(|p| (p, last))
         }
+    }
+    /// The page a turn from the target's page lands on, if any.
+    pub(super) fn turn_page(&self, forward: bool) -> Option<usize> {
+        self.bars.hidden.turn(self.target, forward, self.pages, self.settings.skip_hidden)
     }
     /// Whether `p` is the page and part the reader wants on screen.
     pub(super) fn is_target(&self, p: &Page) -> bool {

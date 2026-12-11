@@ -29,8 +29,8 @@ pub use tabs::{Languages, Tab, Tabs};
 
 use crate::{
     dictionary::{
-        Block, BlockKind, Dictionary, Source, Style,
-        languages::{Script, language_name, word_script},
+        Block, BlockKind, ContextWindow, Dictionary, Notice, Source, Style,
+        languages::{Script, word_script},
         sets::Set,
         worker::{Match, State, Worker},
     },
@@ -39,9 +39,10 @@ use crate::{
         HAlign, Icon, SpanStyle, StyledBlock, StyledPagination, StyledParagraph, StyledSpan, StyledWordHit,
         TextRenderer, TextStyle, Weight,
     },
+    i18n::L10n,
     online::{Error, QUERY_LIMIT, translate::Provider, wikipedia::Edition},
     platform::{RefreshMode, TextInput},
-    screens::EventCx,
+    screens::{EventCx, dictionaries::set_display_name, format},
     ui::{
         gesture::Gesture,
         theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme},
@@ -50,7 +51,6 @@ use crate::{
             Button, ButtonKind, IconButton, Keyboard, KeyboardLayout, List, ListEvent, Pager, Row, Sheet, TextField,
         },
     },
-    update::file_size,
 };
 use content::{Choosing, Snapshot, Visit, WordPress, one_line};
 use picker::{DictionaryPicker, PickerEvent};
@@ -61,11 +61,9 @@ use tabs::{Replies, too_long};
 use verso_update::check::Module;
 use wikipedia::Wikipedia;
 
-/// The keyboard's submit key.
-const SUBMIT: &str = "Look up";
-
 pub struct Lookup {
     screen: Rect,
+    l10n: L10n,
     /// Where the looked-up text is on the book page: the card stands away
     /// from it.
     word: Option<Rect>,
@@ -82,9 +80,11 @@ pub struct Lookup {
     active_set: String,
     /// Whether `active_set` came from a worker reply rather than the placeholder.
     set_known: bool,
-    /// The last submitted query, shown as the card's title. The field may
-    /// have been edited since.
+    /// The last submitted query. The field may have been edited since.
     query: String,
+    /// The units around `query` when it is a long-pressed word, or one tapped
+    /// in a definition, for a longer dictionary match (`shown_query`).
+    context: Option<ContextWindow>,
     pending: bool,
     complete: bool,
     /// The dictionaries were asked for `query`: only once their tab shows.
@@ -158,12 +158,12 @@ pub struct Lookup {
     catalog: Vec<Dictionary>,
     sources: Vec<Source>,
     /// Search diagnostics, shown as an incomplete notice only on a miss.
-    warnings: Vec<String>,
+    warnings: Vec<crate::dictionary::worker::Warning>,
     selected: Option<String>,
     state: State,
     /// A reply consumed during drawing still needs its save failure shown by
     /// the next event pass, which can create an app toast.
-    pending_save_error: Option<String>,
+    pending_save_error: Option<crate::dictionary::worker::PrefsError>,
     /// No frame has been drawn for the current request yet; only that draw
     /// waits briefly for its reply.
     first_frame: bool,
@@ -189,6 +189,7 @@ impl Lookup {
     /// word, its sentence and the selection handles stay visible; in
     /// landscape it stands at the side away from the word. It opens on, and
     /// asks for, the tab `tabs` names and no other.
+    #[cfg(test)]
     pub fn new(
         query: &str,
         worker: Rc<Worker>,
@@ -198,18 +199,40 @@ impl Lookup {
         selection: crate::dictionary::sets::Selection,
         tabs: Tabs,
     ) -> Self {
-        let mut field = TextField::new("Word");
+        Self::in_context(query, None, worker, t, screen, word, selection, tabs, L10n::default())
+    }
+    /// As `new`, looking the word up in `context`, the units around it, so
+    /// each dictionary can match a longer span. A context whose selected
+    /// unit isn't the query (a selection already fitted to a match, looked
+    /// up again) is dropped, as the dictionaries would.
+    #[allow(clippy::too_many_arguments)]
+    pub fn in_context(
+        query: &str,
+        context: Option<ContextWindow>,
+        worker: Rc<Worker>,
+        t: &Theme,
+        screen: Rect,
+        word: Option<Rect>,
+        selection: crate::dictionary::sets::Selection,
+        tabs: Tabs,
+        l10n: L10n,
+    ) -> Self {
+        let context = context.filter(|c| c.selected() == Some(query));
+        let mut field = TextField::new(l10n.t("lookup-word-placeholder"));
         field.limit = Some(QUERY_LIMIT);
         field.edit(&TextInput::Insert(one_line(query)));
         let asked = tabs.current() == Tab::Dictionary;
-        let request = if asked { worker.lookup_in(query.into(), false, selection.clone()) } else { 0 };
+        let request =
+            if asked { worker.lookup_context(query.into(), false, selection.clone(), context.clone()) } else { 0 };
         let mut keyboard = Keyboard::default();
-        keyboard.set_submit(SUBMIT);
+        let submit = l10n.t("lookup-submit");
+        keyboard.set_submit(submit.clone());
         keyboard.place(screen, t);
         let revision = worker.revision();
-        let action = |label| Button::new(label, ButtonKind::Secondary);
+        let action = |key| Button::new(l10n.t(key), ButtonKind::Secondary);
         let mut lookup = Self {
             screen,
+            l10n,
             word,
             expanded: false,
             folded: false,
@@ -221,6 +244,7 @@ impl Lookup {
             active_set: crate::dictionary::sets::DEFAULT.into(),
             set_known: false,
             query: query.into(),
+            context,
             pending: true,
             complete: false,
             asked,
@@ -252,17 +276,22 @@ impl Lookup {
             target: DropDown::default(),
             service: DropDown::default(),
             translate_row: Rect::default(),
-            retry: Button::new("Retry", ButtonKind::Primary),
-            another_language: Button::new("Choose language", ButtonKind::Primary),
+            retry: Button::new(l10n.t("lookup-retry"), ButtonKind::Primary),
+            another_language: Button::new(l10n.t("lookup-choose-language"), ButtonKind::Primary),
             forms_offer: None,
-            download: Button::new("Download", ButtonKind::Secondary),
+            download: Button::new(l10n.t("lookup-download"), ButtonKind::Secondary),
             divider: 0,
             actions_divider: None,
             field,
             keyboard,
-            search: Button::new("Look up", ButtonKind::Primary),
-            manage: Button::new("Manage dictionaries", ButtonKind::Secondary),
-            actions: [action("Highlight"), action("Note"), action("Search"), action("Extend")],
+            search: Button::new(submit, ButtonKind::Primary),
+            manage: Button::new(l10n.t("lookup-manage"), ButtonKind::Secondary),
+            actions: [
+                action("lookup-action-highlight"),
+                action("lookup-action-note"),
+                action("lookup-action-search"),
+                action("lookup-action-extend"),
+            ],
             style_picker: None,
             returning: false,
             catalog: Vec::new(),
@@ -286,6 +315,26 @@ impl Lookup {
         lookup.place(t);
         lookup
     }
+    /// The match the Dictionary tab shows.
+    fn shown_match(&self) -> Option<&Match> {
+        self.matches.iter().find(|m| Some(&m.dictionary) == self.selected.as_ref())
+    }
+    /// What the card is about, shown as its title and asked of the online
+    /// tabs, Search and Highlight: the query, or the longer or shorter span
+    /// of its context the shown dictionary matched.
+    pub(crate) fn shown_query(&self) -> &str {
+        self.shown_match().map_or(&self.query, |m| &m.query)
+    }
+    /// The context units the book's selection should cover for the shown
+    /// match: `None` when it should stay as it is (no context, deeper in a
+    /// chain, or no match known yet). Without a match it is the word alone.
+    pub fn book_units(&self) -> Option<std::ops::Range<usize>> {
+        let context = self.context.as_ref().filter(|_| self.history.is_empty())?;
+        if !self.complete && self.shown_match().is_none() {
+            return None;
+        }
+        Some(self.shown_match().and_then(|m| m.units.clone()).unwrap_or(context.anchor..context.anchor + 1))
+    }
     /// Opens expanded, as ⤢ last left the card.
     pub fn expanded(mut self, t: &Theme) -> Self {
         self.expanded = true;
@@ -296,7 +345,7 @@ impl Lookup {
     pub fn with_keyboard_layouts(mut self, layouts: &[KeyboardLayout], t: &Theme) -> Self {
         let visible = self.keyboard.visible;
         self.keyboard = Keyboard::new(layouts);
-        self.keyboard.set_submit(SUBMIT);
+        self.keyboard.set_submit(self.l10n.t("lookup-submit"));
         self.keyboard.visible = visible;
         self.keyboard.place(self.screen, t);
         self
@@ -304,7 +353,8 @@ impl Lookup {
     /// Offers `module`, the Russian word-forms pack, under Russian misses.
     pub fn with_forms_offer(mut self, module: Option<Module>, t: &Theme) -> Self {
         if let Some(module) = &module {
-            self.download.label = format!("Download ({})", file_size(module.download));
+            let size = format::file_size(module.download, self.l10n);
+            self.download.label = self.l10n.fmt("lookup-download-size", &[("size", size.into())]);
         }
         self.forms_offer = module;
         self.place(t);
@@ -328,6 +378,16 @@ impl Lookup {
     #[cfg(test)]
     pub(crate) fn tab(&self) -> Tab {
         self.tabs.current()
+    }
+    /// The search for the query finished.
+    #[cfg(test)]
+    pub(crate) fn searched(&self) -> bool {
+        self.complete
+    }
+    /// Shows the match of the `index`th dictionary, as the picker does.
+    #[cfg(test)]
+    pub(crate) fn show_match(&mut self, index: usize) {
+        self.choose(index);
     }
     /// The middle of a tab.
     #[cfg(test)]

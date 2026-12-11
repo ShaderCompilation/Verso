@@ -66,10 +66,18 @@ fn a_pull_reads_the_record_or_nothing() {
         device: "Phone".into(),
         device_id: "PHONE".into(),
         timestamp: 1700,
+        ..Default::default()
     };
     assert_eq!(pull("full"), Ok(Some(full)));
     // A percentage alone, and the device's kind when it has no name.
-    let kind = Remote { position: None, percent: Some(0.5), device: "web".into(), device_id: "W".into(), timestamp: 9 };
+    let kind = Remote {
+        position: None,
+        percent: Some(0.5),
+        device: "web".into(),
+        device_id: "W".into(),
+        timestamp: 9,
+        ..Default::default()
+    };
     assert_eq!(pull("kind"), Ok(Some(kind)));
     assert_eq!(pull("empty"), Ok(None));
     assert_eq!(pull("missing"), Ok(None));

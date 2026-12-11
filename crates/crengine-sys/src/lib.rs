@@ -30,6 +30,7 @@ pub const VERSO_CRE_TOC_NAME: c_int = 0;
 pub const VERSO_CRE_TOC_POSITION: c_int = 1;
 pub const VERSO_CRE_TOC_PAGE: c_int = 2;
 pub const VERSO_CRE_TOC_LEVEL: c_int = 3;
+pub const VERSO_CRE_TOC_Y: c_int = 4;
 
 // `verso_cre_pagemap_entry` fields.
 pub const VERSO_CRE_PAGEMAP_LABEL: c_int = 0;
@@ -79,9 +80,17 @@ pub struct VersoCreTypography {
     pub gamma_index: c_int,
     pub word_spacing: c_int,
     pub paragraphs: c_int,
+    pub paragraph_spacing: c_int,
     pub hyphenate: c_int,
     pub book_styles: c_int,
     pub book_margins: c_int,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VersoCreRange {
+    pub start: u64,
+    pub end: u64,
 }
 
 #[repr(C)]
@@ -125,6 +134,14 @@ unsafe extern "C" {
     pub fn verso_cre_page_opening_text(doc: *mut VersoCreDoc, field: c_int, buf: *mut c_char, len: c_int) -> c_int;
     pub fn verso_cre_bookmark_check(doc: *mut VersoCreDoc, start: *const c_char, end: *const c_char) -> c_int;
     pub fn verso_cre_selection_text(doc: *mut VersoCreDoc, field: c_int, buf: *mut c_char, len: c_int) -> c_int;
+    pub fn verso_cre_selection_context(doc: *mut VersoCreDoc, anchor: *mut c_int, spaced: *mut c_int) -> c_int;
+    pub fn verso_cre_selection_unit(
+        doc: *mut VersoCreDoc,
+        index: c_int,
+        field: c_int,
+        buf: *mut c_char,
+        len: c_int,
+    ) -> c_int;
     pub fn verso_cre_page_links(
         doc: *mut VersoCreDoc,
         page: c_int,
@@ -169,6 +186,8 @@ unsafe extern "C" {
     pub fn verso_cre_init(hyph_dir: *const c_char, cache_dir: *const c_char, cache_max_bytes: c_int) -> c_int;
     pub fn verso_cre_hyphenate(lang: *const c_char, word: *const c_char, buf: *mut c_char, len: c_int) -> c_int;
     pub fn verso_cre_cache_reload() -> c_int;
+    pub fn verso_cre_cache_init(cache_dir: *const c_char, cache_max_bytes: c_int) -> c_int;
+    pub fn verso_cre_cache_keep_top(keep: c_int);
     pub fn verso_cre_save_cache(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_register_font(path: *const c_char) -> c_int;
     pub fn verso_cre_describe_font(path: *const c_char, buf: *mut c_char, len: c_int) -> c_int;
@@ -201,6 +220,8 @@ unsafe extern "C" {
         lang: *const c_char,
     ) -> c_int;
     pub fn verso_cre_render(doc: *mut VersoCreDoc);
+    pub fn verso_cre_laid_out(doc: *mut VersoCreDoc) -> c_int;
+    pub fn verso_cre_set_storage_factor(factor: f32);
 
     pub fn verso_cre_page_count(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_current_page(doc: *mut VersoCreDoc) -> c_int;
@@ -239,6 +260,9 @@ unsafe extern "C" {
     pub fn verso_cre_progress(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_text_offset(doc: *mut VersoCreDoc, position: *const c_char) -> std::os::raw::c_longlong;
     pub fn verso_cre_text_length(doc: *mut VersoCreDoc) -> std::os::raw::c_longlong;
+    pub fn verso_cre_hidden_ranges(doc: *mut VersoCreDoc, out: *mut VersoCreRange, capacity: c_int) -> c_int;
+    pub fn verso_cre_pages(doc: *mut VersoCreDoc, starts: *mut u16, flows: *mut u16, capacity: c_int) -> c_int;
+    pub fn verso_cre_has_non_linear_flows(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_typography(doc: *mut VersoCreDoc, t: *const VersoCreTypography) -> c_int;
     pub fn verso_cre_partial_begin(doc: *mut VersoCreDoc, position: *const c_char) -> c_int;
     pub fn verso_cre_partial_active(doc: *mut VersoCreDoc) -> c_int;
@@ -246,6 +270,7 @@ unsafe extern "C" {
     pub fn verso_cre_partial_finish(doc: *mut VersoCreDoc, t: *const VersoCreTypography) -> c_int;
     pub fn verso_cre_gamma(gamma_index: c_int) -> c_int;
     pub fn verso_cre_toc_count(doc: *mut VersoCreDoc) -> c_int;
+    pub fn verso_cre_toc_resolve(doc: *mut VersoCreDoc, restart: c_int, count: c_int) -> c_int;
     pub fn verso_cre_toc_entry(
         doc: *mut VersoCreDoc,
         index: c_int,
@@ -253,11 +278,7 @@ unsafe extern "C" {
         buf: *mut c_char,
         len: c_int,
     ) -> c_int;
-    pub fn verso_cre_pagemap_count(
-        doc: *mut VersoCreDoc,
-        synthetic_chars: c_int,
-        out_is_doc_provided: *mut c_int,
-    ) -> c_int;
+    pub fn verso_cre_pagemap_count(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_pagemap_entry(
         doc: *mut VersoCreDoc,
         index: c_int,
@@ -744,6 +765,7 @@ mod tests {
                     gamma_index: 15,
                     word_spacing: 100,
                     paragraphs: 1, // Indent: p { text-indent: 1.2em !important; ... }
+                    paragraph_spacing: 60,
                     hyphenate: 0,
                     book_styles,
                     book_margins,
@@ -785,7 +807,8 @@ mod tests {
 
     /// Only a paragraph that follows another gets the Paragraphs indent, and
     /// no indent (the setting's or the book's) moves a centered or
-    /// right-aligned line. Each paragraph starts with a swatch to measure.
+    /// right-aligned line; Spaced puts `paragraph_spacing` between them.
+    /// Each paragraph starts with a swatch to measure.
     #[test]
     fn paragraph_indent_skips_first_and_centered_paragraphs() {
         let _guard = CRE_LOCK.lock().unwrap();
@@ -823,14 +846,14 @@ mod tests {
         let clang = CString::new("en").unwrap();
         let cface = CString::new("serif").unwrap();
 
-        let left_x = |buf: &[u8], w: i32, h: i32, target: [u8; 3]| -> i32 {
+        // A swatch's top left corner.
+        let corner = |buf: &[u8], w: i32, h: i32, target: [u8; 3]| -> (i32, i32) {
             (0..h)
                 .flat_map(|y| (0..w).map(move |x| (x, y)))
                 .find(|&(x, y)| {
                     let i = ((y * w + x) * 4) as usize;
                     (0..3).all(|c| (buf[i + c] as i32 - target[c] as i32).abs() <= 4)
                 })
-                .map(|(x, _)| x)
                 .unwrap_or_else(|| panic!("missing swatch {target:?}"))
         };
 
@@ -850,8 +873,9 @@ mod tests {
                 ),
                 0
             );
-            // Book, Indent, Spaced, Both.
-            for paragraphs in 0..4 {
+            // Book, Indent, Spaced, Both, then Spaced with wider gaps.
+            let mut spaced_gaps = Vec::new();
+            for (paragraphs, paragraph_spacing) in [(0, 60), (1, 60), (2, 60), (3, 60), (2, 100), (2, 200)] {
                 let typo = VersoCreTypography {
                     face: cface.as_ptr(),
                     px: 20,
@@ -865,6 +889,7 @@ mod tests {
                     gamma_index: 15,
                     word_spacing: 100,
                     paragraphs,
+                    paragraph_spacing,
                     hyphenate: 0,
                     book_styles: 1,
                     book_margins: 1,
@@ -872,7 +897,10 @@ mod tests {
                 assert_eq!(verso_cre_typography(doc, &typo), 0);
                 let mut rgba = vec![0u8; (w * h * 4) as usize];
                 assert_eq!(verso_cre_draw_rgba(doc, rgba.as_mut_ptr(), w, h, w * 4, 0), 0);
-                let x: Vec<i32> = colors.iter().map(|c| left_x(&rgba, w, h, *c)).collect();
+                let (x, y): (Vec<i32>, Vec<i32>) = colors.iter().map(|c| corner(&rgba, w, h, *c)).unzip();
+                if paragraphs == 2 {
+                    spaced_gaps.push(y[1] - y[0]);
+                }
 
                 assert_eq!(x[0], margin, "first paragraph stays flush (paragraphs={paragraphs})");
                 let indents = paragraphs == 1 || paragraphs == 3;
@@ -880,6 +908,7 @@ mod tests {
                 assert_eq!(x[3], x[2], "centered line ignores the indent (paragraphs={paragraphs})");
                 assert_eq!(x[5], x[4], "right-aligned line ignores the indent (paragraphs={paragraphs})");
             }
+            assert!(spaced_gaps.is_sorted() && spaced_gaps[0] < spaced_gaps[2], "gaps grow: {spaced_gaps:?}");
             verso_cre_free(doc);
         }
         let _ = std::fs::remove_dir_all(&dir);

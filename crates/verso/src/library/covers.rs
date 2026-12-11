@@ -6,7 +6,7 @@ use super::format::BookFormat;
 use super::{Book, Cover, LibraryIndex, Stamp, epub, fb2};
 use crate::geom::Rect;
 use crate::gfx::{Canvas, ColorMode, luma};
-use crate::store::{Store, atomic_batch, atomic_bytes};
+use crate::store::{SleepBackground, Store, atomic_batch, atomic_bytes};
 use anyhow::{Context, Result, ensure};
 use image::metadata::Orientation;
 use image::{DynamicImage, GrayImage, ImageDecoder, ImageReader, RgbImage, RgbaImage};
@@ -284,7 +284,7 @@ pub fn fill_size(iw: u32, ih: u32, w: u32, h: u32) -> (u32, u32) {
 /// The centred source size inside `iw × ih` that covers a `w × h` box's aspect
 /// ratio, so filling an extreme strip crops before scaling instead of
 /// allocating a huge intermediate buffer.
-fn fill_crop(iw: u32, ih: u32, w: u32, h: u32) -> (u32, u32) {
+pub(super) fn fill_crop(iw: u32, ih: u32, w: u32, h: u32) -> (u32, u32) {
     let (iw, ih) = (iw.max(1) as u64, ih.max(1) as u64);
     let (w, h) = (w.max(1) as u64, h.max(1) as u64);
     if iw * h > w * ih {
@@ -401,6 +401,10 @@ fn resample<const C: usize>(src: &[u8], src_stride: usize, sw: u32, sh: u32, dw:
 pub(super) fn resample_rgba(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
     resample::<4>(src, sw as usize * 4, sw, sh, dw, dh)
 }
+/// `resample` for gray+alpha pixels interleaved, for the same reason.
+pub(super) fn resample_gray_alpha(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
+    resample::<2>(src, sw as usize * 2, sw, sh, dw, dh)
+}
 /// The small thumbnail: half of each side, each pixel the rounded mean of
 /// the 2 × 2 it covers.
 fn shrink(full: &CoverImage) -> CoverImage {
@@ -470,7 +474,7 @@ pub fn remove_tile_size(store: &Store, size: (u32, u32)) {
         }
     }
 }
-fn encode_png(image: &CoverImage) -> Result<Vec<u8>> {
+pub(crate) fn encode_png(image: &CoverImage) -> Result<Vec<u8>> {
     let mut bytes = Cursor::new(Vec::new());
     image.write_to_png(&mut bytes)?;
     Ok(bytes.into_inner())
@@ -698,10 +702,21 @@ fn sleep_cover(
     render_cover(book, width, height, background, color, if fill { Frame::Fill } else { Frame::Fit })
 }
 
-/// The prepared sleep cover for a thumbnail `key`, panel size and framing.
-pub fn sleep_path(store: &Store, key: &str, width: u32, height: u32, fill: bool) -> PathBuf {
+/// The prepared sleep cover for a thumbnail `key`, panel size, framing and
+/// baked background. Black keeps the name covers had before the background
+/// choice, so every cached black cover is found where it was; White gets a
+/// `white` suffix, and the caches never collide.
+pub fn sleep_path(
+    store: &Store,
+    key: &str,
+    width: u32,
+    height: u32,
+    fill: bool,
+    background: SleepBackground,
+) -> PathBuf {
     let fit = if fill { "fill" } else { "fit" };
-    store.sleep_cache_dir().join("covers").join(format!("{key}-{width}x{height}-{fit}.png"))
+    let suffix = if background == SleepBackground::White { "-white" } else { "" };
+    store.sleep_cache_dir().join("covers").join(format!("{key}-{width}x{height}-{fit}{suffix}.png"))
 }
 
 /// Reads a prepared sleep cover. Source books are never opened here.
@@ -721,11 +736,18 @@ fn has_prepared_sleep(path: &Path, width: u32, height: u32) -> bool {
 /// before the metadata fallback, matching what the screen's index holds.
 /// An existing PNG at the panel size is reused; a missing or invalid one is
 /// replaced. Returns whether a new PNG was rendered and written.
-pub fn prepare_sleep(book: &Book, store: &Store, width: u32, height: u32, fill: bool) -> Result<bool> {
+pub fn prepare_sleep(
+    book: &Book,
+    store: &Store,
+    width: u32,
+    height: u32,
+    fill: bool,
+    background: SleepBackground,
+) -> Result<bool> {
     ensure!(width > 0 && height > 0, "sleep cover has no panel size");
     let color = store.color_mode();
     let key = key(book, color, false);
-    let path = sleep_path(store, &key, width, height, fill);
+    let path = sleep_path(store, &key, width, height, fill, background);
     if has_prepared_sleep(&path, width, height) {
         prune_sleep(&path);
         return Ok(false);
@@ -736,16 +758,21 @@ pub fn prepare_sleep(book: &Book, store: &Store, width: u32, height: u32, fill: 
     {
         source.metadata = metadata;
     }
-    let image = sleep_cover(&source, width, height, 0, color, fill)?;
+    // Covers bake their bars: White is 255, Black (and a hand-edited
+    // Transparent normalize already mapped) is today's 0.
+    let gray = if background == SleepBackground::White { 255 } else { 0 };
+    let image = sleep_cover(&source, width, height, gray, color, fill)?;
     write_png(&path, &image)?;
     prune_sleep(&path);
     Ok(true)
 }
 
 /// Only a few opened books need a screen-sized sleep cover. Keep the one just
-/// prepared and the three most recently prepared others, including the other fit.
+/// prepared and the seven most recently prepared others, including the other
+/// fit and background: fit × background is four files per book, so eight
+/// keeps about two books' worth of every combination.
 fn prune_sleep(kept: &Path) {
-    const KEEP: usize = 4;
+    const KEEP: usize = 8;
     let Some(dir) = kept.parent() else { return };
     let mut files = Vec::new();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -911,6 +938,14 @@ pub fn generate(book: &Book, store: &Store, sizes: &[(u32, u32)], listed: &Listi
 fn unavailable(key: &str) -> String {
     format!("{key}-2")
 }
+/// Whether a cover failed on an I/O error that may pass. A missing file,
+/// damaged contents and a short read are lasting: they mean no art.
+fn transient(e: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::{InvalidData, InvalidInput, NotFound, UnexpectedEof, Unsupported};
+    e.chain()
+        .filter_map(|c| c.downcast_ref::<std::io::Error>())
+        .any(|e| !matches!(e.kind(), NotFound | InvalidData | InvalidInput | UnexpectedEof | Unsupported))
+}
 fn cached(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0 && m.len() <= CACHE_LIMIT)
 }
@@ -949,6 +984,9 @@ fn repair_with_key(
     }
     let image = match render_cover(book, WIDTH, HEIGHT, 255, color, Frame::stretch(stretch)) {
         Ok(image) => image,
+        // A read that may pass (an EIO from a reconnecting share) stays
+        // pending for the next pass rather than being remembered as no art.
+        Err(e) if transient(&e) => return Err(e.context(format!("reading {}", book.path.display()))),
         Err(e) => {
             log::debug!("title cover for {}: {e:#}", book.path.display());
             return Ok(Cover::Unavailable(unavailable(&key)));
@@ -1140,6 +1178,21 @@ mod tests {
             assert_eq!(listed_generate(&book, &store, &[])?, Cover::Ready(k.clone()));
             book.stamp.modified_nanos += 1;
             assert_ne!(key(&book, ColorMode::Gray8, false), k);
+            // A book that fails to read in passing (here, permission denied)
+            // is retried later, not remembered as having no art.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let locked = root.join("locked.epub");
+                std::fs::copy(&book.path, &locked)?;
+                std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))?;
+                let saved = std::mem::replace(&mut book.path, locked);
+                // Root reads it anyway.
+                if std::fs::File::open(&book.path).is_err() {
+                    assert!(listed_generate(&book, &store, &[]).is_err());
+                }
+                std::fs::remove_file(std::mem::replace(&mut book.path, saved))?;
+            }
             book.metadata.cover = None;
             assert!(matches!(listed_generate(&book, &store, &[])?, Cover::Unavailable(_)));
         }
@@ -1747,6 +1800,71 @@ mod tests {
             assert!(stretched.get_pixel(0, 0)[0] < 100, "{name}: stretched cover fills top-left");
             assert!(stretched.get_pixel(WIDTH - 1, HEIGHT - 1)[0] < 100, "{name}: stretched cover fills bottom-right");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn sleep_paths_distinguish_background_and_keep_blacks_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("state"));
+        let black = sleep_path(&store, "k", 600, 800, false, SleepBackground::Black);
+        let white = sleep_path(&store, "k", 600, 800, false, SleepBackground::White);
+        let transparent = sleep_path(&store, "k", 600, 800, false, SleepBackground::Transparent);
+        assert_eq!(black.file_name().unwrap(), "k-600x800-fit.png", "Black keeps today's name");
+        assert_eq!(white.file_name().unwrap(), "k-600x800-fit-white.png");
+        assert_eq!(transparent, black, "Transparent shares Black's path");
+        assert_ne!(
+            sleep_path(&store, "k", 600, 800, true, SleepBackground::White),
+            white,
+            "fit and fill stay distinct within a background"
+        );
+    }
+
+    #[test]
+    fn prepare_sleep_bakes_the_background_into_the_bars() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let store = Store::at(root.join("state"));
+        // A 2:3 cover fitted to 600x800 leaves bars top and bottom.
+        let img = GrayImage::from_pixel(200, 300, image::Luma([40u8]));
+        img.save(root.join("cover.png"))?;
+        std::fs::write(root.join("book.md"), "---\ntitle: Bars\ncover: cover.png\n---\nBody\n")?;
+        let scanned = scan(root, &Default::default(), false, &|| false, |_| {}).unwrap().index;
+        let book = scanned.books.into_iter().next().unwrap();
+        for (background, gray) in [(SleepBackground::White, 255u8), (SleepBackground::Black, 0u8)] {
+            assert!(prepare_sleep(&book, &store, 600, 800, false, background)?, "{background:?}: first render");
+            let path = sleep_path(&store, &key(&book, store.color_mode(), false), 600, 800, false, background);
+            let CoverImage::Gray(image) = load_sleep(&path, 600, 800, store.color_mode())? else {
+                panic!("expected a gray sleep cover for {background:?}")
+            };
+            assert_eq!(image.get_pixel(0, 0)[0], gray, "{background:?}: corner is the baked bar");
+            assert_eq!(image.get_pixel(WIDTH, 400)[0], 40, "{background:?}: the cover itself is untouched");
+            assert!(
+                !prepare_sleep(&book, &store, 600, 800, false, background)?,
+                "{background:?}: a valid cache is not rendered again"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn prune_sleep_keeps_eight_covers() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().join("state"));
+        let dir = store.sleep_cache_dir().join("covers");
+        std::fs::create_dir_all(&dir)?;
+        // The kept cover plus eight others, oldest first; at the old budget
+        // of four most of them would be evicted.
+        let mut paths = Vec::new();
+        for i in 0..9 {
+            let path = dir.join(format!("book{i}-600x800-fit.png"));
+            std::fs::write(&path, b"x")?;
+            paths.push(path);
+        }
+        prune_sleep(&paths[8]);
+        let remaining: Vec<_> = (0..9).filter(|&i| paths[i].exists()).collect();
+        assert_eq!(remaining.len(), 8, "eight covers survive: {remaining:?}");
+        assert!(paths[8].exists(), "the just-prepared cover is kept");
         Ok(())
     }
 }

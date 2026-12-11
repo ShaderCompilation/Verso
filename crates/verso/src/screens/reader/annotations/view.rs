@@ -4,20 +4,21 @@ use super::*;
 
 /// A bookmark's opening words for its row and details, or what stands in
 /// for them on a page without text.
-pub(super) fn bookmark_label(opening: &str) -> String {
+pub(super) fn bookmark_label(opening: &str, l10n: L10n) -> String {
     let words = opening.split_whitespace().collect::<Vec<_>>().join(" ");
-    if words.is_empty() { "A page without text".into() } else { format!("{words}…") }
+    if words.is_empty() { l10n.t("notes-blank-page").into_owned() } else { format!("{words}…") }
 }
-pub(super) fn format_page_status(screen_page: usize, numbering: PageNumbering<'_>) -> String {
+pub(super) fn format_page_status(screen_page: usize, numbering: PageNumbering<'_>, l10n: L10n) -> String {
     match numbering.mode {
-        PageNumbers::Book => numbering.point_label(screen_page).map(|l| format!("p. {l}")).unwrap_or_default(),
+        PageNumbers::Book => numbering
+            .point_label(screen_page)
+            .map(|l| l10n.fmt("notes-page-short", &[("page", l.into())]))
+            .unwrap_or_default(),
         PageNumbers::Screen => {
-            if numbering.map.publisher
-                && let Some(label) = numbering.map.format_page(screen_page)
-            {
-                format!("p. {} (book {})", screen_page + 1, label)
+            if let Some(label) = numbering.map.format_page(screen_page) {
+                l10n.fmt("notes-page-with-book", &[("screen", (screen_page + 1).into()), ("book", label.into())])
             } else {
-                format!("p. {}", screen_page + 1)
+                l10n.fmt("notes-page-short", &[("page", (screen_page + 1).into())])
             }
         }
     }
@@ -37,8 +38,9 @@ impl View {
         here: Option<usize>,
         layouts: &[KeyboardLayout],
         color: bool,
+        l10n: L10n,
     ) -> Self {
-        let mut top = TopBar::new("Notes", true);
+        let mut top = TopBar::new(l10n.t("notes-title"), true);
         top.place(screen, t);
         let mut pager = Pager::new(1);
         pager.place(Rect::new(t.margin, screen.bottom() - t.mm(11.0), screen.w - 2 * t.margin, t.mm(11.0)), t);
@@ -46,25 +48,25 @@ impl View {
         let width = (screen.w - 2 * t.margin - gap) / 2;
         let left = |y| Rect::new(t.margin, y, width, t.target);
         let right = |y| Rect::new(screen.w - t.margin - width, y, width, t.target);
-        let mut import = Button::new("Import from KOReader", ButtonKind::Secondary);
+        let mut import = Button::new(l10n.t("notes-import-button"), ButtonKind::Secondary);
         import.place(left(t.top_bar + t.mm(2.0)), t);
-        let mut export = Button::new("Export", ButtonKind::Secondary);
+        let mut export = Button::new(l10n.t("notes-export"), ButtonKind::Secondary);
         export.place(right(t.top_bar + t.mm(2.0)), t);
-        let mut primary = Button::new("Jump to passage", ButtonKind::Primary);
-        let mut remove = Button::new("Remove", ButtonKind::Secondary);
+        let mut primary = Button::new(l10n.t("notes-jump-passage"), ButtonKind::Primary);
+        let mut remove = Button::new(l10n.t("notes-remove"), ButtonKind::Secondary);
         let y = pager.rect().y - t.target - gap;
         primary.place(left(y), t);
         remove.place(right(y), t);
-        let mut edit_note = Button::new("Add note", ButtonKind::Secondary);
-        let mut delete_note = Button::new("Delete note", ButtonKind::Secondary);
+        let mut edit_note = Button::new(l10n.t("notes-add-note"), ButtonKind::Secondary);
+        let mut delete_note = Button::new(l10n.t("notes-delete-note"), ButtonKind::Secondary);
         let note_y = y - t.target - gap;
         edit_note.place(left(note_y), t);
         delete_note.place(right(note_y), t);
-        let mut save_note = Button::new("Save", ButtonKind::Primary);
-        let mut cancel_note = Button::new("Cancel", ButtonKind::Secondary);
+        let mut save_note = Button::new(l10n.t("action-save"), ButtonKind::Primary);
+        let mut cancel_note = Button::new(l10n.t("action-cancel"), ButtonKind::Secondary);
         save_note.place(left(y), t);
         cancel_note.place(right(y), t);
-        let mut retry = Button::new("Retry saving", ButtonKind::Secondary);
+        let mut retry = Button::new(l10n.t("notes-retry-saving"), ButtonKind::Secondary);
         retry.place(import.rect(), t);
         let body = Rect::new(
             t.margin,
@@ -85,14 +87,15 @@ impl View {
         });
         let rows_top = colors.as_ref().unwrap_or(&styles).rect().y;
         let highlight_body = Rect { h: rows_top - body.y - t.mm(2.0), ..body };
-        let mut filter = Segmented::texts(&FILTERS, 0);
+        let f = filters(l10n);
+        let mut filter = Segmented::texts(&[&*f[0], &*f[1], &*f[2]], 0);
         filter.place(row(body.y));
         let chips = color.then(|| {
             let mut chips = Segmented::new(swatches(), Color::ALL.len());
             chips.place(row(filter.rect().bottom() + t.mm(2.0)));
             chips
         });
-        let mut field = TextField::new("KOReader metadata path");
+        let mut field = TextField::new(l10n.t("notes-koreader-path-placeholder"));
         field.place(Rect::new(t.margin, body.y, body.w, t.target));
         if let Some(w) = &state.service {
             field.edit(&TextInput::Insert(
@@ -102,6 +105,7 @@ impl View {
         let mut keyboard = Keyboard::new(layouts);
         keyboard.place(screen, t);
         let mut v = Self {
+            l10n,
             top,
             list: List::new(vec![]),
             pager,
@@ -118,7 +122,7 @@ impl View {
             save_note,
             cancel_note,
             field,
-            note: TextArea::new("Write a note", NOTE_LIMIT),
+            note: TextArea::new(l10n.t("notes-write-placeholder"), NOTE_LIMIT),
             keyboard,
             screen,
             body,
@@ -193,7 +197,7 @@ impl View {
     }
     pub(super) fn focus_note(&mut self, focused: bool, t: &Theme) {
         self.note.focused = focused;
-        self.keyboard.set_submit(if focused { "Save" } else { "" });
+        self.keyboard.set_submit(if focused { self.l10n.t("action-save") } else { Cow::Borrowed("") });
         self.keyboard.place(self.screen, t);
         self.keyboard.visible = focused;
     }
@@ -204,6 +208,26 @@ impl View {
     #[cfg(test)]
     pub fn row_subs(&self) -> Vec<Option<&str>> {
         self.list.rows.iter().map(|r| r.sub.as_deref()).collect()
+    }
+    /// Follows the entries a resolution removed (`State::removed`, numbered
+    /// before the removal): later indices shift down, so an open entry, its
+    /// note editor and a tapped subset keep their records. An open entry
+    /// that was removed itself goes back to the list.
+    pub fn records_removed(&mut self, removed: &[usize], t: &Theme) {
+        if removed.is_empty() {
+            return;
+        }
+        let shift = |i: usize| (!removed.contains(&i)).then(|| i - removed.iter().filter(|&&r| r < i).count());
+        self.ids = self.ids.iter().filter_map(|&i| shift(i)).collect();
+        let (Mode::Detail(i) | Mode::Note(NoteTarget::Existing(i))) = &mut self.mode else { return };
+        if let Some(moved) = shift(*i) {
+            *i = moved;
+            return;
+        }
+        if self.editing_note() {
+            self.focus_note(false, t);
+        }
+        self.mode = Mode::List;
     }
     /// Refreshes after a worker reply. A view opened for a tapped overlap
     /// keeps that subset; the full list refreshes from the whole collection so
@@ -221,6 +245,7 @@ impl View {
             2 => Some(Kind::Bookmark),
             _ => None,
         };
+        let before = std::mem::take(&mut self.ids);
         self.ids = ids.unwrap_or_else(|| {
             state
                 .ordered()
@@ -229,6 +254,10 @@ impl View {
                 .filter(|&i| self.chip.is_none_or(|c| records.get(i).is_some_and(|a| a.color == c)))
                 .collect()
         });
+        if self.ids != before {
+            // A held tap on a row would open whichever entry moved under it.
+            self.list.cancel_press();
+        }
         let pages = state.pages();
         self.list.rows = self
             .ids
@@ -238,11 +267,11 @@ impl View {
                     // A fresh resolution batch clears earlier results; until it
                     // finishes, no row is known to be unresolved.
                     let status = if state.resolving {
-                        "Locating…".to_string()
+                        self.l10n.t("notes-locating").into_owned()
                     } else if let Some(page) = pages.get(*i).copied().flatten() {
-                        format_page_status(page, numbering)
+                        format_page_status(page, numbering, self.l10n)
                     } else {
-                        "Unresolved".to_string()
+                        self.l10n.t("notes-unresolved").into_owned()
                     };
                     let one_line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
                     let mut chapter = a.chapter.trim().to_string();
@@ -256,11 +285,14 @@ impl View {
                         .map(|s| crate::gfx::isolate_bidi(&s).into_owned())
                         .collect();
                     if let Some(note) = a.note.as_deref() {
-                        sub.push(format!("Note: {}", crate::gfx::isolate_bidi(&one_line(note))));
+                        sub.push(
+                            self.l10n
+                                .fmt("notes-row-note", &[("note", crate::gfx::isolate_bidi(&one_line(note)).into())]),
+                        );
                     }
                     let (icon, label) = match a.kind {
                         Kind::Highlight => (style_icon(a.style), one_line(&a.quotation)),
-                        Kind::Bookmark => (Icon::BookmarkFilled, bookmark_label(&a.quotation)),
+                        Kind::Bookmark => (Icon::BookmarkFilled, bookmark_label(&a.quotation, self.l10n)),
                     };
                     let mut row = Row::new(label).icon(icon);
                     if !sub.is_empty() {

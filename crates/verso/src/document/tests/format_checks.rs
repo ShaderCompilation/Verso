@@ -256,7 +256,7 @@ pub(super) fn markdown_checks(engine: &CreEngine, layout: &Layout, cache_dir: &s
     for i in 0..45 {
         md_body.push_str(&format!("Filler paragraph {i} pushing the anchor link onto a later page.\n\n"));
     }
-    md_body.push_str("Jump [back to marker](#fnref-1).\n\n[^a]: Note body.\n");
+    md_body.push_str("Jump [back to marker](#fnref-1) or [to a heading](#six).\n\n[^a]: Note body.\n");
     std::fs::write(&md_path, &md_body)?;
 
     let mut doc = engine.open(&md_path, layout, None)?;
@@ -281,25 +281,26 @@ pub(super) fn markdown_checks(engine: &CreEngine, layout: &Layout, cache_dir: &s
     }
     assert!(saw_green, "relative green.png image must decode and draw");
 
-    // Follow the internal `#fnref-1` jump link from the later page back to page 0.
-    let mut jumped = false;
+    // Follow the internal `#fnref-1` and `#six` links from the later page to
+    // the marker and the heading: a link to a heading's id is a jump, not a
+    // footnote.
+    let six = toc.iter().find(|e| e.title == "Six").expect("Six in Contents").page;
+    let mut landed = Vec::new();
     for p in 1..doc.page_count() {
         doc.go_to_page(p);
-        for (id, _) in doc.page_links(p) {
+        // A link that wraps has a rectangle per line.
+        let mut ids: Vec<_> = doc.page_links(p).into_iter().map(|(id, _)| id).collect();
+        ids.dedup();
+        for id in ids {
             if let Some(link) = doc.link(p, id)?
                 && link.note.is_none()
             {
                 doc.go_to_position(&link.target)?;
-                assert_eq!(doc.current_page(), 0, "#fnref-1 should jump back to page 0");
-                jumped = true;
-                break;
+                landed.push(doc.current_page());
             }
         }
-        if jumped {
-            break;
-        }
     }
-    assert!(jumped, "expected internal #anchor jump link to resolve");
+    assert_eq!(landed, [0, six], "expected both internal #anchor links to resolve as jumps");
     drop(doc);
 
     // 6. .cr3 cache hit on reopen and invalidation after editing the .md file.
@@ -382,7 +383,9 @@ pub(super) fn markdown_checks(engine: &CreEngine, layout: &Layout, cache_dir: &s
 /// out (and keeps in the `.cr3`): pages are where the positions lead, also
 /// after a relayout and when the contents come from the cache; an entry
 /// whose target is missing stays listed on the first page with no position.
-/// Text offsets count every page, in order.
+/// Text offsets count every page, in order. Pages worked out in steps (as
+/// the book thread does after the first page) are the same, and `toc()`
+/// then reads them.
 pub(super) fn toc_checks(engine: &CreEngine, layout: &Layout) -> Result<()> {
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let dir = tempfile::tempdir()?;
@@ -399,6 +402,19 @@ pub(super) fn toc_checks(engine: &CreEngine, layout: &Layout) -> Result<()> {
     write_ncx_epub(&epub, &[chapter(1, 30), chapter(2, 30), chapter(3, 30)], &ncx);
     let fb2 = dir.path().join("contents.fb2");
     std::fs::copy(fixtures.join("tale.fb2"), &fb2)?;
+    // More entries than one resolve step takes.
+    let many = dir.path().join("many.fb2");
+    let sections: String = (1..=20)
+        .map(|i| {
+            format!("<section><title><p>Part {i}</p></title>{}</section>", "<p>Words to fill a page. </p>".repeat(40))
+        })
+        .collect();
+    std::fs::write(
+        &many,
+        format!(
+            r#"<?xml version="1.0" encoding="utf-8"?><FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><book-title>Many</book-title></title-info></description><body>{sections}</body></FictionBook>"#
+        ),
+    )?;
     let entries = |doc: &mut CreDocument| -> Result<Vec<(usize, String, usize, String)>> {
         Ok(doc.toc()?.into_iter().map(|e| (e.level, e.title, e.page, e.position.0)).collect())
     };
@@ -409,7 +425,7 @@ pub(super) fn toc_checks(engine: &CreEngine, layout: &Layout) -> Result<()> {
         }
         Ok(())
     };
-    for path in [epub, fb2] {
+    for path in [epub, fb2, many] {
         let mut doc = engine.open(&path, layout, None)?;
         let toc = entries(&mut doc)?;
         check_pages(&mut doc, &toc)?;
@@ -432,6 +448,13 @@ pub(super) fn toc_checks(engine: &CreEngine, layout: &Layout) -> Result<()> {
         let mut doc = engine.open(&path, layout, None)?;
         assert_eq!(entries(&mut doc)?, toc, "the same from the cache: {}", path.display());
         doc.set_typography(&Typography { size_pt: 16.0, ..Typography::default() }, 150, &PageLayout::default())?;
+        let mut steps = 0;
+        while !doc.resolve_toc(steps == 0, std::time::Duration::ZERO)? {
+            steps += 1;
+        }
+        if path.ends_with("many.fb2") {
+            assert!(steps > 1, "stepped {steps} times");
+        }
         let relaid = entries(&mut doc)?;
         assert!(relaid.last().unwrap().2 > toc.last().unwrap().2, "pages of the new layout");
         check_pages(&mut doc, &relaid)?;

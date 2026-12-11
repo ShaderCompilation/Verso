@@ -10,27 +10,34 @@ impl Books {
             None if self.states_loaded => BookState::default(),
             None => self.store.book(&id),
         };
-        let mut items = vec![(Some(Icon::BookOpen), "Open".into()), (Some(Icon::Info), "Details".into())];
+        let mut actions = Vec::new();
+        let mut items = Vec::new();
+        let mut push = |action: BookAction, icon: Icon, key: &str| {
+            actions.push(action);
+            items.push((Some(icon), self.l10n.t(key).into_owned()));
+        };
+        push(BookAction::Open, Icon::BookOpen, "library-action-open");
+        push(BookAction::Details, Icon::Info, "library-action-details");
         if self.book(&id).is_some_and(|b| b.metadata.synopsis == Some(true)) {
-            items.push((Some(Icon::List), "Synopsis".into()));
+            push(BookAction::Synopsis, Icon::List, "library-action-synopsis");
         }
         if state.finished {
-            items.push((Some(Icon::Close), "Mark unfinished".into()));
+            push(BookAction::MarkUnfinished, Icon::Close, "library-action-mark-unfinished");
         } else if state.did_not_finish {
-            items.push((Some(Icon::Check), "Mark finished".into()));
-            items.push((Some(Icon::Close), "Mark unfinished".into()));
+            push(BookAction::MarkFinished, Icon::Check, "library-action-mark-finished");
+            push(BookAction::MarkUnfinished, Icon::Close, "library-action-mark-unfinished");
         } else {
-            items.push((Some(Icon::Check), "Mark finished".into()));
+            push(BookAction::MarkFinished, Icon::Check, "library-action-mark-finished");
             if !state.position.0.is_empty() || state.last_opened > 0 {
-                items.push((Some(Icon::Close), "Mark did not finish".into()));
+                push(BookAction::MarkDidNotFinish, Icon::Close, "library-action-mark-dnf");
             }
         }
         // Pinning never changes a reading status: did-not-finish books can't be
         // pinned, and with Recent books off a pin would show nowhere.
         if state.pinned() {
-            items.push((Some(Icon::PinOff), "Unpin from Home".into()));
+            push(BookAction::UnpinFromHome, Icon::PinOff, "library-action-unpin");
         } else if !state.did_not_finish && self.home_recent_books {
-            items.push((Some(Icon::Pin), "Pin to Home".into()));
+            push(BookAction::PinToHome, Icon::Pin, "library-action-pin");
         }
         if self.is_home()
             && (state.continues()
@@ -39,22 +46,63 @@ impl Books {
                     && !state.did_not_finish
                     && (!state.finished || state.rereading)))
         {
-            items.push((Some(Icon::Close), "Remove from Home".into()));
+            push(BookAction::RemoveFromHome, Icon::Close, "library-action-remove-home");
         }
         if !self.is_home() {
-            items.push((Some(Icon::SquareCheck), "Select".into()));
+            push(BookAction::Select, Icon::SquareCheck, "library-action-select");
         }
         // Moving is about folders: not in Search's or Browse by's groups.
         if !self.is_home() && !(self.search.is_none() && self.in_groups()) {
-            items.push((Some(Icon::FolderInput), "Move".into()));
+            push(BookAction::Move, Icon::FolderInput, "library-action-move");
         }
-        items.push((Some(Icon::Trash), "Delete…".into()));
+        push(BookAction::Delete, Icon::Trash, "library-action-delete-dots");
         // Keep the top bar readable; on a short screen the menu opens beside the book.
         let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
         let menu = PopupMenu::open(items, anchor, area, t);
-        self.overlay = Some(Overlay::Menu(Target::Book(id), menu));
+        self.overlay = Some(Overlay::Menu(MenuTarget::Book(id, actions), menu));
         self.home_view.continue_press = Press::default();
         self.grid.on_gesture(&Gesture::Cancel(anchor));
+    }
+    pub(super) fn book_menu_chosen(&mut self, id: String, action: BookAction, cx: &mut EventCx) {
+        match action {
+            BookAction::Open => self.open(id, cx),
+            BookAction::Details => {
+                // Home entries are stripped summaries; show the full record.
+                if let Some(book) = self.reading_book(&id) {
+                    self.overlay = Some(Overlay::Details(Details::new(
+                        cx.theme,
+                        self.screen,
+                        &book,
+                        &self.store.book(&id),
+                        cx.l10n,
+                    )));
+                }
+            }
+            BookAction::Synopsis => self.show_synopsis(&id, cx),
+            BookAction::MarkFinished => self.mark_book(&id, true, cx),
+            BookAction::MarkUnfinished => self.mark_book(&id, false, cx),
+            BookAction::MarkDidNotFinish => self.mark_did_not_finish(&id, cx),
+            BookAction::PinToHome => self.set_pinned(&id, true, cx),
+            BookAction::UnpinFromHome => self.set_pinned(&id, false, cx),
+            BookAction::RemoveFromHome => self.hide_from_continue(&id, cx),
+            BookAction::Select => self.start_selection(Target::Book(id), cx),
+            BookAction::Move => self.start_move(vec![Target::Book(id)], cx),
+            BookAction::Delete => {
+                if let Some(book) = self.book(&id) {
+                    let title: String = book.metadata.title.chars().take(160).collect();
+                    let bidi = crate::gfx::isolate_bidi(&title);
+                    let message = cx.l10n.fmt("library-delete-book-body", &[("title", bidi.as_ref().into())]);
+                    self.overlay = Some(Overlay::Confirm(ConfirmDelete::new(
+                        cx.theme,
+                        self.screen,
+                        ConfirmRequest::Item(Target::Book(id)),
+                        cx.l10n.t("library-delete-book-title"),
+                        message,
+                        cx.l10n,
+                    )));
+                }
+            }
+        }
     }
     /// Reads the book's synopsis from its file and shows it.
     pub(super) fn show_synopsis(&mut self, id: &str, cx: &mut EventCx) {
@@ -62,46 +110,104 @@ impl Books {
         let started = std::time::Instant::now();
         match library::read_synopsis(&book.path) {
             Ok(Some(text)) => {
-                let sheet = Sheet::open("Synopsis", self.screen.h * 3 / 4, self.screen, cx.theme);
+                let sheet =
+                    Sheet::open(cx.l10n.t("library-synopsis-title"), self.screen.h * 3 / 4, self.screen, cx.theme);
                 let html = synopsis_html(&text);
                 self.overlay = Some(Overlay::Synopsis(StyledSheet::new(
                     sheet,
                     self.screen,
                     &html,
-                    "This book has no synopsis.",
+                    &cx.l10n.t("library-synopsis-empty-sheet"),
                     "synopsis",
                     cx.theme,
+                    cx.l10n,
                 )));
                 log::debug!("synopsis read in {:?}", started.elapsed());
             }
-            Ok(None) => cx.toast("This book has no synopsis", None),
-            Err(e) => cx.toast(format!("Couldn't read the synopsis: {e:#}"), None),
+            Ok(None) => cx.toast(cx.l10n.t("library-synopsis-empty"), None),
+            Err(e) => {
+                let err = format!("{e:#}");
+                cx.toast(cx.l10n.fmt("library-synopsis-error", &[("error", err.as_str().into())]), None);
+            }
         }
     }
-    /// Ensures the reading states of `ids` are cached, reading just those
-    /// records so a menu is correct immediately. Many missing states also ask
-    /// the worker for a warm-up; a menu never lists the whole library here.
-    pub(super) fn ensure_states(&mut self, ids: &[String]) {
+    /// Whether the reading states of `ids` are all cached. A few missing
+    /// records are read here; more are left to a worker warm-up, since a
+    /// large folder's reads would hold the UI thread, and callers make do
+    /// without them until it lands (`relabel_mark_all`).
+    pub(super) fn ensure_states(&mut self, ids: &[String]) -> bool {
         if self.states_loaded {
-            return;
+            return true;
         }
         let mut missing: Vec<_> = ids.iter().map(String::as_str).filter(|id| !self.states.contains_key(*id)).collect();
         missing.sort_unstable();
         missing.dedup();
         if missing.len() > LISTED_STATES {
             self.request_states(missing.len());
+            return false;
         }
         for id in missing {
             self.states.insert(id.to_owned(), self.store.book(id));
         }
+        true
     }
-    /// Whether a book is finished, from the loaded states, or the saved one
-    /// before they are all loaded.
+    /// Whether a book is finished, from the cached states: call
+    /// `ensure_states` first.
     pub(super) fn is_finished(&self, id: &str) -> bool {
-        match self.states.get(id) {
-            Some(state) => state.finished,
-            None => !self.states_loaded && self.store.book(id).finished,
+        self.states.get(id).is_some_and(|state| state.finished)
+    }
+    /// A folder or group menu's "Mark all" action flag and item for its books
+    /// `ids`. Until their states are known it offers Mark all finished.
+    pub(super) fn mark_all_item(&mut self, ids: &[String], l10n: L10n) -> (bool, (Option<Icon>, String)) {
+        if self.ensure_states(ids) && !ids.is_empty() && ids.iter().all(|id| self.is_finished(id)) {
+            (false, (Some(Icon::Close), l10n.t("library-action-mark-all-unfinished").into_owned()))
+        } else {
+            (true, (Some(Icon::Check), l10n.t("library-action-mark-all-finished").into_owned()))
         }
+    }
+    /// Corrects an open folder or group menu's "Mark all" item once every
+    /// state is loaded; true when it changed.
+    pub(super) fn relabel_mark_all(&mut self) -> bool {
+        if !self.states_loaded {
+            return false;
+        }
+        let Some(Overlay::Menu(target, _)) = &self.overlay else { return false };
+        let (i, ids) = match target {
+            MenuTarget::Folder(path, actions) => {
+                let Some(i) = actions.iter().position(|a| matches!(a, FolderAction::MarkAll(_))) else {
+                    return false;
+                };
+                (i, self.folder_book_ids(path))
+            }
+            MenuTarget::Group(group, series, actions) => {
+                let Some(i) = actions.iter().position(|a| matches!(a, GroupAction::MarkAll(_))) else {
+                    return false;
+                };
+                let Some(tile) = self.tiles.iter().find(|t| &t.group == group && &t.series == series) else {
+                    return false;
+                };
+                (i, self.tile_ids(tile))
+            }
+            MenuTarget::Book(..) => return false,
+        };
+        let (finished, item) = self.mark_all_item(&ids, self.l10n);
+        let Some(Overlay::Menu(target, menu)) = &mut self.overlay else { return false };
+        let changed = match target {
+            MenuTarget::Folder(_, actions) => {
+                let prev = std::mem::replace(&mut actions[i], FolderAction::MarkAll(finished));
+                prev != FolderAction::MarkAll(finished)
+            }
+            MenuTarget::Group(_, _, actions) => {
+                let prev = std::mem::replace(&mut actions[i], GroupAction::MarkAll(finished));
+                prev != GroupAction::MarkAll(finished)
+            }
+            MenuTarget::Book(..) => false,
+        };
+        if menu.items[i] == item && !changed {
+            return false;
+        }
+        menu.items[i] = item;
+        true
     }
     pub(super) fn mark_book(&mut self, id: &str, finished: bool, cx: &mut EventCx) {
         if let Some(book) = self.book(id) {
@@ -110,7 +216,7 @@ impl Books {
         let old = match self.store.book_to_edit(id) {
             Ok(old) => old,
             Err(e) => {
-                cx.toast(format!("Couldn't save book status: {e:#}"), None);
+                toast_save_status_error(cx, &format!("{e:#}"));
                 return;
             }
         };
@@ -123,9 +229,10 @@ impl Books {
                 }
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
-                cx.toast(if finished { "Marked finished" } else { "Marked unfinished" }, None);
+                let key = if finished { "library-marked-finished" } else { "library-marked-unfinished" };
+                cx.toast(cx.l10n.t(key), None);
             }
-            Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
+            Err(e) => toast_save_status_error(cx, &e.to_string()),
         }
     }
     pub(super) fn mark_did_not_finish(&mut self, id: &str, cx: &mut EventCx) {
@@ -135,7 +242,7 @@ impl Books {
         let mut state = match self.store.book_to_edit(id) {
             Ok(state) => state,
             Err(e) => {
-                cx.toast(format!("Couldn't save book status: {e:#}"), None);
+                toast_save_status_error(cx, &format!("{e:#}"));
                 return;
             }
         };
@@ -144,9 +251,9 @@ impl Books {
             Ok(()) => {
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
-                cx.toast("Marked did not finish", None);
+                cx.toast(cx.l10n.t("library-marked-dnf"), None);
             }
-            Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
+            Err(e) => toast_save_status_error(cx, &e.to_string()),
         }
     }
     /// Both counts can fall short (a partial Home before its first rebuild,
@@ -167,7 +274,7 @@ impl Books {
         let mut state = match self.store.book_to_edit(id) {
             Ok(state) => state,
             Err(e) => {
-                cx.toast(format!("Couldn't save book status: {e:#}"), None);
+                toast_save_status_error(cx, &format!("{e:#}"));
                 return;
             }
         };
@@ -175,7 +282,8 @@ impl Books {
             return;
         }
         if pinned && !state.pinned() && self.pinned_count() >= library::home::MAX_PINNED {
-            cx.toast(format!("Up to {} books can be pinned. Unpin one first.", library::home::MAX_PINNED), None);
+            let msg = cx.l10n.fmt("library-pin-limit", &[("max", library::home::MAX_PINNED.into())]);
+            cx.toast(msg, None);
             return;
         }
         if pinned {
@@ -189,9 +297,10 @@ impl Books {
             Ok(()) => {
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
-                cx.toast(if pinned { "Pinned to Home" } else { "Unpinned from Home" }, None);
+                let key = if pinned { "library-pinned" } else { "library-unpinned" };
+                cx.toast(cx.l10n.t(key), None);
             }
-            Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
+            Err(e) => toast_save_status_error(cx, &e.to_string()),
         }
     }
     pub(super) fn hide_from_continue(&mut self, id: &str, cx: &mut EventCx) {
@@ -201,7 +310,7 @@ impl Books {
         let mut state = match self.store.book_to_edit(id) {
             Ok(state) => state,
             Err(e) => {
-                cx.toast(format!("Couldn't save book status: {e:#}"), None);
+                toast_save_status_error(cx, &format!("{e:#}"));
                 return;
             }
         };
@@ -211,9 +320,9 @@ impl Books {
             Ok(()) => {
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
-                cx.toast("Removed from Home", None);
+                cx.toast(cx.l10n.t("library-removed-from-home"), None);
             }
-            Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
+            Err(e) => toast_save_status_error(cx, &e.to_string()),
         }
     }
     /// After the KOReader import wrote many states (and rebuilt Home and the
@@ -269,32 +378,46 @@ impl Books {
         folder: bool,
         cx: &mut EventCx,
     ) {
-        self.ensure_states(&ids);
-        let count = counted(ids.iter().filter(|id| self.is_finished(id) != finished).count(), "book");
-        let place = if folder { format!("“{name}” and its subfolders") } else { format!("“{name}”") };
-        let (title, message, action, icon) = if finished {
-            (
-                if folder { "Mark folder finished?" } else { "Mark all finished?" },
-                format!("Mark {count} in {place} as finished? Reading positions are kept."),
-                "Mark finished",
-                Icon::Check,
-            )
+        // The choice follows the menu's label; without the states (the
+        // worker still loading them) the count is left out.
+        let title_key = match (finished, folder) {
+            (true, true) => "library-mark-folder-finished-title",
+            (true, false) => "library-mark-group-finished-title",
+            (false, true) => "library-mark-folder-unfinished-title",
+            (false, false) => "library-mark-group-unfinished-title",
+        };
+        let message = if self.ensure_states(&ids) {
+            let count = ids.iter().filter(|id| self.is_finished(id) != finished).count();
+            let key = match (finished, folder) {
+                (true, true) => "library-mark-folder-finished-body",
+                (true, false) => "library-mark-group-finished-body",
+                (false, true) => "library-mark-folder-unfinished-body",
+                (false, false) => "library-mark-group-unfinished-body",
+            };
+            cx.l10n.fmt(key, &[("name", name.as_str().into()), ("count", count.into())])
         } else {
-            (
-                if folder { "Mark folder unfinished?" } else { "Mark all unfinished?" },
-                format!("Mark {count} in {place} as unfinished? They return to where you stopped reading."),
-                "Mark unfinished",
-                Icon::Close,
-            )
+            let key = match (finished, folder) {
+                (true, true) => "library-mark-folder-finished-unknown-body",
+                (true, false) => "library-mark-group-finished-unknown-body",
+                (false, true) => "library-mark-folder-unfinished-unknown-body",
+                (false, false) => "library-mark-group-unfinished-unknown-body",
+            };
+            cx.l10n.fmt(key, &[("name", name.as_str().into())])
+        };
+        let (action_key, icon) = if finished {
+            ("library-mark-confirm-finished", Icon::Check)
+        } else {
+            ("library-mark-confirm-unfinished", Icon::Close)
         };
         self.overlay = Some(Overlay::Confirm(ConfirmDelete::with_action(
             cx.theme,
             self.screen,
             ConfirmRequest::Mark(name, ids, finished),
-            title,
+            cx.l10n.t(title_key),
             message,
-            action,
+            cx.l10n.t(action_key),
             icon,
+            cx.l10n,
         )));
     }
     /// Dispatches the whole batch to the library worker. Only titles are
@@ -343,14 +466,21 @@ impl Books {
         if closed {
             cx.redraw();
         }
-        let word = if finished { "finished" } else { "unfinished" };
-        cx.toast(
-            match error {
-                None => format!("Marked {} in “{name}” {word}", counted(count, "book")),
-                Some(e) => format!("Couldn't save book status: {e:#}. {} marked.", counted(count, "book")),
-            },
-            None,
-        );
+        let books = counted(count, CountNoun::Book, cx.l10n);
+        let msg = match error {
+            None => {
+                let key = if finished { "library-marked-group-finished" } else { "library-marked-group-unfinished" };
+                cx.l10n.fmt(key, &[("books", books.as_str().into()), ("name", name.as_str().into())])
+            }
+            Some(e) => {
+                let err = format!("{e:#}");
+                cx.l10n.fmt(
+                    "library-marked-group-partial",
+                    &[("error", err.as_str().into()), ("books", books.as_str().into())],
+                )
+            }
+        };
+        cx.toast(msg, None);
     }
     pub(super) fn folder_protected(&self, path: &std::path::Path) -> bool {
         self.roots.iter().any(|r| r.starts_with(path))
@@ -363,22 +493,28 @@ impl Books {
     }
     pub(super) fn open_folder_menu(&mut self, path: PathBuf, anchor: Point, t: &Theme) {
         let ids = self.folder_book_ids(&path);
-        self.ensure_states(&ids);
-        let all_finished = !ids.is_empty() && ids.iter().all(|id| self.is_finished(id));
+        let (mark_finished, mark_all) = self.mark_all_item(&ids, self.l10n);
+        let actions = vec![
+            FolderAction::Open,
+            FolderAction::Details,
+            FolderAction::Search,
+            FolderAction::MarkAll(mark_finished),
+            FolderAction::Select,
+            FolderAction::Move,
+            FolderAction::NewFolder,
+            FolderAction::Rename,
+            FolderAction::Delete,
+        ];
         let items = vec![
-            (Some(Icon::Folder), "Open".into()),
-            (Some(Icon::Info), "Details".into()),
-            (Some(Icon::Search), "Search in this folder".into()),
-            if all_finished {
-                (Some(Icon::Close), "Mark all unfinished".into())
-            } else {
-                (Some(Icon::Check), "Mark all finished".into())
-            },
-            (Some(Icon::SquareCheck), "Select".into()),
-            (Some(Icon::FolderInput), "Move".into()),
-            (Some(Icon::FolderPlus), "New folder…".into()),
-            (Some(Icon::Pencil), "Rename…".into()),
-            (Some(Icon::Trash), "Delete…".into()),
+            (Some(Icon::Folder), self.l10n.t("library-action-open").into_owned()),
+            (Some(Icon::Info), self.l10n.t("library-action-folder-details").into_owned()),
+            (Some(Icon::Search), self.l10n.t("library-action-search-folder").into_owned()),
+            mark_all,
+            (Some(Icon::SquareCheck), self.l10n.t("library-action-select").into_owned()),
+            (Some(Icon::FolderInput), self.l10n.t("library-action-move").into_owned()),
+            (Some(Icon::FolderPlus), self.l10n.t("library-action-new-folder").into_owned()),
+            (Some(Icon::Pencil), self.l10n.t("library-action-rename").into_owned()),
+            (Some(Icon::Trash), self.l10n.t("library-action-delete-dots").into_owned()),
         ];
         let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
         let mut menu = PopupMenu::open(items, anchor, area, t);
@@ -389,26 +525,46 @@ impl Books {
         menu.set_enabled(6, self.folder_creatable(&path));
         menu.set_enabled(7, !protected);
         menu.set_enabled(8, !protected);
-        self.overlay = Some(Overlay::Menu(Target::Folder(path), menu));
+        self.overlay = Some(Overlay::Menu(MenuTarget::Folder(path, actions), menu));
         self.grid.on_gesture(&Gesture::Cancel(anchor));
+    }
+    pub(super) fn folder_menu_chosen(&mut self, path: PathBuf, action: FolderAction, cx: &mut EventCx) {
+        match action {
+            FolderAction::Open => self.navigate(Some(path), cx),
+            FolderAction::Details => self.folder_details(&path, cx.theme),
+            FolderAction::Search => {
+                self.navigate(Some(path), cx);
+                self.toggle_search(cx);
+            }
+            FolderAction::MarkAll(finished) => self.ask_mark_folder(path, finished, cx),
+            FolderAction::Select => self.start_selection(Target::Folder(path), cx),
+            FolderAction::Move => self.start_move(vec![Target::Folder(path)], cx),
+            FolderAction::NewFolder => self.start_name(NameOperation::Create(path), cx.theme),
+            FolderAction::Rename => self.start_name(NameOperation::Rename(path), cx.theme),
+            FolderAction::Delete => self.ask_delete_folder(path, cx),
+        }
     }
     pub(super) fn folder_details(&mut self, path: &std::path::Path, t: &Theme) {
         let count = self.collections.folders.get(path).map_or(0, |f| f.count);
+        let books = counted(count, CountNoun::Book, self.l10n);
+        let books_line =
+            self.l10n.fmt("library-folder-books-including-subfolders", &[("books", books.as_str().into())]);
+        let body = format!("{}\n\n{books_line}\n\n{}", collections::name(path), path.display());
         self.overlay = Some(Overlay::Details(Details::from_text(
             t,
             self.screen,
-            "Folder details",
-            format!(
-                "{}\n\n{}, including subfolders\n\n{}",
-                collections::name(path),
-                counted(count, "book"),
-                path.display()
-            ),
+            &self.l10n.t("library-folder-details-title"),
+            body,
         )));
     }
     pub(super) fn start_name(&mut self, operation: NameOperation, t: &Theme) {
-        self.overlay =
-            Some(Overlay::Name(NameSheet::new(t, self.screen, operation, &self.store.settings().keyboard_layouts)));
+        self.overlay = Some(Overlay::Name(NameSheet::new(
+            t,
+            self.screen,
+            operation,
+            &self.store.settings().keyboard_layouts,
+            self.l10n,
+        )));
     }
     pub(super) fn submit_name(&mut self, cx: &mut EventCx) {
         let Some(Overlay::Name(sheet)) = &self.overlay else { return };
@@ -435,13 +591,15 @@ impl Books {
                 cx.redraw();
             }
             Ok(path) => {
-                let (changes, message) = match operation {
-                    NameOperation::Create(_) => (self.library.add_empty_folder(path), "Folder created"),
-                    NameOperation::Rename(from) => (self.library.move_paths(vec![(from, path)]), "Folder renamed"),
+                let (changes, key) = match operation {
+                    NameOperation::Create(_) => (self.library.add_empty_folder(path), "library-folder-created"),
+                    NameOperation::Rename(from) => {
+                        (self.library.move_paths(vec![(from, path)]), "library-folder-renamed")
+                    }
                 };
                 self.overlay = None;
                 self.apply_changes(changes, cx);
-                cx.toast(message, None);
+                cx.toast(cx.l10n.t(key), None);
             }
             Err(e) => {
                 let Some(Overlay::Name(sheet)) = &mut self.overlay else { unreachable!() };
@@ -494,8 +652,9 @@ impl Books {
             cx.theme,
             self.screen,
             ConfirmRequest::CountItem(Target::Folder(path)),
-            "Delete folder?",
+            cx.l10n.t("library-delete-folder-title"),
             String::new(),
+            cx.l10n,
         );
         confirm.start_counting();
         self.overlay = Some(Overlay::Confirm(confirm));
@@ -551,12 +710,12 @@ impl Books {
         };
         let (request, message) = match request {
             ConfirmRequest::CountItem(Target::Folder(path)) => {
-                let message = folder_delete_message(&collections::name(&path), &contents);
+                let message = folder_delete_message(&collections::name(&path), &contents, cx.l10n);
                 (ConfirmRequest::Item(Target::Folder(path)), message)
             }
             ConfirmRequest::CountSelection(targets) => {
                 let has_folders = targets.iter().any(|t| matches!(t, Target::Folder(_)));
-                let message = selection_delete_message(&contents, has_folders);
+                let message = selection_delete_message(&contents, has_folders, cx.l10n);
                 (ConfirmRequest::Selection(targets), message)
             }
             _ => unreachable!("only folders and selections have their contents counted"),
@@ -582,11 +741,6 @@ impl Books {
             Target::Book(id) => {
                 self.overlay = None;
                 self.delete(&id, cx);
-            }
-            Target::Group(..) => {
-                if self.overlay.take().is_some() {
-                    cx.redraw();
-                }
             }
             Target::Folder(path) => {
                 if !self.folder_protected(&path) {
@@ -614,7 +768,9 @@ impl Books {
                     changes.extend(self.library.add_empty_folder(parent.to_owned()));
                 }
                 self.apply_changes(changes, cx);
-                cx.toast(format!("Deleted “{}”", collections::name(&path)), None);
+                let name = collections::name(&path);
+                let msg = cx.l10n.fmt("library-deleted-name", &[("name", name.as_str().into())]);
+                cx.toast(msg, None);
             }
             Some(e) => {
                 // remove_dir_all can stop partway. Drop the books already
@@ -630,7 +786,14 @@ impl Books {
                 cx.toast(
                     match removed {
                         0 => format!("{e:#}"),
-                        n => format!("{e:#}. {} removed before it stopped.", counted(n, "book")),
+                        n => {
+                            let err = format!("{e:#}");
+                            let books = counted(n, CountNoun::Book, cx.l10n);
+                            cx.l10n.fmt(
+                                "library-delete-folder-partial",
+                                &[("error", err.as_str().into()), ("books", books.as_str().into())],
+                            )
+                        }
                     },
                     None,
                 );
@@ -645,7 +808,8 @@ impl Books {
             Ok(deletion) => deletion,
             Err(e) => {
                 log::warn!("deleting {}: {e:#}", book.path.display());
-                cx.toast(format!("Couldn't delete the book: {e:#}"), None);
+                let err = format!("{e:#}");
+                cx.toast(cx.l10n.fmt("library-delete-book-error", &[("error", err.as_str().into())]), None);
                 return;
             }
         };
@@ -653,12 +817,14 @@ impl Books {
         self.forget_deleted(&book.id);
         self.apply_changes(changes, cx);
         let title = crate::gfx::isolate_bidi(&book.metadata.title);
-        cx.toast(
-            match deletion.sidecar_error {
-                None => format!("Deleted “{title}”"),
-                Some(_) => format!("Deleted “{title}”, but couldn't remove its KOReader data"),
-            },
-            None,
-        );
+        let key = match deletion.sidecar_error {
+            None => "library-deleted-name",
+            Some(_) => "library-deleted-book-keep-sidecar",
+        };
+        cx.toast(cx.l10n.fmt(key, &[("name", title.as_ref().into())]), None);
     }
+}
+
+fn toast_save_status_error(cx: &mut EventCx, err: &str) {
+    cx.toast(cx.l10n.fmt("library-save-status-error", &[("error", err.into())]), None);
 }

@@ -4,7 +4,9 @@
 //! the UI thread and both screens stay in step.
 use std::time::Instant;
 
+use crate::i18n::L10n;
 use crate::platform::ssh;
+use crate::screens::format;
 use crate::screens::top_drawer::{NetState, SshRecheck};
 use crate::screens::transfer::TransferScreen;
 use crate::screens::{Action, EventCx};
@@ -14,12 +16,13 @@ use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, join, save};
 
 pub(super) fn summary(s: &Settings, store: &Store) -> String {
+    let l10n = store.l10n();
     let state = match store.wifi().status().enabled() {
-        Some(true) => Some("on".to_owned()),
-        Some(false) => Some("off".to_owned()),
+        Some(true) => Some(l10n.t("wifi-summary-on").into_owned()),
+        Some(false) => Some(l10n.t("wifi-summary-off").into_owned()),
         None => None,
     };
-    join(&[state, s.wifi_auto.then(|| "automatic".into())])
+    join(&[state, s.wifi_auto.then(|| l10n.t("wifi-summary-auto").into_owned())])
 }
 
 pub(super) struct WifiPage {
@@ -100,23 +103,22 @@ impl WifiPage {
         self.net.wifi_pending.is_some() || self.net.ssh_pending.is_some()
     }
 
-    fn wifi_note(&self) -> String {
+    fn wifi_note(&self, l10n: L10n) -> String {
         let device = crate::platform::device_name();
-        let note = match (self.net.wifi_pending, self.net.wifi) {
-            (Some(true), _) => "Turning on…",
-            (Some(false), _) => "Turning off…",
-            (None, None) if self.net.probing => "Checking Wi-Fi…",
+        match (self.net.wifi_pending, self.net.wifi) {
+            (Some(true), _) => l10n.t("wifi-note-turning-on").into_owned(),
+            (Some(false), _) => l10n.t("wifi-note-turning-off").into_owned(),
+            (None, None) if self.net.probing => l10n.t("wifi-note-checking").into_owned(),
             (None, Some(true)) if self.net.wifi_manual => {
-                return format!("On until the {device} sleeps, then Auto.");
+                l10n.fmt("wifi-note-manual-until-sleep", &[("device", device.into())])
             }
-            (None, Some(true)) if self.net.wifi_auto => "Auto. On while something needs it.",
-            (None, Some(false)) if self.net.wifi_auto => "Auto. Off until something needs it.",
-            (None, Some(true)) if self.net.ssh.running => "On. Turning Wi-Fi off also stops SSH.",
-            (None, Some(true)) => return format!("On. Uses networks saved in {device} settings."),
-            (None, Some(false)) => "Off. Turn on to use a saved Wi-Fi network.",
-            (None, None) => "Couldn't read Wi-Fi state. Reopen Settings to retry.",
-        };
-        note.into()
+            (None, Some(true)) if self.net.wifi_auto => l10n.t("wifi-note-auto-on").into_owned(),
+            (None, Some(false)) if self.net.wifi_auto => l10n.t("wifi-note-auto-off").into_owned(),
+            (None, Some(true)) if self.net.ssh.running => l10n.t("wifi-note-on-ssh").into_owned(),
+            (None, Some(true)) => l10n.fmt("wifi-note-on-saved", &[("device", device.into())]),
+            (None, Some(false)) => l10n.t("wifi-note-off").into_owned(),
+            (None, None) => l10n.t("wifi-note-unknown").into_owned(),
+        }
     }
 }
 
@@ -126,36 +128,42 @@ impl Page for WifiPage {
     }
 
     fn sections(&self) -> Vec<Section> {
+        let l10n = self.env.store.l10n();
         let keeper = self.env.store.wifi();
-        let auto_note = if keeper.auto_available() {
-            "Turns Wi-Fi on when something needs it and off 3 minutes later."
-        } else {
-            "Starts the next time you open Verso."
-        };
-        let ssh_note = ssh_note(self.net.ssh_pending, &self.net.ssh, self.net.wifi, self.ssh_recheck.active(&self.net));
+        let auto_note =
+            l10n.t(if keeper.auto_available() { "wifi-auto-note-available" } else { "wifi-auto-note-later" });
+        let ssh_note =
+            ssh_note(self.net.ssh_pending, &self.net.ssh, self.net.wifi, self.ssh_recheck.active(&self.net), l10n);
         let wifi_on = wifi_switch_on(&self.net);
         let ssh_on = self.net.ssh_pending.unwrap_or(self.net.ssh.running);
         vec![
             Section::new(vec![
                 Row::switch("wifi", "Wi-Fi", wifi_on)
-                    .note(self.wifi_note())
+                    .note(self.wifi_note(l10n))
                     .enabled(self.net.wifi.is_some())
-                    .keywords(&["wireless", "network", "internet"]),
-                Row::switch("wifi_auto", "Automatic Wi-Fi", self.net.wifi_auto)
+                    .keywords(l10n.keywords("wifi-kw-wifi")),
+                Row::switch("wifi_auto", l10n.t("wifi-auto-label"), self.net.wifi_auto)
                     .note(auto_note)
                     .enabled(keeper.auto_available())
-                    .keywords(&["wireless", "network"]),
+                    .keywords(l10n.keywords("wifi-kw-auto")),
             ]),
             Section::new(vec![
-                Row::link("transfer", "Wi-Fi transfer")
+                Row::link("transfer", l10n.t("wifi-transfer"))
                     .enabled(!self.switching())
-                    .keywords(&["upload", "send", "computer", "browser"]),
+                    .keywords(l10n.keywords("wifi-kw-transfer")),
+                Row::switch(
+                    "transfer_code",
+                    l10n.t("wifi-transfer-code-label"),
+                    self.env.store.settings().transfer_code,
+                )
+                .keywords(l10n.keywords("wifi-kw-code"))
+                .note(l10n.t("wifi-transfer-code-note")),
             ]),
             Section::labelled(
-                "For developers",
+                l10n.t("wifi-section-developers"),
                 vec![
-                    Row::switch("ssh", "SSH server", ssh_on)
-                        .keywords(&["terminal", "remote", "developers"])
+                    Row::switch("ssh", l10n.t("wifi-ssh-label"), ssh_on)
+                        .keywords(l10n.keywords("wifi-kw-ssh"))
                         .note(ssh_note)
                         .enabled(self.net.ssh.running || self.net.ssh.unavailable.is_none()),
                 ],
@@ -171,7 +179,7 @@ impl Page for WifiPage {
             }
             ("wifi_auto", RowEvent::Switch(on)) if !self.switching() => {
                 let store = &self.env.store;
-                if save(store, cx, "Automatic Wi-Fi", |s| s.wifi_auto = on) {
+                if save(store, cx, "settings-what-auto-wifi", |s| s.wifi_auto = on) {
                     let keeper = store.wifi();
                     keeper.set_auto(on);
                     // SSH holds Wi-Fi in Automatic mode only.
@@ -182,6 +190,9 @@ impl Page for WifiPage {
             ("transfer", RowEvent::Tap) if !self.switching() => {
                 let (store, waker) = (self.env.store.clone(), self.env.waker.clone());
                 return Action::Push(Box::new(TransferScreen::new(cx.theme, cx.screen, store, waker)));
+            }
+            ("transfer_code", RowEvent::Switch(on)) => {
+                save(&self.env.store, cx, "settings-what-transfer-code", |s| s.transfer_code = on);
             }
             ("ssh", RowEvent::Switch(on)) if !self.switching() => {
                 let hostname = self.env.store.settings().hostname;
@@ -198,7 +209,7 @@ impl Page for WifiPage {
             cx.redraw();
         }
         if let Some(error) = self.env.net.take_errors().pop() {
-            cx.toast(error, None);
+            cx.toast(format::net_error(error, cx.l10n), None);
         }
     }
 
@@ -246,31 +257,29 @@ fn wifi_switch_on(net: &NetState) -> bool {
 
 /// The note under the SSH switch. `rechecking`: Wi-Fi is on but still
 /// connecting, and the row is waiting for it (see SSH_RECHECK).
-fn ssh_note(pending: Option<bool>, s: &ssh::Status, wifi: Option<bool>, rechecking: bool) -> String {
+fn ssh_note(pending: Option<bool>, s: &ssh::Status, wifi: Option<bool>, rechecking: bool, l10n: L10n) -> String {
     match pending {
-        Some(true) => return "Starting…".into(),
-        Some(false) => return "Stopping…".into(),
+        Some(true) => return l10n.t("ssh-note-starting").into_owned(),
+        Some(false) => return l10n.t("ssh-note-stopping").into_owned(),
         None => {}
     }
     if !s.running {
         return match s.unavailable {
-            Some(reason) => reason.into(),
-            None => format!("Port {}, key login only", ssh::PORT),
+            Some(why) => format::ssh_unavailable(why, l10n),
+            None => l10n.fmt("ssh-note-port-keys", &[("port", ssh::PORT.into())]),
         };
     }
     match (&s.hostname, &s.address) {
-        (Some(host), Some(ip)) => format!(
-            "ssh -p {} root@{host}.local\nor root@{ip}. Keeps running after Verso closes. Turn it off to save battery.",
-            ssh::PORT
+        (Some(host), Some(ip)) => l10n.fmt(
+            "ssh-note-host-ip",
+            &[("port", ssh::PORT.into()), ("host", host.as_str().into()), ("ip", ip.as_str().into())],
         ),
-        (None, Some(ip)) => {
-            format!("ssh -p {} root@{ip}\nKeeps running after Verso closes. Turn it off to save battery.", ssh::PORT)
-        }
-        (_, None) if wifi == Some(true) && rechecking => "On. Waiting for Wi-Fi to connect…".into(),
+        (None, Some(ip)) => l10n.fmt("ssh-note-ip", &[("port", ssh::PORT.into()), ("ip", ip.as_str().into())]),
+        (_, None) if wifi == Some(true) && rechecking => l10n.t("ssh-note-waiting-wifi").into_owned(),
         (_, None) if wifi == Some(true) => {
-            format!("On, but Wi-Fi hasn’t connected. Check the network in {} settings.", crate::platform::device_name())
+            l10n.fmt("ssh-note-no-wifi-connection", &[("device", crate::platform::device_name().into())])
         }
-        (_, None) => "On, but there’s no network. Turn on Wi-Fi to connect.".into(),
+        (_, None) => l10n.t("ssh-note-no-network").into_owned(),
     }
 }
 
@@ -302,6 +311,24 @@ mod tests {
         assert!(page.can_auto_turn());
         page.page.net.wifi_pending = Some(true);
         assert!(!page.can_auto_turn() && page.busy());
+    }
+
+    /// The code switch just saves the setting; it applies from the next
+    /// Wi-Fi transfer start (the session captures it like the hostname).
+    #[test]
+    fn require_code_switch_saves_the_setting() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+        let mut page = SettingsPage::new(&t, screen, store.clone(), WifiPage::new(env(&store)).opened());
+        draw(&mut page, &t, screen);
+        assert!(store.settings().transfer_code, "on by default");
+        for on in [false, true] {
+            let switch = page.control("transfer_code");
+            tap(&mut page, &t, screen, switch);
+            assert_eq!(store.settings().transfer_code, on);
+            draw(&mut page, &t, screen);
+        }
     }
 
     #[test]
@@ -358,18 +385,20 @@ mod tests {
     #[test]
     fn ssh_note_waits_for_wifi_to_connect() {
         let status = on(None, None);
-        assert_eq!(ssh_note(None, &status, Some(true), true), "On. Waiting for Wi-Fi to connect…");
-        assert!(ssh_note(None, &status, Some(true), false).contains("Wi-Fi hasn’t connected"));
-        assert!(ssh_note(None, &status, Some(false), true).contains("Turn on Wi-Fi"));
-        assert!(ssh_note(None, &status, None, true).contains("Turn on Wi-Fi"));
+        let l10n = L10n::default();
+        assert_eq!(ssh_note(None, &status, Some(true), true, l10n), "On. Waiting for Wi-Fi to connect…");
+        assert!(ssh_note(None, &status, Some(true), false, l10n).contains("Wi-Fi hasn’t connected"));
+        assert!(ssh_note(None, &status, Some(false), true, l10n).contains("Turn on Wi-Fi"));
+        assert!(ssh_note(None, &status, None, true, l10n).contains("Turn on Wi-Fi"));
     }
 
     #[test]
     fn ssh_note_shows_how_to_connect() {
-        let named = ssh_note(None, &on(Some("192.168.1.42"), Some("verso")), Some(true), false);
+        let l10n = L10n::default();
+        let named = ssh_note(None, &on(Some("192.168.1.42"), Some("verso")), Some(true), false, l10n);
         assert!(named.starts_with("ssh -p 2222 root@verso.local\nor root@192.168.1.42."));
-        let unnamed = ssh_note(None, &on(Some("192.168.1.42"), None), Some(true), true);
+        let unnamed = ssh_note(None, &on(Some("192.168.1.42"), None), Some(true), true, l10n);
         assert!(unnamed.starts_with("ssh -p 2222 root@192.168.1.42\n"));
-        assert_eq!(ssh_note(Some(true), &on(None, None), Some(true), true), "Starting…");
+        assert_eq!(ssh_note(Some(true), &on(None, None), Some(true), true, l10n), "Starting…");
     }
 }

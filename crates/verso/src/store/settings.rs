@@ -34,6 +34,9 @@ pub struct Settings {
     /// A tap in the top-right corner of a page toggles its bookmark.
     /// Settings → Reading.
     pub bookmark_corner: bool,
+    /// Long-pressing a side margin places the reading mark.
+    /// Settings → Reading → Tap zones.
+    pub reading_mark: bool,
     /// Flip page-turn taps, swipes and wipe animation for RTL books.
     /// Settings → Reading → Tap zones.
     pub rtl_page_turns: bool,
@@ -97,6 +100,12 @@ pub struct Settings {
     pub untested_seen: Vec<String>,
     /// When a book opens, offer KOReader's newer position. Settings → Reading.
     pub koreader_progress: bool,
+    /// Leave marked non-linear notes out of progress for books without their
+    /// own choice. Settings → Reading.
+    pub hide_notes: bool,
+    /// Page turns from the main text jump over hidden sections (left out of
+    /// progress). Settings → Reading.
+    pub skip_hidden: bool,
     /// The lookup card's size in portrait as ⤢ last left it: it opens
     /// expanded until collapsed.
     pub dictionary_expanded: bool,
@@ -138,11 +147,20 @@ pub struct Settings {
     /// Automatic Wi-Fi: off until something needs it (`wifi::Keeper`).
     /// On for existing users too.
     pub wifi_auto: bool,
+    /// Whether Wi-Fi transfer asks for the 4-digit code: anyone on the
+    /// same Wi-Fi can open the web app without it. On by default, in
+    /// existing files too. Settings → Wi-Fi & transfer.
+    #[serde(default = "default_true")]
+    pub transfer_code: bool,
     /// What the sleep screen shows. Settings → Display → Sleep screen, like
     /// the two below. The removed `sleep_screen` key is ignored.
     pub sleep_show: SleepShow,
     /// Which sleep picture comes next.
     pub sleep_order: SleepOrder,
+    /// The sleep picture `Selected` always shows, by file name; unset
+    /// until one is picked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sleep_picture: Option<String>,
     /// How sleep pictures meet the screen's shape.
     pub sleep_fit: SleepFit,
     /// How the sleep screen's book cover meets the screen's shape: Fit by
@@ -150,6 +168,9 @@ pub struct Settings {
     pub sleep_cover_fit: SleepFit,
     /// What shows through a sleep picture's see-through pixels.
     pub sleep_background: SleepBackground,
+    /// What shows around and through a sleep cover. Baked into the cover,
+    /// so White and Black only; a saved Transparent reads as Black.
+    pub sleep_cover_background: SleepBackground,
     /// The Top Drawer's tiles in drawer order, Settings last. A file without
     /// the key keeps the set from before tiles could be chosen (SSH
     /// included); new installs get `DRAWER_TILES`. Read forgivingly
@@ -182,6 +203,18 @@ pub struct Settings {
     /// The font that replaces Inter in the interface; `None` is Inter.
     /// Settings → Display → Interface → Interface font.
     pub ui_font: Option<UiFont>,
+    /// Interface language code (`"en"`, `"ru"`, ...), matching a `.ftl` file in `locales/`.
+    /// Settings → Display → Interface → Language.
+    #[serde(default = "default_language")]
+    pub language: String,
+}
+
+fn default_language() -> String {
+    crate::i18n::DEFAULT_CODE.to_owned()
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// [`Settings::light`]: the platform's `Frontlight`, in its own scale.
@@ -213,6 +246,7 @@ impl Default for Settings {
             page_flash: DEFAULT_PAGE_FLASH,
             tap_zones: TapZones::Standard,
             bookmark_corner: true,
+            reading_mark: true,
             rtl_page_turns: true,
             swap_page_buttons: false,
             orientation: Orientation::Portrait,
@@ -236,6 +270,8 @@ impl Default for Settings {
             home_reading_stats: true,
             untested_seen: Vec::new(),
             koreader_progress: true,
+            hide_notes: false,
+            skip_hidden: false,
             dictionary_expanded: true,
             dictionary_at_bottom: true,
             translate_language: None,
@@ -250,11 +286,14 @@ impl Default for Settings {
             dark_pictures: DarkPictures::default(),
             dark_full_updates: false,
             wifi_auto: true,
+            transfer_code: true,
             sleep_show: SleepShow::default(),
             sleep_order: SleepOrder::default(),
+            sleep_picture: None,
             sleep_fit: SleepFit::default(),
             sleep_cover_fit: SleepFit::Fit,
             sleep_background: SleepBackground::default(),
+            sleep_cover_background: SleepBackground::Black,
             drawer_tiles: DRAWER_TILES.to_vec(),
             daily_reading_goal_mins: 0,
             stats_group_by_book: false,
@@ -263,18 +302,22 @@ impl Default for Settings {
             keyboard_layouts: vec![KeyboardLayout::En],
             highlight: Default::default(),
             ui_font: None,
+            language: default_language(),
         }
     }
 }
 impl Settings {
+    /// Shows the interface in `code` and adds that language's keyboard
+    /// layout when Verso has one. Never removes a layout.
+    pub fn set_language(&mut self, code: &str) {
+        self.language = code.to_owned();
+        if let Some(layout) = KeyboardLayout::for_language(code) {
+            self.keyboard_layouts = fix_keyboard_layouts(self.keyboard_layouts.iter().copied().chain([layout]));
+        }
+    }
     /// Which page numbering the reader uses outside the page bars.
     pub fn page_numbers(&self) -> PageNumbers {
         self.page_numbers.unwrap_or(PageNumbers::Screen)
-    }
-    /// Whether the page labels or a bar show book pages, so the reader
-    /// needs the page map with the first page.
-    pub fn shows_book_pages(&self) -> bool {
-        self.page_numbers() == PageNumbers::Book || self.page_layout.shows(BarItem::BookPage)
     }
     /// Which `.txt` files the library lists.
     pub fn text_files(&self) -> TextFiles {
@@ -306,6 +349,12 @@ impl Settings {
             self.text_files_min_kb = TextFiles::DEFAULT_MIN_KB;
         }
         self.daily_reading_goal_mins = self.daily_reading_goal_mins.min(MAX_DAILY_GOAL_MINS);
+        // Covers bake their bars, so Transparent has no meaning for them;
+        // today's black is the graceful reading of a hand-edited file.
+        if self.sleep_cover_background == SleepBackground::Transparent {
+            self.sleep_cover_background = SleepBackground::Black;
+        }
+        self.language = crate::i18n::normalize_code(&self.language).to_owned();
     }
 }
 /// The longest daily reading goal, in minutes: 8 hours. A longer saved one
@@ -327,9 +376,10 @@ pub const LEGACY_DRAWER_TILES: [Tile; 8] = [
     Tile::Transfer,
     Tile::Settings,
 ];
-/// Two rows at most. Bluetooth doesn't count on devices without it, where
-/// it isn't shown, so a saved list can hold one more with Bluetooth in it.
-pub const MAX_DRAWER_TILES: usize = 8;
+/// Three rows upright, two in landscape (`top_drawer::layout`). The tiles
+/// only some devices show don't count (`fix_drawer_tiles`), so a saved list
+/// can hold more.
+pub const MAX_DRAWER_TILES: usize = 12;
 fn legacy_drawer_tiles() -> Vec<Tile> {
     LEGACY_DRAWER_TILES.to_vec()
 }
@@ -392,16 +442,6 @@ impl AutoRotate {
         self != AutoRotate::Off
     }
 
-    /// Its name in Settings and the drawer.
-    pub fn label(self) -> &'static str {
-        match self {
-            AutoRotate::Off => "Off",
-            AutoRotate::Portrait => "Portrait",
-            AutoRotate::Landscape => "Landscape",
-            AutoRotate::All => "All",
-        }
-    }
-
     /// Whether it follows a turn to `o`.
     pub fn allows(self, o: Orientation) -> bool {
         match self {
@@ -458,6 +498,8 @@ pub enum SleepOrder {
     Shuffle,
     /// By file name, in natural order.
     InOrder,
+    /// Always the one picture `sleep_picture` names.
+    Selected,
 }
 /// How a sleep picture meets the screen's shape.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -625,6 +667,12 @@ mod tests {
         // The launcher greps for this exact key.
         let on = serde_json::to_string(&Settings { stop_kindle_store: true, ..Settings::default() })?;
         assert!(on.contains(r#""stop_kindle_store":true"#), "{on}");
+        assert!(settings.transfer_code, "Wi-Fi transfer asks for the code by default, in existing files too");
+        let no_code: Settings = serde_json::from_str(r#"{"transfer_code":false}"#)?;
+        assert!(!no_code.transfer_code);
+        let json = serde_json::to_string(&no_code)?;
+        assert!(json.contains(r#""transfer_code":false"#), "{json}");
+        assert!(!serde_json::from_str::<Settings>(&json)?.transfer_code);
         assert_eq!(settings.text_files(), TextFiles { show: true, min_kb: 50 }, "text files too");
         // A minimum over the limit reads as the default; the limit itself stays.
         for (saved, read) in [(100_001, 50), (100_000, 100_000), (0, 0)] {
@@ -637,6 +685,39 @@ mod tests {
             (SleepShow::BookCover, SleepOrder::Shuffle, SleepFit::Fill, SleepBackground::Transparent)
         );
         assert_eq!(settings.sleep_cover_fit, SleepFit::Fit, "sleep covers keep their bars by default");
+        assert_eq!(
+            settings.sleep_cover_background,
+            SleepBackground::Black,
+            "a file without the key reads Black, as today's bars"
+        );
+        assert_eq!(settings.sleep_picture, None, "no picture is selected in an old file");
+        // A hand-edited Transparent for covers degrades to Black; White round-trips.
+        let mut transparent: Settings = serde_json::from_str(r#"{"sleep_cover_background":"transparent"}"#)?;
+        transparent.normalize();
+        assert_eq!(transparent.sleep_cover_background, SleepBackground::Black);
+        let white = Settings { sleep_cover_background: SleepBackground::White, ..Settings::default() };
+        let json = serde_json::to_string(&white)?;
+        assert!(json.contains(r#""sleep_cover_background":"white""#), "{json}");
+        let restored: Settings = serde_json::from_str(&json)?;
+        assert_eq!(restored.sleep_cover_background, SleepBackground::White);
+        // Selected with a name round-trips; unset is omitted.
+        settings.sleep_order = SleepOrder::Selected;
+        settings.sleep_picture = Some("cat.png".into());
+        let json = serde_json::to_string(&settings)?;
+        assert!(
+            json.contains(r#""sleep_order":"selected""#) && json.contains(r#""sleep_picture":"cat.png""#),
+            "{json}"
+        );
+        let restored: Settings = serde_json::from_str(&json)?;
+        assert_eq!((restored.sleep_order, restored.sleep_picture), (SleepOrder::Selected, Some("cat.png".into())));
+        assert!(!serde_json::to_string(&Settings::default())?.contains("sleep_picture"));
+        // An unknown order (a hand-edited typo, or a rollback to a build
+        // without Selected) falls back to Shuffle, its neighbours kept.
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"sleep_order":"bogus","sleep_picture":"cat.png","page_flash":7}"#)?;
+        let s = read_settings(&path).unwrap();
+        assert_eq!((s.sleep_order, s.sleep_picture, s.page_flash), (SleepOrder::Shuffle, Some("cat.png".into()), 7));
         // Covers is disabled: a saved choice reads as Stack.
         let mut covers: Settings = serde_json::from_str(r#"{"folder_preview":"covers"}"#)?;
         covers.normalize();
@@ -673,41 +754,28 @@ mod tests {
         // Not a list: as if missing, and the rest of the file still reads.
         let s: Settings = serde_json::from_str(r#"{"drawer_tiles":"wifi","page_flash":3}"#)?;
         assert_eq!((s.drawer_tiles.as_slice(), s.page_flash), (LEGACY_DRAWER_TILES.as_slice(), 3));
-        // Cut to 8 with Settings; Bluetooth doesn't count.
-        let all = r#"{"drawer_tiles":["exit","wifi","ssh","dark_mode","orientation","refresh","transfer","sleep","report","settings"]}"#;
-        assert_eq!(
-            read(all)?,
-            [
-                Tile::Exit,
-                Tile::Wifi,
-                Tile::Ssh,
-                Tile::DarkMode,
-                Tile::Orientation,
-                Tile::Refresh,
-                Tile::Transfer,
-                Tile::Settings
-            ]
-        );
-        // The tiles not always shown don't count toward the eight.
-        let device_tiles = r#"{"drawer_tiles":["exit","wifi","ssh","dark_mode","bluetooth","orientation","page_animation","swap_page_buttons","sync","refresh","transfer","sleep"]}"#;
-        assert_eq!(
-            read(device_tiles)?,
-            [
-                Tile::Exit,
-                Tile::Wifi,
-                Tile::Ssh,
-                Tile::DarkMode,
-                Tile::Bluetooth,
-                Tile::Orientation,
-                Tile::PageAnimation,
-                Tile::SwapPageButtons,
-                Tile::Sync,
-                Tile::Refresh,
-                Tile::Transfer,
-                Tile::Settings
-            ]
-        );
+        // Every tile fits: the eleven every device shows are under the cap,
+        // and the four only some show don't count toward it.
+        let all = serde_json::to_string(&serde_json::json!({ "drawer_tiles": Tile::ALL }))?;
+        assert_eq!(read(&all)?, Tile::ALL);
         Ok(())
+    }
+    /// A language adds its layout once, in the keyboard's order, and never
+    /// removes one; a language without a layout leaves the list alone.
+    #[test]
+    fn a_language_adds_its_keyboard_layout() {
+        use KeyboardLayout::{Ar, No, Ru, Sv};
+        let mut s = Settings { keyboard_layouts: vec![Ar], ..Default::default() };
+        let mut chose = |code| {
+            s.set_language(code);
+            (s.language.clone(), s.keyboard_layouts.clone())
+        };
+        assert_eq!(chose("ru"), ("ru".into(), vec![Ru, Ar]));
+        assert_eq!(chose("ru"), ("ru".into(), vec![Ru, Ar]), "once");
+        assert_eq!(chose("en"), ("en".into(), vec![Ru, Ar]), "English adds none, removes none");
+        assert_eq!(chose("hy"), ("hy".into(), vec![Ru, Ar]), "no Armenian layout");
+        assert_eq!(chose("nb-NO"), ("nb-NO".into(), vec![No, Ru, Ar]));
+        assert_eq!(chose("fi"), ("fi".into(), vec![No, Sv, Ru, Ar]));
     }
     #[test]
     fn keyboard_layouts_default_to_english_and_read_forgivingly() -> Result<()> {
@@ -870,6 +938,7 @@ mod tests {
             (settings.typography.size_pt, settings.typography.alignment),
             (11.0, crate::document::Alignment::Book)
         );
+        assert_eq!(settings.typography.paragraph_spacing, 60, "the gap Spaced always had");
         let json = serde_json::to_string(&settings)?;
         assert!(!json.contains("footer") && !json.contains(r#""margins":2"#), "{json}");
         let mut restored: Settings = serde_json::from_str(&json)?;
@@ -910,6 +979,7 @@ mod tests {
             (settings.page_flash, settings.tap_zones, settings.bookmark_corner, settings.rtl_page_turns),
             (0, TapZones::Standard, true, true)
         );
+        assert!(settings.reading_mark);
         assert_eq!((settings.home_recent_books, settings.home_reading_stats), (true, true));
         settings.page_flash = 6;
         settings.tap_zones = TapZones::Mirrored;
@@ -983,6 +1053,48 @@ mod tests {
         let json = serde_json::to_string(&migrated)?;
         assert!(json.contains(r#""page_numbers":"book""#), "{json}");
         assert_eq!(load(&json)?.page_numbers(), PageNumbers::Book);
+        Ok(())
+    }
+    #[test]
+    fn language_normalizes_and_falls_back_across_persisted_formats() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.json");
+
+        // Missing field defaults to "en".
+        std::fs::write(&path, "{}")?;
+        assert_eq!(read_settings(&path).unwrap().language, "en");
+
+        // Canonical and legacy region/case aliases normalize via Settings::normalize().
+        for (raw, expected) in [
+            ("en", "en"),
+            ("ru", "ru"),
+            ("RU", "ru"),
+            ("ru-RU", "ru"),
+            ("ru_RU", "ru"),
+            ("en-US", "en"),
+            ("xx", "en"),
+            ("", "en"),
+        ] {
+            std::fs::write(&path, format!(r#"{{"language":{raw:?}}}"#))?;
+            let mut loaded = read_settings(&path)?;
+            loaded.normalize();
+            assert_eq!(loaded.language, expected, "{raw:?}");
+        }
+
+        // Invalid JSON field types fall back to "en" while keeping valid neighbors.
+        for bad in [r#"{"language":null,"page_flash":5}"#, r#"{"language":7,"page_flash":5}"#] {
+            std::fs::write(&path, bad)?;
+            let loaded = read_settings(&path).unwrap();
+            assert_eq!(loaded.language, "en", "{bad}");
+            assert_eq!(loaded.page_flash, 5, "{bad}");
+        }
+
+        // Round-trip.
+        let saved = Settings { language: "ru".into(), ..Settings::default() };
+        let json = serde_json::to_string(&saved)?;
+        assert!(json.contains(r#""language":"ru""#), "{json}");
+        std::fs::write(&path, json)?;
+        assert_eq!(read_settings(&path).unwrap().language, "ru");
         Ok(())
     }
 }

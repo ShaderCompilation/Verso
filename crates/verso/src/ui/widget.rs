@@ -18,6 +18,7 @@ pub struct DrawCx<'a> {
     pub text: &'a mut TextRenderer,
     pub icons: &'a mut IconRenderer,
     pub theme: &'a Theme,
+    pub l10n: crate::i18n::L10n,
     pub battery: Option<crate::platform::Battery>,
     hints: &'a mut Vec<Update>,
 }
@@ -28,9 +29,22 @@ impl<'a> DrawCx<'a> {
         text: &'a mut TextRenderer,
         icons: &'a mut IconRenderer,
         theme: &'a Theme,
+        l10n: crate::i18n::L10n,
         hints: &'a mut Vec<Update>,
     ) -> Self {
-        Self { canvas, text, icons, theme, hints, battery: None }
+        Self { canvas, text, icons, theme, l10n, hints, battery: None }
+    }
+
+    /// `new` in English, for tests that draw a widget or screen alone.
+    #[cfg(test)]
+    pub fn english(
+        canvas: &'a mut Canvas,
+        text: &'a mut TextRenderer,
+        icons: &'a mut IconRenderer,
+        theme: &'a Theme,
+        hints: &'a mut Vec<Update>,
+    ) -> Self {
+        Self::new(canvas, text, icons, theme, crate::i18n::L10n::english(), hints)
     }
 
     /// Asks for `mode` wherever `rect` changed in this frame (see `ui::damage`).
@@ -97,7 +111,7 @@ impl<'a> DrawCx<'a> {
 
     pub fn battery(&mut self, rect: Rect) {
         if let Some(battery) = self.battery {
-            let label = format!("{}%{}", battery.percent, if battery.charging { " · Charging" } else { "" });
+            let label = battery_text(self.l10n, battery);
             self.line(&label, self.theme.caption, rect, HAlign::Right);
         }
     }
@@ -162,6 +176,15 @@ const BATTERY_GAP_MM: f32 = 0.8;
 
 fn battery_label(battery: crate::platform::Battery) -> String {
     format!("{}%", battery.percent.min(100))
+}
+
+fn battery_text(l10n: crate::i18n::L10n, battery: crate::platform::Battery) -> String {
+    let percent = battery.percent.min(100);
+    if battery.charging {
+        l10n.fmt("battery-level-charging", &[("percent", percent.into())])
+    } else {
+        l10n.fmt("battery-level", &[("percent", percent.into())])
+    }
 }
 
 /// Tracks a finger on something you can tap.
@@ -268,7 +291,7 @@ mod tests {
             let mut canvas = Canvas::new(800, t.top_bar as u32);
             canvas.fill(PAPER);
             let (mut text, mut icons, mut hits) = (TextRenderer::new(), IconRenderer::default(), vec![]);
-            let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hits);
+            let mut cx = DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hits);
             cx.battery = battery;
             cx.battery_indicator(rect);
             canvas.gray_data().to_vec()

@@ -8,78 +8,103 @@ const ON_SUB: u8 = 0xdd;
 impl TopDrawer {
     /// The look and labels of a tile. Transfer uses concise labels when tiles
     /// are narrow.
-    pub fn tile_view(&self, tile: Tile) -> (TileState, Icon, &'static str, Cow<'static, str>) {
+    pub fn tile_view(&self, tile: Tile, l10n: L10n) -> (TileState, Icon, Cow<'static, str>, Cow<'static, str>) {
         let narrow = self.tiles.len() >= 6;
         match tile {
             Tile::Wifi => {
                 let (state, sub) = match (self.net.wifi_pending, self.net.wifi) {
-                    (Some(true), _) => (TileState::Pending, "Turning on…"),
-                    (Some(false), _) => (TileState::Pending, "Turning off…"),
+                    (Some(true), _) => (TileState::Pending, l10n.t("drawer-turning-on")),
+                    (Some(false), _) => (TileState::Pending, l10n.t("drawer-turning-off")),
                     // Automatic mode: "On" only for the reader's own hold.
-                    (None, Some(true)) if self.net.wifi_auto && !self.net.wifi_manual => (TileState::On, "Auto"),
-                    (None, Some(true)) => (TileState::On, "On"),
-                    (None, Some(false)) if self.net.wifi_auto => (TileState::Off, "Auto"),
-                    (None, Some(false)) => (TileState::Off, "Off"),
-                    (None, None) if self.net.probing => (TileState::Off, "Checking…"),
-                    (None, None) => (TileState::Off, "Unknown"),
+                    (None, Some(true)) if self.net.wifi_auto && !self.net.wifi_manual => {
+                        (TileState::On, l10n.t("drawer-auto"))
+                    }
+                    (None, Some(true)) => (TileState::On, l10n.t("drawer-on")),
+                    (None, Some(false)) if self.net.wifi_auto => (TileState::Off, l10n.t("drawer-auto")),
+                    (None, Some(false)) => (TileState::Off, l10n.t("drawer-off")),
+                    (None, None) if self.net.probing => (TileState::Off, l10n.t("drawer-checking")),
+                    (None, None) => (TileState::Off, l10n.t("drawer-unknown")),
                 };
-                (state, tile.icon(), "Wi-Fi", sub.into())
+                (state, tile.icon(), "Wi-Fi".into(), sub)
             }
             Tile::Bluetooth => {
                 let (state, sub) = match (self.net.bluetooth_pending, self.net.bluetooth) {
-                    (Some(true), _) => (TileState::Pending, "Turning on…"),
-                    (None, Some(true)) => (TileState::On, "On"),
+                    (Some(true), _) => (TileState::Pending, l10n.t("drawer-turning-on")),
+                    (None, Some(true)) => (TileState::On, l10n.t("drawer-on")),
                     // Turning off shows as off at once: the firmware can take
                     // 20 s over it, and a failure turns the tile back on.
-                    (Some(false), _) | (None, _) => (TileState::Off, "Off"),
+                    (Some(false), _) | (None, _) => (TileState::Off, l10n.t("drawer-off")),
                 };
-                (state, tile.icon(), "Bluetooth", sub.into())
+                (state, tile.icon(), "Bluetooth".into(), sub)
             }
             Tile::Ssh => {
                 let (state, sub) = match self.net.ssh_pending {
-                    Some(true) => (TileState::Pending, "Starting…".into()),
-                    Some(false) => (TileState::Pending, "Stopping…".into()),
-                    None if self.net.ssh.running => (TileState::On, format!("On · :{}", ssh::PORT).into()),
-                    None if self.net.ssh.unavailable.is_some() => (TileState::Off, "Unavailable".into()),
-                    None => (TileState::Off, "Off".into()),
+                    Some(true) => (TileState::Pending, l10n.t("drawer-starting")),
+                    Some(false) => (TileState::Pending, l10n.t("drawer-stopping")),
+                    None if self.net.ssh.running => {
+                        (TileState::On, format!("{} · :{}", l10n.t("drawer-on"), ssh::PORT).into())
+                    }
+                    None if self.net.ssh.unavailable.is_some() => (TileState::Off, l10n.t("drawer-unavailable")),
+                    None => (TileState::Off, l10n.t("drawer-off")),
                 };
-                (state, tile.icon(), "SSH", sub)
+                (state, tile.icon(), "SSH".into(), sub)
             }
             Tile::DarkMode => {
-                let (state, sub) = if self.dark { (TileState::On, "On") } else { (TileState::Off, "Off") };
-                (state, tile.icon(), "Dark mode", sub.into())
+                let (state, sub) = if self.dark {
+                    (TileState::On, l10n.t("drawer-on"))
+                } else {
+                    (TileState::Off, l10n.t("drawer-off"))
+                };
+                (state, tile.icon(), l10n.t("tile-dark-mode"), sub)
             }
             Tile::Orientation => {
                 let icon = if self.orientation.is_landscape() { Icon::Landscape } else { Icon::Portrait };
                 let (state, sub) = match self.auto_rotate {
-                    Some(AutoRotate::Off) => (TileState::Off, "Locked"),
-                    Some(AutoRotate::All) => (TileState::On, "Auto"),
-                    Some(mode) => (TileState::On, mode.label()),
-                    None => (TileState::Off, orientation_name(self.orientation, false)),
+                    Some(AutoRotate::Off) => (TileState::Off, l10n.t("drawer-locked")),
+                    Some(AutoRotate::All) => (TileState::On, l10n.t("drawer-auto")),
+                    Some(mode) => (TileState::On, format::auto_rotate_label(mode, l10n)),
+                    None => (TileState::Off, orientation_name(self.orientation, false, l10n)),
                 };
-                (state, icon, "Orientation", sub.into())
+                (state, icon, l10n.t("tile-orientation"), sub)
             }
-            Tile::Refresh => (TileState::Off, tile.icon(), "Refresh", "Clear screen".into()),
-            Tile::Transfer if narrow => (TileState::Off, tile.icon(), "Transfer", "Web app".into()),
-            Tile::Transfer => (TileState::Off, tile.icon(), "Wi-Fi transfer", "Books & files".into()),
-            Tile::Settings => (TileState::Off, tile.icon(), "Settings", "All options".into()),
-            Tile::Sleep => (TileState::Off, tile.icon(), "Sleep", "Now".into()),
+            Tile::Refresh => (TileState::Off, tile.icon(), l10n.t("tile-refresh"), l10n.t("drawer-clear-screen")),
+            Tile::Transfer if narrow => {
+                (TileState::Off, tile.icon(), l10n.t("tile-transfer-short"), l10n.t("drawer-web-app"))
+            }
+            Tile::Transfer => (TileState::Off, tile.icon(), l10n.t("tile-transfer"), l10n.t("drawer-books-files")),
+            Tile::Settings => (TileState::Off, tile.icon(), l10n.t("tile-settings"), l10n.t("drawer-all-options")),
+            Tile::Sleep => (TileState::Off, tile.icon(), l10n.t("tile-sleep"), l10n.t("drawer-now")),
             Tile::Exit => {
-                (TileState::Off, tile.icon(), "Exit", format!("To {}", crate::platform::device_name()).into())
+                let dev = crate::platform::device_name();
+                let sub = l10n.fmt("drawer-to-device", &[("device", dev.into())]);
+                (TileState::Off, tile.icon(), l10n.t("tile-exit"), sub.into())
             }
-            Tile::Report => (TileState::Off, tile.icon(), "Report", "Problem report".into()),
-            Tile::About => (TileState::Off, tile.icon(), "About", "RAM & CPU".into()),
+            Tile::Report => (TileState::Off, tile.icon(), l10n.t("tile-report"), l10n.t("drawer-problem-report")),
+            Tile::About => (TileState::Off, tile.icon(), l10n.t("tile-about"), l10n.t("drawer-ram-cpu")),
             Tile::PageAnimation => {
-                let (state, sub) =
-                    if self.page_animation == Some(true) { (TileState::On, "On") } else { (TileState::Off, "Off") };
-                (state, tile.icon(), "Animation", sub.into())
+                let (state, sub) = if self.page_animation == Some(true) {
+                    (TileState::On, l10n.t("drawer-on"))
+                } else {
+                    (TileState::Off, l10n.t("drawer-off"))
+                };
+                (state, tile.icon(), l10n.t("drawer-tile-animation"), sub)
             }
             Tile::SwapPageButtons => {
-                let (state, sub) =
-                    if self.swap_page_buttons == Some(true) { (TileState::On, "On") } else { (TileState::Off, "Off") };
-                (state, tile.icon(), "Swap keys", sub.into())
+                let (state, sub) = if self.swap_page_buttons == Some(true) {
+                    (TileState::On, l10n.t("drawer-on"))
+                } else {
+                    (TileState::Off, l10n.t("drawer-off"))
+                };
+                (state, tile.icon(), l10n.t("drawer-tile-swap-keys"), sub)
             }
-            Tile::Sync => (TileState::Off, tile.icon(), "Sync", "Now".into()),
+            Tile::Sync => (TileState::Off, tile.icon(), l10n.t("drawer-tile-sync"), l10n.t("drawer-now")),
+            // What a tap does, as every other tile's sub-label says what its
+            // tap does; a tap explains itself in the toast it raises.
+            Tile::Screenshot => {
+                let secs = super::SCREENSHOT_DELAY.as_secs();
+                let sub = l10n.fmt("drawer-in-seconds", &[("seconds", secs.into())]);
+                (TileState::Off, tile.icon(), l10n.t("tile-screenshot"), sub.into())
+            }
         }
     }
 
@@ -134,7 +159,7 @@ impl TopDrawer {
             if title_right > title_x {
                 cx.line(&book.title, t.button, Rect::new(title_x, s.y, title_right - title_x, s.h), HAlign::Left);
             }
-            if let (Some(note_rect), Some(note)) = (self.layout.ssh_note, self.net_note()) {
+            if let (Some(note_rect), Some(note)) = (self.layout.ssh_note, self.net_note(cx.l10n)) {
                 cx.line(&format!("SSH · {note}"), t.caption.gray(INK2), note_rect, HAlign::Left);
             }
             return;
@@ -146,7 +171,7 @@ impl TopDrawer {
             cx.line(clock, style, Rect::new(x, s.y, (right - x).max(0), s.h), HAlign::Left);
             x += cx.text.width(clock, style).ceil() as i32 + t.mm(2.4);
         }
-        if let Some(net) = self.net_note()
+        if let Some(net) = self.net_note(cx.l10n)
             && x < right
         {
             cx.line(&net, t.caption.gray(INK2), Rect::new(x, s.y, right - x, s.h), HAlign::Left);
@@ -154,7 +179,7 @@ impl TopDrawer {
     }
 
     /// The SSH address beside the clock, while the server runs.
-    pub(super) fn net_note(&self) -> Option<String> {
+    pub(super) fn net_note(&self, l10n: L10n) -> Option<String> {
         let ssh = &self.net.ssh;
         if !ssh.running {
             return None;
@@ -162,20 +187,23 @@ impl TopDrawer {
         Some(match (&ssh.hostname, &ssh.address) {
             (Some(host), Some(ip)) => format!("{host}.local · {ip}"),
             (None, Some(ip)) => ip.clone(),
-            _ if self.net.wifi == Some(false) => "Wi-Fi is off".to_owned(),
-            _ => "Waiting for Wi-Fi…".to_owned(),
+            _ if self.net.wifi == Some(false) => l10n.t("drawer-wifi-off").into_owned(),
+            _ => l10n.t("drawer-waiting-wifi").into_owned(),
         })
     }
 
     fn draw_sliders(&self, cx: &mut DrawCx) {
         let t = cx.theme;
         let wide = self.screen.w > self.screen.h;
-        let rows = [(Icon::Sun, "Light", &self.light), (Icon::Flame, "Warmth", &self.warmth)];
+        let rows = [
+            (Icon::Sun, cx.l10n.t("drawer-light"), &self.light),
+            (Icon::Flame, cx.l10n.t("drawer-warmth"), &self.warmth),
+        ];
         for ((icon, label, slider), row) in rows.into_iter().zip(&self.layout.sliders) {
             let Some(slider) = slider else { continue };
             let parts = row_parts(t, *row, wide);
             cx.icon(icon, parts.icon, t.mm(3.7), INK);
-            cx.line(label, t.body, parts.label, HAlign::Left);
+            cx.line(&label, t.body, parts.label, HAlign::Left);
             slider.draw(cx);
             let value = format!("{}", slider.value.round() as i32);
             cx.line(&value, t.small.weight(Weight::SemiBold).gray(INK2), parts.value, HAlign::Right);
@@ -186,13 +214,14 @@ impl TopDrawer {
         let t = cx.theme;
         let r = &self.rotation;
         r.back.draw(cx);
-        cx.line("Rotation", t.button, r.title, HAlign::Left);
+        cx.line(&cx.l10n.t("drawer-rotation"), t.button, r.title, HAlign::Left);
         let style = t.small.gray(INK2);
-        let h = cx.text.measure(rotation_picker::HINT, style, Some(r.hint.w as f32)).1.ceil() as i32;
-        cx.paragraph(rotation_picker::HINT, style, Rect { h, ..r.hint }, HAlign::Left);
+        let hint = rotation_picker::hint(cx.l10n);
+        let h = cx.text.measure(&hint, style, Some(r.hint.w as f32)).1.ceil() as i32;
+        cx.paragraph(&hint, style, Rect { h, ..r.hint }, HAlign::Left);
         r.picker.draw(cx);
         if let Some((modes, label)) = &r.auto {
-            cx.line(rotation_picker::AUTO, t.body, *label, HAlign::Left);
+            cx.line(&rotation_picker::auto(cx.l10n), t.body, *label, HAlign::Left);
             modes.draw(cx);
         }
     }
@@ -201,7 +230,7 @@ impl TopDrawer {
         let t = cx.theme;
         let (tile, press) = &self.tiles[i];
         let Some(&rect) = self.layout.tiles.get(i) else { return };
-        let (state, icon, mut title, mut sub) = self.tile_view(*tile);
+        let (state, icon, mut title, mut sub) = self.tile_view(*tile, cx.l10n);
         let pressed = press.is_down() && state != TileState::Pending;
         // Pressed tiles invert, like buttons.
         let dark = (state == TileState::On) != pressed;
@@ -219,14 +248,14 @@ impl TopDrawer {
         let title_style = t.small.weight(Weight::SemiBold).gray(ink);
         let sub_style = t.caption.gray(sub_gray);
         let inner = rect.w - 2 * t.mm(1.2);
-        if *tile == Tile::Transfer && cx.text.width(title, title_style) > inner as f32 {
-            (title, sub) = ("Transfer", "Web app".into());
+        if *tile == Tile::Transfer && cx.text.width(&title, title_style) > inner as f32 {
+            (title, sub) = (cx.l10n.t("tile-transfer-short"), cx.l10n.t("drawer-web-app"));
         }
         if *tile == Tile::Report && cx.text.width(&sub, sub_style) > inner as f32 {
-            sub = "Problems".into();
+            sub = cx.l10n.t("drawer-problems");
         }
         if *tile == Tile::Orientation && self.auto_rotate.is_none() && cx.text.width(&sub, sub_style) > inner as f32 {
-            sub = orientation_name(self.orientation, true).into();
+            sub = orientation_name(self.orientation, true, cx.l10n);
         }
         let icon_size = t.mm(3.9);
         let gap = t.mm(0.7);
@@ -237,7 +266,7 @@ impl TopDrawer {
         let x = rect.x + t.mm(1.2);
         cx.icon(icon, Rect::new(rect.x, y, rect.w, icon_size), icon_size, ink);
         y += icon_size + gap;
-        cx.line(title, title_style, Rect::new(x, y, inner, title_h), HAlign::Center);
+        cx.line(&title, title_style, Rect::new(x, y, inner, title_h), HAlign::Center);
         y += title_h;
         cx.line(&sub, sub_style, Rect::new(x, y, inner, sub_h), HAlign::Center);
         if pressed {
@@ -247,13 +276,13 @@ impl TopDrawer {
 }
 
 /// The Orientation tile's subtitle; `short` for narrow tiles (6" portrait).
-pub(super) fn orientation_name(o: Orientation, short: bool) -> &'static str {
+pub(super) fn orientation_name(o: Orientation, short: bool, l10n: L10n) -> Cow<'static, str> {
     match o {
-        Orientation::Portrait => "Portrait",
-        Orientation::Landscape => "Landscape",
-        Orientation::PortraitFlipped if short => "Flipped",
-        Orientation::PortraitFlipped => "Upside down",
-        Orientation::LandscapeFlipped if short => "Left",
-        Orientation::LandscapeFlipped => "Landscape left",
+        Orientation::Portrait => l10n.t("orientation-portrait"),
+        Orientation::Landscape => l10n.t("orientation-landscape"),
+        Orientation::PortraitFlipped if short => l10n.t("orientation-flipped"),
+        Orientation::PortraitFlipped => l10n.t("orientation-upside-down"),
+        Orientation::LandscapeFlipped if short => l10n.t("orientation-left"),
+        Orientation::LandscapeFlipped => l10n.t("orientation-landscape-left"),
     }
 }

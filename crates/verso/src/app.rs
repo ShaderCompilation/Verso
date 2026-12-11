@@ -29,6 +29,7 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Toast;
 
 mod drawer;
+mod screenshot;
 pub use drawer::Services;
 
 const DARK_SWITCH_WAIT: Duration = Duration::from_millis(500);
@@ -120,6 +121,10 @@ pub struct App {
     orientation_request: Option<Orientation>,
     /// A saved interface font to apply; see `prepare_rebuild`.
     ui_font_request: Option<Option<crate::store::UiFont>>,
+    /// A saved language to show; see `prepare_rebuild`.
+    language_request: bool,
+    /// The language the screens were built in (`Store::l10n` when they were).
+    l10n: crate::i18n::L10n,
     /// Auto-rotate's latest turn, waiting while a finger is down or a book
     /// is being laid out.
     turn: Option<Orientation>,
@@ -143,6 +148,13 @@ pub struct App {
     /// The drawer's Sync tile sent *Sync now* and waits for the answer
     /// with this id.
     syncing: Option<u64>,
+    /// `screenshot()` asked: the next drawn frame copies the canvas (after
+    /// a dark-mode switch, if one holds frames back).
+    screenshot_pending: bool,
+    /// The save of the last copy, on its own thread.
+    screenshot: Option<screenshot::Saving>,
+    /// A delayed capture (the Screenshot tile's tap) fires at this time.
+    screenshot_due: Option<Instant>,
 }
 
 impl App {
@@ -186,6 +198,8 @@ impl App {
             orientation: Orientation::Portrait,
             orientation_request: None,
             ui_font_request: None,
+            language_request: false,
+            l10n: crate::i18n::L10n::default(),
             turn: None,
             relayout_blocked: false,
             services: None,
@@ -195,11 +209,15 @@ impl App {
             sleep_request: false,
             report: None,
             syncing: None,
+            screenshot_pending: false,
+            screenshot: None,
+            screenshot_due: None,
         }
     }
 
     /// Gives the app what the Top Drawer needs. Without it the drawer stays closed.
     pub fn set_services(&mut self, services: Services) {
+        self.l10n = services.store.l10n();
         self.services = Some(services);
     }
 
@@ -242,6 +260,7 @@ impl App {
         let mut cx = EventCx {
             theme: &self.theme,
             screen: self.canvas.bounds(),
+            l10n: self.l10n,
             now: Instant::now(),
             battery: self.battery,
             toast: &mut self.toast,
@@ -311,15 +330,28 @@ impl App {
             return None;
         }
         (self.orientation_request, self.turn) = (None, None);
+        // The new screens read the saved language (see `prepare_rebuild`).
+        self.take_language();
         Some((orientation, state))
     }
 
-    /// Saves the screens and applies a saved interface font (a screen
-    /// returned `Action::UiFont`), with what they showed so `rebuild` can
-    /// build the same in the new font. A failed save leaves it pending like
-    /// `prepare_orientation`.
+    /// Saves the screens and applies a saved interface font or language (a
+    /// screen returned `Action::UiFont` or `Action::Language`), with what
+    /// they showed so `rebuild` can build the same in the new font or
+    /// language. A failed save leaves it pending like `prepare_orientation`.
+    ///
+    /// This is the only place the shown language changes: screens take it
+    /// when they're built and never re-sync it. A language change waits
+    /// while the exit prompt or a notice is up (they aren't rebuilt), and
+    /// drops a toast already shown in the old language.
     pub fn prepare_rebuild(&mut self) -> Option<RelayoutState> {
-        if self.relayout_blocked || self.ui_font_request.is_none() {
+        let saved = self.services.as_ref().map_or(self.l10n, |s| s.store.l10n());
+        if self.language_request && saved == self.l10n {
+            // Switched back before the rebuild, or saved again unchanged.
+            self.language_request = false;
+        }
+        let language_waits = self.language_request && (self.exit_prompt.is_some() || !self.notices.is_empty());
+        if self.relayout_blocked || language_waits || (self.ui_font_request.is_none() && !self.language_request) {
             return None;
         }
         let state = self.relayout_state();
@@ -327,9 +359,27 @@ impl App {
             self.relayout_blocked = true;
             return None;
         }
-        let font = self.ui_font_request.take()?;
-        self.set_ui_font(font.as_ref());
+        if let Some(font) = self.ui_font_request.take() {
+            self.set_ui_font(font.as_ref());
+        }
+        self.take_language();
         Some(state)
+    }
+
+    /// Shows the saved language from here on, for the screens about to be
+    /// built in it; a toast in the old language goes.
+    fn take_language(&mut self) {
+        if !std::mem::take(&mut self.language_request) {
+            return;
+        }
+        if let Some(services) = &self.services {
+            let saved = services.store.l10n();
+            if saved != self.l10n {
+                log::info!("interface language: {}", saved.code());
+                self.l10n = saved;
+                self.toast = None;
+            }
+        }
     }
 
     /// A held auto-rotate turn may happen now. The exit prompt and notices
@@ -354,7 +404,7 @@ impl App {
         });
         if let Err(e) = saved {
             log::error!("saving auto-rotate: {e:#}");
-            self.toast = Some(Toast::new("Couldn't save auto-rotate", None, Instant::now()));
+            self.toast = Some(Toast::new(self.l10n.t("toast-save-auto-rotate-failed"), None, Instant::now()));
             self.needs_redraw = true;
             return false;
         }
@@ -431,7 +481,7 @@ impl App {
             self.commit_dark_switch(dark);
         }
         self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
-        self.close_drawer();
+        self.drop_drawer();
         for s in &mut self.stack {
             if let Err(e) = s.on_quit() {
                 log::error!("before turning the screen: {e:#}");
@@ -487,7 +537,7 @@ impl App {
         assert!(!self.stack.is_empty(), "relayout needs at least one screen");
         if self.usb_prompt.is_some() {
             self.usb_prompt =
-                Some(Box::new(crate::screens::prompts::UsbPrompt::new(&self.theme, self.canvas.bounds())));
+                Some(Box::new(crate::screens::prompts::UsbPrompt::new(&self.theme, self.canvas.bounds(), self.l10n)));
         }
         self.toast_touch = false;
         self.touch_down = false;
@@ -581,7 +631,7 @@ impl App {
         self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
         self.toast = None;
         self.toast_touch = false;
-        self.exit_prompt = Some(ExitPrompt::new(&self.theme, self.canvas.bounds(), ssh));
+        self.exit_prompt = Some(ExitPrompt::new(&self.theme, self.canvas.bounds(), ssh, self.l10n));
         self.needs_redraw = true;
     }
 
@@ -602,6 +652,7 @@ impl App {
             return Vec::new();
         }
         self.needs_redraw = false;
+        let screenshot = std::mem::take(&mut self.screenshot_pending);
 
         let mut forced = std::mem::take(&mut self.forced);
         if !self.touch_down {
@@ -617,6 +668,10 @@ impl App {
         // Nothing draws over a kept canvas, so diffing it would find nothing:
         // only forced refreshes (a pressed cover's cleanup) go out.
         if keeps && !overlays && !self.kept_dirty {
+            // The kept canvas is the frame on screen; drawing would blank it.
+            if screenshot {
+                self.start_screenshot(screenshot::Shot::of(&self.canvas));
+            }
             let updates = damage::plan(&damage::Tiles::clean(bounds), bounds, &[], RefreshMode::Ui, &forced);
             self.remember_fast_debt(&updates);
             log::trace!("frame: canvas kept, {} update(s)", updates.len());
@@ -649,8 +704,10 @@ impl App {
         self.kept_dirty = keeps && overlays;
         let mut hints = Vec::new();
         self.text.trim_glyphs();
+        let shot;
         {
-            let mut cx = DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, &self.theme, &mut hints);
+            let mut cx =
+                DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, &self.theme, self.l10n, &mut hints);
             cx.battery = self.battery;
             if let Some(screen) = self.stack.last_mut() {
                 screen.draw(&mut cx);
@@ -667,9 +724,15 @@ impl App {
             if let Some(prompt) = &self.exit_prompt {
                 prompt.draw(&mut cx);
             }
+            // Before the toast layer, so this frame's toast isn't in the shot.
+            // A kept canvas under an overlay can still hold an earlier toast.
+            shot = screenshot.then(|| screenshot::Shot::of(cx.canvas));
             if let Some(toast) = &self.toast {
                 self.toast_rect = toast.draw(&mut cx);
             }
+        }
+        if let Some(shot) = shot {
+            self.start_screenshot(shot);
         }
         let drawn = draw_started.elapsed();
 
@@ -783,6 +846,11 @@ impl App {
             if g.ends_touch() {
                 self.toast_touch = false;
                 if matches!(g, Gesture::Tap(_)) {
+                    // Only the countdown's own toast cancels it; another toast
+                    // is just dismissed.
+                    if self.shows_countdown() {
+                        self.screenshot_due = None;
+                    }
                     self.toast = None;
                     self.needs_redraw = true;
                 }
@@ -855,7 +923,7 @@ impl App {
         let idle = self.stack.last().filter(|s| s.has_idle_work()).map(|_| Instant::now());
         let drawer = self.drawer.as_ref().and_then(TopDrawer::deadline);
         let dark = self.dark_pending.map(|(_, due)| due);
-        [screen, idle, drawer, self.toast.as_ref().map(|t| t.until), self.wake_cleanup, dark]
+        [screen, idle, drawer, self.toast.as_ref().map(|t| t.until), self.wake_cleanup, dark, self.screenshot_due]
             .into_iter()
             .flatten()
             .min()
@@ -882,6 +950,11 @@ impl App {
             self.forced.push(Update { rect, mode: RefreshMode::Ui });
             self.needs_redraw = true;
         }
+        // Fire before the toast expires, so the shot frame has neither
+        // toast nor drawer.
+        if self.screenshot_due.is_some_and(|due| now >= due) {
+            self.screenshot();
+        }
         if self.toast.as_ref().is_some_and(|t| now >= t.until) {
             self.toast = None;
             self.needs_redraw = true;
@@ -900,6 +973,8 @@ impl App {
     pub fn busy(&self) -> bool {
         self.dark_pending.is_some()
             || self.report.is_some()
+            || self.screenshot.is_some()
+            || self.screenshot_due.is_some()
             || self.stack.last().is_some_and(|s| s.busy())
             || self.net.as_ref().is_some_and(|n| n.busy())
     }
@@ -922,6 +997,7 @@ impl App {
         }
         self.sync_drawer();
         self.finish_report();
+        self.finish_screenshot();
         self.finish_sync();
         self.with_screen(|screen, cx| {
             screen.on_background(cx);
@@ -957,7 +1033,7 @@ impl App {
             && let Err(e) = crate::platform::ssh::stop()
         {
             log::error!("stopping SSH on exit: {e:#}");
-            self.refuse_exit("Couldn't stop SSH. Try again or choose Exit.".into());
+            self.refuse_exit(self.l10n.t("exit-stop-ssh-failed").into_owned());
             return false;
         }
         true
@@ -1017,9 +1093,11 @@ impl App {
     pub fn on_sleep_refused(&mut self, why: SleepRefusal) {
         let downloading = self.services.as_ref().is_some_and(|s| s.store.updates().keeping_awake());
         let message = match why {
-            SleepRefusal::KeptAwake if downloading => "Can't sleep while an update downloads".into(),
-            SleepRefusal::KeptAwake => "Can't sleep while Keep awake is on".into(),
-            SleepRefusal::Failed => format!("Couldn't put the {} to sleep", crate::platform::device_name()),
+            SleepRefusal::KeptAwake if downloading => self.l10n.t("sleep-refused-downloading").into_owned(),
+            SleepRefusal::KeptAwake => self.l10n.t("sleep-refused-kept-awake").into_owned(),
+            SleepRefusal::Failed => {
+                self.l10n.fmt("sleep-refused-failed", &[("device", crate::platform::device_name().into())])
+            }
         };
         self.toast = Some(Toast::new(message, None, Instant::now()));
         self.needs_redraw = true;
@@ -1031,10 +1109,10 @@ impl App {
         let Some(result) = self.report.as_ref().and_then(crate::report::Building::finished) else { return };
         self.report = None;
         let message = match result {
-            Ok(filename) => format!("Report saved: {filename}"),
+            Ok(filename) => self.l10n.fmt("report-saved", &[("name", filename.into())]),
             Err(e) => {
                 log::error!("creating problem report: {e:#}");
-                "Couldn't create problem report".to_owned()
+                self.l10n.t("report-failed").into_owned()
             }
         };
         self.toast = Some(Toast::new(message, None, Instant::now()));
@@ -1044,7 +1122,12 @@ impl App {
     pub fn on_sleep(&mut self) {
         // Cancel captures before dropping raw touch state, including overlays.
         self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
-        self.close_drawer();
+        self.drop_drawer();
+        // The requested frame never drew; the wake frame is a different screen.
+        self.screenshot_pending = false;
+        // `end_countdown` drops the pill too: `Instant` doesn't advance across
+        // suspend, so it would otherwise linger after waking.
+        self.end_countdown();
         if let Some((dark, _)) = self.dark_pending.take() {
             self.canvas.set_dark(dark);
         }
@@ -1131,7 +1214,7 @@ impl App {
         let top = bounds.y + (bounds.h - title_h - gap - authors_h).max(0) / 2;
         let x = bounds.x + (bounds.w - w) / 2;
         let mut hints = Vec::new();
-        let mut cx = DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, t, &mut hints);
+        let mut cx = DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, t, self.l10n, &mut hints);
         cx.paragraph(title, title_style, Rect::new(x, top, w, title_h), HAlign::Center);
         if !authors.is_empty() {
             cx.paragraph(authors, authors_style, Rect::new(x, top + title_h + gap, w, authors_h), HAlign::Center);
@@ -1177,7 +1260,8 @@ impl App {
             self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
         }
         self.usb_prompt = connected.then(|| {
-            Box::new(crate::screens::prompts::UsbPrompt::new(&self.theme, self.canvas.bounds())) as Box<dyn Screen>
+            Box::new(crate::screens::prompts::UsbPrompt::new(&self.theme, self.canvas.bounds(), self.l10n))
+                as Box<dyn Screen>
         });
         self.needs_redraw = true;
         true
@@ -1229,6 +1313,7 @@ impl App {
         let mut cx = EventCx {
             theme: &self.theme,
             screen: self.canvas.bounds(),
+            l10n: self.l10n,
             now: Instant::now(),
             battery: self.battery,
             toast: &mut self.toast,
@@ -1274,16 +1359,17 @@ impl App {
             }
             Action::Orientation(o) => self.lock_orientation(o),
             Action::DarkMode(dark) => self.switch_dark(dark),
-            Action::DarkRefresh(dark) => {
-                self.dark_refresh_request = Some(dark);
-                if self.dark_mode() {
-                    self.refresh_all(RefreshMode::Full);
-                }
-            }
+            // Only the waveforms change, from the next frame: the pixels on
+            // screen stay right, so nothing flashes.
+            Action::DarkRefresh(dark) => self.dark_refresh_request = Some(dark),
             Action::AutoRotate(mode) => self.auto_rotate_changed(mode),
             Action::UiFont(font) => {
                 self.relayout_blocked = false;
                 self.ui_font_request = Some(font);
+            }
+            Action::Language => {
+                self.relayout_blocked = false;
+                self.language_request = true;
             }
             Action::OpenTopDrawer => self.open_drawer(),
             Action::OpenSettings(page) => self.open_settings(page),

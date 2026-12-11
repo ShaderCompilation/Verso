@@ -3,7 +3,7 @@
 //! Reading statistics ride the same FIFO, best effort: a failed write is
 //! logged and retried at the next barrier, never reported. Their derived
 //! files wait until the queue is idle, after the barrier's acknowledgement.
-use super::{BookState, BookWrite, Store};
+use super::{BookState, BookWrite, HiddenSection, ReadingMark, Store};
 use crate::stats::{Sitting, Title, store::Finish, store::Recorder};
 use crate::{
     document::Position, document::pdf::PdfView, library::language::DetectedLanguage, platform::Waker,
@@ -18,9 +18,22 @@ pub struct Presented {
     pub position: Position,
     pub page: usize,
     pub progress: u32,
+    /// Raw text progress when `progress` holds main progress that differs from it.
+    pub raw_progress: Option<u32>,
+    /// The book's left-out Contents entries, when ones that no longer
+    /// resolve were dropped: they go with the next position save.
+    pub hidden_sections: Option<Vec<HiddenSection>>,
     /// The book's reading speed, when it has samples.
     pub speed: Option<ReadingSpeed>,
     pub at: u64,
+}
+/// Something chosen for the book in the lookup card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Choice {
+    /// The dictionary set to look words up in.
+    DictionarySet(String),
+    /// The Wikipedia edition, by language code.
+    WikipediaLanguage(String),
 }
 /// A change to the book's reading status made in the reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +70,16 @@ enum Command {
     Title(Title),
     /// A PDF's view, crop and contrast, in order with positions.
     PdfView(PdfView),
+    /// A lookup card choice, in order with positions; the sender gets the
+    /// write's result, which the reader shows.
+    Choice(Choice, mpsc::Sender<Result<()>>),
+    /// Whether marked non-linear notes are left out of progress for this book,
+    /// in order with positions.
+    HideNotes(bool),
+    /// The Contents entries left out of progress, in order with positions.
+    HiddenSections(Vec<HiddenSection>),
+    /// The temporary mid-page reading mark, in order with positions.
+    ReadingMark(Option<ReadingMark>),
     Flush(mpsc::Sender<Result<()>>),
     Stop,
 }
@@ -87,6 +110,18 @@ trait Backend: Send + 'static {
     fn pdf_view(&mut self, _view: &PdfView) -> Result<()> {
         Ok(())
     }
+    fn choice(&mut self, _choice: &Choice) -> Result<()> {
+        Ok(())
+    }
+    fn hide_notes(&mut self, _hide: bool) -> Result<()> {
+        Ok(())
+    }
+    fn hidden_sections(&mut self, _sections: &[HiddenSection]) -> Result<()> {
+        Ok(())
+    }
+    fn reading_mark(&mut self, _mark: Option<&ReadingMark>) -> Result<()> {
+        Ok(())
+    }
 }
 struct StoreBackend {
     store: Store,
@@ -104,12 +139,17 @@ struct StoreBackend {
     /// bring it back, so they stop.
     removed: bool,
     stats: Recorder,
+    /// The user guide (`crate::guide`): its own state is kept, but nothing
+    /// derived about it (Home, the opened order, statistics, the global
+    /// reading speed, the finished status).
+    guide: bool,
 }
 impl StoreBackend {
     fn new(store: Store, id: String) -> Self {
         let stats = Recorder::new(store.root(), id.clone());
         let opened_at = store.book_saves();
-        Self { store, id, fresh_open: true, home_dirty: false, cached: None, opened_at, removed: false, stats }
+        let guide = crate::guide::is(&id);
+        Self { store, id, fresh_open: true, home_dirty: false, cached: None, opened_at, removed: false, stats, guide }
     }
     /// The book's state to change and write back while the returned lock is
     /// held, so no external write lands in between (`Store::lock_books`).
@@ -155,14 +195,15 @@ impl Backend for StoreBackend {
         result?;
         // Update Home on the first presented save of an open session so this
         // book becomes the resume book; routine page turns defer Home until Flush.
-        if self.fresh_open {
-            if let Some((state, _)) = &self.cached {
+        if std::mem::replace(&mut self.fresh_open, false) {
+            if let Some((state, _)) = &self.cached
+                && !self.guide
+            {
                 self.store.sync_home(&self.id, state);
             }
-            self.fresh_open = false;
             self.home_dirty = false;
         } else {
-            self.home_dirty = true;
+            self.home_dirty = !self.guide;
         }
         Ok(())
     }
@@ -184,6 +225,9 @@ impl Backend for StoreBackend {
         }
     }
     fn seed(&mut self, speed: &ReadingSpeed) -> Result<()> {
+        if self.guide {
+            return Ok(());
+        }
         self.store.save_reading_speed(speed)
     }
     fn language(&mut self, detected: &DetectedLanguage) -> Result<()> {
@@ -206,7 +250,33 @@ impl Backend for StoreBackend {
         state.pdf = Some(view.clone());
         self.write(state, generation, lock)
     }
+    fn choice(&mut self, choice: &Choice) -> Result<()> {
+        let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
+        match choice {
+            Choice::DictionarySet(set) => state.dictionary_set = Some(set.clone()),
+            Choice::WikipediaLanguage(code) => state.wikipedia_language = Some(code.clone()),
+        }
+        self.write(state, generation, lock)
+    }
+    fn hide_notes(&mut self, hide: bool) -> Result<()> {
+        let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
+        state.hide_notes = Some(hide);
+        self.write(state, generation, lock)
+    }
+    fn hidden_sections(&mut self, sections: &[HiddenSection]) -> Result<()> {
+        let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
+        state.hidden_sections = sections.to_vec();
+        self.write(state, generation, lock)
+    }
+    fn reading_mark(&mut self, mark: Option<&ReadingMark>) -> Result<()> {
+        let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
+        state.reading_mark = mark.cloned();
+        self.write(state, generation, lock)
+    }
     fn status(&mut self, status: Status) -> Result<()> {
+        if self.guide {
+            return Ok(());
+        }
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         let old = state.clone();
         let changed = match status {
@@ -236,6 +306,9 @@ impl Backend for StoreBackend {
         Ok(())
     }
     fn stats(&mut self, sittings: &[Sitting]) -> Result<()> {
+        if self.guide {
+            return Ok(());
+        }
         self.stats.write_sessions(sittings)?;
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         let mut stats = state.stats.take().unwrap_or_default();
@@ -283,7 +356,15 @@ fn retry(backend: &mut impl Backend, failed: &mut Option<Presented>, failed_stat
 fn coalesce(mut c: Command, rx: &mpsc::Receiver<Command>, pending: &mut Option<Command>) -> Command {
     while matches!(c, Command::Save(_)) {
         match rx.try_recv() {
-            Ok(next @ Command::Save(_)) => c = next,
+            // A dropped save's pruned Contents list goes with the one kept.
+            Ok(Command::Save(mut next)) => {
+                if let Command::Save(dropped) = &mut c
+                    && next.hidden_sections.is_none()
+                {
+                    next.hidden_sections = dropped.hidden_sections.take();
+                }
+                c = Command::Save(next);
+            }
             Ok(next) => {
                 *pending = Some(next);
                 break;
@@ -411,6 +492,32 @@ impl Writer {
                                 log::warn!("saving the PDF view: {e:#}");
                             }
                         }
+                        Command::Choice(choice, done) => {
+                            let _ = done.send(backend.choice(&choice));
+                        }
+                        // Best effort: without it the book opens with its previous switch value.
+                        Command::HideNotes(hide) => {
+                            if let Err(e) = backend.hide_notes(hide) {
+                                log::warn!("saving the hide-notes switch: {e:#}");
+                            }
+                        }
+                        // Best effort: without it the book opens with its previous sections.
+                        Command::HiddenSections(sections) => {
+                            // A failed save's pruned list is older: its retry
+                            // must not write it over this one.
+                            if let Some(p) = &mut failed {
+                                p.hidden_sections = None;
+                            }
+                            if let Err(e) = backend.hidden_sections(&sections) {
+                                log::warn!("saving the sections left out of progress: {e:#}");
+                            }
+                        }
+                        // Best effort: temporary mid-page reading mark.
+                        Command::ReadingMark(mark) => {
+                            if let Err(e) = backend.reading_mark(mark.as_ref()) {
+                                log::warn!("saving the reading mark: {e:#}");
+                            }
+                        }
                         Command::Stop => {
                             write_stats(&mut backend, &mut failed_stats, Vec::new());
                             if let Err(e) = retry(&mut backend, &mut failed, &mut failed_status) {
@@ -465,6 +572,25 @@ impl Writer {
     pub fn save_pdf_view(&self, view: PdfView) {
         let _ = self.tx.send(Command::PdfView(view));
     }
+    /// Saves a lookup card choice after the positions before it, and waits
+    /// for the write. A removed book stays removed.
+    pub fn save_choice(&self, choice: Choice) -> Result<()> {
+        let (done, result) = mpsc::channel();
+        self.tx.send(Command::Choice(choice, done)).context("position worker stopped")?;
+        result.recv().context("position worker stopped before saving")?
+    }
+    /// Queues the book's leave-notes-out-of-progress switch; nothing waits for it.
+    pub fn save_hide_notes(&self, hide: bool) {
+        let _ = self.tx.send(Command::HideNotes(hide));
+    }
+    /// Queues the book's left-out Contents entries; nothing waits for them.
+    pub fn save_hidden_sections(&self, sections: Vec<HiddenSection>) {
+        let _ = self.tx.send(Command::HiddenSections(sections));
+    }
+    /// Queues the book's temporary mid-page reading mark; nothing waits for it.
+    pub fn save_reading_mark(&self, mark: Option<ReadingMark>) {
+        let _ = self.tx.send(Command::ReadingMark(mark));
+    }
     pub fn drain(&self) -> impl Iterator<Item = Result<()>> + '_ {
         self.results.try_iter()
     }
@@ -489,7 +615,15 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
     fn presented(page: usize) -> Presented {
-        Presented { position: Position(format!("page-{page}")), page, progress: 1234, speed: None, at: 42 }
+        Presented {
+            position: Position(format!("page-{page}")),
+            page,
+            progress: 1234,
+            raw_progress: None,
+            hidden_sections: None,
+            speed: None,
+            at: 42,
+        }
     }
     #[test]
     fn slow_writes_leave_submission_free_and_barrier_waits_for_every_save_in_order() {
@@ -637,6 +771,109 @@ mod tests {
         drop(writer);
     }
     #[test]
+    fn hide_notes_switch_keeps_its_order_between_page_saves() -> Result<()> {
+        let (entered, started) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        let events = Arc::new(Mutex::new(Vec::<String>::new()));
+        struct Probe {
+            entered: mpsc::Sender<usize>,
+            gate: mpsc::Receiver<()>,
+            events: Arc<Mutex<Vec<String>>>,
+        }
+        impl Backend for Probe {
+            fn save(&mut self, p: &Presented) -> Result<()> {
+                let _ = self.entered.send(p.page);
+                self.gate.recv().unwrap();
+                self.events.lock().unwrap().push(format!("save:{}", p.page));
+                Ok(())
+            }
+            fn hide_notes(&mut self, hide: bool) -> Result<()> {
+                self.events.lock().unwrap().push(format!("hide_notes:{hide}"));
+                Ok(())
+            }
+        }
+        let writer = Writer::start_backend(Waker::new(|| {}), Probe { entered, gate, events: events.clone() });
+        writer.save(presented(1))?;
+        assert_eq!(started.recv().unwrap(), 1);
+        writer.save(presented(2))?;
+        writer.save(presented(3))?;
+        writer.save_hide_notes(true);
+        writer.save(presented(4))?;
+        writer.save(presented(5))?;
+        let waiter = std::thread::spawn(move || {
+            writer.flush().unwrap();
+            writer
+        });
+        release.send(()).unwrap();
+        assert_eq!(started.recv().unwrap(), 3);
+        release.send(()).unwrap();
+        assert_eq!(started.recv().unwrap(), 5);
+        release.send(()).unwrap();
+        let writer = waiter.join().unwrap();
+        assert_eq!(*events.lock().unwrap(), vec!["save:1", "save:3", "hide_notes:true", "save:5"]);
+        drop(writer);
+
+        // Through StoreBackend, the switch and raw_progress survive a following page save.
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let writer = Writer::new(store.clone(), "book".into(), Waker::new(|| {}));
+        writer.save(presented(1))?;
+        writer.save_hide_notes(true);
+        writer.save(Presented { progress: 5000, raw_progress: Some(4000), ..presented(2) })?;
+        writer.flush()?;
+        let saved = store.book("book");
+        assert_eq!(
+            (saved.page, saved.hide_notes, saved.progress, saved.raw_progress),
+            (2, Some(true), 5000, Some(4000))
+        );
+
+        // The left-out sections too, and a pruned list riding on a save that
+        // a later save replaces before it is written.
+        let section = |position: &str| HiddenSection { position: position.into(), level: 1 };
+        writer.save_hidden_sections(vec![section("a"), section("b")]);
+        writer.save(presented(3))?;
+        writer.flush()?;
+        assert_eq!(
+            (store.book("book").page, store.book("book").hidden_sections),
+            (3, vec![section("a"), section("b")])
+        );
+        let (tx, commands) = mpsc::channel();
+        tx.send(Command::Save(presented(5))).unwrap();
+        let first = Presented { hidden_sections: Some(vec![section("a")]), ..presented(4) };
+        let Command::Save(kept) = coalesce(Command::Save(first), &commands, &mut None) else { panic!("a save") };
+        assert_eq!((kept.page, kept.hidden_sections), (5, Some(vec![section("a")])));
+
+        // A failed save's pruned list, retried at Flush, doesn't overwrite a
+        // list the reader saved after it.
+        struct Flaky {
+            fails: usize,
+            sections: Arc<Mutex<Vec<HiddenSection>>>,
+        }
+        impl Backend for Flaky {
+            fn save(&mut self, p: &Presented) -> Result<()> {
+                if self.fails > 0 {
+                    self.fails -= 1;
+                    anyhow::bail!("disk full");
+                }
+                if let Some(sections) = &p.hidden_sections {
+                    *self.sections.lock().unwrap() = sections.clone();
+                }
+                Ok(())
+            }
+            fn hidden_sections(&mut self, sections: &[HiddenSection]) -> Result<()> {
+                *self.sections.lock().unwrap() = sections.to_vec();
+                Ok(())
+            }
+        }
+        let sections = Arc::new(Mutex::new(Vec::new()));
+        let writer = Writer::start_backend(Waker::new(|| {}), Flaky { fails: 1, sections: sections.clone() });
+        writer.save(Presented { hidden_sections: Some(vec![section("a")]), ..presented(1) })?;
+        writer.save_hidden_sections(vec![section("a"), section("b")]);
+        writer.flush()?;
+        assert_eq!(*sections.lock().unwrap(), [section("a"), section("b")]);
+        Ok(())
+    }
+    #[test]
     fn routine_ok_saves_do_not_wake_ui_while_error_and_recovery_do() {
         let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let wakes_bg = wakes.clone();
@@ -689,7 +926,8 @@ mod tests {
         writer.save_language(DetectedLanguage { code: "fr".into(), reliable: true, version: 1 });
         let seen = crate::koreader::Seen { modified: 7, position: Position("/k".into()) };
         writer.save_seen(seen.clone());
-        let sync_seen = crate::sync::Seen { timestamp: 9, device_id: "PHONE".into(), position: None };
+        let sync_seen =
+            crate::sync::Seen { timestamp: 9, device_id: "PHONE".into(), position: None, ..Default::default() };
         writer.save_sync_seen(sync_seen.clone());
         let view = PdfView { view: crate::document::pdf::View::Columns, crop: false, ..PdfView::default() };
         writer.save_pdf_view(view.clone());
@@ -803,6 +1041,8 @@ mod tests {
             position: Position(format!("page-{page}")),
             page,
             progress,
+            raw_progress: None,
+            hidden_sections: None,
             speed: None,
             at,
         };
@@ -829,11 +1069,16 @@ mod tests {
         store.save_books(&[("other".into(), BookState::default())], &mut |_, _| {});
         writer.flush()?;
         assert_eq!(store.home_summary().unwrap().resume().unwrap().status.progress, 2000);
+        // A lookup card choice keeps the position.
+        writer.save_choice(Choice::DictionarySet("french".into()))?;
+        let saved = store.book(&book.id);
+        assert_eq!((saved.dictionary_set.as_deref(), saved.progress), (Some("french"), 2000));
         // A delete (from the web app) under an open book isn't undone by its
         // later saves.
         store.remove_book(&book.id)?;
         writer.save(turn(3, 3000, 102))?;
         writer.save_language(DetectedLanguage { code: "fr".into(), reliable: true, version: 1 });
+        writer.save_choice(Choice::WikipediaLanguage("fr".into()))?;
         writer.flush()?;
         assert!(!store.book_path(&book.id).exists());
         // Also when the delete comes before the session's first save.
@@ -842,6 +1087,57 @@ mod tests {
         writer.save(turn(1, 1000, 103))?;
         writer.flush()?;
         assert!(!store.book_path("other").exists());
+        Ok(())
+    }
+    #[test]
+    fn the_guide_keeps_its_place_and_changes_nothing_else() -> Result<()> {
+        use crate::stats::{Dated, Day, Totals};
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().to_path_buf();
+        let store = Store::at(root.clone());
+        // A library book with Home, the opened order and statistics on disk.
+        let book = crate::library::selection_tests::book(5);
+        store.select_home_book(&book);
+        let writer = Writer::new(store.clone(), book.id.clone(), Waker::new(|| {}));
+        writer.save(presented(3))?;
+        writer.flush()?;
+        drop(writer);
+        // Every file but the guide's own record.
+        fn files(dir: &std::path::Path, out: &mut std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    files(&path, out);
+                } else {
+                    out.insert(path.clone(), std::fs::read(&path).unwrap());
+                }
+            }
+        }
+        let others = || {
+            let mut out = std::collections::BTreeMap::new();
+            files(&root, &mut out);
+            out.remove(&store.book_path(crate::guide::ID));
+            out
+        };
+        let before = others();
+        let writer = Writer::new(store.clone(), crate::guide::ID.into(), Waker::new(|| {}));
+        writer.stats_title(Title { title: "Verso User Guide".into(), authors: String::new() });
+        writer.seed(ReadingSpeed { chars_per_sec: 20.0, samples: 50 });
+        let day = Day::parse("2026-11-24").unwrap();
+        let sitting = Sitting {
+            key: 0,
+            dated: Some(Dated { day, start: day.start(0) + 3600, end: day.start(0) + 4200, tz_offset_mins: 0 }),
+            totals: Totals { secs: 600, pages: 10, chars: 0, timed_secs: 0 },
+        };
+        writer.save(presented(8))?;
+        writer.stats(vec![sitting]);
+        writer.save(presented(9))?;
+        writer.status(Status::Finished(500));
+        writer.flush()?;
+        drop(writer);
+        assert_eq!(others(), before, "Home, the opened order, statistics and the reading speed are unchanged");
+        let state = store.book(crate::guide::ID);
+        assert_eq!((state.position.0.as_str(), state.finished, state.stats.is_none()), ("page-9", false, true));
         Ok(())
     }
 }

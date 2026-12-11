@@ -79,6 +79,23 @@ pub mod waveform;
 pub use waveform::{DarkPictures, DarkRefresh, TurnDirection};
 pub mod wifi;
 
+/// A Wi-Fi, Bluetooth or SSH switch that failed, shown as a toast.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetError {
+    WifiOff,
+    WifiOn,
+    /// The Bluetooth thread didn't start.
+    BluetoothSwitch,
+    BluetoothOn,
+    BluetoothOff,
+    /// The Wi-Fi and SSH thread didn't start.
+    WifiOrSsh,
+    /// Turning Wi-Fi off stopped at SSH, which wouldn't stop.
+    SshStopWifiLeftOn,
+    SshStart,
+    SshStop,
+}
+
 /// How an area of the e-ink screen should be refreshed. The app states its
 /// intent; each backend picks the matching waveform. Ordered from weakest to
 /// strongest: when areas overlap, the stronger mode wins.
@@ -241,6 +258,15 @@ pub fn device_name() -> &'static str {
 
 static DEVICE_NAME: OnceLock<&'static str> = OnceLock::new();
 
+/// Whose releases this device takes: the manifest it reads and the platform
+/// its signature must name. A Kobo or Tolino build takes the Kobo's, a
+/// Kindle build the Kindle's; the simulator takes its preset's, so a Kobo
+/// preset checks the Kobo's releases.
+pub fn release_platform() -> verso_update::Platform {
+    let kobo = if cfg!(feature = "desktop") { device_name() != "Kindle" } else { cfg!(feature = "kobo") };
+    if kobo { verso_update::Platform::Kobo } else { verso_update::Platform::Kindle }
+}
+
 /// Called once, before anything shows text; a later call is ignored.
 #[cfg_attr(feature = "kindle", allow(dead_code))] // the build's default is right
 fn set_device_name(name: &'static str) {
@@ -345,6 +371,9 @@ pub enum Event {
     Quit,
     /// `Platform::request_sleep` didn't put the device to sleep.
     SleepRefused(SleepRefusal),
+    /// The simulator's key for an in-app screenshot.
+    #[cfg(feature = "desktop")]
+    Screenshot,
 }
 
 /// What a wakeup of a backend's shared waker delivers. `wakes`: how many

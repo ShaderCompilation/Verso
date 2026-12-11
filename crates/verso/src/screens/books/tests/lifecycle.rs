@@ -58,7 +58,12 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     // same Library page, with a new generation.
     store.save_book(
         &id,
-        &BookState { position: crate::document::Position("chapter-3".into()), progress: 2500, ..Default::default() },
+        &BookState {
+            position: crate::document::Position("chapter-3".into()),
+            progress: 2500,
+            raw_progress: Some(2000),
+            ..Default::default()
+        },
     )?;
     let mut books = browsing_books(&t, portrait, worker.clone(), store.clone());
     with_cx(&t, portrait, |cx| {
@@ -87,10 +92,12 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     let mut books = rebuilt(&state, Rc::new(recording));
     assert_eq!(books.open_book_id(), Some(id.as_str()));
     let open = commands.try_iter().find_map(|c| match c {
-        Command::Open { generation, layout, position, .. } => Some((generation, layout.width, position)),
+        Command::Open { generation, layout, position, progress, .. } => {
+            Some((generation, layout.width, position, progress))
+        }
         _ => None,
     });
-    assert_eq!(open, Some((2, 1696, crate::document::Position("chapter-3".into()))));
+    assert_eq!(open, Some((2, 1696, crate::document::Position("chapter-3".into()), 2000)));
     with_cx(&t, landscape, |cx| books.returned(cx));
     assert!(books.is_in_library());
     assert_eq!(books.navigation.folder.as_ref(), Some(&nested));
@@ -126,8 +133,9 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     assert_eq!(after, RelayoutState { book_generation: state.book_generation + 1, ..state });
     drop(stack);
 
-    // An interface font change rebuilds onto the same Settings page and
-    // keeps the open book's reader: nothing is opened or laid out again.
+    // An interface font or language change rebuilds onto the same Settings
+    // page and keeps the open book's reader: nothing is opened or laid out
+    // again, and what the reader keeps up takes the new language.
     let (recording, commands) = Worker::recording_stub();
     let recording = Rc::new(recording);
     let mut books = browsing_books(&t, portrait, recording.clone(), store.clone());
@@ -135,17 +143,21 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     let list = crate::screens::settings::open_list(&t, portrait, &env);
     let (display, font) = (PageId::Display.open(&t, portrait, &env), PageId::InterfaceFont.open(&t, portrait, &env));
     let state = snapshot(&[&books, list.as_ref(), display.as_ref(), font.as_ref()]);
+    books.reader.as_mut().unwrap().show_search_bar(&t);
     books.on_quit()?;
     let kept = books.take_reader();
     assert!(kept.is_some() && books.reader.is_none());
     drop((books, list, display, font));
     let _ = commands.try_iter().count();
     let books = Books::with_library(&t, portrait, recording.clone(), store.clone(), Some(LibraryWorker::stub()));
-    let stack = relayout_stack_from(books, &state, &t, store.clone(), recording.waker(), net, kept);
+    store.update_settings(|s| s.language = "ru".into())?;
+    let mut stack = relayout_stack_from(books, &state, &t, store.clone(), recording.waker(), net, kept);
     let after = snapshot(&stack.iter().map(|s| s.as_ref()).collect::<Vec<_>>());
     assert_eq!(after, state, "the same pages and book, in the same generation");
     assert_eq!(after.settings.last(), Some(&SettingsScreen::Page(PageId::InterfaceFont)));
     assert!(!commands.try_iter().any(|c| matches!(c, Command::Open { .. } | Command::Layout { .. })));
+    let reader = stack[0].take_reader().expect("the kept reader").reader;
+    assert_eq!(reader.kept_text(), (crate::i18n::locale("ru"), Some("Все".to_owned())));
     drop(stack);
     std::fs::remove_dir_all(root)?;
     Ok(())
@@ -311,6 +323,7 @@ fn opened_changed_reorders_recently_read_with_grid_flash_and_defers_for_touch_an
         let mut cx = EventCx {
             theme: &t,
             screen,
+            l10n: L10n::default(),
             now: std::time::Instant::now(),
             toast: &mut toast,
             forced: &mut forced,
@@ -517,7 +530,7 @@ fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() ->
     b.path = path.clone();
     b.metadata = library::epub::read(&path)?;
     let id = b.id.clone();
-    covers::prepare_sleep(b, &store, 600, 800, false)?;
+    covers::prepare_sleep(b, &store, 600, 800, false, crate::store::SleepBackground::Black)?;
     b.path = root.join("source-book-removed.epub");
     books.set_book_state(id, BookState { last_opened: 10, ..Default::default() });
     books.home_view.continue_id = None;
@@ -525,6 +538,37 @@ fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() ->
     assert!(cover(&mut books));
     with_cx(&t, screen, |cx| books.toggle_search(cx));
     assert!(cover(&mut books));
+    // The setting names the cached cover: White prepares its own file,
+    // with white bars, and shows it. Until it is prepared, the other
+    // background's cover shows instead of the title. (The book's source
+    // is the removed path above, so prepare from the fixture again.)
+    books.index.books[0].path = path.clone();
+    covers::prepare_sleep(
+        &books.index.books[0].clone(),
+        &store,
+        600,
+        800,
+        false,
+        crate::store::SleepBackground::White,
+    )?;
+    books.index.books[0].path = root.join("source-book-removed.epub");
+    let white_path = covers::sleep_path(
+        &store,
+        &covers::key(&books.index.books[0], store.color_mode(), false),
+        600,
+        800,
+        false,
+        crate::store::SleepBackground::White,
+    );
+    store.update_settings(|s| s.sleep_cover_background = crate::store::SleepBackground::White)?;
+    assert!(cover(&mut books), "the white cover shows");
+    let Some(SleepArt::Cover(covers::CoverImage::Gray(white))) = books.sleep_art(600, 800) else {
+        panic!("the white sleep cover should be gray")
+    };
+    assert_eq!(white.get_pixel(0, 0)[0], 255, "the named cover's bars are white");
+    std::fs::remove_file(&white_path)?;
+    assert!(cover(&mut books), "the black cover covers until the white one is prepared");
+    assert!(covers::load_sleep(&white_path, 600, 800, store.color_mode()).is_err());
     // Without a cover that decodes, the title and authors.
     let b = &mut books.index.books[0];
     (b.metadata.cover, b.path) = (None, root.join("gone.epub"));
@@ -553,7 +597,7 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
     b.path = path.clone();
     b.metadata = library::epub::read(&path)?;
     let book = b.clone();
-    covers::prepare_sleep(&book, &store, 600, 800, false)?;
+    covers::prepare_sleep(&book, &store, 600, 800, false, crate::store::SleepBackground::Black)?;
     books.set_book_state(book.id.clone(), BookState { last_opened: 10, ..Default::default() });
     books.home_view.continue_id = None;
     // Prepared pictures: uniform grays, one that doesn't decode.
@@ -563,10 +607,10 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
     for (name, gray) in [("a.png", 7), ("b.png", 9)] {
         let path = cache.join(name);
         image::GrayImage::from_pixel(600, 800, image::Luma([gray])).save(&path)?;
-        ready.push(Ready { name: name.into(), path });
+        ready.push(Ready { name: name.into(), thumb: PathBuf::new(), path });
     }
     std::fs::write(cache.join("bad.png"), "not a png")?;
-    let bad = Ready { name: "bad.png".into(), path: cache.join("bad.png") };
+    let bad = Ready { name: "bad.png".into(), path: cache.join("bad.png"), thumb: PathBuf::new() };
     let shown = |books: &mut Books| match books.sleep_art(600, 800) {
         Some(SleepArt::Picture(sleep::Picture { image: covers::CoverImage::Gray(img), alpha: None }, _)) => {
             match img.as_raw()[..] {
@@ -582,6 +626,15 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
     };
     let show = |books: &mut Books, show, list: &[Ready]| {
         store.update_settings(|s| (s.sleep_show, s.sleep_order) = (show, SleepOrder::InOrder)).unwrap();
+        books.library.set_sleep_pictures(Pictures { ready: list.to_vec(), skipped: 0 });
+        let _ = std::fs::remove_file(cache.join(sleep::LAST));
+    };
+    let show_selected = |books: &mut Books, show, list: &[Ready]| {
+        store
+            .update_settings(|s| {
+                (s.sleep_show, s.sleep_order, s.sleep_picture) = (show, SleepOrder::Selected, Some("b.png".into()));
+            })
+            .unwrap();
         books.library.set_sleep_pictures(Pictures { ready: list.to_vec(), skipped: 0 });
         let _ = std::fs::remove_file(cache.join(sleep::LAST));
     };
@@ -601,6 +654,30 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
         // No ready pictures, or one that doesn't load: the cover.
         for list in [&[][..], std::slice::from_ref(&bad)] {
             show(&mut books, setting, list);
+            books.reader = None;
+            assert_eq!(shown(&mut books), "cover", "{setting:?}");
+            books.open_book(book.clone(), &t);
+            assert_eq!(shown(&mut books), "cover", "{setting:?}");
+        }
+    }
+    // Selected shows the named picture where pictures show at all, and
+    // leaves LAST unwritten; an empty list, one without the named b.png,
+    // and one whose named picture doesn't load all fall back to the cover.
+    // Present the InOrder table's last pick first, as a real sleep would,
+    // so its pending name isn't written from under Selected.
+    books.after_sleep_present();
+    let bad_b = Ready { name: "b.png".into(), path: bad.path.clone(), thumb: bad.thumb.clone() };
+    for (setting, expected) in table {
+        show_selected(&mut books, setting, &ready);
+        books.reader = None;
+        let home = shown(&mut books);
+        books.open_book(book.clone(), &t);
+        let reading = shown(&mut books);
+        assert_eq!([home, reading], expected.map(|cell| if cell == "a" { "b" } else { cell }), "{setting:?}");
+        books.after_sleep_present();
+        assert!(!cache.join(sleep::LAST).exists(), "LAST is not written for Selected");
+        for list in [&[][..], std::slice::from_ref(&bad), std::slice::from_ref(&bad_b)] {
+            show_selected(&mut books, setting, list);
             books.reader = None;
             assert_eq!(shown(&mut books), "cover", "{setting:?}");
             books.open_book(book.clone(), &t);
@@ -783,7 +860,7 @@ fn a_missing_library_folder_offers_choose_folders_until_it_returns() -> anyhow::
     with_cx(&t, screen, |cx| books.open_library(cx));
     assert!(books.missing_shown() && !books.new_folder.enabled);
     let (mut canvas, mut text, mut icons) = renderers(screen.w, screen.h);
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     let choose = books.home_view.folders.rect();
     assert!(choose.y > books.grid.rect().y, "Choose folders sits under the message");
     with_cx(&t, screen, |cx| {
@@ -873,6 +950,7 @@ fn finding_notices_animate_dots_after_five_seconds_and_stop_when_done() -> anyho
         books.on_tick(&mut EventCx {
             theme: &t,
             screen,
+            l10n: L10n::default(),
             now,
             toast: &mut None,
             forced: &mut vec![],
@@ -896,7 +974,7 @@ fn finding_notices_animate_dots_after_five_seconds_and_stop_when_done() -> anyho
     // Drawing Home's Finding notice hints RefreshMode::Fast on the dot slot.
     let (mut canvas, mut text, mut icons) = renderers(screen.w, screen.h);
     let mut hints = Vec::new();
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
     assert!(hints.iter().any(|h| h.mode == RefreshMode::Fast));
 
     // Switching to empty Library while still scanning keeps animating dots and draws Fast hint.
@@ -905,7 +983,7 @@ fn finding_notices_animate_dots_after_five_seconds_and_stop_when_done() -> anyho
     assert!(tick(&mut books, anim_start + std::time::Duration::from_secs(1)));
     assert_eq!(books.scanning_dots.dots(), "..");
     hints.clear();
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
     assert!(hints.iter().any(|h| h.mode == RefreshMode::Fast));
 
     // Once scanning finishes, the finding notice and its timer stop.
@@ -1006,6 +1084,46 @@ fn complete_snapshot_fills_open_reader_next_book_and_relayout_keeps_it() -> anyh
     assert_eq!(rebuilt.reader.as_ref().unwrap().cached_next_book(), Some(&expected_next));
 
     drop(rebuilt);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn the_guide_reopens_by_path_and_stays_off_home_and_the_sleep_cover() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("guide")?;
+    // The Home book staged by the last library open stays staged: a staged
+    // guide would become the sleep cover the next pass prepares.
+    let staged = store.library().books[0].clone();
+    store.select_home_book(&staged);
+    let still_staged = || store.selected_home_book().map(|b| b.id) == Some(staged.id.clone());
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let worker = Rc::new(Worker::stub());
+    let mut books = Books::with_library(&t, screen, worker.clone(), store.clone(), Some(LibraryWorker::stub()));
+    books.open_guide(&t);
+    assert_eq!(books.open_book_id(), Some(crate::guide::ID));
+    assert_eq!(books.library.sleep_cover_book(), None, "the guide never becomes the sleep cover");
+    assert!(still_staged(), "the guide isn't staged for Home");
+    // A passcode wake saves the screens in the marker; the next start and a
+    // relayout both reopen the guide, which isn't in the library, by its path.
+    let mut state = RelayoutState::default();
+    books.relayout_state(&mut state);
+    let temp = tempfile::tempdir()?;
+    super::super::resume::save(temp.path(), &state)?;
+    let state = super::super::resume::take(temp.path()).unwrap();
+    assert_eq!(state.open_book.as_deref(), Some(crate::guide::ID));
+    books.on_quit()?;
+    drop(books);
+    let mut books = Books::with_library(&t, screen, worker, store.clone(), Some(LibraryWorker::stub()));
+    books.reopen_after_relayout(&state, &t, None);
+    assert_eq!(books.open_book_id(), Some(crate::guide::ID));
+    assert_eq!(books.library.sleep_cover_book(), None);
+    // Closing it leaves the opened order alone.
+    with_cx(&t, screen, |cx| books.returned(cx));
+    assert!(books.reader.is_none() && !books.opened_touched);
+    books.on_quit()?;
+    drop(books);
+    assert!(still_staged());
     std::fs::remove_dir_all(root)?;
     Ok(())
 }

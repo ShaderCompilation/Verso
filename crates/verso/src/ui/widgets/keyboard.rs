@@ -2,16 +2,19 @@
 //! It types in the layouts enabled in Settings → Display → Interface → Keyboard layouts
 //! (`Settings::keyboard_layouts`); the Globe key cycles them and is left
 //! out, its slot going to Space, when only one is enabled.
+use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 use crate::geom::Rect;
-use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
+use crate::gfx::{Family, HAlign, Icon, TextRenderer, TextStyle, Weight};
+use crate::i18n::L10n;
 use crate::platform::{RefreshMode, TextInput};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
+use crate::ui::widgets::button::shrink_to_fit;
 
 /// A layout the keyboard can type in, saved by its language code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -32,6 +35,22 @@ impl KeyboardLayout {
     /// Every layout, in the order the Globe key cycles them.
     pub const ALL: [KeyboardLayout; 9] =
         [Self::En, Self::De, Self::Da, Self::No, Self::Sv, Self::Ru, Self::Uk, Self::Ar, Self::He];
+
+    /// The layout for interface language `code` (a tag like `ru` or
+    /// `nb-NO`), None when Verso has none or it is English's.
+    pub fn for_language(code: &str) -> Option<Self> {
+        let base = code.split(['-', '_']).next().unwrap_or(code).to_ascii_lowercase();
+        Some(match base.as_str() {
+            "de" => Self::De,
+            "da" => Self::Da,
+            "nb" | "nn" | "no" => Self::No,
+            // The Swedish keys are the Finnish ones.
+            "sv" | "fi" => Self::Sv,
+            "ru" => Self::Ru,
+            "uk" => Self::Uk,
+            _ => return None,
+        })
+    }
 
     /// Its name on the Space key and in Settings.
     pub fn name(self) -> &'static str {
@@ -120,6 +139,7 @@ enum KeyFace {
     /// capital while Shift is on.
     Char,
     Icon(Icon),
+    Submit,
 }
 
 /// The character Shift gives `ch`: a one-character capital (so ß stays ß
@@ -170,7 +190,8 @@ impl Key {
         }
     }
 
-    fn draw(&self, cx: &mut DrawCx, shift: Shift) {
+    /// Draws the key; the submit key shows `submit` (`Keyboard::submit_label`).
+    fn draw(&self, cx: &mut DrawCx, shift: Shift, submit: &str) {
         let t = cx.theme;
         let (r, radius, border) = (self.rect, t.radius, t.border as f32);
         let pressed = self.press.is_down();
@@ -212,19 +233,21 @@ impl Key {
             }
         };
         let mut buf = [0; 4];
-        let label = match self.face {
+        let label: Cow<'_, str> = match self.face {
             KeyFace::Icon(icon) => {
                 let size = t.pt(10.5) as i32;
                 cx.icon(icon, r, size, fg);
                 return;
             }
-            KeyFace::Text(label) => label,
-            KeyFace::Char => self.char(shift).unwrap_or_default().encode_utf8(&mut buf),
+            KeyFace::Text(label) => Cow::Borrowed(label),
+            KeyFace::Char => Cow::Borrowed(self.char(shift).unwrap_or_default().encode_utf8(&mut buf)),
+            KeyFace::Submit => Cow::Borrowed(submit),
         };
+        let label = label.as_ref();
         let text = match style {
             KeyStyle::Letter => TextStyle::new(t.pt(10.5), Weight::Regular, Family::Sans).gray(fg),
             KeyStyle::Function | KeyStyle::Active => TextStyle::new(t.pt(9.5), Weight::Regular, Family::Sans).gray(fg),
-            KeyStyle::Primary => t.button.gray(fg),
+            KeyStyle::Primary => shrink_to_fit(cx.text, label, t.button, label_room(r, t)).gray(fg),
             KeyStyle::Space => t.small.gray(fg),
         };
         if caps_bar {
@@ -238,6 +261,11 @@ impl Key {
             cx.line(label, text, r.inset_xy(t.mm(0.8), 0), HAlign::Center);
         }
     }
+}
+
+/// The width a label has on key `r`.
+fn label_room(r: Rect, t: &Theme) -> i32 {
+    r.w - 2 * t.mm(0.8)
 }
 
 #[derive(Default)]
@@ -254,8 +282,8 @@ pub struct Keyboard {
     screen: Rect,
     keys: Vec<Key>,
     outside: bool,
-    /// The submit key's label; empty means "Search".
-    submit: &'static str,
+    /// The submit key's label; empty uses localized "Search".
+    submit: Cow<'static, str>,
 }
 
 impl Keyboard {
@@ -288,8 +316,8 @@ impl Keyboard {
     }
 
     /// Names the submit key (for example "Save"); call before `place`.
-    pub fn set_submit(&mut self, label: &'static str) {
-        self.submit = label;
+    pub fn set_submit(&mut self, label: impl Into<Cow<'static, str>>) {
+        self.submit = label.into();
     }
 
     pub fn place(&mut self, screen: Rect, t: &Theme) {
@@ -366,7 +394,6 @@ impl Keyboard {
         // Without Globe, Space takes its slot (5).
         let sym_label = if self.symbols { "ABC" } else { "123" };
         let lang_label = self.layout().name();
-        let submit_label = if self.submit.is_empty() { "Search" } else { self.submit };
         let mut bottom = vec![(0, 3, KeyFace::Text(sym_label), KeyStyle::Function, KeyAction::Symbols)];
         if self.has_globe() {
             bottom.push((3, 5, KeyFace::Icon(Icon::Globe), KeyStyle::Function, KeyAction::Language));
@@ -376,7 +403,7 @@ impl Keyboard {
             (space_start, 13, KeyFace::Text(lang_label), KeyStyle::Space, KeyAction::Char(' ')),
             (13, 15, KeyFace::Text("←"), KeyStyle::Function, KeyAction::Input(TextInput::Left)),
             (15, 17, KeyFace::Text("→"), KeyStyle::Function, KeyAction::Input(TextInput::Right)),
-            (17, 20, KeyFace::Text(submit_label), KeyStyle::Primary, KeyAction::Input(TextInput::Submit)),
+            (17, 20, KeyFace::Submit, KeyStyle::Primary, KeyAction::Input(TextInput::Submit)),
         ]);
         for (u0, u1, face, style, action) in bottom {
             self.add_key(u0, u1, 20, y, x0, w_span, key_h, gap, face, style, action);
@@ -547,9 +574,38 @@ impl Keyboard {
         }
         cx.fill(self.rect, PAPER);
         cx.hline(self.rect.y, self.rect.x, self.rect.right(), cx.theme.hairline, LINE);
+        let submit = self.submit_label(cx.text, cx.l10n, cx.theme);
         for key in &self.keys {
-            key.draw(cx, self.shift);
+            key.draw(cx, self.shift, &submit);
         }
+    }
+
+    /// The submit key's label: its own (or "Search"), shrunk as button labels
+    /// are; one that doesn't fit even then, as a long translation of "Save"
+    /// on a 6" screen, says "Done" instead.
+    fn submit_label(&self, text: &mut TextRenderer, l10n: L10n, t: &Theme) -> Cow<'_, str> {
+        let own = if self.submit.is_empty() { l10n.t("keyboard-search") } else { Cow::Borrowed(self.submit.as_ref()) };
+        let Some(room) = self.keys.iter().find(|k| matches!(k.face, KeyFace::Submit)).map(|k| label_room(k.rect, t))
+        else {
+            return own;
+        };
+        let fits = |text: &mut TextRenderer, s: &str| {
+            let style = shrink_to_fit(text, s, t.button, room);
+            text.width(s, style) <= room as f32
+        };
+        if fits(text, &own) { own } else { l10n.t("action-done") }
+    }
+
+    /// The submit key's label area and the width its label takes there, for
+    /// `screens/fit_tests.rs`.
+    #[cfg(test)]
+    pub fn submit_fit(&self, text: &mut TextRenderer, l10n: L10n, t: &Theme) -> (Rect, i32) {
+        let key = self.keys.iter().find(|k| matches!(k.face, KeyFace::Submit)).expect("placed with a submit key");
+        let room = label_room(key.rect, t);
+        let label = self.submit_label(text, l10n, t);
+        let style = shrink_to_fit(text, &label, t.button, room);
+        let needed = text.width(&label, style).ceil() as i32;
+        (Rect { w: room, ..key.rect.inset_xy(t.mm(0.8), 0) }, needed)
     }
 }
 
@@ -575,6 +631,11 @@ mod tests {
             KeyFace::Text(s) => Some(s.into()),
             KeyFace::Char => key.char(k.shift).map(String::from),
             KeyFace::Icon(_) => None,
+            KeyFace::Submit => Some(if k.submit.is_empty() {
+                crate::i18n::L10n::default().t("keyboard-search").into_owned()
+            } else {
+                k.submit.to_string()
+            }),
         }
     }
 

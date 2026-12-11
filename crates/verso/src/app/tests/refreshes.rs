@@ -225,7 +225,7 @@ fn stack_changes_invalidate_without_a_screen_request() {
 }
 
 #[test]
-fn dark_refresh_action_queues_platform_update_and_flashes_only_when_dark() {
+fn dark_refresh_action_queues_platform_update_without_flashing() {
     struct VariantScreen(DarkRefresh);
     impl Screen for VariantScreen {
         fn draw(&mut self, _: &mut DrawCx) {}
@@ -242,12 +242,12 @@ fn dark_refresh_action_queues_platform_update_and_flashes_only_when_dark() {
     tap(&mut app, Point::new(100, 100));
     assert_eq!(app.dark_refresh_request(), Some(full));
     assert_eq!(app.dark_refresh_request(), None);
-    assert!(app.frame().is_empty(), "light mode does not flash when switching dark refresh settings");
+    assert!(app.frame().is_empty(), "nor in light mode");
 
     app.set_dark(true);
     let driver = DarkRefresh { pictures: crate::platform::DarkPictures::Full, ..full };
     app.stack[0] = Box::new(VariantScreen(driver));
     tap(&mut app, Point::new(100, 100));
     assert_eq!(app.dark_refresh_request(), Some(driver));
-    assert_eq!(app.frame(), vec![Update { rect: Rect::new(0, 0, 600, 800), mode: RefreshMode::Full }]);
+    assert!(app.frame().is_empty(), "the next frame takes the new waveforms; nothing flashes");
 }

@@ -13,6 +13,7 @@
 //! `verso-dict-download`: the page only queues them and follows
 //! `Status::revision`. Counting the books' languages reads every book's
 //! state, so it runs on a short-lived thread.
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -24,8 +25,11 @@ use crate::dictionary::downloads::{Downloads, InstallError, Status, Step};
 use crate::dictionary::languages::{language_name, native_name, normalize_language};
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Weight};
+use crate::i18n::L10n;
 use crate::library::search::fold;
 use crate::platform::{TextInput, Waker};
+use crate::screens::format::{file_size, install_error_plain};
+use crate::screens::format::{language_label, language_name as localized_name};
 use crate::screens::update::{release_date, sheet};
 use crate::screens::{Action, EventCx, SEARCH_DEBOUNCE, Screen};
 use crate::store::Store;
@@ -35,12 +39,11 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{
     Button, ButtonKind, Keyboard, List, ListEvent, Pager, PagerEvent, Row, Sheet, TextField, TopBar,
 };
-use crate::update::file_size;
 
 /// Downloads of this many bytes or more warn first.
 pub const LARGE: u64 = 100_000_000;
-const BOOKS_HEADING: &str = "In your books’ languages";
-const OTHERS_HEADING: &str = "Other languages";
+const BOOKS_HEADING: &str = "get-dicts-heading-books";
+const OTHERS_HEADING: &str = "get-dicts-heading-others";
 
 /// Where a pack stands: from the catalog, `installed.json` and the queue.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,19 +76,19 @@ pub fn row_state(id: &str, offered: Option<&Pack>, status: &Status) -> RowState 
 }
 
 /// The state on the right of a row; nothing for a pack that's only offered.
-fn state_label(state: &RowState) -> Option<String> {
+fn state_label(state: &RowState, l10n: L10n) -> Option<String> {
     Some(match state {
         RowState::Available => return None,
-        RowState::Installed => "Installed".into(),
-        RowState::Update => "Update".into(),
-        RowState::Waiting => "Waiting".into(),
-        RowState::Working(Step::Preparing) => "Preparing…".into(),
+        RowState::Installed => l10n.t("get-dicts-state-installed").into_owned(),
+        RowState::Update => l10n.t("get-dicts-state-update").into_owned(),
+        RowState::Waiting => l10n.t("get-dicts-state-waiting").into_owned(),
+        RowState::Working(Step::Preparing) => l10n.t("get-dicts-state-preparing").into_owned(),
         RowState::Working(Step::Downloading { done, total }) => {
-            format!("Downloading {}%", done * 100 / (*total).max(1))
+            l10n.fmt("get-dicts-state-downloading", &[("percent", (done * 100 / (*total).max(1)).into())])
         }
-        RowState::Working(Step::Unpacking) => "Unpacking…".into(),
-        RowState::Working(Step::Installing) => "Installing…".into(),
-        RowState::Working(Step::Removing) => "Removing…".into(),
+        RowState::Working(Step::Unpacking) => l10n.t("get-dicts-state-unpacking").into_owned(),
+        RowState::Working(Step::Installing) => l10n.t("get-dicts-state-installing").into_owned(),
+        RowState::Working(Step::Removing) => l10n.t("get-dicts-state-removing").into_owned(),
     })
 }
 
@@ -95,22 +98,26 @@ pub fn is_large(pack: &Pack) -> bool {
 
 /// `German → English`, `German` for a monolingual dictionary,
 /// `English thesaurus`.
-pub fn languages(pack: &Pack) -> String {
+pub fn languages(pack: &Pack, l10n: L10n) -> String {
     let (from, to) = (&pack.languages.from, &pack.languages.to);
     match (from == to, pack.kind == "thesaurus") {
-        (true, true) => format!("{} thesaurus", language_name(from)),
-        (true, false) => language_name(from).to_owned(),
-        _ => format!("{} → {}", language_name(from), language_name(to)),
+        (true, true) => {
+            l10n.fmt("get-dicts-thesaurus", &[("language", localized_name(from, l10n).into_owned().into())])
+        }
+        (true, false) => language_label(from, l10n).into_owned(),
+        _ => format!("{} → {}", language_label(from, l10n), localized_name(to, l10n)),
     }
 }
 
 /// The words a pack is found by, folded: its name, the English and native
-/// names of its languages, their codes and the pair code (`de-en`).
-fn search_words(pack: &Pack) -> Vec<String> {
+/// names of its languages and their names in the interface language, their
+/// codes and the pair code (`de-en`).
+fn search_words(pack: &Pack, l10n: L10n) -> Vec<String> {
     let l = &pack.languages;
     let mut text = vec![pack.name.clone()];
     for code in [&l.from, &l.to] {
         text.push(language_name(code).to_owned());
+        text.push(localized_name(code, l10n).into_owned());
         text.extend(native_name(code).map(str::to_owned));
         text.push(code.clone());
     }
@@ -124,8 +131,8 @@ fn search_words(pack: &Pack) -> Vec<String> {
 }
 
 /// Every word typed starts one of the pack's words.
-pub fn matches(pack: &Pack, query: &str) -> bool {
-    let words = search_words(pack);
+pub fn matches(pack: &Pack, query: &str, l10n: L10n) -> bool {
+    let words = search_words(pack, l10n);
     fold(query)
         .split_whitespace()
         .map(|q| q.trim_matches(|c: char| !c.is_alphanumeric()))
@@ -145,16 +152,21 @@ pub enum Item {
 /// `book_languages` (most books first) under their heading, then the
 /// others A–Z by language. Without packs for the books' languages there
 /// are no headings.
-pub fn arrange(packs: &[Pack], book_languages: &[String], query: &str) -> Vec<Item> {
+pub fn arrange(packs: &[Pack], book_languages: &[String], query: &str, l10n: L10n) -> Vec<Item> {
     let rank = |p: &Pack| book_languages.iter().position(|l| *l == p.languages.from);
     // Within a language: its own dictionaries, then thesauri, then
     // translations, each by name.
     let key = |p: &Pack| {
         let l = &p.languages;
-        (language_name(&l.from).to_owned(), l.from != l.to, language_name(&l.to).to_owned(), p.name.clone())
+        (
+            localized_name(&l.from, l10n).to_lowercase(),
+            l.from != l.to,
+            localized_name(&l.to, l10n).to_lowercase(),
+            p.name.clone(),
+        )
     };
     let (mut ours, mut others): (Vec<usize>, Vec<usize>) =
-        (0..packs.len()).filter(|&i| matches(&packs[i], query)).partition(|&i| rank(&packs[i]).is_some());
+        (0..packs.len()).filter(|&i| matches(&packs[i], query, l10n)).partition(|&i| rank(&packs[i]).is_some());
     ours.sort_by_key(|&i| (rank(&packs[i]), key(&packs[i])));
     others.sort_by_key(|&i| key(&packs[i]));
     if ours.is_empty() {
@@ -199,19 +211,21 @@ fn book_languages(store: &Store) -> Vec<String> {
 
 /// A pack's licence, attribution and source, for its sheet and Manage
 /// dictionaries' details.
-pub fn credits(pack: &Pack) -> String {
+pub fn credits(pack: &Pack, l10n: L10n) -> String {
     let attribution = pack.attribution.trim();
-    let mut text = format!("Licence: {}.", pack.licence.trim_end_matches('.'));
+    let mut text = l10n.fmt("get-dicts-licence", &[("licence", pack.licence.trim_end_matches('.').into())]);
     if !attribution.is_empty() {
         text.push(' ');
         text.push_str(attribution);
     }
-    format!("{text} Source: {}", pack.source_url)
+    let source = l10n.fmt("get-dicts-source", &[("url", pack.source_url.as_str().into())]);
+    format!("{text} {source}")
 }
 
 pub struct GetDictionaries {
     downloads: Arc<Downloads>,
     waker: Waker,
+    l10n: L10n,
     screen: Rect,
     top: TopBar,
     field: TextField,
@@ -237,12 +251,13 @@ pub struct GetDictionaries {
 
 impl GetDictionaries {
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
+        let l10n = store.l10n();
         let downloads = store.dictionary_downloads();
         downloads.fetch_catalog(&waker);
-        let mut top = TopBar::new("Get dictionaries", true);
+        let mut top = TopBar::new(l10n.t("lookup-get-dictionaries"), true);
         top.place(screen, t);
         let mut keyboard = Keyboard::new(&store.settings().keyboard_layouts);
-        keyboard.set_submit("Done");
+        keyboard.set_submit(l10n.t("action-done"));
         keyboard.place(screen, t);
         keyboard.visible = false;
         let (tx, rx) = mpsc::channel();
@@ -259,9 +274,10 @@ impl GetDictionaries {
             app: crate::update::app_version(),
             downloads,
             waker,
+            l10n,
             screen,
             top,
-            field: TextField::new("Language or dictionary"),
+            field: TextField::new(l10n.t("get-dicts-search-placeholder")),
             keyboard,
             packs: Vec::new(),
             book_languages: Vec::new(),
@@ -283,10 +299,10 @@ impl GetDictionaries {
     fn reload(&mut self, t: &Theme) {
         self.status = self.downloads.status();
         self.packs = packs(&self.status);
-        self.items = arrange(&self.packs, &self.book_languages, &self.query);
+        self.items = arrange(&self.packs, &self.book_languages, &self.query, self.l10n);
         if let Some(open) = &self.sheet {
             let id = open.pack.id.clone();
-            self.sheet = self.packs.iter().find(|p| p.id == id).map(|pack| self.pack_sheet(pack.clone(), t));
+            self.sheet = self.packs.iter().find(|p| p.id == id).map(|pack| self.pack_sheet(pack.clone(), t, self.l10n));
         }
         self.place(t);
     }
@@ -300,11 +316,11 @@ impl GetDictionaries {
         self.status.failed.iter().find(|(f, _)| f == id).map(|(_, e)| e)
     }
 
-    fn pack_sheet(&self, pack: Pack, t: &Theme) -> PackSheet {
+    fn pack_sheet(&self, pack: Pack, t: &Theme, l10n: L10n) -> PackSheet {
         let state = self.state(&pack);
-        let failure = self.failure(&pack.id).map(InstallError::plain);
+        let failure = self.failure(&pack.id).map(|e| install_error_plain(e, l10n));
         let too_new = self.too_new(&pack, &state);
-        PackSheet::new(t, self.screen, pack, state, failure, too_new)
+        PackSheet::new(t, self.screen, pack, state, failure, too_new, l10n)
     }
 
     /// The pack needs a newer Verso to install or update.
@@ -315,6 +331,7 @@ impl GetDictionaries {
     /// The field under the top bar, the list below it down to the keyboard
     /// or the pager, and the note at the bottom.
     fn place(&mut self, t: &Theme) {
+        let l10n = self.l10n;
         let s = self.screen;
         let c = s.split_top(t.top_bar).1.inset_xy(t.margin, 0);
         self.field.place(Rect::new(c.x, c.y + t.mm(2.0), c.w, t.target));
@@ -326,25 +343,37 @@ impl GetDictionaries {
             self.pager.place(Rect::new(c.x, self.note.y - t.mm(12.0), c.w, t.mm(11.0)), t);
             self.pager.rect().y
         };
-        let rows = self
+        let rows: Vec<Row> = self
             .items
             .iter()
             .map(|item| match item {
                 Item::Heading(_) => Row::new("").inert(),
                 Item::Pack(i) => {
                     let pack = &self.packs[*i];
-                    let row = Row::new(&pack.name).sub(format!("{} · {}", languages(pack), file_size(pack.download)));
+                    let row = Row::new(&pack.name).sub(format!(
+                        "{} · {}",
+                        languages(pack, l10n),
+                        file_size(pack.download, l10n)
+                    ));
                     let state = self.state(pack);
                     let failed = self.failure(&pack.id).is_some() && !matches!(state, RowState::Working(_));
-                    match state_label(&state) {
-                        _ if self.too_new(pack, &state) => row.value("Needs newer Verso"),
-                        _ if failed => row.value("Failed"),
+                    match state_label(&state, l10n) {
+                        _ if self.too_new(pack, &state) => row.value(l10n.t("get-dicts-needs-newer")),
+                        _ if failed => row.value(l10n.t("get-dicts-failed")),
                         Some(label) => row.value(label),
                         None => row,
                     }
                 }
             })
             .collect();
+        // A held tap would open the sheet of whichever pack moved under it
+        // when a background reply rearranges the list; a state label
+        // changing in place (download progress) keeps it.
+        let moved = rows.len() != self.list.rows.len()
+            || rows.iter().zip(&self.list.rows).any(|(new, old)| new.label != old.label);
+        if moved {
+            self.list.cancel_press();
+        }
         self.list.rows = rows;
         self.list_rect = Rect::new(s.x, top, s.w, (bottom - top).max(0));
         self.list.place(self.list_rect, t.row2, t.margin);
@@ -361,7 +390,7 @@ impl GetDictionaries {
         self.debounce_at = None;
         if self.field.value() != self.query {
             self.query = self.field.value().to_owned();
-            self.items = arrange(&self.packs, &self.book_languages, &self.query);
+            self.items = arrange(&self.packs, &self.book_languages, &self.query, self.l10n);
             self.list.page = 0;
             self.pager.page = 0;
             self.place(t);
@@ -383,16 +412,20 @@ impl GetDictionaries {
     }
 
     /// The line at the bottom: the catalog fetch, or what the page does.
-    fn note_text(&self) -> String {
+    fn note_text(&self, l10n: L10n) -> String {
         let s = &self.status;
         match (&s.catalog, &s.catalog_error) {
-            (None, _) if s.fetching => "Getting the list of dictionaries…".into(),
-            (None, Some(error)) => error.plain(),
-            (Some(catalog), Some(error)) if !s.fresh => {
-                format!("Showing the list from {}. {}", release_date(&catalog.generated), error.plain())
-            }
-            _ if s.fetching => "Checking for new dictionaries…".into(),
-            _ => "Dictionaries install in the background and are ready at once. Tap one for details.".into(),
+            (None, _) if s.fetching => l10n.t("get-dicts-note-fetching").into_owned(),
+            (None, Some(error)) => install_error_plain(error, l10n),
+            (Some(catalog), Some(error)) if !s.fresh => l10n.fmt(
+                "get-dicts-note-stale",
+                &[
+                    ("date", release_date(&catalog.generated, l10n).into()),
+                    ("error", install_error_plain(error, l10n).into()),
+                ],
+            ),
+            _ if s.fetching => l10n.t("get-dicts-note-checking").into_owned(),
+            _ => l10n.t("get-dicts-note-ready").into_owned(),
         }
     }
 
@@ -403,7 +436,7 @@ impl GetDictionaries {
             Ok(languages) => {
                 self.counting = None;
                 self.book_languages = languages;
-                self.items = arrange(&self.packs, &self.book_languages, &self.query);
+                self.items = arrange(&self.packs, &self.book_languages, &self.query, self.l10n);
                 self.place(t);
                 true
             }
@@ -426,9 +459,13 @@ impl GetDictionaries {
         };
         let installed = self.status.installed.pack(id).is_some();
         match step {
-            Step::Removing if !installed => cx.toast(format!("Removed {}", pack.name), None),
+            Step::Removing if !installed => {
+                cx.toast(cx.l10n.fmt("get-dicts-toast-removed", &[("name", pack.name.as_str().into())]), None)
+            }
             Step::Removing => {}
-            _ if installed => cx.toast(format!("{} is ready", pack.name), None),
+            _ if installed => {
+                cx.toast(cx.l10n.fmt("get-dicts-toast-ready", &[("name", pack.name.as_str().into())]), None)
+            }
             _ => {}
         }
     }
@@ -455,7 +492,7 @@ impl Screen for GetDictionaries {
                 );
                 // Nearer the line below it, which starts its section.
                 let line = r.split_top(r.h * 2 / 5).1;
-                cx.line(heading, t.small.weight(Weight::SemiBold).gray(INK2), line, HAlign::Left);
+                cx.line(&cx.l10n.t(heading), t.small.weight(Weight::SemiBold).gray(INK2), line, HAlign::Left);
             }
         }
         if self.items.is_empty() {
@@ -466,13 +503,13 @@ impl Screen for GetDictionaries {
                 t.row,
             );
             let text = if !self.query.trim().is_empty() && !self.packs.is_empty() {
-                "No dictionaries match"
+                cx.l10n.t("get-dicts-empty-search")
             } else if self.status.fetching || self.status.catalog.is_none() && self.status.catalog_error.is_none() {
-                ""
+                Cow::Borrowed("")
             } else {
-                "No dictionaries to show"
+                cx.l10n.t("get-dicts-empty")
             };
-            cx.line(text, t.body.gray(INK2), l, HAlign::Left);
+            cx.line(&text, t.body.gray(INK2), l, HAlign::Left);
         }
         if self.keyboard.visible {
             self.keyboard.draw(cx);
@@ -480,7 +517,7 @@ impl Screen for GetDictionaries {
             if self.pager.visible() {
                 self.pager.draw(cx);
             }
-            cx.paragraph(&self.note_text(), t.small.gray(INK2), self.note, HAlign::Left);
+            cx.paragraph(&self.note_text(cx.l10n), t.small.gray(INK2), self.note, HAlign::Left);
         }
         if let Some(sheet) = &self.sheet {
             sheet.draw(cx);
@@ -543,7 +580,7 @@ impl Screen for GetDictionaries {
             && let Some(Item::Pack(p)) = self.items.get(i)
         {
             (self.keyboard.visible, self.field.focused) = (false, false);
-            self.sheet = Some(self.pack_sheet(self.packs[*p].clone(), t));
+            self.sheet = Some(self.pack_sheet(self.packs[*p].clone(), t, cx.l10n));
             self.place(t);
         }
         Action::None
@@ -613,52 +650,67 @@ pub struct PackSheet {
 
 impl PackSheet {
     /// `too_new`: it needs a newer Verso to install or update.
-    fn new(t: &Theme, screen: Rect, pack: Pack, state: RowState, failure: Option<String>, too_new: bool) -> Self {
+    fn new(
+        t: &Theme,
+        screen: Rect,
+        pack: Pack,
+        state: RowState,
+        failure: Option<String>,
+        too_new: bool,
+        l10n: L10n,
+    ) -> Self {
         let mut message = String::new();
         let description = pack.description.trim();
         if !description.is_empty() {
             message.push_str(description);
             message.push_str("\n\n");
         }
-        let (download, unpacked) = (file_size(pack.download), file_size(pack.unpacked));
+        let (download, unpacked) = (file_size(pack.download, l10n), file_size(pack.unpacked, l10n));
         let sizes = match state {
-            RowState::Installed => format!("Installed: {unpacked}."),
-            RowState::Working(Step::Removing) => format!("Removing its {unpacked}."),
+            RowState::Installed => l10n.fmt("pack-sheet-installed", &[("unpacked", unpacked.into())]),
+            RowState::Working(Step::Removing) => l10n.fmt("pack-sheet-removing", &[("unpacked", unpacked.into())]),
             _ if is_large(&pack) => {
-                format!("A large download: {download}, and {unpacked} once installed. Connect the charger first.")
+                l10n.fmt("pack-sheet-large", &[("download", download.into()), ("unpacked", unpacked.into())])
             }
-            RowState::Update => format!("Update: {download} download, {unpacked} once installed."),
-            _ => format!("{download} download, {unpacked} once installed."),
+            RowState::Update => {
+                l10n.fmt("pack-sheet-update", &[("download", download.into()), ("unpacked", unpacked.into())])
+            }
+            _ => l10n.fmt("pack-sheet-available", &[("download", download.into()), ("unpacked", unpacked.into())]),
         };
         message.push_str(&sizes);
         if too_new {
-            message.push_str(&format!(
-                "\n\nIt needs Verso {} or newer. Update Verso in Settings → Updates & downloads.",
-                pack.min_app
-            ));
+            message.push_str("\n\n");
+            message.push_str(&l10n.fmt("pack-sheet-needs-newer", &[("version", pack.min_app.to_string().into())]));
         }
         if let Some(failure) = failure.filter(|_| !matches!(state, RowState::Working(_))) {
             message.push_str("\n\n");
             message.push_str(&failure);
         }
         let choices: &[(&str, ButtonKind, Choice)] = match state {
-            RowState::Available if too_new => &[("Close", ButtonKind::Secondary, Choice::Close)],
-            RowState::Update if too_new => {
-                &[("Close", ButtonKind::Secondary, Choice::Close), ("Remove", ButtonKind::Secondary, Choice::Remove)]
+            RowState::Available if too_new => &[("common-close", ButtonKind::Secondary, Choice::Close)],
+            RowState::Update if too_new => &[
+                ("common-close", ButtonKind::Secondary, Choice::Close),
+                ("downloads-remove", ButtonKind::Secondary, Choice::Remove),
+            ],
+            RowState::Available => &[
+                ("common-cancel", ButtonKind::Secondary, Choice::Close),
+                ("downloads-install", ButtonKind::Primary, Choice::Install),
+            ],
+            RowState::Installed => &[
+                ("common-close", ButtonKind::Secondary, Choice::Close),
+                ("downloads-remove", ButtonKind::Secondary, Choice::Remove),
+            ],
+            RowState::Update => &[
+                ("downloads-remove", ButtonKind::Secondary, Choice::Remove),
+                ("get-dicts-action-update", ButtonKind::Primary, Choice::Install),
+            ],
+            RowState::Waiting | RowState::Working(Step::Preparing | Step::Downloading { .. } | Step::Unpacking) => &[
+                ("common-close", ButtonKind::Secondary, Choice::Close),
+                ("get-dicts-action-stop", ButtonKind::Secondary, Choice::Stop),
+            ],
+            RowState::Working(Step::Installing | Step::Removing) => {
+                &[("common-close", ButtonKind::Secondary, Choice::Close)]
             }
-            RowState::Available => {
-                &[("Cancel", ButtonKind::Secondary, Choice::Close), ("Install", ButtonKind::Primary, Choice::Install)]
-            }
-            RowState::Installed => {
-                &[("Close", ButtonKind::Secondary, Choice::Close), ("Remove", ButtonKind::Secondary, Choice::Remove)]
-            }
-            RowState::Update => {
-                &[("Remove", ButtonKind::Secondary, Choice::Remove), ("Update", ButtonKind::Primary, Choice::Install)]
-            }
-            RowState::Waiting | RowState::Working(Step::Preparing | Step::Downloading { .. } | Step::Unpacking) => {
-                &[("Close", ButtonKind::Secondary, Choice::Close), ("Stop", ButtonKind::Secondary, Choice::Stop)]
-            }
-            RowState::Working(Step::Installing | Step::Removing) => &[("Close", ButtonKind::Secondary, Choice::Close)],
         };
         let sheet = sheet(pack.name.clone(), t.mm(110.0), screen, t);
         let c = sheet.content(t);
@@ -668,8 +720,8 @@ impl PackSheet {
         let buttons = choices
             .iter()
             .enumerate()
-            .map(|(k, (label, kind, choice))| {
-                let mut button = Button::new(*label, *kind);
+            .map(|(k, (key, kind, choice))| {
+                let mut button = Button::new(l10n.t(key), *kind);
                 // One button sits on the right, where the second would be.
                 let x = if k == 1 || choices.len() == 1 { c.right() - w } else { c.x };
                 button.place(Rect::new(x, buttons_y, w, t.button_h), t);
@@ -679,7 +731,7 @@ impl PackSheet {
         let credits_h = t.mm(22.0);
         let credits_rect = Rect::new(c.x, buttons_y - gap - credits_h, c.w, credits_h);
         let message_rect = Rect::new(c.x, c.y, c.w, credits_rect.y - gap - c.y);
-        Self { sheet, credits: credits(&pack), pack, message, message_rect, credits_rect, buttons }
+        Self { sheet, credits: credits(&pack, l10n), pack, message, message_rect, credits_rect, buttons }
     }
 
     fn draw(&self, cx: &mut DrawCx) {
@@ -708,14 +760,19 @@ impl PackSheet {
 /// A large pack's install sheet with a failure, and an installed pack's,
 /// for `screens/fit_tests.rs`.
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
+pub(super) fn fit_samples(
+    t: &Theme,
+    screen: Rect,
+    text: &mut crate::gfx::TextRenderer,
+    l10n: L10n,
+) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::{Parts, text_h};
     let pack = tests::pack("en-wiktionary", "en", "en", 180_000_000);
-    let failure = InstallError::NotEnoughSpace { needed: 600_000_000, free: 200_000_000 }.plain();
+    let failure = install_error_plain(&InstallError::NotEnoughSpace { needed: 600_000_000, free: 200_000_000 }, l10n);
     [("PackSheet install", RowState::Update, Some(failure)), ("PackSheet installed", RowState::Installed, None)]
         .into_iter()
         .map(|(name, state, failure)| {
-            let s = PackSheet::new(t, screen, pack.clone(), state, failure, false);
+            let s = PackSheet::new(t, screen, pack.clone(), state, failure, false, l10n);
             let title = s.sheet.title_rect(t).unwrap_or_default();
             Parts::new(name, s.sheet.rect(), s.buttons.iter().map(|(b, _)| b.rect()))
                 .title(title, text.width(&s.sheet.title, t.heading).ceil() as i32)

@@ -2,11 +2,11 @@
 //! it from being asked for.
 use super::{
     content::plain,
-    tabs::{Languages, Slot, message},
+    tabs::{Languages, Slot, error_message, message},
 };
 use crate::{
-    dictionary::languages::language_name,
     gfx::StyledBlock,
+    i18n::L10n,
     online::{
         Answer, Error, Reply, Request, Worker,
         translate::{
@@ -89,46 +89,45 @@ impl Translate {
     }
 
     /// The source button's label.
-    pub fn source_label(&self, languages: &Languages) -> String {
+    pub fn source_label(&self, languages: &Languages, l10n: L10n) -> String {
         match (languages.source, self.detected()) {
-            (Some(source), _) => language_name(source).into(),
-            (None, Some(detected)) => format!("Auto ({})", language_name(detected)),
-            (None, None) => "Auto".into(),
+            (Some(source), _) => crate::screens::format::language_label(source, l10n).into_owned(),
+            (None, Some(detected)) => l10n.fmt(
+                "lookup-translate-auto-detected",
+                &[("language", crate::screens::format::language_name(detected, l10n).into_owned().into())],
+            ),
+            (None, None) => l10n.t("lookup-translate-auto").into_owned(),
         }
     }
 
     /// What shows under the tab's row once a language is chosen.
-    pub fn content(&self, languages: &Languages, t: &Theme) -> Vec<StyledBlock> {
+    pub fn content(&self, languages: &Languages, t: &Theme, l10n: L10n) -> Vec<StyledBlock> {
         let line = |s: &str| vec![plain(s.into(), t.body, true)];
         if let Some(language) = self.already_in(languages) {
-            let title = format!("This is already {}", language_name(language));
-            return message(&title, "It’s in the language you translate into. Choose another one for it.", t);
+            let title = l10n.fmt(
+                "lookup-translate-already-in",
+                &[("language", crate::screens::format::language_name(language, l10n).into_owned().into())],
+            );
+            return message(&title, &l10n.t("lookup-translate-already-in-body"), t);
         }
         match &self.0 {
-            Slot::Unasked => line("Edit the words above to translate them."),
-            Slot::Waiting(_) => line("Translating…"),
+            Slot::Unasked => line(&l10n.t("lookup-translate-unasked")),
+            Slot::Waiting(_) => line(&l10n.t("lookup-translate-waiting")),
             Slot::Done(Ok(translation)) => {
                 let mut blocks = Vec::new();
                 for text in translation.text.lines().map(str::trim).filter(|l| !l.is_empty()) {
                     blocks.push(plain(text.into(), t.dictionary_body, true));
                     blocks.push(StyledBlock::Gap(t.dictionary_body.line_height() / 2.0));
                 }
-                blocks.push(plain(attribution(translation, languages), t.small.gray(INK2), true));
+                blocks.push(plain(attribution(translation, languages, l10n), t.small.gray(INK2), true));
                 blocks
             }
             Slot::Done(Err(e)) => {
-                let service = languages
-                    .target
-                    .map_or(Provider::Google, |target| {
-                        effective_provider(
-                            languages.provider,
-                            languages.deepl_api_key.as_deref(),
-                            languages.source,
-                            target,
-                        )
-                    })
-                    .service_name();
-                message(&e.title(service), &e.plain(), t)
+                let provider = languages.target.map_or(Provider::Google, |target| {
+                    effective_provider(languages.provider, languages.deepl_api_key.as_deref(), languages.source, target)
+                });
+                let service = crate::screens::format::translate_service(provider, l10n);
+                error_message(e, &service, t, l10n)
             }
         }
     }
@@ -136,8 +135,8 @@ impl Translate {
 
 /// The service that answered and, when DeepL is chosen but Google answered,
 /// why: otherwise the switch goes unnoticed.
-fn attribution(translation: &Translation, l: &Languages) -> String {
-    let service = translation.provider.service_name();
+fn attribution(translation: &Translation, l: &Languages, l10n: L10n) -> String {
+    let service = crate::screens::format::translate_service(translation.provider, l10n);
     let why = match (l.provider, translation.provider, l.target) {
         (Provider::DeepL, Provider::Google, Some(target)) => {
             deepl_fallback(l.deepl_api_key.as_deref(), l.source, target)
@@ -145,37 +144,50 @@ fn attribution(translation: &Translation, l: &Languages) -> String {
         _ => None,
     };
     match why {
-        None => service.into(),
-        Some(Fallback::NoKey) => format!("{service} · No DeepL key saved"),
-        Some(Fallback::Into(language)) => {
-            format!("{service} · DeepL doesn’t translate into {}", language_name(language))
-        }
-        Some(Fallback::From(language)) => {
-            format!("{service} · DeepL doesn’t translate from {}", language_name(language))
-        }
+        None => service.into_owned(),
+        Some(Fallback::NoKey) => l10n.fmt("lookup-translate-fallback-no-key", &[("service", service.as_ref().into())]),
+        Some(Fallback::Into(language)) => l10n.fmt(
+            "lookup-translate-fallback-into",
+            &[
+                ("service", service.as_ref().into()),
+                ("language", crate::screens::format::language_name(language, l10n).into_owned().into()),
+            ],
+        ),
+        Some(Fallback::From(language)) => l10n.fmt(
+            "lookup-translate-fallback-from",
+            &[
+                ("service", service.as_ref().into()),
+                ("language", crate::screens::format::language_name(language, l10n).into_owned().into()),
+            ],
+        ),
     }
 }
 
 /// The services to translate with, in `Provider::ALL`'s order. Only shown
 /// with a DeepL key: DeepL's row says beforehand when Google answers instead.
-pub fn provider_rows(l: &Languages) -> Vec<Row> {
-    let chosen = |p: Provider| if l.provider == p { "Chosen" } else { "" };
+pub fn provider_rows(l: &Languages, l10n: L10n) -> Vec<Row> {
+    let chosen_label = l10n.t("lookup-choice-chosen");
+    let chosen = |p: Provider| if l.provider == p { chosen_label.as_ref() } else { "" };
     Provider::ALL
         .iter()
         .map(|&provider| match provider {
-            Provider::Google => Row::new("Google Translate").sub("No setup needed").value(chosen(provider)),
+            Provider::Google => Row::new(l10n.t("lookup-provider-google"))
+                .sub(l10n.t("lookup-provider-google-sub"))
+                .value(chosen(provider)),
             Provider::DeepL => {
                 let key = l.deepl_api_key.as_deref();
                 let name = format!("DeepL {}", key.map_or("", |k| deepl_tier(k).label()));
                 let why = l.target.and_then(|target| deepl_fallback(key, l.source, target));
                 let sub = match why {
-                    Some(Fallback::Into(language)) => {
-                        format!("Doesn’t translate into {}, so Google answers", language_name(language))
-                    }
-                    Some(Fallback::From(language)) => {
-                        format!("Doesn’t translate from {}, so Google answers", language_name(language))
-                    }
-                    Some(Fallback::NoKey) | None => "With your API key".into(),
+                    Some(Fallback::Into(language)) => l10n.fmt(
+                        "lookup-provider-deepl-no-into",
+                        &[("language", crate::screens::format::language_name(language, l10n).into_owned().into())],
+                    ),
+                    Some(Fallback::From(language)) => l10n.fmt(
+                        "lookup-provider-deepl-no-from",
+                        &[("language", crate::screens::format::language_name(language, l10n).into_owned().into())],
+                    ),
+                    Some(Fallback::NoKey) | None => l10n.t("lookup-provider-deepl-api-key").into_owned(),
                 };
                 Row::new(name.trim_end()).sub(sub).value(chosen(provider))
             }

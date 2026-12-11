@@ -1,8 +1,15 @@
 //! StarDict field framing. Markup never loads resources or executes scripts.
-use super::{Block, BlockKind, markup};
+use super::{Block, BlockKind, Notice, markup};
 use anyhow::{Context, Result, ensure};
 use std::borrow::Cow;
 
+/// The most blocks one lookup shows. Gaps and short fields cost a block each
+/// but almost no text, so the text limit alone would let a crafted entry
+/// (`ma\0` repeated) become hundreds of thousands of blocks.
+pub const MAX_BLOCKS: usize = 8192;
+
+/// Formats one entry's fields. It stops after one block past
+/// [`MAX_BLOCKS`], so the caller can tell that some were dropped.
 pub fn definition(mut data: &[u8], sequence: &str) -> Result<Vec<Block>> {
     let mut output = Vec::new();
     let mut first_k = true;
@@ -40,11 +47,16 @@ pub fn definition(mut data: &[u8], sequence: &str) -> Result<Vec<Block>> {
                 output.push(Block { kind: BlockKind::Gap, ..Block::plain("") });
             }
             output.extend(blocks);
+            if output.len() > MAX_BLOCKS {
+                output.truncate(MAX_BLOCKS + 1);
+                markup::normalize(&mut output);
+                return Ok(output);
+            }
         }
     }
     ensure!(data.is_empty(), "Trailing definition data");
     if output.is_empty() {
-        return Ok(vec![Block::plain("This entry has no supported text definition.")]);
+        return Ok(vec![Block::notice(Notice::NoText)]);
     }
     markup::normalize(&mut output);
     Ok(output)
@@ -95,8 +107,8 @@ mod tests {
         assert_eq!(plain(b"mmeaning\0h<p>other</p>\0W\0\0\0\x02ab", "")?, "meaning\n\nother");
         assert_eq!(plain(b"phonetic\0meaning", "tm")?, "phonetic\n\nmeaning");
         assert_eq!(plain(b"\0\0\0\x02abword", "Wm")?, "word");
-        assert_eq!(plain(b"W\0\0\0\x02ab", "")?, "This entry has no supported text definition.");
-        assert_eq!(plain(b"ab", "W")?, "This entry has no supported text definition.");
+        assert_eq!(definition(b"W\0\0\0\x02ab", "")?, [Block::notice(Notice::NoText)]);
+        assert_eq!(definition(b"ab", "W")?, [Block::notice(Notice::NoText)]);
         for (data, sequence) in [
             (b"hnot terminated".as_slice(), ""),
             (b"W\xff\xff\xff\xffbad", ""),

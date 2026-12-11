@@ -23,6 +23,8 @@ impl Lookup {
         let changed = !same_query(&query, &self.query);
         if changed {
             self.push_history();
+            // Typed: no longer the word on the page.
+            self.context = None;
         }
         self.query = query;
         if self.on_dictionary() {
@@ -37,7 +39,25 @@ impl Lookup {
             self.reset_layout();
         }
         self.stop_typing();
-        self.tabs.ask(&self.query);
+        self.ask_online();
+    }
+    /// Asks the online tab shown about the text shown.
+    fn ask_online(&mut self) {
+        let query = self.shown_query().to_owned();
+        self.tabs.ask(&query);
+    }
+    /// The shown match's text is no longer `before` (a reply, or another
+    /// dictionary, matched a longer or shorter span): the online tabs'
+    /// answers were about the old text.
+    fn requery(&mut self, before: &str) {
+        if self.shown_query() == before {
+            return;
+        }
+        self.tabs.take_replies();
+        if !self.on_dictionary() {
+            self.reset_layout();
+            self.ask_online();
+        }
     }
     pub(super) fn stop_typing(&mut self) {
         self.field.focused = false;
@@ -82,17 +102,20 @@ impl Lookup {
         if tab == Tab::Dictionary && !self.asked {
             self.repeat(false);
         }
-        self.tabs.ask(&self.query);
+        self.ask_online();
     }
-    /// Looks up a word tapped in the definition, unless it is the word shown.
-    pub(super) fn look_up_word(&mut self, query: String) {
-        if same_query(&query, &self.query) {
+    /// Looks up a word tapped in the definition, in `context` (the clusters
+    /// or words around it), unless it is the word shown: the shown match's
+    /// text, or the query without one.
+    pub(super) fn look_up_word(&mut self, query: String, context: Option<ContextWindow>) {
+        if same_query(&query, self.shown_query()) {
             return;
         }
         self.push_history();
         self.field.edit(&TextInput::Clear);
         self.field.edit(&TextInput::Insert(query.clone()));
         self.query = query;
+        self.context = context;
         self.repeat(false);
     }
     /// Remembers the current lookup before the chain moves on, with its
@@ -115,6 +138,7 @@ impl Lookup {
             tab,
             pages,
             selected: self.selected.clone(),
+            context: self.context.clone(),
             snapshot,
             online: self.tabs.take_replies(),
         });
@@ -149,6 +173,7 @@ impl Lookup {
         self.field.edit(&TextInput::Clear);
         self.field.edit(&TextInput::Insert(one_line(&visit.query)));
         self.query = visit.query;
+        self.context = visit.context;
         self.tab_pages = visit.pages;
         self.restore_page = Some(visit.pages[visit.tab.index()]);
         self.reset_layout();
@@ -179,11 +204,12 @@ impl Lookup {
                 }
             }
         }
-        self.tabs.ask(&self.query);
+        self.ask_online();
     }
     /// Runs the last submitted query again, leaving any unsubmitted field edit.
     pub(super) fn repeat(&mut self, rescan: bool) {
-        self.request = self.worker.lookup_in(self.query.clone(), rescan, self.selection.clone());
+        self.request =
+            self.worker.lookup_context(self.query.clone(), rescan, self.selection.clone(), self.context.clone());
         self.session_live = true;
         self.asked = true;
         self.pending = true;
@@ -224,7 +250,12 @@ impl Lookup {
             self.catalog = reply.dictionaries;
             self.sources = reply.sources;
             self.warnings = reply.warnings;
-            self.warnings.extend(self.catalog.iter().filter(|d| !d.disabled).filter_map(|d| d.error.clone()));
+            self.warnings.extend(
+                self.catalog
+                    .iter()
+                    .filter(|d| !d.disabled)
+                    .filter_map(|d| d.error.clone().map(crate::dictionary::worker::Warning::Plain)),
+            );
             self.active_set = reply.active_set;
             self.set_known = true;
             // A final count must never replace a dictionary selected since the
@@ -235,6 +266,7 @@ impl Lookup {
                 .selected
                 .as_ref()
                 .is_some_and(|s| reply.complete && !reply.matches.iter().any(|m| &m.dictionary == s));
+            let before = self.shown_query().to_owned();
             self.matches = reply.matches;
             self.sets = reply.sets;
             if (self.selected.is_none() || self.selected == reply.selected || gone)
@@ -255,6 +287,7 @@ impl Lookup {
             if let Some(error) = reply.save_error {
                 self.pending_save_error = Some(error);
             }
+            self.requery(&before);
             self.refresh_picker(t);
             true
         } else {
@@ -270,62 +303,72 @@ impl Lookup {
             cx.redraw();
         }
         if let Some(error) = self.pending_save_error.take() {
-            log::warn!("dictionary preferences: {error}");
-            cx.toast("Couldn't save dictionary preferences", None);
+            log::warn!("dictionary preferences: {}", error.text(crate::i18n::L10n::english()));
+            cx.toast(cx.l10n.t("lookup-save-prefs-error"), None);
         }
     }
     pub(super) fn choose_match(&mut self) {
         let found = self.tabs.wikipedia();
-        let rows = found
-            .matches()
-            .iter()
-            .enumerate()
-            .map(|(i, hit)| Wikipedia::row(hit).value(if found.opened() == Some(i) { "Current" } else { "" }));
-        self.chooser = Some((Choosing::Match, Chooser::new(rows.collect())));
+        let current = self.l10n.t("lookup-match-current");
+        let rows =
+            found.matches().iter().enumerate().map(|(i, hit)| {
+                Wikipedia::row(hit).value(if found.opened() == Some(i) { current.as_ref() } else { "" })
+            });
+        self.chooser = Some((Choosing::Match, Chooser::new(rows.collect(), self.l10n)));
     }
     /// The likely ones first: the book's, the one in use and English.
     pub(super) fn choose_edition(&mut self) {
         let languages = self.tabs.languages();
         let mut editions: Vec<Edition> = Vec::new();
-        for edition in languages.book.into_iter().chain([languages.wikipedia, Edition::ENGLISH]).chain(Edition::all()) {
+        let label = |e: Edition| crate::screens::format::language_label(e.code(), self.l10n).into_owned();
+        // The rest by name in the interface language.
+        let mut all = Edition::all();
+        all.sort_by_cached_key(|&e| label(e).to_lowercase());
+        for edition in languages.book.into_iter().chain([languages.wikipedia, Edition::ENGLISH]).chain(all) {
             if !editions.contains(&edition) {
                 editions.push(edition);
             }
         }
+        let chosen = self.l10n.t("lookup-choice-chosen");
+        let this_book = self.l10n.t("lookup-choice-this-book");
         let rows = editions.iter().map(|&edition| {
-            Row::new(edition.name()).value(if edition == languages.wikipedia {
-                "Chosen"
+            Row::new(label(edition)).value(if edition == languages.wikipedia {
+                chosen.as_ref()
             } else if languages.book == Some(edition) {
-                "This book"
+                this_book.as_ref()
             } else {
                 ""
             })
         });
-        let chooser = Chooser::new(rows.collect());
+        let chooser = Chooser::new(rows.collect(), self.l10n);
         self.chooser = Some((Choosing::Edition(editions), chooser));
     }
     pub(super) fn choose_source(&mut self) {
         let languages = self.tabs.languages();
         let sources = translate::sources(languages, self.tabs.translate().detected());
+        let auto = self.l10n.t("lookup-translate-detect-auto");
+        let chosen = self.l10n.t("lookup-choice-chosen");
+        let this_book = self.l10n.t("lookup-choice-this-book");
         let rows = sources.iter().map(|&source| {
-            Row::new(source.map_or("Detect automatically", language_name)).value(if source == languages.source {
-                "Chosen"
+            let label = source.map_or(auto.clone(), |code| crate::screens::format::language_label(code, self.l10n));
+            Row::new(label).value(if source == languages.source {
+                chosen.as_ref()
             } else if source.is_some() && source == languages.written {
-                "This book"
+                this_book.as_ref()
             } else {
                 ""
             })
         });
-        let chooser = Chooser::new(rows.collect());
+        let chooser = Chooser::new(rows.collect(), self.l10n);
         self.chooser = Some((Choosing::Source(sources), chooser));
     }
     pub(super) fn choose_target(&mut self) {
         let languages = self.tabs.languages();
-        let chooser = Chooser::new(target_rows(languages));
+        let chooser = Chooser::new(target_rows(languages, self.l10n), self.l10n);
         self.chooser = Some((Choosing::Target(translate::targets(languages)), chooser));
     }
     pub(super) fn choose_provider(&mut self) {
-        let chooser = Chooser::new(translate::provider_rows(self.tabs.languages()));
+        let chooser = Chooser::new(translate::provider_rows(self.tabs.languages(), self.l10n), self.l10n);
         self.chooser = Some((Choosing::Provider, chooser));
     }
     pub(super) fn chosen(&mut self, choosing: Choosing, row: usize) -> Option<LookupEvent> {
@@ -392,7 +435,7 @@ impl Lookup {
     pub(super) fn show_new_reply(&mut self) {
         self.restore_page = None;
         self.reset_layout();
-        self.tabs.ask(&self.query);
+        self.ask_online();
     }
     pub(super) fn choose(&mut self, index: usize) {
         let Some(matched) = self.matches.get(index) else { return };
@@ -402,13 +445,16 @@ impl Lookup {
         let dictionary = matched.dictionary.clone();
         if !self.session_live {
             // Back showed a kept reply; the worker's session is another word.
-            self.request = self.worker.lookup_in(self.query.clone(), false, self.selection.clone());
+            self.request =
+                self.worker.lookup_context(self.query.clone(), false, self.selection.clone(), self.context.clone());
             self.session_live = true;
             self.complete = false;
             self.revision = self.worker.revision();
         }
         self.worker.open(&dictionary);
+        let before = self.shown_query().to_owned();
         self.selected = Some(dictionary);
+        self.requery(&before);
         self.restore_page = None;
         self.pending = true;
         self.first_frame = true;
@@ -422,27 +468,30 @@ impl Lookup {
         }
     }
     pub(super) fn open_picker(&mut self, t: &Theme) {
-        self.picker = Some(DictionaryPicker::new());
+        self.picker = Some(DictionaryPicker::new(self.l10n));
         // Placed first: the rows' pages depend on the list's height.
         self.place(t);
         self.refresh_picker(t);
     }
     pub(super) fn refresh_picker(&mut self, _t: &Theme) {
         let Some(sets) = self.picker.as_ref().map(|p| p.sets) else { return };
+        let l10n = self.l10n;
         let rows = if sets {
+            let chosen = l10n.t("lookup-choice-chosen");
             self.sets
                 .iter()
                 .map(|s| {
-                    Row::new(&s.name)
+                    Row::new(set_display_name(s, l10n))
                         .sub(if s.languages.is_empty() {
-                            "No assigned languages".into()
+                            l10n.t("lookup-picker-no-languages").into_owned()
                         } else {
                             s.languages.join(", ")
                         })
-                        .value(if self.selection.book_set.as_ref() == Some(&s.id) { "Chosen" } else { "" })
+                        .value(if self.selection.book_set.as_ref() == Some(&s.id) { chosen.as_ref() } else { "" })
                 })
                 .collect()
         } else {
+            let current = l10n.t("lookup-dict-current");
             self.matches
                 .iter()
                 .map(|m| {
@@ -452,30 +501,41 @@ impl Lookup {
                         .find(|d| d.id == m.dictionary)
                         .map_or_else(|| m.dictionary.clone(), |d| self.title(d));
                     let headwords = crate::gfx::isolate_bidi(&m.headwords().join(", ")).into_owned();
-                    let label = if m.hits.forms.is_some() { format!("{headwords} (base form)") } else { headwords };
+                    let label = match m.hits.forms {
+                        Some(_) if m.hits.parts => {
+                            l10n.fmt("lookup-match-parts", &[("headwords", headwords.as_str().into())])
+                        }
+                        Some(_) => l10n.fmt("lookup-match-base-form", &[("headwords", headwords.as_str().into())]),
+                        None => headwords,
+                    };
+                    let entries = l10n.count("lookup-entry-count", m.hits.records.len());
                     Row::new(name)
-                        .sub(format!(
-                            "{label} · {} {}",
-                            m.hits.records.len(),
-                            if m.hits.records.len() == 1 { "entry" } else { "entries" }
-                        ))
-                        .value(if self.selected.as_ref() == Some(&m.dictionary) { "Current" } else { "" })
+                        .sub(format!("{label} · {entries}"))
+                        .value(if self.selected.as_ref() == Some(&m.dictionary) { current.as_ref() } else { "" })
                 })
                 .collect()
         };
-        let set_name = self.sets.iter().find(|s| s.id == self.active_set).map_or("Default", |s| s.name.as_str());
+        let default_name = l10n.t("dicts-set-default");
+        let set_name = self
+            .sets
+            .iter()
+            .find(|s| s.id == self.active_set)
+            .map(|s| set_display_name(s, l10n))
+            .unwrap_or(default_name);
         if let Some(p) = &mut self.picker {
-            p.set_rows(rows, set_name);
+            p.set_rows(rows, &set_name, l10n);
         }
     }
 }
 
-pub(super) fn target_rows(languages: &Languages) -> Vec<Row> {
+pub(super) fn target_rows(languages: &Languages, l10n: L10n) -> Vec<Row> {
+    let chosen = l10n.t("lookup-choice-chosen");
+    let this_book = l10n.t("lookup-choice-this-book");
     let row = |code: &'static str| {
-        Row::new(language_name(code)).value(if languages.target == Some(code) {
-            "Chosen"
+        Row::new(crate::screens::format::language_label(code, l10n)).value(if languages.target == Some(code) {
+            chosen.as_ref()
         } else if languages.written == Some(code) {
-            "This book"
+            this_book.as_ref()
         } else {
             ""
         })

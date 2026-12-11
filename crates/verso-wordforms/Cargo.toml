@@ -23,3 +23,6 @@ build = ["dep:quick-xml"]
 [[bin]]
 name = "vwf-build"
 required-features = ["build"]
+
+[dev-dependencies]
+tear-pbt = { git = "https://github.com/anomalyco/tear" }

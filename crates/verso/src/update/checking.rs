@@ -20,7 +20,8 @@ pub fn fetch_release(
     let signature =
         String::from_utf8(signature).map_err(|_| CheckError::Release(verso_update::Error::BadSignatureFile))?;
     let keys: Vec<&str> = source.keys.iter().map(String::as_str).collect();
-    verso_update::verify_manifest(&manifest, &signature, &keys, PLATFORM).map_err(CheckError::Release)
+    verso_update::verify_manifest(&manifest, &signature, &keys, crate::platform::release_platform())
+        .map_err(CheckError::Release)
 }
 
 impl Updates {
@@ -158,7 +159,17 @@ impl Updates {
     pub(super) fn run(&self, retry_until: Option<Instant>, daily: bool) -> bool {
         let now = (self.device.clock)();
         let reach = {
-            let mut inner = self.lock();
+            let mut inner = self.lock_read();
+            // Checking from the default state would offer skipped versions
+            // and drop the replay guard; an automatic check isn't due anyway
+            // (`auto_due` reads an unknown install as a development one).
+            if inner.unread() {
+                inner.problem = inner.manual.then_some(CheckError::Unread);
+                (inner.running, inner.manual, inner.checking) = (false, false, false);
+                self.bump();
+                log::info!("update check: skipped, its files couldn't be read");
+                return false;
+            }
             if !inner.manual && !inner.auto_due(now) {
                 inner.running = false;
                 self.bump();
@@ -215,7 +226,7 @@ impl Updates {
             }
             Err(e) => {
                 log::warn!("update check failed after {:?}: {e:?}", started.elapsed());
-                inner.state.record_failure(e.plain(), now);
+                inner.state.record_failure(e.failure().code(), now);
                 true
             }
             Ok((manifest, outcome)) => {

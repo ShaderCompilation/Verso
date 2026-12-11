@@ -15,15 +15,21 @@ impl Reader {
         let Some(page) = &self.shown else {
             return;
         };
+        let progress = self.bars.progress(page);
         let position = Presented {
             position: page.position.clone(),
             page: page.number,
-            progress: page.progress,
+            progress,
+            raw_progress: (page.progress != progress).then_some(page.progress),
+            hidden_sections: self.sections_pruned.then(|| self.hidden_sections.clone()),
             speed: (self.bars.speed.samples > 0).then_some(self.bars.speed),
             at: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
         };
         match self.persistence.save(position) {
-            Ok(()) => self.save_pending = false,
+            Ok(()) => {
+                self.save_pending = false;
+                self.sections_pruned = false;
+            }
             Err(e) => {
                 self.save_error = Some(format!("{e:#}"));
                 self.worker.waker().wake();
@@ -79,7 +85,7 @@ impl Reader {
         if let Err(e) = &result {
             log::error!("completing position saves: {e:#}");
         }
-        result.map_err(|e| anyhow::anyhow!("Couldn't save your place: {e:#}"))
+        result.map_err(|e| anyhow::anyhow!("{}: {e:#}", self.store.l10n().t("reader-save-place-error")))
     }
     /// Sleep, close and quit: drops what is under way over the page, so no
     /// reply lands on a reader that has stopped.
@@ -98,6 +104,7 @@ impl Reader {
         self.highlight_found = None;
         self.link_pending = None;
         self.image_pending = None;
+        self.reading_mark.stop_pending(&self.persistence);
         if let Some(worker) = &self.dictionary {
             worker.cancel();
         }
@@ -131,6 +138,8 @@ impl Reader {
         saved?;
         // The page buffers go before the book thread trims the heap on Close.
         self.shown = None;
+        // Never presented, so never sent; a reopen derives it again.
+        self.page_status = None;
         self.cache.reset(self.cache.generation);
         self.worker.send(Command::Close);
         Ok(())

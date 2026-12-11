@@ -2,9 +2,11 @@
 //! serving the signed fixtures in `crates/verso-update/testdata` (release
 //! 0.3.0: a required `app` and an optional `fonts` that needs app 0.3.0).
 use super::*;
+use crate::i18n::L10n;
 use crate::net::tests::{Reply, Server};
 use crate::platform::wifi::Radio;
 use crate::platform::wifi::tests::FakeRadio;
+use crate::screens::format;
 use std::sync::atomic::{AtomicU8, AtomicU64};
 use verso_update::InstalledComponent;
 use verso_update::stage::{STAGED_DIR, STAGED_FILE, Staged};
@@ -152,7 +154,7 @@ impl Bench {
     }
 
     fn note(&self) -> String {
-        self.updates.status().note(|at| format!("at {}", at - START))
+        format::update_status_note(&self.updates.status(), |at| format!("at {}", at - START), L10n::default())
     }
 }
 
@@ -248,21 +250,24 @@ fn a_wake_waits_for_wifi_to_reconnect() {
     b.install("0.1.0", false, &[]);
     b.wake();
     assert!(b.server.paths().len() >= 2, "retried");
-    assert_eq!(b.saved().error.as_deref(), Some("The update server took too long to answer."));
+    assert_eq!(b.saved().error.as_deref(), Some("timeout"));
 }
 
 #[test]
 fn wifi_off_is_quiet_unless_asked() {
     let b = bench(serve(MANIFEST, SIG));
     b.install("0.1.0", false, &[]);
-    for (link, problem) in [(0, CheckError::WifiOff), (1, CheckError::NotConnected)] {
+    for (link, problem, note) in [
+        (0, CheckError::WifiOff, "Wi-Fi is off. Turn it on to check."),
+        (1, CheckError::NotConnected, "Wi-Fi hasn’t connected to a network yet."),
+    ] {
         b.link.store(link, Ordering::Relaxed);
         b.check(false);
         assert_eq!(b.updates.status().problem, None);
         assert_eq!(b.updates.status().state, State::default(), "an automatic check without Wi-Fi isn't an attempt");
         b.check(true);
         assert_eq!(b.updates.status().problem, Some(problem.clone()));
-        assert_eq!(b.note(), problem.plain());
+        assert_eq!(b.note(), note);
     }
     assert!(b.server.paths().is_empty(), "never touched the network");
     assert!(b.root.path().join(check::STATE_PATH).metadata().is_err());
@@ -391,7 +396,7 @@ fn bad_signatures_are_refused_and_keep_the_last_offer() {
         b.now.store(START + HOUR, Ordering::Relaxed);
         b.check(true);
         let state = b.saved();
-        assert_eq!(state.error.as_deref(), Some("The release isn’t signed by Verso, so it was ignored."));
+        assert_eq!(state.error.as_deref(), Some("unsigned"));
         assert_eq!((state.checked, state.attempted), (Some(START), Some(START + HOUR)));
         assert_eq!(state.available, offer, "a refused manifest changes nothing");
         assert_eq!(b.note(), "Tried at 3600: The release isn’t signed by Verso, so it was ignored. Last checked at 0.");
@@ -414,7 +419,7 @@ fn downgrades_and_replays_are_not_offered() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, br#"{"newest_seen":"0.4.0"}"#).unwrap();
     b.check(true);
-    assert_eq!(b.saved().error.as_deref(), Some("The server offered an older release than before, so it was ignored."));
+    assert_eq!(b.saved().error.as_deref(), Some("stale"));
     assert_eq!(b.saved().available, None);
 }
 
@@ -425,7 +430,7 @@ fn minimum_app_version_and_skipped_versions() {
     let b = bench(serve(MANIFEST, SIG));
     b.install("0.2.0", false, &[("app", &component_hash("app")), ("fonts", "old")]);
     b.check(true);
-    assert_eq!(b.saved().error.as_deref(), Some("This release needs a newer Verso. Install it by hand."));
+    assert_eq!(b.saved().error.as_deref(), Some("needs-newer"));
     // With the app changing too, both are offered together.
     let b = bench(serve(MANIFEST, SIG));
     b.install("0.2.0", false, &[("app", "old"), ("fonts", "old")]);
@@ -440,24 +445,55 @@ fn minimum_app_version_and_skipped_versions() {
 }
 
 #[test]
-fn network_failures_are_saved_in_plain_words() {
+fn network_failures_are_saved_as_codes() {
     let silent = Server::start(vec![("/latest.json", Reply::Silent)]);
     let b = bench(silent);
     let started = Instant::now();
     b.check(true);
     assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
-    assert_eq!(b.saved().error.as_deref(), Some("The update server took too long to answer."));
+    assert_eq!(b.saved().error.as_deref(), Some("timeout"));
     assert_eq!(b.saved().checked, None);
     assert_eq!(b.note(), "Tried at 0: The update server took too long to answer.");
 
     let b = bench(Server::start(vec![]));
     b.check(true);
-    assert_eq!(b.saved().error.as_deref(), Some("No release was found on the update server."));
+    assert_eq!(b.saved().error.as_deref(), Some("not-found"));
 
     let b = bench(Server::start(vec![("/latest.json", Reply::Ok(vec![b' '; MAX_MANIFEST_BYTES + 1]))]));
     b.check(true);
-    assert_eq!(b.saved().error.as_deref(), Some("The update server sent an unexpectedly large file."));
+    assert_eq!(b.saved().error.as_deref(), Some("too-large"));
     assert_eq!(b.server.paths(), ["/latest.json"], "no signature fetched after a failure");
+}
+
+#[test]
+fn saved_failure_codes_read_back_and_older_sentences_are_unknown() {
+    let all = [
+        CheckFailure::WifiOff,
+        CheckFailure::NotConnected,
+        CheckFailure::NoConnection,
+        CheckFailure::Timeout,
+        CheckFailure::Unreachable,
+        CheckFailure::Tls,
+        CheckFailure::NotFound,
+        CheckFailure::Status(503),
+        CheckFailure::TooLarge,
+        CheckFailure::Insecure,
+        CheckFailure::Download,
+        CheckFailure::NoKeys,
+        CheckFailure::NeedsNewer,
+        CheckFailure::Manifest,
+        CheckFailure::Unsigned,
+        CheckFailure::Stale,
+        CheckFailure::Unread,
+        CheckFailure::Unknown,
+    ];
+    for failure in all {
+        assert_eq!(CheckFailure::parse(&failure.code()), failure, "{}", failure.code());
+    }
+    // A state.json from before the codes: its English sentence still loads.
+    let old = br#"{"attempted": 5, "error": "The update server took too long to answer."}"#;
+    let state = State::parse(old).unwrap();
+    assert_eq!(CheckFailure::parse(state.error.as_deref().unwrap()), CheckFailure::Unknown);
 }
 
 #[test]
@@ -492,9 +528,6 @@ fn sources_and_sizes() {
     assert!(!s.https_only());
     assert_eq!(s.signature_url(), "http://localhost:8000/latest.json.minisig");
     assert!(Source { url: RELEASES_URL.into(), keys: vec![] }.https_only());
-    assert_eq!(file_size(6_095_497), "6.1 MB");
-    assert_eq!(file_size(94), "0.1 MB");
-    assert_eq!(file_size(2_400_000_000), "2.4 GB");
     assert_eq!(app_version().to_string(), env!("CARGO_PKG_VERSION"));
 }
 
@@ -775,11 +808,7 @@ fn keep_awake_left_by_a_crash_is_restored_at_start() {
 }
 
 #[test]
-fn rollback_reasons_and_details_read_plainly() {
-    assert_eq!(rollback_reason(&Reason::Requested), None);
-    assert!(rollback_reason(&Reason::Signal(6)).unwrap().contains("internal error"));
-    assert!(rollback_reason(&Reason::Signal(11)).unwrap().contains("signal 11"));
-    assert!(rollback_reason(&Reason::Hang).unwrap().contains("two minutes"));
+fn rollback_details_read_plainly() {
     let log: Vec<String> = [
         "2026/11/19 03:48:50.6053 INFO starting",
         "2026/11/19 03:48:50.7001 INFO library ready",
@@ -823,15 +852,6 @@ fn rollback_reasons_and_details_read_plainly() {
 }
 
 #[test]
-fn download_failures_have_a_heading_and_plain_words() {
-    let space = DownloadError::NotEnoughSpace { needed: 2_400_000_000, free: 0 };
-    assert_eq!(space.title(), "Not enough space");
-    assert!(space.plain().contains("2.4 GB"), "{}", space.plain());
-    assert_eq!(DownloadError::Check(CheckError::WifiOff).title(), "Wi-Fi is off");
-    assert!(DownloadError::Check(CheckError::WifiOff).plain().contains("Settings → Wi-Fi & transfer"));
-}
-
-#[test]
 fn whats_new_shows_once_after_an_update() {
     let mut b = bench(serve_release());
     // A version with release notes: the notes of later releases are built in
@@ -862,6 +882,31 @@ fn whats_new_shows_once_after_an_update() {
     b.updates.forget();
     assert_eq!(shown(&b), None);
     assert_eq!(std::fs::read_to_string(&seen).unwrap(), "0.1.0-beta.10\n");
+}
+
+/// A file that can't be read (not a missing one) is read again; until then
+/// no check, download or What's-new works from the defaults, and
+/// `state.json` isn't saved over.
+#[test]
+fn unreadable_update_files_are_read_again_and_never_saved_over() {
+    let b = bench(serve_release());
+    b.install("0.2.0", false, &[("app", "old"), ("fonts", "old")]);
+    let root = b.root.path();
+    let (installed, state) = (root.join(INSTALLED_PATH), root.join(check::STATE_PATH));
+    std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+    std::fs::write(&state, br#"{"skipped":["0.3.0"]}"#).unwrap();
+    std::fs::rename(&installed, root.join("installed")).unwrap();
+    std::fs::create_dir(&installed).unwrap();
+    assert!(!b.check(true));
+    assert_eq!(b.updates.status().problem, Some(CheckError::Unread));
+    assert_eq!(b.download("0.3.0", CHARGED), DownloadState::Failed(DownloadError::Check(CheckError::Unread)));
+    assert!(b.updates.whats_new().is_none());
+    assert!(!root.join(whats_new::SEEN_PATH).exists(), "this version isn't remembered");
+    assert_eq!(std::fs::read(&state).unwrap(), br#"{"skipped":["0.3.0"]}"#);
+    std::fs::remove_dir(&installed).unwrap();
+    std::fs::rename(root.join("installed"), &installed).unwrap();
+    assert!(b.check(true));
+    assert_eq!(b.saved().skipped, [v("0.3.0")], "the skip survived");
 }
 
 #[test]

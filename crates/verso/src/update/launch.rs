@@ -36,14 +36,33 @@ impl Updates {
     /// None, remembering this version quietly where it is new (see
     /// `whats_new::due`). One or two small file reads.
     /// `VERSO_WHATS_NEW_FROM=<version>` pretends that version was seen
-    /// last on a release install, for simulator captures.
+    /// last on a release install, for simulator captures. When the marker
+    /// or `installed.json` can't be read, nothing is shown or remembered:
+    /// the next start decides.
     pub fn whats_new(&self) -> Option<WhatsNew> {
         let pretend: Option<Version> = std::env::var("VERSO_WHATS_NEW_FROM").ok().and_then(|v| v.parse().ok());
-        let seen = pretend.clone().or_else(|| read_seen(&self.paths.root.join(whats_new::SEEN_PATH)));
+        let seen = match pretend.clone() {
+            Some(pretend) => Some(pretend),
+            None => {
+                let path = self.paths.root.join(whats_new::SEEN_PATH);
+                match read_seen(&path) {
+                    Ok(seen) => seen,
+                    Err(e) => {
+                        log::warn!("reading {}: {e}", path.display());
+                        return None;
+                    }
+                }
+            }
+        };
         let updated_from =
             || launcher::previous(&self.paths.root).filter(|p| p.current == self.app).and_then(|p| p.previous);
         let seen = seen.or_else(updated_from);
-        let dev = pretend.is_none() && self.lock().installed.as_ref().and_then(Option::as_ref).is_none_or(|i| i.dev);
+        let dev = match (&pretend, self.lock().installed.as_ref()) {
+            (Some(_), _) => false,
+            // Read again at the next start; `lock` logged why.
+            (None, None) => return None,
+            (None, Some(installed)) => installed.as_ref().is_none_or(|i| i.dev),
+        };
         match whats_new::due(&self.app, seen.as_ref(), dev, &whats_new::built_in()) {
             Due::Nothing => None,
             Due::Remember => {
@@ -85,22 +104,6 @@ impl Updates {
 /// or a hand start; `VERSO_LAUNCHER_PROTOCOL=1` pretends, for captures.
 pub fn can_install() -> bool {
     launcher::protocol() >= 1
-}
-
-/// Why the launcher went back, in plain words for the rollback sheet.
-/// None when the person asked.
-pub fn rollback_reason(reason: &Reason) -> Option<String> {
-    Some(match reason {
-        Reason::Requested => return None,
-        Reason::Exit(code) => format!("It stopped with error {code} while starting."),
-        // An abort: a Rust panic, or a failed check in a library.
-        Reason::Signal(6) => "It stopped on an internal error while starting.".into(),
-        Reason::Signal(signal) => format!("It crashed while starting (signal {signal})."),
-        Reason::Hang => "It didn’t open within two minutes.".into(),
-        Reason::Interrupted => "It was interrupted twice while starting, for example by a restart.".into(),
-        Reason::Install => "Its files couldn’t be put in place.".into(),
-        Reason::Other(other) => format!("The launcher gave the reason “{other}”."),
-    })
 }
 
 /// The log lines worth showing from a failed start: from the panic message
@@ -187,7 +190,14 @@ pub fn mark_started() {
     }
 }
 
-fn read_seen(path: &Path) -> Option<Version> {
-    let text = std::fs::read_to_string(path).ok()?;
-    text.trim().parse().map_err(|_| log::warn!("ignoring {}: {:?}", path.display(), text.trim())).ok()
+/// The version whose notes were seen last: None when the marker is missing
+/// or damaged, an error when it can't be read.
+fn read_seen(path: &Path) -> std::io::Result<Option<Version>> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    Ok(text.trim().parse().map_err(|_| log::warn!("ignoring {}: {:?}", path.display(), text.trim())).ok())
 }

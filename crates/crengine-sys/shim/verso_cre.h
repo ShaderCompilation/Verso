@@ -32,6 +32,8 @@ typedef struct VersoCreTypography {
     int word_spacing;
     /* 0 the book's, 1 indented without gaps, 2 gaps without indent. */
     int paragraphs;
+    /* With paragraphs 2 and 3, the gap after a paragraph in percent of an em. */
+    int paragraph_spacing;
     int hyphenate;
     /* The book's own CSS. */
     int book_styles;
@@ -49,8 +51,9 @@ typedef struct VersoCrePageInfo {
     int image_rects;
 } VersoCrePageInfo;
 
-/* Resolve a word (0), extend geometry (1), extract a full range and clipped
- * geometry (2), or geometry only (3).
+/* Resolve a word (0; a grapheme cluster in scripts written without spaces),
+ * extend geometry (1; to the word or cluster at the point), extract a full
+ * range and clipped geometry (2), or geometry only (3).
  * Explicitly visits page, even after speculative rendering. Stores a snapshot
  * until the next call. Returns 1 for a selection, 0 for no text, -1 on error. */
 int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
@@ -66,6 +69,19 @@ enum {
  * 3=endpoint bits (start visible=1, end visible=2, start character laid out
  * right to left=4, end's last character right to left=8), 4=start page. */
 int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len);
+/* A word select's (0) lookup context: the selected unit and those beside it
+ * in its paragraph, in reading order. Units are grapheme clusters in scripts
+ * written without spaces (Han, kana, Thai, Lao, Khmer, Myanmar), where the
+ * select takes one cluster, up to 2 before and 7 after, stopping at
+ * anything but such letters; otherwise words, up to 2 before and 3 after in
+ * the same clause (only spaces between them), at most 96 bytes with one
+ * space between words. Crosses inline ruby and leaves out furigana. Returns
+ * the unit count (0 after other selects), and sets anchor to the selected
+ * unit's index and spaced to 1 for words. */
+int verso_cre_selection_context(VersoCreDoc *doc, int *anchor, int *spaced);
+/* A context unit's field: 0=start, 1=exclusive end, 2=text (soft hyphens
+ * removed), like verso_cre_selection_text. */
+int verso_cre_selection_unit(VersoCreDoc *doc, int index, int field, char *buf, int len);
 /* Returns total count, copies at most capacity screen rectangles. */
 int verso_cre_selection_rects(VersoCreDoc *doc, VersoCreRect *rects, int capacity);
 /* The text line each selection rectangle covers, for underlines and
@@ -151,6 +167,12 @@ int verso_cre_hyphenate(const char *lang, const char *word, char *buf, int len);
  * (Verso's background pre-layout) changed it. Call with no document open
  * that was opened before the other process ran. Returns 0 on success. */
 int verso_cre_cache_reload(void);
+/* Switches the active document cache directory and size limit. Returns 0 on
+ * success. */
+int verso_cre_cache_init(const char *cache_dir, int cache_max_bytes);
+/* When non-zero, keeps MRU index 0 pinned in the cache index: reserve() never
+ * evicts it and other books enter at index 1 instead. Used by pre-layout. */
+void verso_cre_cache_keep_top(int keep);
 /* Writes the open document's layout and anything else unsaved to its cache
  * file now, as closing it would; closing still saves what changes after.
  * Returns 0 on success (or when crengine doesn't cache the file). */
@@ -208,6 +230,12 @@ int verso_cre_load_html(VersoCreDoc *doc, const char *html, int html_len,
 
 /* Lays out the book (if anything changed since the last call). */
 void verso_cre_render(VersoCreDoc *doc);
+/* 1 when the last layout laid the book out, 0 when it reused the cached
+ * layout or the one it had. */
+int verso_cre_laid_out(VersoCreDoc *doc);
+/* Scales crengine's in-memory storage limits for documents opened after the
+ * call (1 by default). For tests. */
+void verso_cre_set_storage_factor(float factor);
 
 int verso_cre_page_count(VersoCreDoc *doc);
 /* 0-based. */
@@ -246,6 +274,21 @@ int verso_cre_progress(VersoCreDoc *doc);
 long long verso_cre_text_offset(VersoCreDoc *doc, const char *position);
 /* Characters of text in the whole book. */
 long long verso_cre_text_length(VersoCreDoc *doc);
+typedef struct VersoCreRange { uint64_t start, end; } VersoCreRange;
+/* Merged, sorted [start, end) character-offset ranges of block elements
+ * crengine treats as non-linear (collected in the open-time offset walk).
+ * Returns the full count; copies at most `capacity` entries when `out` is
+ * non-NULL. */
+int verso_cre_hidden_ranges(VersoCreDoc *doc, VersoCreRange *out, int capacity);
+/* One pass over the pages of the current layout. Into `starts` (when
+ * non-NULL): where each page starts, in ten-thousandths of the book's height
+ * (the units of VERSO_CRE_TOC_Y). Into `flows` (when non-NULL): each page's
+ * flow, 0 for the main text, above 0 for a non-linear one (crengine takes a
+ * page's flow from its first non-footnote line). Returns the page count;
+ * copies at most `capacity` of each. -1 on error. */
+int verso_cre_pages(VersoCreDoc *doc, uint16_t *starts, uint16_t *flows, int capacity);
+/* 1 if crengine recorded any non-linear flows for this book, 0 otherwise. */
+int verso_cre_has_non_linear_flows(VersoCreDoc *doc);
 /* Applies text settings; after loading, lays the book out again (when they
  * change it) and keeps the reading position. Returns 0 on success. */
 int verso_cre_typography(VersoCreDoc *doc, const VersoCreTypography *t);
@@ -273,17 +316,24 @@ int verso_cre_gamma(int gamma_index);
  * verso_cre_toc_entry reads entry index's fields. An entry whose target the
  * book lacks has an empty position and page 0. */
 int verso_cre_toc_count(VersoCreDoc *doc);
+/* Works out the contents' pages for the current layout, up to `count`
+ * entries per call (`restart` after a layout starts over). Returns 1 when
+ * every entry has its page, so verso_cre_toc_count doesn't work them out
+ * again, 0 when entries are left, -1 on error. */
+int verso_cre_toc_resolve(VersoCreDoc *doc, int restart, int count);
 enum {
     VERSO_CRE_TOC_NAME = 0,
     VERSO_CRE_TOC_POSITION = 1,
     VERSO_CRE_TOC_PAGE = 2,
     VERSO_CRE_TOC_LEVEL = 3,
+    /* Where the entry starts, in ten-thousandths of the book's height
+     * (LVTocItem::_percent); negative when unknown. */
+    VERSO_CRE_TOC_Y = 4,
 };
 int verso_cre_toc_entry(VersoCreDoc *doc, int index, int field, char *buf, int len);
-/* Entries in the page map: the publisher's, else a synthetic one of
- * `synthetic_chars` per page, built when the document (or its cache) has
- * none; with `synthetic_chars` 0, 0 rather than building one. */
-int verso_cre_pagemap_count(VersoCreDoc *doc, int synthetic_chars, int *out_is_doc_provided);
+/* Entries in the publisher's page map (EPUB page-list, NCX pageList); 0
+ * when the book has none. Never builds a synthetic map. */
+int verso_cre_pagemap_count(VersoCreDoc *doc);
 enum {
     VERSO_CRE_PAGEMAP_LABEL = 0,
     VERSO_CRE_PAGEMAP_PAGE = 1,

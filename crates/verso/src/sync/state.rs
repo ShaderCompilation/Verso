@@ -1,14 +1,16 @@
 //! `<data>/sync-state.json`, owned by the sync thread alone: this device's
-//! id, each book's key by library stamp, the server's timestamp of our last
+//! id, each book's key by library stamp and [`Matching`], the server's timestamp of our last
 //! push per book, the positions still to send, and the server records that
 //! stopped one of our sends (`refused`, answered from memory when an open or
 //! wake doesn't reach the server; `service` drops them). `pushed`, `refused`
 //! and `backfilled` (the first *Sync now*'s backfill ran) belong to `login`
 //! and are cleared when it changes ([`State::for_login`]); the keys and
-//! `pending` stay, as they don't depend on the account. Everything here can be
-//! rebuilt, so a missing or broken file loads empty (logged) with a new
-//! device id; load it once and keep it.
-use super::{Key, Local, Remote};
+//! `pending` stay, as they don't depend on the account. A book's `pushed` and
+//! `refused` are also cleared when its key changes: they were the old key's. Everything here can be
+//! rebuilt, so a missing or broken file loads empty (a broken one set aside
+//! as `.bad`) with a new device id; load it once and keep it. One that can't
+//! be read isn't replaced: the worker reads it again before each job.
+use super::{Key, Local, Matching, Remote};
 use crate::library::Stamp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -52,27 +54,48 @@ pub struct State {
 struct CachedKey {
     stamp: Stamp,
     key: Key,
+    /// Keys saved before matching was a choice are file contents ones.
+    #[serde(default)]
+    matching: Matching,
+    /// The file it was computed for: a file name key holds while it's there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path: Option<PathBuf>,
 }
 
 impl State {
     pub fn path(data: &Path) -> PathBuf {
         data.join(FILE)
     }
-    /// The saved state, or an empty one; with a device id either way.
-    pub fn load(path: &Path) -> Self {
-        let mut state: Self = crate::store::read(path).unwrap_or_default();
+    /// The saved state, or an empty one; with a device id either way. A
+    /// file that can't be read is an error: an empty state would push under
+    /// a new device id and save over the queue.
+    pub fn load(path: &Path) -> anyhow::Result<Self> {
+        let mut state: Self = crate::store::read_to_edit(path)?.unwrap_or_default();
         if state.device_id.is_empty() {
             state.device_id = new_device_id();
         }
-        state
+        Ok(state)
     }
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         crate::store::atomic(path, self)
     }
-    /// The book's cached key, whatever its stamp: a pending position was
-    /// read from the file the key was computed for.
-    pub fn known_key(&self, id: &str) -> Option<Key> {
-        self.keys.get(id).map(|c| c.key.clone())
+    /// The book's cached key under `matching` for sending a pending
+    /// position. A file contents key holds whatever the stamp: the position
+    /// was read from the file it was computed for. A file name key holds
+    /// while its file is still there; after a rename the book needs naming
+    /// again.
+    pub fn known_key(&self, id: &str, matching: Matching) -> Option<Key> {
+        self.keys
+            .get(id)
+            .filter(|c| c.matching == matching)
+            .filter(|c| matching == Matching::Contents || c.path.as_deref().is_some_and(Path::is_file))
+            .map(|c| c.key.clone())
+    }
+    /// The book's last key under `matching`, held or not: a pending position
+    /// whose book can't be named again (its file is gone) still goes out
+    /// under the name it was read with.
+    pub fn last_key(&self, id: &str, matching: Matching) -> Option<Key> {
+        self.keys.get(id).filter(|c| c.matching == matching).map(|c| c.key.clone())
     }
     /// Remembers the record that stopped a send of book `id`, unless a newer
     /// one is remembered or it is over [`MAX_REFUSED_BYTES`], dropping the
@@ -108,16 +131,38 @@ impl State {
         self.backfilled = false;
         cleared
     }
-    /// The book's key, computed when the file's stamp isn't the cached
-    /// one's (a changed file gets a new key). `compute` is
-    /// `Server::book_key`.
-    pub fn key(&mut self, id: &str, stamp: &Stamp, compute: impl FnOnce() -> io::Result<Key>) -> io::Result<Key> {
-        if let Some(cached) = self.keys.get(id).filter(|c| c.stamp == *stamp) {
-            return Ok(cached.key.clone());
+    /// The book's key for the file at `path`, computed when the file's stamp
+    /// or `matching` isn't the cached one's (a changed file gets a new key).
+    /// A file name key is always computed: a renamed file keeps its stamp.
+    /// A new key forgets the book's `pushed` and `refused`. `compute` is
+    /// `Server::book_key`. Returns the key and whether the state changed
+    /// (and needs saving): a file name key computed again for the same file
+    /// changes nothing.
+    pub fn key(
+        &mut self,
+        id: &str,
+        path: &Path,
+        stamp: &Stamp,
+        matching: Matching,
+        compute: impl FnOnce() -> io::Result<Key>,
+    ) -> io::Result<(Key, bool)> {
+        if let Some(cached) =
+            self.keys.get(id).filter(|c| c.stamp == *stamp && c.matching == matching && matching == Matching::Contents)
+        {
+            return Ok((cached.key.clone(), false));
         }
         let key = compute()?;
-        self.keys.insert(id.to_owned(), CachedKey { stamp: stamp.clone(), key: key.clone() });
-        Ok(key)
+        let fresh = CachedKey { stamp: stamp.clone(), key: key.clone(), matching, path: Some(path.to_owned()) };
+        match self.keys.get(id) {
+            Some(cached) if *cached == fresh => return Ok((key, false)),
+            Some(cached) if cached.key != key || cached.matching != matching => {
+                self.pushed.remove(id);
+                self.refused.remove(id);
+            }
+            _ => {}
+        }
+        self.keys.insert(id.to_owned(), fresh);
+        Ok((key, true))
     }
 }
 

@@ -8,9 +8,12 @@
 //! book open, `prelayout.before_open` kills any idle pre-layout child and
 //! reloads crengine's cache index if a run started laying out a book. An open
 //! or relayout sends `Reply::Opened` and the first page. `Opened` carries the
-//! page map when the book has one (a publisher's, or one kept in the cache) or
-//! book pages show (`book_pages`, built first); otherwise the reader asks for
-//! it with `Command::PageMap` once reading pauses. Search and
+//! publisher's page map, empty when the book has none: Verso never builds a
+//! synthetic one (on a huge book it takes minutes on the Kindle). Contents
+//! whose pages take longer than `CONTENTS_BEFORE_PAGE` to work out (a huge
+//! book's take seconds on the Kindle) are left out of `Opened`
+//! (`contents_pending`) and follow the first page in slices as
+//! `Reply::Contents`, then the open's text map. Search and
 //! annotation resolution run in bounded slices so user turns stay responsive. Checked annotations survive a
 //! relayout (crengine keeps them as DOM positions): pages keep painting them,
 //! and resolving the same records again only finds their new pages.
@@ -65,6 +68,10 @@ use std::time::{Duration, Instant};
 
 /// Engine time per search step before the queue is checked again.
 const SEARCH_SLICE: Duration = Duration::from_millis(60);
+/// How long the contents' pages may hold the first page of an open or
+/// relayout; the rest are worked out after it, in `CONTENTS_SLICE`s.
+const CONTENTS_BEFORE_PAGE: Duration = Duration::from_millis(200);
+const CONTENTS_SLICE: Duration = Duration::from_millis(30);
 /// About how many characters of a page's opening words a page bookmark keeps.
 pub const OPENING_CHARS: usize = 80;
 /// Hitless progress replies are sent at most this often.
@@ -72,6 +79,13 @@ const SEARCH_PROGRESS: Duration = Duration::from_millis(300);
 /// In `Command::Page`, the last part of the page, whatever its part count.
 pub const LAST_PART: usize = usize::MAX;
 
+/// Contents whose pages are still being worked out after the first page.
+struct ContentsTask {
+    started: Instant,
+    generation: u64,
+    /// The open's text map waits for the contents' positions.
+    text_map: bool,
+}
 struct Resolution {
     started: Instant,
     generation: u64,
@@ -133,11 +147,6 @@ pub enum Command {
         progress: u32,
         /// How a PDF is shown (the defaults when None); ignored for books.
         pdf: Option<PdfView>,
-        /// The bars or page labels show book pages: the page map is built
-        /// for `Reply::Opened`. Otherwise `Opened` carries only a map the
-        /// book already has, and the reader asks for the rest with
-        /// `Command::PageMap` (building a synthetic map can take seconds).
-        book_pages: bool,
     },
     /// Lays the book out again at `position` (its current place when
     /// empty) and replies with `Reply::Opened` and `Reply::Page`.
@@ -153,8 +162,6 @@ pub enum Command {
         /// with `Reply::Preview` alone. The next `preview: false` layout (or
         /// any other command for this layout) ends it with one full layout.
         preview: bool,
-        /// As in `Command::Open`.
-        book_pages: bool,
         /// Updated effective shaping (e.g. `Full` after language detection).
         shaping: Option<TextShaping>,
         /// Updated resolved book language for fallback font selection.
@@ -171,12 +178,6 @@ pub enum Command {
         /// `Close`, `Layout`, `Contrast` and `Position` (they go first;
         /// a `Position` drops it).
         prefetch: bool,
-    },
-    /// Builds the page map of this layout (a synthetic one when the book has
-    /// none) and replies with `Reply::PageMap`. Skipped when a newer layout
-    /// or open is queued.
-    PageMap {
-        generation: u64,
     },
     /// Draws the following pages at this `Typography::contrast`, in the
     /// same layout and generation.
@@ -248,8 +249,7 @@ pub enum Reply {
         generation: u64,
         metadata: Metadata,
         toc: Vec<TocEntry>,
-        /// Empty when the book has none yet and book pages don't show: the
-        /// reader asks with `Command::PageMap` (see `Command::Open`).
+        /// The publisher's; empty when the book has none.
         page_map: PageMap,
         pages: usize,
         current: usize,
@@ -260,18 +260,26 @@ pub enum Reply {
         lost: bool,
         /// A PDF's view, with its crop computed if it had none; None for books.
         pdf: Option<PdfView>,
+        /// `toc` is empty because its pages take long (a huge book):
+        /// `Reply::Contents` brings them after the first page.
+        contents_pending: bool,
+        /// Each page's flow in this layout (`PageList::flows`); empty
+        /// when every page is main text.
+        flows: Vec<u16>,
+        /// Where each page starts (`PageList::starts`); empty for a PDF.
+        starts: Vec<u16>,
+    },
+    /// The contents an `Opened` with `contents_pending` left out, once their
+    /// pages are worked out (empty if that failed).
+    Contents {
+        generation: u64,
+        toc: Vec<TocEntry>,
     },
     /// Sent once per open, after the first page: the book's text length and
     /// the text offsets of chapter starts, by position.
     TextMap {
         generation: u64,
         map: Arc<crate::reader::TextMap>,
-    },
-    /// The page map `Command::PageMap` asked for; empty when the book has
-    /// none to build.
-    PageMap {
-        generation: u64,
-        map: PageMap,
     },
     Page(Arc<Page>),
     /// The page at the anchor in a partial layout (`Command::Layout` with
@@ -281,6 +289,8 @@ pub enum Reply {
     PageFailed {
         generation: u64,
         number: usize,
+        /// As asked for (`LAST_PART` stays one), so only that request is released.
+        part: usize,
         message: String,
     },
     /// A prefetch dropped for a turn or a `Position` queued behind it: not
@@ -372,13 +382,14 @@ impl Worker {
                     dimensions: (0, 0),
                     pending: first.into_iter().collect(),
                     partial: None,
-                    map_first: false,
                     resolution: None,
                     annotations: Painted::default(),
                     annotation_revision: 0,
                     checked_fingerprint: String::new(),
                     search: None,
                     contents: Vec::new(),
+                    contents_task: None,
+                    text_map_owed: false,
                 }
                 .run();
             })
@@ -464,8 +475,6 @@ impl Replies {
 struct Partial {
     typography: Typography,
     page: PageLayout,
-    /// The preview's `book_pages`, for the full layout that ends it.
-    book_pages: bool,
 }
 /// A running search.
 struct SearchTask {
@@ -502,8 +511,6 @@ struct EngineLoop {
     /// Commands taken from the queue ahead of their turn.
     pending: VecDeque<Command>,
     partial: Option<Partial>,
-    /// The last `Open` or `Layout`'s `book_pages`.
-    map_first: bool,
     resolution: Option<Resolution>,
     /// The records the last full check accepted, painted on pages as
     /// `annotation_revision`. A relayout keeps them: crengine's kept ranges
@@ -515,6 +522,9 @@ struct EngineLoop {
     /// The open book's contents: a PDF's page numbers don't change with its
     /// view, so its relayouts reuse them.
     contents: Vec<TocEntry>,
+    contents_task: Option<ContentsTask>,
+    /// A layout overtook the open's contents task: its text map is still owed.
+    text_map_owed: bool,
 }
 impl EngineLoop {
     fn run(mut self) {
@@ -543,7 +553,10 @@ impl EngineLoop {
             ) {
                 self.search = None;
                 self.resolution = None;
+                let task = self.contents_task.take();
+                self.text_map_owed |= task.is_some_and(|t| t.text_map);
                 if !matches!(command, Command::Layout { .. }) {
+                    self.text_map_owed = false;
                     // The book closes: its partial layout was never saved,
                     // and a PDF relayout must not reuse its contents.
                     self.partial = None;
@@ -570,19 +583,45 @@ impl EngineLoop {
             if let Some(command) = self.pending.pop_front() {
                 return Some(command);
             }
-            if self.search.is_none() && self.resolution.is_none() {
+            if self.search.is_none() && self.resolution.is_none() && self.contents_task.is_none() {
                 return self.commands.recv().ok();
             }
             match self.commands.try_recv() {
                 Ok(command) => return Some(command),
                 Err(mpsc::TryRecvError::Disconnected) => return None,
                 Err(mpsc::TryRecvError::Empty) => {
-                    if !self.step_resolution() {
+                    if !self.step_resolution() && !self.step_contents() {
                         self.step_search();
                     }
                 }
             }
         }
+    }
+    /// Works out contents pages for `CONTENTS_SLICE`; replies with them
+    /// (then the open's text map) once all are known. False when there are
+    /// none to work out.
+    fn step_contents(&mut self) -> bool {
+        let (Some(task), Some(d)) = (&self.contents_task, self.doc.as_mut()) else { return false };
+        let generation = task.generation;
+        let toc = match d.doc().resolve_toc(false, CONTENTS_SLICE).and_then(|done| match done {
+            true => d.doc().toc().map(Some),
+            false => Ok(None),
+        }) {
+            Ok(None) => return true,
+            Ok(Some(toc)) => toc,
+            Err(e) => {
+                log::warn!("contents: {e:#}");
+                Vec::new()
+            }
+        };
+        let task = self.contents_task.take().expect("stepped above");
+        log::info!("contents after the first page: {:?} ({} entries)", task.started.elapsed(), toc.len());
+        self.contents = toc.clone();
+        self.out.send(Reply::Contents { generation, toc });
+        if task.text_map {
+            send_text_map(d, &self.out, generation, &self.contents);
+        }
+        true
     }
     /// Checks annotations for about 12 ms; replies once all are checked.
     /// False when there is no check to step in a crengine book.
@@ -729,15 +768,6 @@ impl EngineLoop {
                     }
                 }
             }
-            Command::PageMap { generation: g } => {
-                if g == self.generation
-                    && let Some(d) = &mut self.doc
-                {
-                    // Sent even when empty: the reader then stops asking.
-                    let map = timed_page_map(d);
-                    self.out.send(Reply::PageMap { generation: g, map });
-                }
-            }
             Command::Contrast(contrast) => {
                 if let Some(d) = &mut self.doc {
                     d.doc().set_contrast(contrast);
@@ -805,27 +835,14 @@ impl EngineLoop {
                     self.out.send(Reply::Selection { request, result });
                 }
             }
-            Command::Open {
-                generation,
-                path,
-                language,
-                layout,
-                typography,
-                page,
-                position,
-                progress,
-                pdf,
-                book_pages,
-            } => {
+            Command::Open { generation, path, language, layout, typography, page, position, progress, pdf } => {
                 self.generation = generation;
-                self.map_first = book_pages;
                 let lost = self.open(path, &language, layout, &typography, &page, &position, progress, pdf)?;
                 self.finish_open_or_layout(true, lost)?;
             }
-            Command::Layout { generation, typography, page, position, pdf, preview, book_pages, shaping, language } => {
+            Command::Layout { generation, typography, page, position, pdf, preview, shaping, language } => {
                 self.generation = generation;
-                self.map_first = book_pages;
-                if self.layout(typography, page, &position, pdf, preview, book_pages, shaping, language.as_deref())? {
+                if self.layout(typography, page, &position, pdf, preview, shaping, language.as_deref())? {
                     self.finish_open_or_layout(false, false)?;
                 }
             }
@@ -848,7 +865,9 @@ impl EngineLoop {
                         dark,
                     ) {
                         Ok(page) => self.out.send(Reply::Page(page)),
-                        Err(e) => self.out.send(Reply::PageFailed { generation: g, number, message: format!("{e:#}") }),
+                        Err(e) => {
+                            self.out.send(Reply::PageFailed { generation: g, number, part, message: format!("{e:#}") })
+                        }
                     }
                 }
             }
@@ -972,7 +991,7 @@ impl EngineLoop {
             }
             let mut d = self.engine.open_with_language(&path, language, &layout, Some((typography, page)))?;
             let key = prelayout::key(&layout, typography, page, self.dpi, self.font_hash, language);
-            self.prelayout.laid_out(&key, &path);
+            self.prelayout.laid_out(&key, &path, d.stats.layout_ms);
             self.open_book = Some((path, layout, language.to_owned()));
             self.fallback_language = language.to_owned();
             d.remember_progress(position.clone(), progress);
@@ -999,7 +1018,6 @@ impl EngineLoop {
         position: &Position,
         pdf: Option<PdfView>,
         preview: bool,
-        book_pages: bool,
         shaping: Option<TextShaping>,
         language: Option<&str>,
     ) -> Result<bool> {
@@ -1032,7 +1050,7 @@ impl EngineLoop {
             None => false,
         };
         if previewed {
-            self.partial = Some(Partial { typography, page, book_pages });
+            self.partial = Some(Partial { typography, page });
             if let Some(p) = &self.pool {
                 let dark = self.dark.load(Ordering::Acquire);
                 let (dimensions, color) = (self.dimensions, self.color);
@@ -1051,6 +1069,7 @@ impl EngineLoop {
             }
             return Ok(false);
         }
+        let layout_started = Instant::now();
         if let Some(c) = d.cre().filter(|c| c.is_partial()) {
             // Moves the anchor; the full layout returns to it.
             if !position.0.is_empty()
@@ -1075,12 +1094,13 @@ impl EngineLoop {
             }
             d.doc().set_typography(&typography, self.dpi, &page)?;
         }
+        let layout_ms = layout_started.elapsed().as_millis() as u32;
         if let Some((path, layout, opened_in)) = &mut self.open_book {
             if let Some(shaping) = shaping {
                 layout.shaping = shaping;
             }
             let key = prelayout::key(layout, &typography, &page, self.dpi, self.font_hash, opened_in);
-            self.prelayout.laid_out(&key, path);
+            self.prelayout.laid_out(&key, path, layout_ms);
         }
         Ok(true)
     }
@@ -1095,18 +1115,39 @@ impl EngineLoop {
         let metadata = d.doc().metadata();
         log::info!("book language {:?}", metadata.language);
         let started = Instant::now();
+        let text_map = opened || std::mem::take(&mut self.text_map_owed);
+        let mut contents_pending = false;
         if opened || matches!(d, Book::Cre(_)) {
-            self.contents = d.doc().toc()?;
+            // A huge book's contents pages take seconds on the Kindle: past
+            // a short wait they follow the first page (`step_contents`).
+            if d.doc().resolve_toc(true, CONTENTS_BEFORE_PAGE)? {
+                self.contents = d.doc().toc()?;
+            } else {
+                self.contents.clear();
+                contents_pending = true;
+            }
         }
         let toc = self.contents.clone();
         let toc_took = started.elapsed();
-        log::info!("toc() {toc_took:?} ({} entries)", toc.len());
-        // A synthetic map walks the whole text when the cache has none: built
-        // before the first page only if it shows, else when the reader asks
-        // (`Command::PageMap`).
-        let page_map = if self.map_first { timed_page_map(d) } else { d.doc().kept_page_map() };
-        let chapters: Vec<_> = toc.iter().map(|e| e.position.clone()).collect();
-        self.out.send(Reply::Opened { generation, metadata, toc, page_map, pages, current, part, lost, pdf });
+        log::info!("toc() {toc_took:?} ({} entries, pending {contents_pending})", toc.len());
+        let started = Instant::now();
+        let page_map = d.doc().page_map();
+        log::info!("page_map() {:?} ({} entries)", started.elapsed(), page_map.entries.len());
+        let super::PageList { starts, flows } = d.doc().page_list();
+        self.out.send(Reply::Opened {
+            generation,
+            metadata,
+            toc,
+            page_map,
+            pages,
+            current,
+            part,
+            lost,
+            pdf,
+            contents_pending,
+            flows,
+            starts,
+        });
         let dark = self.dark.load(Ordering::Acquire);
         let at = Some((current, part));
         let page = render(
@@ -1121,18 +1162,28 @@ impl EngineLoop {
             dark,
         )?;
         self.out.send(Reply::Page(page));
-        // Text offsets don't depend on the layout: once per open, after the
-        // first page is on its way.
-        if opened {
-            let started = Instant::now();
-            if let Some((offsets, length)) = d.doc().text_offsets(&chapters) {
-                let starts = chapters.into_iter().zip(offsets).filter_map(|(p, o)| Some((p.0, o?))).collect();
-                log::info!("chapter offsets in {:?}", started.elapsed());
-                let map = Arc::new(crate::reader::TextMap { length, starts });
-                self.out.send(Reply::TextMap { generation, map });
-            }
+        if contents_pending {
+            self.contents_task = Some(ContentsTask { started, generation, text_map });
+        } else if text_map {
+            send_text_map(d, &self.out, generation, &self.contents);
         }
         Ok(())
+    }
+}
+/// Text offsets don't depend on the layout: sent once per open, after the
+/// first page is on its way and the contents are known. A relayout that
+/// overtakes the contents sends it under the layout's generation, so the
+/// reader accepts any generation from the open on.
+fn send_text_map(d: &mut Book, out: &Replies, generation: u64, contents: &[TocEntry]) {
+    let started = Instant::now();
+    let chapters: Vec<_> = contents.iter().map(|e| e.position.clone()).collect();
+    if let Some((offsets, length)) = d.doc().text_offsets(&chapters) {
+        let starts = chapters.into_iter().zip(offsets).filter_map(|(p, o)| Some((p.0, o?))).collect();
+        log::info!("chapter offsets in {:?}", started.elapsed());
+        let marked_hidden = d.doc().hidden_ranges();
+        let has_non_linear_flows = d.doc().has_non_linear_flows();
+        let map = Arc::new(crate::reader::TextMap { length, starts, marked_hidden, has_non_linear_flows });
+        out.send(Reply::TextMap { generation, map });
     }
 }
 /// Picks what runs next, given the command taken off the queue (`pending`,
@@ -1154,15 +1205,6 @@ fn schedule(
     dropped: &mut Vec<(u64, usize, usize)>,
 ) -> Option<Command> {
     let mut c = coalesce(c, rx, pending, dark)?;
-    if let Command::PageMap { generation: g } = c {
-        pending.extend(rx.try_iter());
-        let relayout = |p: &Command| {
-            matches!(p, Command::Open { .. } | Command::Layout { .. } | Command::Close | Command::Prelayout { .. })
-        };
-        if g != generation || pending.iter().any(relayout) {
-            return None;
-        }
-    }
     if let Command::Page { generation: g, number, part, prefetch: true, .. } = c
         && g == generation
     {
@@ -1198,7 +1240,7 @@ fn schedule(
         }
     }
     match partial {
-        Some(Partial { typography, page, book_pages }) if needs_full_layout(&c, generation) => {
+        Some(Partial { typography, page }) if needs_full_layout(&c, generation) => {
             pending.push_front(c);
             Some(Command::Layout {
                 generation,
@@ -1207,19 +1249,12 @@ fn schedule(
                 position: Position::default(),
                 pdf: None,
                 preview: false,
-                book_pages: *book_pages,
                 shaping: None,
                 language: None,
             })
         }
         _ => Some(c),
     }
-}
-fn timed_page_map(d: &mut Book) -> PageMap {
-    let started = Instant::now();
-    let map = d.doc().page_map();
-    log::info!("page_map() {:?}", started.elapsed());
-    map
 }
 /// Skips a page render of the other polarity, and layouts followed by another
 /// (in `pending`, then `rx`): the latest wins, preview or not. The command
@@ -1260,8 +1295,7 @@ fn needs_full_layout(c: &Command, generation: u64) -> bool {
     let g = match c {
         Command::Resolve { generation, .. }
         | Command::Page { generation, .. }
-        | Command::Position { generation, .. }
-        | Command::PageMap { generation } => *generation,
+        | Command::Position { generation, .. } => *generation,
         Command::Opening(r) => r.generation,
         Command::Select { request, .. } => request.generation,
         Command::Link(r) => r.generation,

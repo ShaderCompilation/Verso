@@ -21,6 +21,7 @@ fn with_cx<R>(t: &Theme, screen: Rect, f: impl FnOnce(&mut EventCx) -> R) -> R {
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     })
 }
 fn wait(s: &mut Dictionaries, t: &Theme) {
@@ -101,6 +102,44 @@ fn temp_store(name: &str) -> (std::path::PathBuf, Store) {
     let store = Store::at(root.clone());
     store.save_dictionary_folders(&[]).unwrap();
     (root, store)
+}
+/// Every button label of the toolbars (a set other than Default has three
+/// in a row, the tightest) and the bottom row, and the editor's submit key,
+/// for `screens/fit_tests.rs`. Laid out without waiting for the catalog:
+/// the buttons depend only on the view.
+pub(in crate::screens) fn fit_samples(
+    t: &Theme,
+    screen: Rect,
+    text: &mut crate::gfx::TextRenderer,
+    l10n: L10n,
+) -> Vec<crate::ui::fit::Parts> {
+    use crate::ui::fit::Parts;
+    let (root, store) = temp_store("fit");
+    store.update_settings(|s| s.language = l10n.code().into()).unwrap();
+    let mut s = Dictionaries::new(t, screen, store, Waker::new(|| {}), None);
+    let mut samples = Vec::new();
+    let mut labels = |s: &Dictionaries, name: &'static str, samples: &mut Vec<Parts>| {
+        for b in s.toolbar.iter().chain([&s.rescan, &s.folders]) {
+            let (rect, needed) = b.label_fit(text, t);
+            samples.push(Parts::new(name, screen, [b.rect()]).title(rect, needed));
+        }
+    };
+    for (name, view) in [
+        ("Dictionaries sets", View::Sets),
+        ("Dictionaries set", View::Set("custom".into())),
+        ("Dictionaries languages", View::Languages("custom".into())),
+    ] {
+        s.view = view;
+        s.layout(t);
+        labels(&s, name, &mut samples);
+    }
+    s.start_editor(Field::Rename("custom".into()), "Name".into(), t);
+    let editor = s.editor.as_ref().unwrap();
+    let (key, needed) = editor.keyboard.submit_fit(text, l10n, t);
+    samples.push(Parts::new("Dictionaries editor submit key", screen, []).title(key, needed));
+    drop(s);
+    let _ = fs::remove_dir_all(root);
+    samples
 }
 #[test]
 fn management_edits_sets_languages_order_and_flags_and_returns_from_folders() {
@@ -441,7 +480,7 @@ fn hunspell_languages_get_rows_with_their_files_and_errors() {
             ("Russian word forms", "Not installed"),
         ]
     );
-    let details: Vec<_> = s.word_forms.iter().map(word_forms_details).collect();
+    let details: Vec<_> = s.word_forms.iter().map(|f| word_forms_details(f, L10n::default())).collect();
     assert!(details[0].contains("Not used (English uses its own word forms): en_US.aff"), "{}", details[0]);
     assert!(details[1].contains("KOI8-R encoding") && details[1].contains("fr_FR.aff, fr_FR.dic"), "{}", details[1]);
     assert!(details[2].contains("Hunspell dictionary de_DE (UTF-8)"), "{}", details[2]);

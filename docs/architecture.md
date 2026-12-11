@@ -10,12 +10,12 @@ Kindle hardware and firmware specifics live in [kindle-notes.md](kindle-notes.md
 
 | Crate | Role |
 | --- | --- |
-| `crates/verso` | Main e-reader binary (`desktop`, `kindle` or `kobo` feature; compile error unless exactly one is enabled). The Kobo backend is a stub that refuses to run for now. |
+| `crates/verso` | Main e-reader binary (`desktop`, `kindle` or `kobo` feature; compile error unless exactly one is enabled). |
 | `crates/verso-mdns` | Minimal RFC 6762 IPv4 mDNS responder (`verso-mdns` binary + helper lib, `libc`-only). Separate binary because BusyBox `pidof`/`killall` match by executable name and would confuse a second `verso` process with the main app. Keeps its own crate version so app releases don't churn `tools`. |
 | `crates/verso-titlebar` | `std`-only X11 client the launcher runs below firmware 5.12.4 to shrink the framework's title bar to 1 px and back (kindle-notes.md §4). Own binary and crate version like `verso-mdns`. |
 | `crates/verso-update` | Release manifests (`latest.json`), Ed25519 minisign verification (`keys/main.pub`, `keys/backup.pub`), component SHA-256 hashing, `installed.json`, staging plans, launcher exit codes/rollback types and the `verso-release` packaging CLI. |
 | `crates/verso-dict` | The StarDict disk index (hashed `fold` keys), `.ifo` metadata, and prebuilt indexes from dictionary packs: `build_prebuilt` writes one with `INDEX_FORMAT` in the signature slot, `adopt` stamps the device's fingerprint and renames it into the cache. Bump `INDEX_FORMAT` when the layout or `fold` changes. |
-| `crates/verso-wordforms` | Memory-mapped `.vwf` (`memmap2` + `fst`) form→lemma packs for dictionary base-form lookup, shared Unicode/Cyrillic key folding and the `vwf-build` OpenCorpora builder. |
+| `crates/verso-wordforms` | Memory-mapped `.vwf` (`memmap2` + `fst`) form→lemma packs for dictionary base-form lookup, shared Unicode folding (case, Cyrillic stress/ё, Arabic/Hebrew marks, ي/ك) and the `vwf-build` OpenCorpora builder. |
 | `crates/fbink-sys` | Builds `third_party/FBInk` from source via `cc` for the platform its `kindle` or `kobo` feature names (Kobo adds i2c-tools' `smbus.c`), with one pre-generated ARM bindings file for both. |
 | `crates/crengine-sys` | Builds KOReader's crengine fork, its C/C++ dependencies (`third_party/`: FreeType, HarfBuzz, FriBidi, libunibreak, zlib, libpng, libjpeg-turbo, utf8proc, xxHash) and vendored extended LunaSVG purely via `cc` behind a small C shim (`shim/verso_cre.cpp`). Patches a copy of crengine at build time (`CRENGINE_FIXES` in `build.rs`) so `third_party/` stays unmodified. |
 | `crates/mupdf-sys` | Builds MuPDF (`third_party/mupdf`) with `cc` at `-Os` behind `shim/verso_mupdf.c` for PDFs and CBZ/CBT comics (with `libwebp`'s decoder for WebP pages, a custom `fz_image` in the shim). `MUPDF_FIXES` in `build.rs` patches copies of a few MuPDF files in `OUT_DIR` (like `CRENGINE_FIXES`), each asserting it still applies; never edit `third_party/`. |
@@ -79,7 +79,7 @@ key, a worker's news, a tick), not on every draw.
      transfer firewall), rollback recording and the update check if one is due.
    - Handle quit (`app.on_quit()`, which may refuse exit if a durable save fails),
      live orientation changes (`prepare_orientation` → drop old stack → rebuild
-     via `RelayoutState`; a changed `ui_font` takes the same path with `Full`, and
+     via `RelayoutState`; a changed `ui_font` or language takes the same path with `Full`, and
      `Screen::take_reader` carries the open book through without laying it out
      again), and two-step pending work (runs after a "please wait"
      frame reaches the screen).
@@ -107,7 +107,7 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 | --- | --- | --- |
 | **Main UI thread** | Process | Owns `Platform`, `App`, `Canvas`, `FrameDiff`, `Screen` stack and `GestureDetector`. Never blocks on engine, disk scan or network I/O. |
 | `verso-book` | `document::thread::Worker` (`Rc`) | **Sole owner of `CreEngine` / `CreDocument` and the open `PdfDocument` (whose MuPDF context and capped resource store live and die with it).** Registers fonts on `Command::Start`, opens books, lays out typography, renders pages + neighbor prefetch into a bounded `PixelPool` (≤4 buffers / 32 MiB), resolves TOC, links, selection, incremental search (60 ms slices) and annotations (a relayout keeps checked ones painted and only re-locates them), and calls `malloc_trim(0)` on book close. |
-| `verso --prelayout` | `document::prelayout::Runner` (child process) | Runs at idle (`nice 19`, `IOPRIO_CLASS_IDLE`, `PR_SET_PDEATHSIG(SIGKILL)`) to pre-populate crengine's `.cr3` cache for up to 8 likely-next books. Killed before any interactive book open, followed by `verso_cre_cache_reload()`. Never writes Verso JSON data. |
+| `verso --prelayout` | `document::prelayout::Runner` (child process) | Runs at idle (`nice 19`, `IOPRIO_CLASS_IDLE`, `PR_SET_PDEATHSIG(SIGKILL)`) to pre-populate crengine's `.cr3` cache for up to 8 likely-next books (skipping slow books and keeping MRU index 0 pinned). Killed before any interactive book open, followed by `verso_cre_cache_reload()`. Never writes Verso JSON data. |
 | `verso-library` | Shared via `Weak` in `Store` | Incremental EPUB, FB2, TXT, PDF, comic and Markdown scanning (a `.txt` is a book only by the text-file rule in `library/format.rs`, applied here, in discovery, folder counts and `apply_home`; a change to it rescans; the scan and folder counts skip discovery's app folders at the storage root), metadata/cover extraction (FB2 and TXT stream, never calling crengine) (short-lived MuPDF contexts for PDFs/comics, dropped before returning; upload checks and language detection do the same), tile thumbnails, `library.json`/`home.json`/`opened.json` rebuilds, folder hierarchy and Browse by’s metadata groups (`library/groups.rs`, in each snapshot; the screen builds only Status, from reading states), sleep pictures and book sleep covers (prepared once each, so sleep only decodes a small cached PNG), Home/Library warm-up, recursive delete counts and folder/selection deletes (including reading-state removal). Ordinary work pauses while reading or during Wi-Fi transfer; a one-shot sleep cover still runs for an opening book. |
 | `verso-thumb` | `screens::books::Thumbnails` | Decodes cached cover PNGs (bounded cache: 6 MiB `Gray8`, 18 MiB `Color32`) and prefetches visible/nearby library pages and Home covers. |
 | `verso-dictionary` | `Store::dictionary_service` (`OnceLock`, lazy) | **Sole owner** of StarDict indexes/definitions, `dictionaries.json` writes, `.vwf` mmaps, Hunspell handles (`malloc_trim(0)` on release), and swapping/removing downloaded packs. |
@@ -125,8 +125,7 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 | `verso-remotes` / `verso-remote-port` | `platform::kindle` | Page-turner remotes: opens the ones that appear in `/dev/input` (inotify) and hands them to the UI thread; answers page turns on 127.0.0.1:8323. |
 | `verso-motion` | `Kindle::motion_watcher` | Only while auto-rotate is on and the Kindle is awake: reads the orientation interrupt (`bma_interrupt`, `bma4xy_feature` on the Scribe 2; never grabbed) and the sensor's sysfs x y z (`value` or `acc_value`), and sends turns that held for 1 s through a channel and the waker. |
 | `verso-light` | `Kindle::light_writer` (lazy) | Coalescing frontlight writer (`platform/kindle_light.rs`): keeps only the newest pending level and runs `lipc-set-prop` off the UI thread. |
-| One-shot helpers | Various | `verso-input-init` (touch and buttons open during the first frame), `verso-postpone` (idle sleep, while a remote is used), `verso-frontlight` (startup read), `verso-sleep` (the Sleep tile's `lipc`), `verso-language` (`whatlang`), `verso-koreader` (bulk import), `verso-report` (`report.sh`), `verso-stats` (Stats screen history read), `verso-update-save` (Later or Skip's `state.json` write), `verso-storage` (About's `statvfs`, which is FUSE), `started` (5 s trial marker), `ssh-restart`. |
-
+| One-shot helpers | Various | `verso-input-init` (touch and buttons open during the first frame), `verso-postpone` (idle sleep, while a remote is used), `verso-frontlight` (startup read), `verso-sleep` (the Sleep tile's `lipc`), `verso-language` (`whatlang`), `verso-koreader` (bulk import), `verso-report` (`report.sh`), `verso-stats` (Stats screen history read), `verso-update-save` (Later or Skip's `state.json` write), `verso-storage` (About's `statvfs`, which is FUSE), `started` (5 s trial marker), `ssh-restart`, `verso-screenshot` (encodes and writes a copy of the canvas `App::frame` took; one at a time). |
 
 ### Live text preview (`screens/reader/replies.rs`, `document/thread.rs`)
 
@@ -134,6 +133,7 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 - A preview never moves `Reader::anchor`, saves a position, prefetches neighbours or updates the page count (the bars hide the pagination items while `pages_stale`). It refreshes with `Ui`, not `Full`.
 - Closing the sheet, or sleeping with it open, sends `preview: false` at once; `verso-book` ends partial mode with one full layout (as slow as before, seconds on a long book), and the reader keeps the preview on screen until it lands. A page turn in that time waits in `LayoutState::Finalizing`.
 - crengine never saves a partial layout to `.cr3`, and any other book command first gets the full layout. `getToc()` is off limits in partial mode: it marks the cache stale.
+
 ---
 
 ## 4. Drawing, damage tracking and e-ink refresh
@@ -171,8 +171,8 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
   (software flip), panels without them `Light`. Under driver night Verso owns
   the grayscale flag (`GrayscaleFlag`): night while dark, day while light, even
   if Amazon's dark mode was on. It puts the value found back at exit; while the two differ, `/tmp/verso-fb-grayscale` holds it so
-  `verso.sh` restores it after a crash. An Oasis turned upright at launch notes
-  its found rotation in `/tmp/verso-fb-rotate` the same way. Dark frames never get eclipse waveforms
+  `verso.sh` restores it after a crash. A Kindle found turned at launch (set to
+  its profile's `upright`) notes its found rotation in `/tmp/verso-fb-rotate` the same way. Dark frames never get eclipse waveforms
   until night mode is engaged: if the switch fails, they use `Light` (one
   `warn` line), with no retry until Verso wants a different flag value.
 
@@ -224,7 +224,7 @@ against the previous frame in **16×16 tiles**:
 | `Ui` | Menus, chrome, `fast_debt` cleanup, wake strip | `WFM_GL16` (MTK) / `WFM_GC16` (i.MX) | `WFM_GL16` | `WFM_GLKW16` | `WFM_GLKW16` | No |
 | `Page` | Reading page turns | `WFM_REAGL` | `WFM_GLRC16` | `WFM_GLKW16` | `WFM_GLRCK16` | No |
 | `Clean` | Pictures only: image pages and covers (Tiles grid paging, Home/Library, sort and view, scans, moves, selection results; List uses `Ui`) | `WFM_GC16` | `WFM_GCC16` | `WFM_GCK16` | `WFM_GCCK16` | Light; dark per `dark_pictures` |
-| `Full` | Light chapter starts, periodic flash, wake, first frame, sleep cover, dark mode switches, layout changes, drawer Refresh | `WFM_GC16` | `WFM_GCC16` | `WFM_GCK16` | `WFM_GCCK16` | Yes |
+| `Full` | Light chapter starts, periodic flash, wake, first frame, sleep cover, dark mode switches, layout changes, drawer Refresh, drawer close (its area only) | `WFM_GC16` | `WFM_GCC16` | `WFM_GCK16` | `WFM_GCCK16` | Yes |
 
 Eclipse modes gate on `has_eclipse_wfm` and the rendering (`Light` uses the
 light columns). A dark `Clean` is partial by default (`Changed`), flashing with
@@ -233,14 +233,13 @@ light columns). A dark `Clean` is partial by default (`Changed`), flashing with
 drops queued refreshes and fast debt.
 
 - **Non-blocking flashes (`platform/flash.rs`):** `Display::present` records
-  FBInk's refresh marker in `FlashFence` instead of blocking ~300 ms immediately,
-  and awaits it lazily right before the next framebuffer write or
-  exit.
+  FBInk's refresh marker in `FlashFence` instead of blocking ~300 ms, and
+  awaits it lazily right before the next framebuffer write or exit.
 - **Periodic cadence (`reader/mod.rs`):** flashes every `page_flash` turns
   (default `0` = never). Pages with images request `Clean` and TOC chapter
   starts `Full`; both reset the counter. In dark mode
   (`EventCx::dark`) `dark_page_flash` replaces `page_flash` when set, chapter
-  starts flash only with `dark_chapter_flash`, and text sheets never do. Rapid turns (`< 400 ms` apart)
+  starts flash only with `dark_chapter_flash`. Library text sheets page with `Ui`, never a flash, in either mode. Rapid turns (`< 400 ms` apart)
   defer periodic flashes up to `2 × page_flash` turns.
 
 ---
@@ -257,35 +256,29 @@ support are checked once per run).
 <data>/
   settings.json                Global Settings (field-by-field fallback on parse error)
   library.json                 LibraryIndex (v1): book paths, ids, stamps, metadata, covers
-  home.json                    Derived Home summary (v6, ≤64 KiB)
-  opened.json                  Derived opened-order ranks for folder previews (≤256 KiB)
+  home.json, opened.json       Derived Home summary (v6, ≤64 KiB) and folder-preview ranks (≤256 KiB)
   library-navigation.json      Saved Library view (Browse by), folder or group, and pages
   reading-speed.json           Global seed reading speed (chars/sec)
   books/<id>.json              Authoritative BookState (XPointer or `pdf:<page>[.<part>]`, page, progress,
                                finished, status_at, rereading, did_not_finish, language, reading_speed,
-                               pdf_view, koreader_seen, sync_seen, wikipedia_language, stats: cached reading totals)
-  sync-state.json              Progress sync (rebuildable): this device's id, cached book keys by
-                               library stamp (kosync's partial MD5), pending positions; scoped to
-                               `login` (cleared on change): pushed timestamps, `refused` (records that
-                               stopped a send), `backfilled`; written by `verso-sync` only
+                               pdf_view, koreader_seen, sync_seen, wikipedia_language, stats: cached reading totals,
+                               hide_notes (None follows Settings), hidden_sections (left-out Contents entries,
+                               `{position, level}`); progress counts the main text only, raw_progress (written
+                               when they differ, else progress is raw) the whole book, for reopening)
+  sync-state.json              Progress sync (rebuildable, written by `verso-sync` only): this device's id, cached book keys by library stamp and matching (kosync partial MD5, or a file name MD5 that holds while its file exists), pending positions; scoped to `login`, matching included (cleared on change): pushed timestamps, `refused` (records that stopped a send), `backfilled`. A book's `pushed`/`refused` also clear when its key changes; a `sync_seen` covers only records read under its matching and key
   stats/YYYY.json              Reading sessions of one local year: the source of truth
-  stats/books.json             Names and finished dates, kept after a book is deleted
-  stats/summary.json           Derived today/week time, so Home never parses a year
+  stats/books.json, stats/summary.json  Finished-book names/dates (kept after deletion); derived today/week time, so Home never parses a year
                                (stats files newer than the build are ignored and never rewritten)
-  covers/<k2>/<key>[-s|-WxH].png  Cover thumbnails, sharded by the key's first 2 hex digits (FAT32 folder limit); sizes in covers/sizes.json
-  home-covers/                 Full-size Continue reading cover of the active book (two sizes at most)
-  annotations/book-<id>.json   Atomic per-book manifest (v1, record ids + import tombstones)
-  annotations/<rec-id>.json    Immutable highlight/bookmark records (never edited in place)
-  exports/                     Exported Markdown highlights
+  covers/<k2>/<key>[-s|-WxH].png, home-covers/  Cover thumbnails sharded by the key's first 2 hex digits (FAT32 limit; sizes in covers/sizes.json); the Continue cover, at most two sizes
+  annotations/book-<id>.json, annotations/<rec-id>.json  Atomic per-book manifest (v1, record ids + import tombstones) and immutable highlight/bookmark records (never edited in place); exports/ holds exported Markdown highlights
   dictionaries/                Native StarDict folders
   hunspell/                    User-installed Hunspell .aff/.dic pairs
-  dictionary-cache/            Rebuildable StarDict search indexes
-  dictionaries.json            Sets, ordering, enabled/disabled flags
+  dictionary-cache/, dictionaries.json  Rebuildable StarDict search indexes; sets, ordering, enabled/disabled flags
   dictionary-folders.json      Extra StarDict folders (Kindle default: KOReader's dict dir)
 ```
 
 App-level files sit beside `data/` in `/mnt/us/verso/`: `installed.json`,
-`cache/` (crengine `.cr3` cache capped at 64 MiB, `fonts.list`, `prepared.json`),
+`cache/` (crengine `.cr3` cache capped at 256 MiB and a quarter of free space, `fonts.list`, `prepared.json`),
 `running` (the launcher's session marker), `update/` (`state.json`, `staged/`,
 `previous/`, `trial`, `rollback.json`, `seen-version`, `journal-*`), `reports/`, `ssh/`, `bin/`,
 `tools/`, `fonts/`, `wordforms/` and `dictionaries/` (installed dictionary packs,
@@ -336,12 +329,29 @@ pictures are in `sleep/`; prepared copies and the last shown are in
   `verso-dictionaries <date>`). Release keys never verify the catalog and
   `catalog.pub` never verifies app releases, so a leaked catalog key can't ship
   code.
-- **Installer:** `verso-dict-download` checks battery (≥20% or charging) and
-  free space, holds keep-awake and Automatic Wi-Fi, resumes partial downloads in
-  `.download/`, verifies SHA-256 and unpacks to `.staging/<id>`. `verso-dictionary`
+- **Installer:** `verso-dict-download` checks battery (≥20% or charging), free
+  space and SHA-256, holds keep-awake/Wi-Fi, resumes in `.download/` and unpacks
+  to `.staging/<id>`. `verso-dictionary`
   then closes any old version, swaps the folder in, calls `verso_dict::adopt`
   to stamp the shipped `.vindex` with the local fingerprint and rename it into
   `dictionary-cache/` (so the first lookup builds no index), and rescans.
+
+### Lookup: context window, longest match and compounds (`dictionary/worker.rs`, `document`, reader)
+
+- A long-press word tap carries a context window from crengine: one grapheme
+  cluster selected for unspaced scripts (up to 2 clusters back, 7 forward),
+  the tapped word for spaced ones (2 words back, 3 forward, 96-byte cap);
+  `<rt>` furigana is never selected or collected. The worker probes spans
+  covering the tapped unit (unspaced scripts, and Vietnamese when it leads the form
+  languages or is the book's language) or forward phrases (other spaced
+  languages); longest wins, ties prefer the tap. No hit falls back to the
+  tapped word: exact, then base forms. Each match records its unit range and
+  query, and Reader refits the highlight (`SelectionQuery::Geometry`: `Fast`
+  selection, then `Ui` fit) whenever the displayed dictionary changes it.
+  Dragged selections pass no context.
+- Compound parts are a second pass after every dictionary has missed the
+  exact word and its base forms, only for de, nl, sv, da, no, nb, nn, is, fi
+  and af, capped per word (`forms/compound.rs`, `MAX_PROBES`).
 
 ### Release notes (`verso-update`, `update/whats_new.rs`)
 
@@ -350,11 +360,11 @@ format of `dist/release-notes/<VERSION>.txt`: `## ` headings, `- ` bullets,
 paragraphs); `Offer.notes` carries it, or `notes` from older manifests. `notes`
 stays for builds up to beta.10, which reject over `MAX_NOTES` (2000 bytes):
 `verso-release pack` derives it from the same text (`legacy_notes`: no
-headings, about 8 lines / 600 bytes, then a pointer to What’s new). `build.rs`
-embeds every `dist/release-notes/*.txt`, so What’s new works offline. At start
+headings, about 8 lines / 600 bytes, then a pointer to What’s new). At start
 `Updates::whats_new()` compares this version with `update/seen-version` (else
 the launcher’s previous version): a fresh, dev or older install remembers
-quietly; a newer one shows up to five versions’ notes until OK.
+quietly; a newer one shows up to five versions’ notes until OK. `build.rs`
+embeds every `dist/release-notes/*.txt`, so What’s new works offline.
 
 ### Position-writer ordering rule (`store/position.rs`)
 
@@ -362,7 +372,7 @@ quietly; a newer one shows up to five versions’ notes until OK.
    `Reader::after_present()` after `platform.present` returns; speculative or
    prefetched pages never enter the FIFO.
 2. **Single FIFO:** `Presented`, `Status` (finished/unfinished/rereading/resumed),
-   `Language`, `Seen` (KOReader) and `Seed` all serialize through `verso-position`
+   `Language`, `Seen` (KOReader), `Seed`, `HideNotes`, `HiddenSections` and `ReadingMark` all serialize through `verso-position`
    so background metadata never clobbers a newer reading position. `Stats`
    uses the same FIFO but is best effort: sent with `Flush`, or on a turn or
    pause 10 minutes after the last, and a failure never blocks close. Consecutive
@@ -399,6 +409,11 @@ and Verso exits with `EXIT_RESTART` (87) for the launcher to relaunch cleanly.
   stays stable across runs; omitting a font invalidates every cached `.cr3`.
 - **Prelayout coordination:** always call `prelayout.before_open(&engine)` (kill
   child + `verso_cre_cache_reload()` once a run started its engine) before opening a book.
+- **One interface language:** screens take `Store::l10n()` when built and
+  never re-sync it; `DrawCx` and `EventCx` carry `App`'s same handle. A
+  change (`Action::Language`) is applied only in `App::prepare_rebuild`,
+  which rebuilds every screen, as for the interface font. Decimals reach
+  Fluent as text from `format::decimal` (Fluent prints a dot).
 - **No `Store` self-cycles:** worker clones strip `dictionary_service` and
   `library_worker` handles (`Store::dictionary_context`, `Store::library_worker`).
 - **Sort keys are built once** per index or sort change (`library::sort::Keys`;

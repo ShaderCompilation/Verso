@@ -13,7 +13,7 @@ impl TextSheet {
     /// settings change or failed save).
     pub fn sync(&mut self, typography: &Typography) {
         for (_, n) in &mut self.numbers {
-            n.sync(typography);
+            n.sync(typography, self.l10n);
         }
         self.hyphenate.toggle.on = typography.hyphenate;
         self.book_styles.toggle.on = typography.book_styles;
@@ -51,7 +51,7 @@ impl TextSheet {
             if *tab == self.tab
                 && let Some(step) = n.stepper.on_tick(now)
             {
-                n.step(step, t);
+                n.step(step, t, self.l10n);
                 stepped = true;
             }
         }
@@ -102,7 +102,7 @@ impl TextSheet {
             if *p == tab
                 && let Some(step) = n.stepper.on_gesture(g)
             {
-                n.step(step, t);
+                n.step(step, t, self.l10n);
             }
         }
         if tab == TAB_TEXT {
@@ -118,6 +118,10 @@ impl TextSheet {
             }
             if let Some(i) = self.paragraphs.on_gesture(g) {
                 (_, t.paragraphs, t.spaced_indent) = PARAGRAPHS[i];
+                // Spacing turns on and off with it.
+                for (_, n) in &mut self.numbers {
+                    n.sync(t, self.l10n);
+                }
             }
             if let Some(on) = self.book_margins.on_gesture(g) {
                 t.book_margins = on;
@@ -145,16 +149,22 @@ impl TextSheet {
         let icon_gap = t.mm(1.2);
         let chev = Rect::new(r.right() - pad_r - t.icon_small, r.y, t.icon_small, r.h);
         cx.icon(Icon::ChevronRight, chev, t.icon_small, chev_fg);
+        let font_name: Cow<'_, str> = if font_name == crate::document::PUBLISHER_FONT {
+            cx.l10n.t("font-publisher")
+        } else {
+            Cow::Borrowed(font_name)
+        };
         if self.wide {
             let val_rect = Rect::new(r.x + pad_l, r.y, (chev.x - icon_gap - (r.x + pad_l)).max(0), r.h);
-            cx.line(font_name, t.button.gray(fg), val_rect, HAlign::Left);
+            cx.line(&font_name, t.button.gray(fg), val_rect, HAlign::Left);
         } else {
-            let label_w = cx.text.width("Font", t.body).ceil() as i32;
+            let font_lbl = cx.l10n.t("text-sheet-font");
+            let label_w = cx.text.width(&font_lbl, t.body).ceil() as i32;
             let label_rect = Rect::new(r.x + pad_l, r.y, label_w + 2, r.h);
-            cx.line("Font", t.body.gray(fg), label_rect, HAlign::Left);
+            cx.line(&font_lbl, t.body.gray(fg), label_rect, HAlign::Left);
             let val_x = label_rect.right() + t.mm(2.0);
             let val_rect = Rect::new(val_x, r.y, (chev.x - icon_gap - val_x).max(0), r.h);
-            cx.line(font_name, t.button.gray(fg), val_rect, HAlign::Right);
+            cx.line(&font_name, t.button.gray(fg), val_rect, HAlign::Right);
         }
     }
 
@@ -167,10 +177,10 @@ impl TextSheet {
         }
         let theme = cx.theme;
         for (_, r, label) in self.captions.iter().filter(|c| c.0 == tab) {
-            cx.line(label, theme.section, *r, HAlign::Left);
+            cx.line(label.as_ref(), theme.section, *r, HAlign::Left);
         }
         for (_, r, label) in self.inline_labels.iter().filter(|l| l.0 == tab) {
-            cx.line(label, theme.body, *r, HAlign::Left);
+            cx.line(label.as_ref(), theme.body, *r, HAlign::Left);
         }
         if tab == TAB_TEXT {
             self.draw_font(cx, &t.font);
@@ -229,9 +239,9 @@ impl TextSheet {
     #[cfg(test)]
     pub(crate) fn toggle_rect(&self, label: &str) -> Rect {
         match label {
-            "Hyphenation" => self.hyphenate.cell,
-            "Book styles" => self.book_styles.cell,
-            "Book margins" => self.book_margins.cell,
+            "Hyphenation" | "Переносы" => self.hyphenate.cell,
+            "Book styles" | "Стили книги" => self.book_styles.cell,
+            "Book margins" | "Поля книги" => self.book_margins.cell,
             _ => panic!("unknown toggle {label:?}"),
         }
     }

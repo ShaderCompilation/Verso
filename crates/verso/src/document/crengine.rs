@@ -13,11 +13,15 @@ use anyhow::{Context, Result, bail};
 use crengine_sys as sys;
 
 const MARKDOWN_CSS: &str = include_str!("markdown.css");
+/// crengine flags every FB2 `<body>` after the first with `NonLinear`, but
+/// Verso loads `epub.css` rather than `fb2.css`; this turns that attribute
+/// into the non-linear flow hint for FB2 books only.
+const FB2_CSS: &str = "body[NonLinear] { -cr-hint: non-linear; }\n";
 
 use super::{
-    Alignment, Document, FontFace, Layout, Link, Metadata, Note, Opening, PageInfo, PageMap, PageMapEntry, Paragraphs,
-    Paths, Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery, TextRange, TextShaping, TocEntry,
-    Typography, ViewerImage, ViewerPixels,
+    Alignment, Document, FontFace, Layout, Link, Metadata, Note, Opening, PageInfo, PageList, PageMap, PageMapEntry,
+    Paragraphs, Paths, Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery, TextRange,
+    TextShaping, TocEntry, Typography, ViewerImage, ViewerPixels,
 };
 use crate::geom::Rect;
 use crate::gfx::ColorMode;
@@ -28,32 +32,43 @@ fn screen_rect(r: &sys::VersoCreRect) -> Rect {
 
 /// crengine's gamma table without correction; `Typography::contrast` steps from it.
 const GAMMA_NONE: c_int = 15;
-/// Characters per synthetic page when a book provides no page map.
-const SYNTHETIC_PAGE_CHARS: c_int = 1024;
-/// Upper limit for crengine's on-disk document cache.
-const CACHE_MAX_BYTES: c_int = 64 << 20;
+/// Target ceiling for crengine's on-disk document cache (256 MiB), capped at
+/// a quarter of free space on the cache filesystem.
+const CACHE_MAX_BYTES: u64 = 256 << 20;
+/// Fallback cache limit when free space on the cache filesystem can't be read.
+const CACHE_FALLBACK_BYTES: c_int = 64 << 20;
+/// Never let the cache claim more than this fraction of free space.
+const CACHE_FREE_DIVISOR: u64 = 4;
+
+/// Picks crengine's cache limit from the filesystem's free space: up to
+/// [`CACHE_MAX_BYTES`], capped at a quarter of free space (and `c_int::MAX`).
+pub(crate) fn cache_limit_for(free_bytes: Option<u64>) -> c_int {
+    let Some(free) = free_bytes else { return CACHE_FALLBACK_BYTES };
+    let cap = CACHE_MAX_BYTES.min(free / CACHE_FREE_DIVISOR).min(c_int::MAX as u64);
+    cap as c_int
+}
 /// The font list's file in crengine's cache folder, which crengine leaves
 /// alone (it only removes `.cr3` files it doesn't list).
 const FONT_LIST: &str = "fonts.list";
 /// Bump when crengine's font registration (`RegisterFont`, `inspectFTFace`)
 /// records something new about a face: older lists are then ignored.
-const FONT_LIST_VERSION: u32 = 1;
+pub(super) const FONT_LIST_VERSION: u32 = 1;
 
 /// The faces crengine registered from each font file, written on one start
 /// and read on the next, so fonts register without opening every file: the
 /// 93 on the Kindle took 0.4–1.3 s to open.
 #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-struct FontList {
-    version: u32,
-    files: Vec<FontFile>,
+pub(super) struct FontList {
+    pub(super) version: u32,
+    pub(super) files: Vec<FontFile>,
 }
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-struct FontFile {
-    path: std::path::PathBuf,
-    len: u64,
-    modified_ns: u64,
-    /// `verso_cre_describe_font`'s text; empty when the file has no usable face.
-    faces: String,
+pub(super) struct FontFile {
+    pub(super) path: std::path::PathBuf,
+    pub(super) len: u64,
+    pub(super) modified_ns: u64,
+    /// `verso_cre_describe_font`'s text, never empty.
+    pub(super) faces: String,
 }
 
 /// The registered font faces, read from the shim's snapshot.
@@ -76,7 +91,7 @@ fn list_fonts() -> Vec<FontFace> {
 /// crengine's font hash, which is part of each cached book's key, and those
 /// books would lay out again. Returns the fonts registered and how many of
 /// them came from the list.
-fn register_fonts(dirs: &[std::path::PathBuf], list: Option<&Path>) -> Result<(usize, usize)> {
+pub(super) fn register_fonts(dirs: &[std::path::PathBuf], list: Option<&Path>) -> Result<(usize, usize)> {
     let old = list
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|bytes| serde_json::from_slice::<FontList>(&bytes).ok())
@@ -98,9 +113,12 @@ fn register_fonts(dirs: &[std::path::PathBuf], list: Option<&Path>) -> Result<(u
                 .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |d| d.as_nanos() as u64);
-            let file = cstr(&path)?;
-            if let Some(entry) =
-                known.get(path.as_path()).filter(|f| f.len == meta.len() && f.modified_ns == modified_ns)
+            let Ok(file) = cstr(&path) else { continue };
+            // An entry without faces is from a list written before failures
+            // were left out of it: open the file again.
+            if let Some(entry) = known
+                .get(path.as_path())
+                .filter(|f| f.len == meta.len() && f.modified_ns == modified_ns && !f.faces.is_empty())
                 && let Ok(faces) = CString::new(entry.faces.as_str())
             {
                 let count = unsafe { sys::verso_cre_register_font_faces(file.as_ptr(), faces.as_ptr()) };
@@ -124,8 +142,10 @@ fn register_fonts(dirs: &[std::path::PathBuf], list: Option<&Path>) -> Result<(u
             fonts += usize::from(registered);
             let faces = read_string(|buf, len| unsafe { sys::verso_cre_describe_font(file.as_ptr(), buf, len) })
                 .unwrap_or_default();
-            // A registered font crengine can't describe is opened every time.
-            if registered != faces.is_empty() {
+            // A font that didn't register, or that crengine can't describe, is
+            // opened every time: the failure may not happen again, and a font
+            // that always fails costs only that open.
+            if registered && !faces.is_empty() {
                 new.files.push(FontFile { path, len: meta.len(), modified_ns, faces });
             }
         }
@@ -217,6 +237,13 @@ pub(crate) fn fallback_faces_for(available: &HashSet<String>, language: &str) ->
         &["Noto Serif Sinhala"],
         &["Noto Serif Gurmukhi"],
         &["Noto Serif Oriya"],
+        // Letters and marks the reading font lacks (ȝ, ⸺) in a serif, when the
+        // serif pack is installed.
+        &["Charis"],
+        // Symbols and dingbats (✦, ✧) that no reading font has, after every
+        // script: Amazon's Code2000 covers them (the simulator's stand-in
+        // otherwise). Last, so Word's bullets get replaced in it.
+        &["Code2000", "Noto Sans Symbols 2"],
     ];
 
     let mut chosen: Vec<&str> = Vec::new();
@@ -232,6 +259,14 @@ pub(crate) fn fallback_faces_for(available: &HashSet<String>, language: &str) ->
 
 impl CreEngine {
     pub fn new(paths: Paths, dpi: u32) -> Result<Self> {
+        let free = paths.cache.as_deref().and_then(|dir| {
+            let _ = std::fs::create_dir_all(dir);
+            crate::update::download::free_space(dir).ok()
+        });
+        Self::with_cache_limit(paths, dpi, cache_limit_for(free))
+    }
+
+    pub(crate) fn with_cache_limit(paths: Paths, dpi: u32, cache_max_bytes: c_int) -> Result<Self> {
         let started = Instant::now();
         let hyph = cstr(&paths.engine_data.join("hyph"))?;
         let cache = match &paths.cache {
@@ -243,7 +278,7 @@ impl CreEngine {
         };
         let cache_ptr = cache.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
         unsafe { sys::verso_cre_set_logger(log_message) };
-        if unsafe { sys::verso_cre_init(hyph.as_ptr(), cache_ptr, CACHE_MAX_BYTES) } != 0 {
+        if unsafe { sys::verso_cre_init(hyph.as_ptr(), cache_ptr, cache_max_bytes) } != 0 {
             bail!("crengine failed to start");
         }
         let fonts_started = Instant::now();
@@ -257,10 +292,12 @@ impl CreEngine {
         let engine = Self { paths, dpi, faces, available_faces, fallback: RefCell::new(String::new()) };
         engine.apply_fallback("");
         log::info!(
-            "crengine ready: {fonts} fonts registered ({listed} from the font list) in {:?}, total {:?}, font hash {:08x}",
+            "crengine ready: {fonts} fonts registered ({listed} from the font list) in {:?}, total {:?}, \
+             font hash {:08x}, cache limit {} MiB",
             fonts_started.elapsed(),
             started.elapsed(),
-            unsafe { sys::verso_cre_font_list_hash() }
+            unsafe { sys::verso_cre_font_list_hash() },
+            cache_max_bytes >> 20
         );
         Ok(engine)
     }
@@ -293,6 +330,26 @@ impl CreEngine {
             anyhow::ensure!(unsafe { sys::verso_cre_cache_reload() } == 0, "couldn't reload the book cache index");
         }
         Ok(())
+    }
+
+    /// Keeps MRU index 0 pinned in crengine's cache index so background
+    /// pre-layout never evicts or displaces the reader's last-opened book.
+    pub fn keep_cache_top(&self, keep: bool) {
+        unsafe { sys::verso_cre_cache_keep_top(keep as c_int) };
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_cache_for_test(&self, dir: &Path, max_bytes: c_int) -> Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let c = cstr(dir)?;
+        anyhow::ensure!(unsafe { sys::verso_cre_cache_init(c.as_ptr(), max_bytes) } == 0, "couldn't switch book cache");
+        Ok(())
+    }
+
+    /// Scales crengine's in-memory storage limits for books opened after this.
+    #[cfg(test)]
+    pub(crate) fn set_storage_factor_for_test(&self, factor: f32) {
+        unsafe { sys::verso_cre_set_storage_factor(factor) };
     }
 
     /// The registered font faces, listed once at start: fonts are registered
@@ -350,6 +407,11 @@ impl CreEngine {
                 if sys::verso_cre_append_stylesheet(raw, md_css.as_ptr()) != 0 {
                     log::warn!("could not append Markdown stylesheet");
                 }
+            } else if format == Some(BookFormat::Fb2) {
+                let fb2_css = CString::new(FB2_CSS)?;
+                if sys::verso_cre_append_stylesheet(raw, fb2_css.as_ptr()) != 0 {
+                    log::warn!("could not append FB2 stylesheet");
+                }
             }
             sys::verso_cre_set_shaping(
                 raw,
@@ -399,17 +461,19 @@ impl CreEngine {
         let (t, parsed_cpu) = (Instant::now(), crate::perf::thread_cpu());
         unsafe { sys::verso_cre_render(raw) };
         doc.stats.layout_ms = t.elapsed().as_millis() as u32;
+        doc.stats.layout_cached = unsafe { sys::verso_cre_laid_out(raw) } == 0;
         let layout_cpu = crate::perf::thread_cpu().saturating_sub(parsed_cpu);
         anyhow::ensure!(doc.page_count() > 0, "book has no readable pages");
         let pages = doc.page_count();
         log::info!(
-            "opened {}: parse {} ms, layout {} ms, {} pages, CPU {} + {} ms",
+            "opened {}: parse {} ms, layout {} ms, {} pages, CPU {} + {} ms{}",
             path.display(),
             doc.stats.load_ms,
             doc.stats.layout_ms,
             pages,
             parsed_cpu.saturating_sub(cpu).as_millis(),
             layout_cpu.as_millis(),
+            if doc.stats.layout_cached { ", cached layout" } else { "" },
         );
         Ok(doc)
     }
@@ -422,6 +486,8 @@ pub struct OpenStats {
     pub load_ms: u32,
     /// Laying out all pages.
     pub layout_ms: u32,
+    /// The layout came from the cache file.
+    pub layout_cached: bool,
 }
 
 pub struct CreDocument {
@@ -454,7 +520,7 @@ impl CreDocument {
         layout: &PageLayout,
         f: impl FnOnce(*mut sys::VersoCreDoc, &sys::VersoCreTypography) -> c_int,
     ) -> Result<c_int> {
-        let face = CString::new(if t.font == "Publisher font" { "Literata" } else { &t.font })?;
+        let face = CString::new(if t.font == super::PUBLISHER_FONT { "Literata" } else { &t.font })?;
         let mut t = t.clone();
         t.normalize();
         let px = t.font_px(dpi as f32);
@@ -473,7 +539,7 @@ impl CreDocument {
                 Alignment::Left => 1,
                 Alignment::Justify => 2,
             },
-            publisher: (t.font == "Publisher font") as c_int,
+            publisher: (t.font == super::PUBLISHER_FONT) as c_int,
             weight: t.weight,
             gamma_index: GAMMA_NONE + t.contrast,
             word_spacing: t.word_spacing,
@@ -483,6 +549,7 @@ impl CreDocument {
                 Paragraphs::Spaced if t.spaced_indent => 3,
                 Paragraphs::Spaced => 2,
             },
+            paragraph_spacing: t.paragraph_spacing,
             hyphenate: t.hyphenate as c_int,
             book_styles: t.book_styles as c_int,
             book_margins: t.book_margins as c_int,
@@ -615,6 +682,7 @@ impl Document for CreDocument {
             start_rtl: endpoints & 4 != 0,
             end_rtl: endpoints & 8 != 0,
             rects,
+            context: if mode == 0 { self.selection_context()? } else { None },
         }))
     }
 
@@ -747,6 +815,59 @@ impl Document for CreDocument {
         Some((offsets, length))
     }
 
+    fn resolve_toc(&mut self, restart: bool, budget: std::time::Duration) -> Result<bool> {
+        // Entries per call: on a huge book the Kindle took 2–6 ms each.
+        const STEP: c_int = 8;
+        let started = Instant::now();
+        let mut restart = restart;
+        loop {
+            let r = unsafe { sys::verso_cre_toc_resolve(self.raw, c_int::from(restart), STEP) };
+            anyhow::ensure!(r >= 0, "couldn't work out the contents' pages");
+            if r == 1 {
+                return Ok(true);
+            }
+            restart = false;
+            if started.elapsed() >= budget {
+                return Ok(false);
+            }
+        }
+    }
+
+    fn hidden_ranges(&mut self) -> Vec<(u64, u64)> {
+        self.counted = true;
+        let n = unsafe { sys::verso_cre_hidden_ranges(self.raw, std::ptr::null_mut(), 0) };
+        if n <= 0 {
+            return Vec::new();
+        }
+        let mut buf = vec![sys::VersoCreRange::default(); n as usize];
+        let got = unsafe { sys::verso_cre_hidden_ranges(self.raw, buf.as_mut_ptr(), n) }.clamp(0, n) as usize;
+        buf.truncate(got);
+        buf.into_iter().map(|r| (r.start, r.end)).collect()
+    }
+
+    fn page_list(&mut self) -> PageList {
+        let n = unsafe { sys::verso_cre_pages(self.raw, std::ptr::null_mut(), std::ptr::null_mut(), 0) };
+        if n <= 0 {
+            return PageList::default();
+        }
+        // Only a book with non-linear flows has pages outside the main one.
+        let with_flows = self.has_non_linear_flows();
+        let mut starts = vec![0u16; n as usize];
+        let mut flows = vec![0u16; if with_flows { n as usize } else { 0 }];
+        let flows_out = if with_flows { flows.as_mut_ptr() } else { std::ptr::null_mut() };
+        let got = unsafe { sys::verso_cre_pages(self.raw, starts.as_mut_ptr(), flows_out, n) }.clamp(0, n) as usize;
+        starts.truncate(got);
+        flows.truncate(got);
+        if flows.iter().all(|&f| f == 0) {
+            flows.clear();
+        }
+        PageList { starts, flows }
+    }
+
+    fn has_non_linear_flows(&mut self) -> bool {
+        unsafe { sys::verso_cre_has_non_linear_flows(self.raw) != 0 }
+    }
+
     fn toc(&mut self) -> Result<Vec<TocEntry>> {
         let n = unsafe { sys::verso_cre_toc_count(self.raw) };
         anyhow::ensure!(n >= 0, "couldn't read contents");
@@ -767,6 +888,11 @@ impl Document for CreDocument {
                     sys::verso_cre_toc_entry(self.raw, i, sys::VERSO_CRE_TOC_LEVEL, std::ptr::null_mut(), 0)
                 }
                 .max(1) as usize,
+                y: u16::try_from(unsafe {
+                    sys::verso_cre_toc_entry(self.raw, i, sys::VERSO_CRE_TOC_Y, std::ptr::null_mut(), 0)
+                })
+                .ok()
+                .filter(|&y| y <= 10_000),
             });
         }
         entries.sort_by_key(|e| e.page);
@@ -774,11 +900,27 @@ impl Document for CreDocument {
     }
 
     fn page_map(&mut self) -> PageMap {
-        self.read_page_map(SYNTHETIC_PAGE_CHARS)
-    }
-
-    fn kept_page_map(&mut self) -> PageMap {
-        self.read_page_map(0)
+        let n = unsafe { sys::verso_cre_pagemap_count(self.raw) };
+        let mut entries = Vec::with_capacity(n.max(0) as usize);
+        for i in 0..n {
+            let page = unsafe {
+                sys::verso_cre_pagemap_entry(self.raw, i, sys::VERSO_CRE_PAGEMAP_PAGE, std::ptr::null_mut(), 0)
+            };
+            if page < 0 {
+                continue;
+            }
+            let Ok(raw) = read_string(|buf, len| unsafe {
+                sys::verso_cre_pagemap_entry(self.raw, i, sys::VERSO_CRE_PAGEMAP_LABEL, buf, len)
+            }) else {
+                continue;
+            };
+            let label = super::clean_label(&raw);
+            if label.is_empty() {
+                continue;
+            }
+            entries.push(PageMapEntry { label, page: page as usize });
+        }
+        PageMap { entries }
     }
 
     fn metadata(&mut self) -> Metadata {
@@ -857,36 +999,6 @@ fn cstr(path: &Path) -> Result<CString> {
 }
 
 impl CreDocument {
-    /// The page map; `synthetic_chars` 0 reads only one the book or the
-    /// cache has, without building a synthetic one (empty when there is none).
-    fn read_page_map(&mut self, synthetic_chars: c_int) -> PageMap {
-        let mut is_doc_provided: c_int = 0;
-        let n = unsafe { sys::verso_cre_pagemap_count(self.raw, synthetic_chars, &mut is_doc_provided) };
-        if n <= 0 {
-            return PageMap::default();
-        }
-        let mut entries = Vec::with_capacity(n as usize);
-        for i in 0..n {
-            let page = unsafe {
-                sys::verso_cre_pagemap_entry(self.raw, i, sys::VERSO_CRE_PAGEMAP_PAGE, std::ptr::null_mut(), 0)
-            };
-            if page < 0 {
-                continue;
-            }
-            let Ok(raw) = read_string(|buf, len| unsafe {
-                sys::verso_cre_pagemap_entry(self.raw, i, sys::VERSO_CRE_PAGEMAP_LABEL, buf, len)
-            }) else {
-                continue;
-            };
-            let label = super::clean_label(&raw);
-            if label.is_empty() {
-                continue;
-            }
-            entries.push(PageMapEntry { label, page: page as usize });
-        }
-        PageMap { publisher: is_doc_provided != 0, entries }
-    }
-
     /// Writes the layout to the cache file now (closing saves later changes
     /// too), so a process killed after this keeps the layout.
     pub fn save_cache(&mut self) -> Result<()> {
@@ -1197,6 +1309,35 @@ impl CreDocument {
         Some((rects, if lined { self.selection_lines() } else { Vec::new() }))
     }
 
+    /// The lookup context of the last word select.
+    fn selection_context(&self) -> Result<Option<super::LookupContext>> {
+        let (mut anchor, mut spaced) = (0, 0);
+        let n = unsafe { sys::verso_cre_selection_context(self.raw, &mut anchor, &mut spaced) };
+        anyhow::ensure!((0..=64).contains(&n) && (0..n.max(1)).contains(&anchor), "invalid lookup context");
+        if n == 0 {
+            return Ok(None);
+        }
+        let mut text = String::new();
+        let mut units = Vec::with_capacity(n as usize);
+        for i in 0..n {
+            let field =
+                |field| read_string(|buf, len| unsafe { sys::verso_cre_selection_unit(self.raw, i, field, buf, len) });
+            if i > 0 && spaced != 0 {
+                text.push(' ');
+            }
+            let start = text.len();
+            text.push_str(&field(sys::VERSO_CRE_SELECTION_TEXT)?);
+            units.push(super::ContextUnit {
+                span: start..text.len(),
+                range: TextRange {
+                    start: Position(field(sys::VERSO_CRE_SELECTION_START)?),
+                    end: Position(field(sys::VERSO_CRE_SELECTION_END)?),
+                },
+            });
+        }
+        Ok(Some(super::LookupContext { text, units, anchor: anchor as usize }))
+    }
+
     /// The screen rectangles of the last select or annotation geometry.
     fn selection_rects(&self) -> Result<Vec<crate::geom::Rect>> {
         let n = unsafe { sys::verso_cre_selection_rects(self.raw, std::ptr::null_mut(), 0) };
@@ -1219,11 +1360,20 @@ mod tests {
 
     #[test]
     fn han_fallback_follows_book_language() {
-        let kindle: HashSet<String> =
-            ["STBShusong", "STSongTC", "TBMincho", "NotoSerifKR", "Noto Naskh Arabic", "Noto Serif Thai", "Padauk"]
-                .into_iter()
-                .map(String::from)
-                .collect();
+        let kindle: HashSet<String> = [
+            "Code2000",
+            "Charis",
+            "STBShusong",
+            "STSongTC",
+            "TBMincho",
+            "NotoSerifKR",
+            "Noto Naskh Arabic",
+            "Noto Serif Thai",
+            "Padauk",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
 
         let first = |lang: &str| fallback_faces_for(&kindle, lang).split('|').next().unwrap_or("").to_string();
         assert_eq!(first("ja"), "TBMincho");
@@ -1243,6 +1393,7 @@ mod tests {
         assert!(list.contains(&"Noto Serif Thai"));
         assert!(list.contains(&"Padauk"));
         assert!(!list.contains(&"Noto Sans Hebrew"));
+        assert_eq!(list[list.len() - 2..], ["Charis", "Code2000"], "serif, then symbols, after every script");
         let unique: HashSet<_> = list.iter().copied().collect();
         assert_eq!(unique.len(), list.len());
 

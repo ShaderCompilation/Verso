@@ -34,7 +34,12 @@ const SYSTEM: [&str; 7] = ["libkh", "mrpackages", "system", ".active_content_san
 
 /// Folders whose contents are user content but which Verso needs in place:
 /// files go in and out, but they can't be renamed, moved or deleted.
-const PINNED: [&[&str]; 3] = [&["verso", "data", "dictionaries"], &["verso", "data", "exports"], &["verso", "sleep"]];
+const PINNED: [&[&str]; 4] = [
+    &["verso", "data", "dictionaries"],
+    &["verso", "data", "exports"],
+    &["verso", "data", "screenshots"],
+    &["verso", "sleep"],
+];
 
 /// KOReader's folders: deleting one (or a library folder) asks twice in the
 /// page, and the server wants `confirm=2`.
@@ -273,8 +278,21 @@ fn spelling_checked(layout: Layout, rel: &[String]) -> usize {
     checked.min(rel.len())
 }
 
+/// Whether `name` in `dir` reaches an entry that `dir` (as `list` reads
+/// it) doesn't list under that spelling, ASCII case aside: a FAT short name
+/// or a name with trailing dots. See `Files::alias`.
+pub(super) fn unlisted_alias(list: fn(&Path) -> io::Result<Vec<String>>, dir: &Path, name: &str) -> io::Result<bool> {
+    if list(dir)?.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+        return Ok(false);
+    }
+    match fs::symlink_metadata(dir.join(name)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        _ => Ok(true),
+    }
+}
+
 /// The names a folder lists.
-fn list_names(dir: &Path) -> io::Result<Vec<String>> {
+pub(super) fn list_names(dir: &Path) -> io::Result<Vec<String>> {
     fs::read_dir(dir)?.map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned())).collect()
 }
 
@@ -396,17 +414,10 @@ impl Files {
     /// `extensions`); exFAT also folds case beyond ASCII. A name that is
     /// neither listed nor there is a new one.
     fn alias(&self, dir: &Path, name: &str) -> Result<bool, Response> {
-        let names = (self.list)(dir).map_err(|e| {
+        unlisted_alias(self.list, dir, name).map_err(|e| {
             log::warn!("web app: listing {}: {e}", dir.display());
             err(500, "Couldn't read that.")
-        })?;
-        if names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
-            return Ok(false);
-        }
-        match fs::symlink_metadata(dir.join(name)) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-            _ => Ok(true),
-        }
+        })
     }
 
     /// Refuses a path (`rel` under `base`) whose class-deciding parts
@@ -739,7 +750,7 @@ impl Files {
         })
     }
 
-    /// Books · Fonts · Dictionaries · Exports · Sleep pictures · Reports ·
+    /// Books · Fonts · Dictionaries · Exports · Screenshots · Sleep pictures · Reports ·
     /// Everything, where they exist.
     fn shortcuts(&self, canon_root: &Path, library_roots: &[PathBuf]) -> Vec<Value> {
         let mut out = Vec::new();
@@ -747,21 +758,23 @@ impl Files {
             let rel = r.strip_prefix(canon_root).ok()?;
             Some(rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>())
         });
+        let l10n = self.store.l10n();
         if let Some(books) = books {
-            out.push(json!({ "label": "Books", "path": join(&books) }));
+            out.push(json!({ "label": l10n.t("web-files-shortcut-books"), "path": join(&books) }));
         }
         for (label, path) in [
-            ("Fonts", "fonts".to_owned()),
-            ("Dictionaries", self.layout.verso_path("verso/data/dictionaries")),
-            ("Exports", self.layout.verso_path("verso/data/exports")),
-            ("Sleep pictures", self.layout.verso_path("verso/sleep")),
-            ("Reports", self.layout.verso_path("verso/reports")),
+            ("web-files-shortcut-fonts", "fonts".to_owned()),
+            ("web-files-shortcut-dictionaries", self.layout.verso_path("verso/data/dictionaries")),
+            ("web-files-shortcut-exports", self.layout.verso_path("verso/data/exports")),
+            ("web-files-shortcut-screenshots", self.layout.verso_path("verso/data/screenshots")),
+            ("web-files-shortcut-sleep", self.layout.verso_path("verso/sleep")),
+            ("web-files-shortcut-reports", self.layout.verso_path("verso/reports")),
         ] {
             if self.root.join(&path).is_dir() {
-                out.push(json!({ "label": label, "path": path }));
+                out.push(json!({ "label": l10n.t(label), "path": path }));
             }
         }
-        out.push(json!({ "label": "Everything", "path": "" }));
+        out.push(json!({ "label": l10n.t("web-files-shortcut-everything"), "path": "" }));
         out
     }
 
@@ -775,7 +788,7 @@ impl Files {
         if target.dir {
             return err(400, "Folders can't be downloaded.");
         }
-        match open_regular(&target.canon) {
+        match open_regular(&target.canon, true) {
             // The length of the file that was opened, even if it was replaced since.
             Ok(Some((file, len))) => Response::file(file, len, target.name()),
             Ok(None) => err(400, "Only regular files can be downloaded."),
@@ -1230,9 +1243,11 @@ pub(super) fn sweep_stale_parts(dir: &Path) {
 
 /// Opens `path` without blocking on FIFOs or other special files, and verifies
 /// the opened descriptor is a regular file. `Ok(None)` means it is not regular.
-pub(super) fn open_regular(path: &Path) -> io::Result<Option<(File, u64)>> {
+/// Without `follow_links`, a link as the last component fails with `ELOOP`.
+pub(super) fn open_regular(path: &Path, follow_links: bool) -> io::Result<Option<(File, u64)>> {
     use std::os::unix::fs::OpenOptionsExt;
-    let file = fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
+    let flags = if follow_links { libc::O_NONBLOCK } else { libc::O_NONBLOCK | libc::O_NOFOLLOW };
+    let file = fs::OpenOptions::new().read(true).custom_flags(flags).open(path)?;
     let meta = file.metadata()?;
     if !meta.is_file() {
         return Ok(None);

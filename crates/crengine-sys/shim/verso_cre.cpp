@@ -35,9 +35,15 @@ struct VersoCreDoc {
     LVDocView *view;
     lString8 css;
     std::vector<LVTocItem *> toc;
+    // Contents entries whose pages verso_cre_toc_resolve still works out,
+    // the root last (its page count marks the pages valid), and the next one.
+    std::vector<LVTocItem *> toc_pending;
+    size_t toc_next = 0;
     // Text offsets: (text node data index, characters before it), sorted by
     // index for binary search (see collect_offsets).
     std::vector<std::pair<int, uint32_t>> offsets;
+    std::vector<VersoCreRange> hidden_ranges;
+    bool offsets_collected = false;
     uint64_t text_length = 0;
     lString32 selection_start, selection_end, selection_text;
     std::vector<VersoCreRect> selection_rects;
@@ -49,6 +55,11 @@ struct VersoCreDoc {
     std::vector<VersoCreLine> selection_lines;
     bool selection_lines_ready = false;
     int selection_visible = 0, selection_page = 0;
+    // A word select's lookup context (see verso_cre_selection_context).
+    struct ContextUnit { lString32 text, start, end; };
+    std::vector<ContextUnit> context_units;
+    int context_anchor = 0;
+    bool context_spaced = false;
     // Bookmarks are kept for reading order only: `painted` is false.
     struct Annotation { int id; ldomXPointerEx start, end; bool painted; };
     std::vector<Annotation> annotations, pending_annotations;
@@ -289,31 +300,71 @@ static void collect_toc(LVTocItem *item, std::vector<LVTocItem *> &out) {
     }
 }
 
-static void walk_offsets(ldomNode *node, VersoCreDoc *doc) {
+static void walk_offsets(ldomNode *node, VersoCreDoc *doc, bool record_hidden, bool in_hidden, bool in_subflow) {
     if (!node) return;
     if (node->isText()) {
         // 32 bits hold 4 billion characters, far past any book.
         doc->offsets.emplace_back(node->getDataIndex(), (uint32_t)std::min<uint64_t>(doc->text_length, UINT32_MAX));
         doc->text_length += node->getText().length();
-    } else {
-        for (int i = 0; i < node->getChildCount(); ++i)
-            walk_offsets(node->getChildNode(i), doc);
+        return;
+    }
+    bool starts_hidden = false;
+    bool child_in_subflow = in_subflow;
+    if (record_hidden && !in_hidden && !in_subflow) {
+        int m = node->getRendMethod();
+        if (m == erm_block || m == erm_final) {
+            if (node->isEffectiveFloatingBox()) {
+                child_in_subflow = true;
+            } else {
+                css_style_ref_t style = node->getStyle();
+                if (!style.isNull()) {
+                    if (style->float_ != css_f_none) {
+                        child_in_subflow = true;
+                    } else if (STYLE_HAS_CR_HINT(style, NON_LINEAR)) {
+                        starts_hidden = true;
+                    }
+                }
+            }
+        } else if (m == erm_table || m == erm_table_row_group || m == erm_table_header_group
+                   || m == erm_table_footer_group || m == erm_table_row
+                   || m == erm_table_column_group || m == erm_table_column) {
+            child_in_subflow = true;
+        }
+    }
+    uint64_t start = doc->text_length;
+    bool child_in_hidden = in_hidden || starts_hidden;
+    for (int i = 0; i < node->getChildCount(); ++i)
+        walk_offsets(node->getChildNode(i), doc, record_hidden, child_in_hidden, child_in_subflow);
+    if (starts_hidden && doc->text_length > start) {
+        if (!doc->hidden_ranges.empty() && doc->hidden_ranges.back().end >= start) {
+            doc->hidden_ranges.back().end = doc->text_length;
+        } else {
+            doc->hidden_ranges.push_back({start, doc->text_length});
+        }
     }
 }
 
-// Counts the characters before every text node, in document order. Data
-// indexes aren't in document order or dense (element nodes share them), so
-// the table is sorted by index rather than indexed by it.
+// Counts the characters before every text node, in document order, and records
+// outermost [start, end) ranges of elements crengine treats as non-linear.
+// Data indexes aren't in document order or dense (element nodes share them),
+// so the offset table is sorted by index rather than indexed by it.
 static void collect_offsets(VersoCreDoc *doc) {
-    walk_offsets(doc->view->getDocument()->getRootNode(), doc);
+    ldomDocument *dom = doc->view->getDocument();
+    // Partial re-layout only has styles for drawn sections; never record ranges there.
+    bool record_hidden = dom && !dom->isPartialRerenderingEnabled();
+    doc->hidden_ranges.clear();
+    walk_offsets(dom ? dom->getRootNode() : NULL, doc, record_hidden, false, false);
     std::sort(doc->offsets.begin(), doc->offsets.end());
     doc->offsets.shrink_to_fit();
+    doc->offsets_collected = true;
 }
+
+static bool selection_skipped(ldomNode *n);
 
 // Use crengine's Unicode properties and visible DOM traversal, including words
 // split by inline markup. Apostrophes join letters, punctuation does not.
 static bool word_char(ldomXPointerEx p) {
-    if (p.isNull() || !p.isText() || !p.isVisible()) return false;
+    if (p.isNull() || !p.isText() || !p.isVisible() || selection_skipped(p.getNode())) return false;
     lChar32 c = p.getChar();
     if (c == 0x200C || (lGetCharProps(c) & (CH_PROP_ALPHA | CH_PROP_MODIFIER | CH_PROP_DIGIT | CH_PROP_HYPHEN)))
         return true;
@@ -344,15 +395,181 @@ static bool expand_word(ldomXPointerEx p, ldomXRange &range) {
     return true;
 }
 
-static bool word_at(LVDocView *v, lvPoint point, ldomXRange &range) {
-    ldomXPointerEx p = v->getNodeByPoint(point, true, false);
-    if (p.isNull() || !p.isText()) return false;
-    if (!word_char(p)) {
-        // Hit testing can return the boundary just after the touched character.
-        if (!p.prevVisibleChar(true) || !word_char(p)) return false;
+// ---- Tap context: the units around a long-pressed word ----
+
+// Scripts written without spaces between words (Han, kana, Thai, Lao,
+// Myanmar, Khmer; the dictionary's Script::Cjk and its neighbours): a
+// long-press selects one grapheme cluster, and dictionary lookup finds the
+// word around it in the context.
+static bool no_space_letter(lChar32 c) {
+    bool script = c == 0x3005 || (c >= 0x3040 && c <= 0x30FF) || (c >= 0xFF66 && c <= 0xFF9F)
+        || (c >= 0x3400 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0x20000 && c <= 0x3134F) // Han and kana
+        || (c >= 0x0E00 && c <= 0x0EFF) // Thai, Lao
+        || (c >= 0x1000 && c <= 0x109F) || (c >= 0xA9E0 && c <= 0xA9FF) || (c >= 0xAA60 && c <= 0xAA7F) // Myanmar
+        || (c >= 0x1780 && c <= 0x17FF) || (c >= 0x19E0 && c <= 0x19FF); // Khmer
+    if (!script) return false;
+    utf8proc_category_t cat = utf8proc_category((utf8proc_int32_t)c);
+    return cat >= UTF8PROC_CATEGORY_LU && cat <= UTF8PROC_CATEGORY_LO;
+}
+
+// Text that selection leaves out: furigana (`<rt>`, `-cr-hint: text-selection-skip`).
+static bool selection_skipped(ldomNode *n) {
+    for (ldomNode *p = n->isText() ? n->getParentNode() : n; p; p = p->getParentNode()) {
+        if (!p->isElement()) continue;
+        css_style_ref_t style = p->getStyle();
+        if (!style.isNull() && STYLE_HAS_CR_HINT(style, TEXT_SELECTION_SKIP)) return true;
     }
-    if (!expand_word(p, range)) return false;
-    // Exact word rectangles reject margins, interline whitespace and images.
+    return false;
+}
+
+// The paragraph a text node is in. crengine lays out a <ruby> as an inline
+// table whose cells are blocks of their own, so getThisBlockNode() of a ruby
+// base is its cell: look past every ruby for the block around it.
+static ldomNode *paragraph_of(ldomNode *n) {
+    ldomNode *block = NULL;
+    for (ldomNode *p = n->isText() ? n->getParentNode() : n; p; p = p->getParentNode()) {
+        lUInt16 id = p->getNodeId();
+        if (id == el_ruby || id == el_rubyBox || id == el_rb || id == el_rt || id == el_rbc || id == el_rtc)
+            block = NULL;
+        else if (!block && p->getRendMethod() == erm_final)
+            block = p;
+    }
+    return block;
+}
+
+// Moves `p` to the character after (or before) it in paragraph `para`,
+// across inline markup and ruby boxes, leaving out skipped text.
+static bool step_char(ldomXPointerEx &p, ldomNode *para, bool forward) {
+    ldomXPointerEx q = p;
+    int len = q.getNode()->getText().length();
+    if (forward ? q.getOffset() + 1 < len : q.getOffset() > 0) {
+        q.setOffset(q.getOffset() + (forward ? 1 : -1));
+        p = q;
+        return true;
+    }
+    while (forward ? q.nextVisibleText(false) : q.prevVisibleText(false)) {
+        ldomNode *n = q.getNode();
+        if (paragraph_of(n) != para) return false;
+        int n_len = n->getText().length();
+        if (!n_len || selection_skipped(n)) continue;
+        q.setOffset(forward ? 0 : n_len - 1);
+        p = q;
+        return true;
+    }
+    return false;
+}
+
+// A unit of the tap context: from the first character to past the last.
+struct TapUnit { ldomXPointerEx first, last; };
+
+static ldomXRange unit_range(const TapUnit &u) {
+    return ldomXRange(u.first, ldomXPointerEx(u.last.getNode(), u.last.getOffset() + 1));
+}
+
+// Whether a grapheme cluster boundary lies between `a` and `b`. A fresh
+// state, not NULL: with NULL utf8proc skips GB9c and splits a Khmer coeng or
+// Myanmar virama from the subscript consonant after it.
+static bool grapheme_break(lChar32 a, lChar32 b) {
+    utf8proc_int32_t state = 0;
+    return utf8proc_grapheme_break_stateful((utf8proc_int32_t)a, (utf8proc_int32_t)b, &state);
+}
+
+// The extended grapheme cluster holding the character at `p`: a base and its
+// combining marks (Thai vowels and tones, Khmer and Myanmar signs and
+// subscript consonants) stay one.
+static TapUnit cluster_at(ldomXPointerEx p, ldomNode *para) {
+    TapUnit u = {p, p};
+    for (ldomXPointerEx scan = u.first; step_char(scan, para, false); u.first = scan)
+        if (grapheme_break(scan.getChar(), u.first.getChar())) break;
+    for (ldomXPointerEx scan = u.last; step_char(scan, para, true); u.last = scan)
+        if (grapheme_break(u.last.getChar(), scan.getChar())) break;
+    return u;
+}
+
+// The unit a drag's focus or a tap lands on: a cluster in a script written
+// without spaces, a word otherwise.
+static bool unit_at(ldomXPointerEx p, ldomXRange &range) {
+    if (!word_char(p)) return false;
+    ldomNode *para = paragraph_of(p.getNode());
+    TapUnit c = cluster_at(p, para);
+    if (no_space_letter(c.first.getChar())) {
+        range = unit_range(c);
+        return true;
+    }
+    return expand_word(p, range);
+}
+
+// How far the context reaches around the tapped unit. A match starts at most
+// 2 clusters before the tap and spans at most 8 (`ContextWindow::BEFORE`,
+// `MAX_CLUSTERS`), so 2 before and 7 after are all it uses.
+static const int CONTEXT_CLUSTERS_BEFORE = 2, CONTEXT_CLUSTERS_AFTER = 7;
+static const int CONTEXT_WORDS_BEFORE = 2, CONTEXT_WORDS_AFTER = 3, CONTEXT_WORD_BYTES = 96;
+
+// The cluster next to `u` (after it when `forward`) if it is a letter of a
+// script written without spaces: whitespace, punctuation or another script
+// ends the context.
+static bool next_cluster(const TapUnit &u, ldomNode *para, bool forward, TapUnit &out) {
+    ldomXPointerEx scan = forward ? u.last : u.first;
+    if (!step_char(scan, para, forward)) return false;
+    out = cluster_at(scan, para);
+    return no_space_letter(out.first.getChar());
+}
+
+// The word next to `u` in the same clause: only spaces may come between,
+// and a run of a script written without spaces ends it.
+static bool next_word(const TapUnit &u, ldomNode *para, bool forward, TapUnit &out) {
+    ldomXPointerEx scan = forward ? u.last : u.first;
+    bool spaced = false;
+    while (step_char(scan, para, forward)) {
+        if (space_char(scan.getChar())) { spaced = true; continue; }
+        ldomXRange word;
+        if (!spaced || !word_char(scan) || no_space_letter(scan.getChar()) || !expand_word(scan, word)) return false;
+        ldomXPointerEx last(word.getEnd().getNode(), word.getEnd().getOffset() - 1);
+        out = {word.getStart(), last};
+        return true;
+    }
+    return false;
+}
+
+static lString32 unit_text(const TapUnit &u) {
+    return removeSoftHyphens(unit_range(u).getRangeText());
+}
+
+// Collects the tap context around `anchor` into `doc`.
+static void collect_context(VersoCreDoc *doc, const TapUnit &anchor, ldomNode *para, bool spaced) {
+    std::vector<TapUnit> before, after;
+    int bytes = UnicodeToUtf8(unit_text(anchor)).length();
+    for (int dir = 0; dir < 2; ++dir) {
+        bool forward = dir == 1;
+        std::vector<TapUnit> &out = forward ? after : before;
+        int limit = spaced ? (forward ? CONTEXT_WORDS_AFTER : CONTEXT_WORDS_BEFORE)
+                           : (forward ? CONTEXT_CLUSTERS_AFTER : CONTEXT_CLUSTERS_BEFORE);
+        TapUnit at = anchor, next;
+        while ((int)out.size() < limit
+                && (spaced ? next_word(at, para, forward, next) : next_cluster(at, para, forward, next))) {
+            if (spaced) {
+                int more = UnicodeToUtf8(unit_text(next)).length() + 1;
+                if (bytes + more > CONTEXT_WORD_BYTES) break;
+                bytes += more;
+            }
+            out.push_back(next);
+            at = next;
+        }
+    }
+    std::reverse(before.begin(), before.end());
+    doc->context_anchor = (int)before.size();
+    doc->context_spaced = spaced;
+    before.push_back(anchor);
+    before.insert(before.end(), after.begin(), after.end());
+    for (const TapUnit &u : before) {
+        ldomXRange r = unit_range(u);
+        doc->context_units.push_back({unit_text(u), r.getStart().toString(), r.getEnd().toString()});
+    }
+}
+
+// Whether a long-press at `point` hit the rectangles of `range`: exact
+// rectangles reject margins, interline whitespace and images.
+static bool hits(LVDocView *v, ldomXRange &range, lvPoint point) {
     LVArray<lvRect> rects;
     range.getSegmentRects(rects);
     for (int i = 0; i < rects.length(); ++i) {
@@ -364,20 +581,44 @@ static bool word_at(LVDocView *v, lvPoint point, ldomXRange &range) {
     return false;
 }
 
+// A long-press: selects the word at `point`, or the grapheme cluster in a
+// script written without spaces, and keeps its lookup context.
+static bool word_at(VersoCreDoc *doc, lvPoint point, ldomXRange &range) {
+    LVDocView *v = doc->view;
+    ldomXPointerEx p = v->getNodeByPoint(point, true, false);
+    if (p.isNull() || !p.isText()) return false;
+    if (!word_char(p)) {
+        // Hit testing can return the boundary just after the touched character.
+        if (!p.prevVisibleChar(true) || !word_char(p)) return false;
+    }
+    ldomNode *para = paragraph_of(p.getNode());
+    TapUnit anchor = cluster_at(p, para);
+    bool spaced = !no_space_letter(anchor.first.getChar());
+    if (spaced) {
+        if (!expand_word(p, range)) return false;
+        anchor = {range.getStart(), ldomXPointerEx(range.getEnd().getNode(), range.getEnd().getOffset() - 1)};
+    } else {
+        range = unit_range(anchor);
+    }
+    if (!hits(v, range, point)) return false;
+    collect_context(doc, anchor, para, spaced);
+    return true;
+}
+
 // Forgiving hit-test for dragging an active selection: crengine snaps points
 // in margins, interline gaps and the empty space past a short line to the
 // nearest visible text position on the page.
 static bool extend_at(LVDocView *v, lvPoint point, ldomXRange &range) {
     ldomXPointerEx p = v->getNodeByPoint(point, false, true);
     if (p.isNull() || !p.isText()) return false;
-    if (expand_word(p, range)) return true;
+    if (unit_at(p, range)) return true;
     lChar32 c = p.getChar();
     if (!c || space_char(c)) {
         ldomXPointerEx scan = p;
         while (scan.prevVisibleChar(true)) {
             lChar32 sc = scan.getChar();
             if (!sc || space_char(sc)) continue;
-            if (expand_word(scan, range)) return true;
+            if (unit_at(scan, range)) return true;
             range = ldomXRange(scan, ldomXPointerEx(scan.getNode(), scan.getOffset() + 1));
             return true;
         }
@@ -385,7 +626,7 @@ static bool extend_at(LVDocView *v, lvPoint point, ldomXRange &range) {
         while (scan.nextVisibleChar(true)) {
             lChar32 sc = scan.getChar();
             if (!sc || space_char(sc)) continue;
-            if (expand_word(scan, range)) return true;
+            if (unit_at(scan, range)) return true;
             range = ldomXRange(scan, ldomXPointerEx(scan.getNode(), scan.getOffset() + 1));
             return true;
         }
@@ -1122,6 +1363,7 @@ int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
     GUARD(-1, {
         clear_geometry(doc);
         doc->selection_start.clear(); doc->selection_end.clear(); doc->selection_text.clear();
+        doc->context_units.clear();
         LVDocView *v = doc->view;
         if (page < 0 || page >= v->getPageCount() || mode < 0 || mode > 3) return -1;
         if (v->getCurPage() != page)
@@ -1129,7 +1371,7 @@ int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
         LVRef<ldomXRange> visible = v->getPageDocumentRange(page);
         if (visible.isNull()) return 0;
         ldomXRange range;
-        if (mode == 0 && !word_at(v, lvPoint(x, y), range)) return 0;
+        if (mode == 0 && !word_at(doc, lvPoint(x, y), range)) return 0;
         if (mode == 1 && !extend_at(v, lvPoint(x, y), range)) return 0;
         if (mode != 0) {
             if (!start || !end) return -1;
@@ -1171,6 +1413,23 @@ int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len) {
         if (field == VERSO_CRE_SELECTION_TEXT) return copy_utf8(doc->selection_text, buf, len);
         if (field == VERSO_CRE_SELECTION_ENDPOINTS) return doc->selection_visible;
         if (field == VERSO_CRE_SELECTION_PAGE) return doc->selection_page;
+        return -1;
+    })
+}
+int verso_cre_selection_context(VersoCreDoc *doc, int *anchor, int *spaced) {
+    GUARD(-1, {
+        if (anchor) *anchor = doc->context_anchor;
+        if (spaced) *spaced = doc->context_spaced ? 1 : 0;
+        return (int)doc->context_units.size();
+    })
+}
+int verso_cre_selection_unit(VersoCreDoc *doc, int index, int field, char *buf, int len) {
+    GUARD(-1, {
+        if (index < 0 || index >= (int)doc->context_units.size()) return -1;
+        const VersoCreDoc::ContextUnit &u = doc->context_units[index];
+        if (field == VERSO_CRE_SELECTION_START) return copy_utf8(u.start, buf, len);
+        if (field == VERSO_CRE_SELECTION_END) return copy_utf8(u.end, buf, len);
+        if (field == VERSO_CRE_SELECTION_TEXT) return copy_utf8(u.text, buf, len);
         return -1;
     })
 }
@@ -1506,6 +1765,7 @@ int verso_cre_init(const char *hyph_dir, const char *cache_dir, int cache_max_by
         // Hyphenate with the patterns of each book's (and each element's) language.
         TextLangMan::setEmbeddedLangsEnabled(true);
         TextLangMan::setHyphenationEnabled(true);
+        ldomDocCache::setKeepTop(false);
         if (cache_dir && cache_max_bytes > 0) {
             cache_dir_saved = Utf8ToUnicode(cache_dir);
             cache_max_saved = (lvsize_t)cache_max_bytes;
@@ -1546,6 +1806,18 @@ int verso_cre_cache_reload(void) {
         // entries whose files are gone and deletes cache files it doesn't list.
         return ldomDocCache::init(cache_dir_saved, cache_max_saved) ? 0 : -1;
     })
+}
+int verso_cre_cache_init(const char *cache_dir, int cache_max_bytes) {
+    GUARD(-1, {
+        if (!cache_dir || cache_max_bytes <= 0)
+            return -1;
+        cache_dir_saved = Utf8ToUnicode(cache_dir);
+        cache_max_saved = (lvsize_t)cache_max_bytes;
+        return ldomDocCache::init(cache_dir_saved, cache_max_saved) ? 0 : -1;
+    })
+}
+void verso_cre_cache_keep_top(int keep) {
+    ldomDocCache::setKeepTop(keep != 0);
 }
 int verso_cre_save_cache(VersoCreDoc *doc) {
     // Creates the cache file if layout didn't, then writes everything
@@ -1819,6 +2091,14 @@ void verso_cre_render(VersoCreDoc *doc) {
     }
 }
 
+int verso_cre_laid_out(VersoCreDoc *doc) {
+    GUARD(0, { return doc->view->versoLaidOut() ? 1 : 0; })
+}
+
+void verso_cre_set_storage_factor(float factor) {
+    setStorageMaxUncompressedSizeFactor(factor);
+}
+
 int verso_cre_page_count(VersoCreDoc *doc) {
     GUARD(0, { return doc->view->getPageCount(); })
 }
@@ -1952,7 +2232,7 @@ int verso_cre_restore(VersoCreDoc *doc, const char *position) {
 // order. Text offsets depend only on the book, not the layout. A pointer at
 // an element counts from the first text inside or after it. -1 if unknown.
 static long long text_offset(VersoCreDoc *doc, const ldomXPointer &pos) {
-    if (doc->offsets.empty()) collect_offsets(doc);
+    if (!doc->offsets_collected) collect_offsets(doc);
     if (pos.isNull() || !doc->text_length) return -1;
     ldomXPointerEx p(pos);
     int offset = std::max(0, pos.getOffset());
@@ -1982,8 +2262,44 @@ long long verso_cre_text_offset(VersoCreDoc *doc, const char *position) {
 }
 long long verso_cre_text_length(VersoCreDoc *doc) {
     GUARD(-1, {
-        if (doc->offsets.empty()) collect_offsets(doc);
+        if (!doc->offsets_collected) collect_offsets(doc);
         return (long long)doc->text_length;
+    })
+}
+int verso_cre_hidden_ranges(VersoCreDoc *doc, VersoCreRange *out, int capacity) {
+    GUARD(-1, {
+        if (!doc->offsets_collected) collect_offsets(doc);
+        int n = (int)doc->hidden_ranges.size();
+        if (out && capacity > 0) {
+            int count = std::min(n, capacity);
+            for (int i = 0; i < count; ++i) out[i] = doc->hidden_ranges[i];
+        }
+        return n;
+    })
+}
+int verso_cre_pages(VersoCreDoc *doc, uint16_t *starts, uint16_t *flows, int capacity) {
+    GUARD(-1, {
+        LVRendPageList *pages = doc->view->getPageList();
+        int n = pages->length();
+        if (capacity > 0 && (starts || flows)) {
+            int count = std::min(n, capacity);
+            // The units of LVTocItem::_percent (updatePageNumbers).
+            long long h = starts ? doc->view->GetFullHeight() : 0;
+            for (int i = 0; i < count; ++i) {
+                LVRendPageInfo *page = (*pages)[i];
+                if (starts) {
+                    long long y = h > 0 ? (long long)page->start * 10000 / h : 0;
+                    starts[i] = (uint16_t)std::max(0LL, std::min(10000LL, y));
+                }
+                if (flows) flows[i] = page->flow;
+            }
+        }
+        return n;
+    })
+}
+int verso_cre_has_non_linear_flows(VersoCreDoc *doc) {
+    GUARD(0, {
+        return doc->view->hasNonLinearFlows() ? 1 : 0;
     })
 }
 int verso_cre_page_info(VersoCreDoc *doc, const char *skip_pos, char *pos_buf, int pos_len,
@@ -1999,7 +2315,7 @@ int verso_cre_page_info(VersoCreDoc *doc, const char *skip_pos, char *pos_buf, i
         if (page == 0) {
             out->progress = 0;
             out->text_offset = 0;
-        } else if (skip_pos && doc->offsets.empty()
+        } else if (skip_pos && !doc->offsets_collected
                    && strcmp(doc->page_position.c_str(), skip_pos) == 0) {
             out->progress = -1;
             out->text_offset = -1;
@@ -2068,11 +2384,15 @@ static void apply_typography(VersoCreDoc *doc, const VersoCreTypography *t) {
     if (t->paragraphs == 1)
         css << "\np { text-indent: 0 !important; margin-top: 0 !important; margin-bottom: 0 !important; }"
                "\np + p { text-indent: 1.2em !important; }";
-    else if (t->paragraphs == 2)
-        css << "\np { text-indent: 0 !important; margin-top: 0 !important; margin-bottom: 0.6em !important; }";
-    else if (t->paragraphs == 3)
-        css << "\np { text-indent: 0 !important; margin-top: 0 !important; margin-bottom: 0.6em !important; }"
-               "\np + p { text-indent: 1.2em !important; }";
+    else if (t->paragraphs == 2 || t->paragraphs == 3) {
+        // lString8 has no float output: write percent/100 as "1.05em".
+        int gap = t->paragraph_spacing < 0 ? 0 : t->paragraph_spacing;
+        css << "\np { text-indent: 0 !important; margin-top: 0 !important; margin-bottom: "
+            << lString8::itoa(gap / 100) << "." << lString8::itoa(gap % 100 / 10) << lString8::itoa(gap % 10)
+            << "em !important; }";
+        if (t->paragraphs == 3)
+            css << "\np + p { text-indent: 1.2em !important; }";
+    }
     if (!t->book_margins)
         css << "\nbody { margin: 0 !important; padding: 0 !important; }";
     v->setStyleSheet(css, false);
@@ -2081,6 +2401,7 @@ static void apply_typography(VersoCreDoc *doc, const VersoCreTypography *t) {
 // DOM text, which no layout changes.
 static void forget_layout(VersoCreDoc *doc) {
     doc->toc.clear();
+    doc->toc_pending.clear();
     doc->search_hits.clear(); doc->search_status = 1;
 }
 int verso_cre_typography(VersoCreDoc *doc, const VersoCreTypography *t) {
@@ -2192,6 +2513,33 @@ int verso_cre_toc_count(VersoCreDoc *doc) {
         return (int)doc->toc.size();
     })
 }
+int verso_cre_toc_resolve(VersoCreDoc *doc, int restart, int count) {
+    GUARD(-1, {
+        ldomDocument *dom = doc->view->getDocument();
+        if (!dom) return 1;
+        LVTocItem *root = dom->getToc();
+        if (restart) doc->toc_pending.clear();
+        // getToc()'s own test: loaded from the cache with pages for this
+        // layout, or worked out since.
+        if (dom->isTocFromCacheValid() && root->hasValidPageNumbers(doc->view->getVisiblePageNumberCount())) {
+            doc->toc_pending.clear();
+            return 1;
+        }
+        if (doc->toc_pending.empty()) {
+            collect_toc(root, doc->toc_pending);
+            doc->toc_pending.push_back(root);
+            doc->toc_next = 0;
+        }
+        size_t end = std::min(doc->toc_pending.size(), doc->toc_next + (size_t)std::max(count, 1));
+        for (; doc->toc_next < end; ++doc->toc_next) doc->view->updatePageNumber(doc->toc_pending[doc->toc_next]);
+        if (doc->toc_next < doc->toc_pending.size()) return 0;
+        doc->toc_pending.clear();
+        // As getToc() does: the cache saves the pages, and they count as valid.
+        dom->setCacheFileStale(true);
+        dom->setTocFromCacheValid();
+        return 1;
+    })
+}
 int verso_cre_toc_entry(VersoCreDoc *doc, int index, int field, char *buf, int len) {
     GUARD(-1, {
         if (index < 0 || index >= (int)doc->toc.size()) return -1;
@@ -2203,24 +2551,24 @@ int verso_cre_toc_entry(VersoCreDoc *doc, int index, int field, char *buf, int l
         // getBookmarkPage of its null pointer put it.
         if (field == VERSO_CRE_TOC_POSITION) return copy_utf8(item->getPath(), buf, len);
         if (field == VERSO_CRE_TOC_PAGE) return std::max(0, item->getPage());
+        // Ten-thousandths of the book's height, from the same pass (and
+        // cache) as the page; negative when unknown.
+        if (field == VERSO_CRE_TOC_Y) return item->getPercent();
         return item->getLevel();
     })
 }
-int verso_cre_pagemap_count(VersoCreDoc *doc, int synthetic_chars, int *out_is_doc_provided) {
+int verso_cre_pagemap_count(VersoCreDoc *doc) {
     GUARD(-1, {
         ldomDocument *dom = doc->view->getDocument();
         if (!dom) return 0;
         LVPageMap *pm = dom->getPageMap();
-        if (!pm->isDocumentProvided() && pm->getChildCount() == 0) {
-            // Without synthetic_chars, only a map the book or cache has:
-            // getPageMap() below would mark the cache stale for nothing.
-            if (synthetic_chars <= 0) return 0;
-            dom->buildSyntheticPageMap(synthetic_chars);
-        }
+        // Only the publisher's map. A cache written by an older Verso may
+        // hold a synthetic one, which isn't document-provided: ignored. And
+        // the view's getPageMap() below would resolve it and mark the cache
+        // stale for nothing.
+        if (!pm->isDocumentProvided() || pm->getChildCount() == 0) return 0;
         pm = doc->view->getPageMap();
-        if (!pm) return 0;
-        if (out_is_doc_provided) *out_is_doc_provided = pm->isDocumentProvided() ? 1 : 0;
-        return pm->getChildCount();
+        return pm ? pm->getChildCount() : 0;
     })
 }
 int verso_cre_pagemap_entry(VersoCreDoc *doc, int index, int field, char *buf, int len) {

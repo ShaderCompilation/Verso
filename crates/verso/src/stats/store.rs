@@ -18,7 +18,7 @@
 use super::{BookStats, Day, SESSION_MERGE_GAP, Sitting, Title, Totals, Zone};
 use crate::lock::MutexExt;
 use crate::store::BookState;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -255,7 +255,17 @@ pub fn sync_books(
             if cancelled() {
                 return Ok(());
             }
-            let state = store.book(&id);
+            let state = match store.book_checked(&id) {
+                Ok(state) => state,
+                // Seeded once only: a passing failure waits for a later pass
+                // rather than leave the book's finish out for good.
+                Err(e) if e.downcast_ref::<std::io::Error>().is_some() => return Err(e.context("seeding statistics")),
+                // Unparseable for good: there is no finish to seed.
+                Err(e) => {
+                    log::warn!("seeding statistics without book {id}: {e:#}");
+                    continue;
+                }
+            };
             if state.finished {
                 finished.push((id, Day::finished_at(state.status_at, crate::clock::utc_offset)));
             }
@@ -268,7 +278,9 @@ pub fn sync_books(
                 // better. An unfinished one may only name the book (read
                 // before this pass), so the state decides, read again here
                 // under the lock in case the book was unfinished since.
-                if books.books.get(&id).is_some_and(|r| r.finished || !store.book(&id).finished) {
+                if let Some(r) = books.books.get(&id)
+                    && (r.finished || !store.book_checked(&id).context("seeding statistics")?.finished)
+                {
                     continue;
                 }
                 let record = books.books.entry(id).or_default();
@@ -484,7 +496,10 @@ impl Recorder {
         // and writing the summary.
         let _lock = lock();
         for year in years {
-            for session in &read_year(&self.root, year).sessions {
+            // Not `read_year`: a year that can't be read would sum as empty,
+            // and the summary would be written wrong and no longer due.
+            let file: Year = read_to_edit(&year_path(&self.root, year))?.unwrap_or_default();
+            for session in &file.sessions {
                 let Some(day) = Day::parse(&session.date) else { continue };
                 if (monday..=today).contains(&day) {
                     summary.week_secs += session.secs;
@@ -584,6 +599,25 @@ mod tests {
     }
 
     #[test]
+    fn summary_waits_for_a_year_that_fails_to_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut r = recorder(root);
+        r.write_sessions(&[sitting(0, "2026-11-25", 100, 160, 60)]).unwrap();
+        let year = year_path(root, 2026);
+        let aside = root.join("aside.json");
+        std::fs::rename(&year, &aside).unwrap();
+        std::fs::create_dir(&year).unwrap();
+        assert!(r.write_derived().is_err());
+        assert!(read_summary(root).is_none());
+        std::fs::remove_dir(&year).unwrap();
+        std::fs::rename(&aside, &year).unwrap();
+        r.write_derived().unwrap();
+        let summary = read_summary(root).unwrap();
+        assert_eq!((summary.today_secs, summary.week_secs), (60, 60));
+    }
+
+    #[test]
     fn checkpoints_upsert_and_nearby_sittings_merge_across_reopens() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -674,6 +708,14 @@ mod tests {
         // Shutdown during the pass: nothing yet.
         sync_books(&store, &index, &|| true).unwrap();
         assert!(!read_books(root).seeded);
+        // A record that can't be read waits for a later pass; one that never
+        // parses is left out.
+        let unreadable = root.join("books/6.json");
+        std::fs::create_dir(&unreadable).unwrap();
+        std::fs::write(root.join("books/7.json"), b"{").unwrap();
+        assert!(sync_books(&store, &index, &|| false).is_err());
+        assert!(!read_books(root).seeded);
+        std::fs::remove_dir(&unreadable).unwrap();
         sync_books(&store, &index, &|| false).unwrap();
         let books = read_books(root);
         let summary: Vec<_> = books

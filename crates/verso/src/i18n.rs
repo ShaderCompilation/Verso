@@ -1,0 +1,515 @@
+//! Extensible interface localization backed by Fluent (`.ftl`) locale files.
+//!
+//! Locale files live in `crates/verso/locales/<code>.ftl` and are discovered at
+//! build time (`build.rs`). Adding a new language requires only adding a new
+//! `<code>.ftl` file with a `locale-name` message — no Rust changes are needed.
+//!
+//! All bundles are immutable after initialization, and [`L10n`] is a `Copy`
+//! handle passed explicitly through the view layer (`App`, `DrawCx`, `EventCx`,
+//! screens) with zero global mutable state.
+
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::fmt;
+use std::sync::{Arc, OnceLock};
+
+use fluent_bundle::concurrent::FluentBundle;
+use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
+use fluent_syntax::ast;
+use unic_langid::LanguageIdentifier;
+
+pub const DEFAULT_CODE: &str = "en";
+
+const RAW_LOCALES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/locales.rs"));
+
+pub struct LocaleData {
+    code: &'static str,
+    name: String,
+    bundle: FluentBundle<Arc<FluentResource>>,
+    resource: Arc<FluentResource>,
+}
+
+/// Immutable handle to a loaded Fluent locale bundle (`Copy`, thread-safe).
+#[derive(Clone, Copy)]
+pub struct L10n(&'static LocaleData);
+
+impl Default for L10n {
+    fn default() -> Self {
+        Self::english()
+    }
+}
+
+impl PartialEq for L10n {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.code == other.0.code
+    }
+}
+
+impl Eq for L10n {}
+
+impl fmt::Debug for L10n {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("L10n").field(&self.0.code).finish()
+    }
+}
+
+fn registry() -> &'static [LocaleData] {
+    static ENTRIES: OnceLock<Vec<LocaleData>> = OnceLock::new();
+    ENTRIES.get_or_init(|| {
+        RAW_LOCALES
+            .iter()
+            .map(|&(code, src)| {
+                let langid: LanguageIdentifier =
+                    code.parse().unwrap_or_else(|e| panic!("invalid locale tag {code:?}: {e}"));
+                let resource = Arc::new(
+                    FluentResource::try_new(src.to_owned())
+                        .unwrap_or_else(|(_, errs)| panic!("failed to parse {code}.ftl: {errs:?}")),
+                );
+                let mut bundle = FluentBundle::new_concurrent(vec![langid]);
+                // Verso runs its own explicit `gfx::isolate_bidi` wrapping around
+                // untrusted metadata so plain ASCII/LTR strings do not gain FSI/PDI bytes.
+                bundle.set_use_isolating(false);
+                bundle
+                    .add_resource(Arc::clone(&resource))
+                    .unwrap_or_else(|errs| panic!("duplicate entries in {code}.ftl: {errs:?}"));
+                let name =
+                    format_bundle(&bundle, "locale-name", None).map(Cow::into_owned).unwrap_or_else(|| code.to_owned());
+                LocaleData { code, name, bundle, resource }
+            })
+            .collect()
+    })
+}
+
+/// Every locale compiled into Verso, English first and remaining locales in
+/// code order.
+pub fn locales() -> &'static [L10n] {
+    static HANDLES: OnceLock<Vec<L10n>> = OnceLock::new();
+    HANDLES.get_or_init(|| registry().iter().map(L10n).collect())
+}
+
+/// Resolves `code` (exact case-insensitive match or base language subtag) to
+/// a loaded [`L10n`], falling back to English (`"en"`).
+pub fn locale(code: &str) -> L10n {
+    let all = locales();
+    let trimmed = code.trim();
+    if trimmed.is_empty() {
+        return L10n::english();
+    }
+    if let Some(&exact) = all.iter().find(|l| l.code().eq_ignore_ascii_case(trimmed)) {
+        return exact;
+    }
+    let base = trimmed.split(['-', '_']).next().unwrap_or(trimmed);
+    all.iter().find(|l| l.code().eq_ignore_ascii_case(base)).copied().unwrap_or_else(L10n::english)
+}
+
+/// Normalizes a saved language code to a supported locale code or `"en"`.
+pub fn normalize_code(code: &str) -> &'static str {
+    locale(code).code()
+}
+
+fn format_bundle<'b>(
+    bundle: &'b FluentBundle<Arc<FluentResource>>,
+    id: &str,
+    args: Option<&FluentArgs<'_>>,
+) -> Option<Cow<'b, str>> {
+    let msg = bundle.get_message(id)?;
+    let pattern = msg.value()?;
+    let mut errors = Vec::new();
+    let out = bundle.format_pattern(pattern, args, &mut errors);
+    if !errors.is_empty() {
+        log::warn!("i18n format error in {id:?}: {errors:?}");
+        return None;
+    }
+    Some(out)
+}
+
+fn find_message<'a>(res: &'a FluentResource, id: &str) -> Option<&'a ast::Message<&'a str>> {
+    res.entries().find_map(|entry| match entry {
+        ast::Entry::Message(m) if m.id.name == id => Some(m),
+        _ => None,
+    })
+}
+
+fn collect_vars<'a>(pattern: &ast::Pattern<&'a str>, out: &mut HashSet<&'a str>) {
+    for el in &pattern.elements {
+        if let ast::PatternElement::Placeable { expression } = el {
+            collect_expr_vars(expression, out);
+        }
+    }
+}
+
+fn collect_expr_vars<'a>(expr: &ast::Expression<&'a str>, out: &mut HashSet<&'a str>) {
+    match expr {
+        ast::Expression::Inline(ast::InlineExpression::VariableReference { id }) => {
+            out.insert(id.name);
+        }
+        ast::Expression::Select { selector, variants } => {
+            if let ast::InlineExpression::VariableReference { id } = selector {
+                out.insert(id.name);
+            }
+            for v in variants {
+                collect_vars(&v.value, out);
+            }
+        }
+        ast::Expression::Inline(ast::InlineExpression::FunctionReference { arguments, .. }) => {
+            for arg in &arguments.positional {
+                if let ast::InlineExpression::VariableReference { id } = arg {
+                    out.insert(id.name);
+                }
+            }
+            for named in &arguments.named {
+                if let ast::InlineExpression::VariableReference { id } = &named.value {
+                    out.insert(id.name);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn placeholder_args<'a>(pattern: &ast::Pattern<&'a str>, device: &'a str) -> FluentArgs<'a> {
+    let mut vars = HashSet::new();
+    collect_vars(pattern, &mut vars);
+    let mut args = FluentArgs::new();
+    for var in vars {
+        if var == "device" {
+            args.set(var, device);
+        } else {
+            args.set(var, format!("{{{var}}}"));
+        }
+    }
+    args
+}
+
+impl L10n {
+    pub fn english() -> Self {
+        Self(&registry()[0])
+    }
+
+    pub fn code(self) -> &'static str {
+        self.0.code
+    }
+
+    pub fn name(self) -> &'static str {
+        &self.0.name
+    }
+
+    /// Formats a message with no arguments, borrowing `'static` text when literal
+    /// and falling back to English when a key is absent or invalid in `self`.
+    pub fn t(self, id: &str) -> Cow<'static, str> {
+        if let Some(s) = format_bundle(&self.0.bundle, id, None) {
+            return s;
+        }
+        let en = Self::english();
+        if self.0.code != en.0.code
+            && let Some(s) = format_bundle(&en.0.bundle, id, None)
+        {
+            return s;
+        }
+        log::warn!("missing i18n message {id:?}");
+        Cow::Owned(id.to_owned())
+    }
+
+    /// A message with no arguments, or None when neither this language nor
+    /// English has it. For ids built from data, where a miss is expected and
+    /// the caller has its own fallback.
+    pub fn get(self, id: &str) -> Option<Cow<'static, str>> {
+        format_bundle(&self.0.bundle, id, None).or_else(|| format_bundle(&Self::english().0.bundle, id, None))
+    }
+
+    /// Formats a message with Fluent arguments, falling back to English when
+    /// needed.
+    pub fn fmt<'a>(self, id: &str, pairs: &[(&'a str, FluentValue<'a>)]) -> String {
+        let mut args = FluentArgs::with_capacity(pairs.len());
+        for (k, v) in pairs {
+            args.set(*k, v.clone());
+        }
+        if let Some(s) = format_bundle(&self.0.bundle, id, Some(&args)) {
+            return s.into_owned();
+        }
+        let en = Self::english();
+        if self.0.code != en.0.code
+            && let Some(s) = format_bundle(&en.0.bundle, id, Some(&args))
+        {
+            return s.into_owned();
+        }
+        log::warn!("missing i18n message {id:?}");
+        id.to_owned()
+    }
+
+    /// Formats a message parameterized by `count` (used for pluralized labels).
+    pub fn count(self, id: &str, count: usize) -> String {
+        self.fmt(id, &[("count", count.into())])
+    }
+
+    /// Reads comma-separated search keywords for a locale message.
+    pub fn keywords(self, id: &str) -> Vec<String> {
+        self.t(id).split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect()
+    }
+
+    /// Exports every `web-*` message for `page.html`, expanding `$count` plural
+    /// selectors into `{ one, few, many, other, ... }` variant templates driven
+    /// by the active `.ftl` file.
+    pub fn web_json(self, device: &str) -> String {
+        let en = Self::english();
+        let mut out = serde_json::Map::new();
+        for entry in en.0.resource.entries() {
+            let ast::Entry::Message(en_msg) = entry else { continue };
+            let id = en_msg.id.name;
+            if !id.starts_with("web-") {
+                continue;
+            }
+            let (msg, bundle) = find_message(&self.0.resource, id)
+                .filter(|m| m.value.is_some())
+                .map_or((en_msg, &en.0.bundle), |m| (m, &self.0.bundle));
+            let Some(pattern) = msg.value.as_ref() else { continue };
+            if let [ast::PatternElement::Placeable { expression: ast::Expression::Select { variants, .. } }] =
+                pattern.elements.as_slice()
+            {
+                let mut map = serde_json::Map::new();
+                for variant in variants {
+                    let args = placeholder_args(&variant.value, device);
+                    let mut errs = Vec::new();
+                    let text = bundle.format_pattern(&variant.value, Some(&args), &mut errs).into_owned();
+                    let key = match &variant.key {
+                        ast::VariantKey::Identifier { name } => name.to_string(),
+                        ast::VariantKey::NumberLiteral { value } => format!("={value}"),
+                    };
+                    map.insert(key, serde_json::Value::String(text.clone()));
+                    if variant.default {
+                        map.entry("other".to_owned()).or_insert_with(|| serde_json::Value::String(text));
+                    }
+                }
+                out.insert(id.to_owned(), serde_json::Value::Object(map));
+            } else {
+                let args = placeholder_args(pattern, device);
+                let mut errs = Vec::new();
+                let text = bundle.format_pattern(pattern, Some(&args), &mut errs).into_owned();
+                out.insert(id.to_owned(), serde_json::Value::String(text));
+            }
+        }
+        serde_json::to_string(&out).expect("serializing web i18n JSON")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn locales_parse_cleanly_and_expose_names() {
+        let all = locales();
+        assert!(!all.is_empty());
+        assert_eq!(all[0].code(), "en");
+        assert_eq!(all[0].name(), "English");
+        let ru = locale("ru");
+        assert_eq!(ru.code(), "ru");
+        assert_eq!(ru.name(), "Русский");
+        assert_eq!(locale("xx").code(), "en");
+        assert_eq!(locale("ru-RU").code(), "ru");
+        assert_eq!(normalize_code("ru"), "ru");
+        assert_eq!(normalize_code("unknown"), "en");
+    }
+
+    #[test]
+    fn parallel_locales_never_interfere() {
+        let en = locale("en");
+        let ru = locale("ru");
+        std::thread::scope(|s| {
+            for i in 0..8 {
+                let l = if i % 2 == 0 { en } else { ru };
+                let want = if i % 2 == 0 { "English" } else { "Русский" };
+                s.spawn(move || {
+                    for _ in 0..200 {
+                        assert_eq!(l.t("locale-name"), want);
+                    }
+                });
+            }
+        });
+    }
+
+    /// Each message's variables in one `.ftl` file, failing on junk and on
+    /// a key defined twice.
+    fn messages(code: &str, src: &str) -> HashMap<String, HashSet<String>> {
+        let res = FluentResource::try_new(src.to_owned())
+            .unwrap_or_else(|(_, errs)| panic!("{code}.ftl parse errors: {errs:?}"));
+        let mut out = HashMap::new();
+        for entry in res.entries() {
+            match entry {
+                ast::Entry::Junk { content } => panic!("{code}.ftl contains invalid FTL junk: {content:?}"),
+                ast::Entry::Message(m) => {
+                    let pattern =
+                        m.value.as_ref().unwrap_or_else(|| panic!("{code}.ftl message {:?} has no value", m.id.name));
+                    let mut vars = HashSet::new();
+                    collect_vars(pattern, &mut vars);
+                    let vars = vars.into_iter().map(str::to_owned).collect();
+                    assert!(
+                        out.insert(m.id.name.to_owned(), vars).is_none(),
+                        "{code}.ftl defines {:?} twice",
+                        m.id.name
+                    );
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    fn english_messages() -> HashMap<String, HashSet<String>> {
+        let (code, src) = RAW_LOCALES.iter().find(|(code, _)| *code == DEFAULT_CODE).expect("en.ftl");
+        messages(code, src)
+    }
+
+    /// Only English is kept up with the code: a translation may lack
+    /// messages (they fall back to English one by one), but what it has must
+    /// still be in English and use only the variables English passes.
+    #[test]
+    fn every_locale_parses_and_matches_english() {
+        let en = english_messages();
+        for &(code, src) in RAW_LOCALES {
+            let msgs = messages(code, src);
+            assert!(msgs.contains_key("locale-name"), "{code}.ftl must define locale-name");
+            for (key, vars) in &msgs {
+                let en_vars = en
+                    .get(key)
+                    .unwrap_or_else(|| panic!("{code}.ftl has {key:?}, which en.ftl no longer has: delete it"));
+                let unknown: Vec<_> = vars.difference(en_vars).collect();
+                assert!(unknown.is_empty(), "{code}.ftl {key:?} uses {unknown:?}, which English doesn't pass");
+            }
+        }
+    }
+
+    /// The page picks a plural form with `Intl.PluralRules`, which gives
+    /// `other` for fractions in every language, so each plural message must
+    /// have one even where the default variant is another (Russian's `many`).
+    #[test]
+    fn web_plurals_always_have_other() {
+        for &l10n in locales() {
+            let json: serde_json::Value = serde_json::from_str(&l10n.web_json("Kindle")).unwrap();
+            let plurals: Vec<_> =
+                json.as_object().unwrap().iter().filter_map(|(k, v)| Some((k, v.as_object()?))).collect();
+            assert!(!plurals.is_empty());
+            for (key, forms) in plurals {
+                assert!(forms.contains_key("other"), "{} {key} has no other: {forms:?}", l10n.code());
+            }
+        }
+        let ru: serde_json::Value = serde_json::from_str(&locale("ru").web_json("Kindle")).unwrap();
+        assert_eq!(ru["web-hl-count"]["other"], ru["web-hl-count"]["many"]);
+    }
+
+    /// The translations' missing messages, and the variables a translation
+    /// leaves out (sometimes on purpose, often a slip), to hand to translators.
+    /// Never fails: `cargo test -p verso missing_translations -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a report, not a check"]
+    fn missing_translations() {
+        let en = english_messages();
+        for &(code, src) in RAW_LOCALES.iter().filter(|(code, _)| *code != DEFAULT_CODE) {
+            let msgs = messages(code, src);
+            let mut missing: Vec<_> = en.keys().filter(|k| !msgs.contains_key(*k)).collect();
+            missing.sort();
+            println!("{code}.ftl: {} of {} messages missing", missing.len(), en.len());
+            for key in missing {
+                println!("  {key}");
+            }
+            let mut dropped: Vec<_> = msgs
+                .iter()
+                .filter_map(|(key, vars)| {
+                    let left_out: Vec<_> = en.get(key)?.difference(vars).cloned().collect();
+                    (!left_out.is_empty()).then(|| (key.clone(), left_out))
+                })
+                .collect();
+            dropped.sort();
+            println!("{code}.ftl: {} messages leave out variables English passes", dropped.len());
+            for (key, vars) in dropped {
+                println!("  {key}: {vars:?}");
+            }
+        }
+    }
+
+    fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_rs_files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    fn scan_literal_keys(src: &str, out: &mut std::collections::BTreeSet<String>) {
+        let bytes = src.as_bytes();
+        let mut i = 0;
+        let mut line_start = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'\n' {
+                line_start = i + 1;
+                i += 1;
+                continue;
+            }
+            if bytes[i] == b'/'
+                && bytes.get(i + 1) == Some(&b'/')
+                && src[line_start..i].bytes().all(|b| b.is_ascii_whitespace())
+            {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if bytes[i] == b'.' {
+                let rest = &src[i + 1..];
+                let method = ["keywords", "count", "fmt", "t"].into_iter().find(|m| {
+                    rest.starts_with(m)
+                        && !rest.as_bytes().get(m.len()).is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                });
+                if let Some(m) = method {
+                    let mut j = i + 1 + m.len();
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    if bytes.get(j) == Some(&b'(') {
+                        j += 1;
+                        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                            j += 1;
+                        }
+                        if bytes.get(j) == Some(&b'"') {
+                            j += 1;
+                            let start = j;
+                            while j < bytes.len() && bytes[j] != b'"' && bytes[j] != b'\\' && bytes[j] != b'\n' {
+                                j += 1;
+                            }
+                            if bytes.get(j) == Some(&b'"') && j > start {
+                                out.insert(src[start..j].to_owned());
+                                i = j + 1;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+    }
+
+    #[test]
+    fn source_literal_keys_exist_in_english() {
+        let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        collect_rs_files(&src_dir, &mut files);
+        assert!(!files.is_empty());
+
+        let mut referenced = std::collections::BTreeSet::new();
+        for path in &files {
+            let content = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+            scan_literal_keys(&content, &mut referenced);
+        }
+        assert!(!referenced.is_empty(), "expected literal L10n calls in src/");
+
+        let en = english_messages();
+        let missing: Vec<&str> = referenced.iter().map(String::as_str).filter(|k| !en.contains_key(*k)).collect();
+        assert!(missing.is_empty(), "en.ftl is missing literal keys used in src/: {missing:?}");
+    }
+}

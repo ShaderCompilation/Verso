@@ -524,6 +524,7 @@ impl Write for HashWriter<'_> {
 mod tests {
     use super::*;
     use crate::MAX_NOTES;
+    use tear_pbt::prelude::*;
 
     #[test]
     fn legacy_notes_drop_headings_and_cut_long_text_on_a_line() {
@@ -547,5 +548,84 @@ mod tests {
             let cut = legacy_notes(text);
             assert!(cut.len() <= LEGACY_BYTES && cut.len() <= MAX_NOTES && cut.ends_with(LEGACY_MORE), "{cut:?}");
         }
+    }
+
+    // --- Tear PBT: legacy_notes bounds ---
+
+    /// Independent re-derivation of the processed lines: trimmed input,
+    /// trailing whitespace off each line, headings dropped, blank runs
+    /// collapsed to one, trailing blanks removed.
+    fn processed_lines(full: &str) -> Vec<&str> {
+        let mut lines: Vec<&str> = Vec::new();
+        for line in full.trim().lines().map(str::trim_end) {
+            if is_heading(line) || (line.is_empty() && lines.last().is_none_or(|l| l.is_empty())) {
+                continue;
+            }
+            lines.push(line);
+        }
+        while lines.last() == Some(&"") {
+            lines.pop();
+        }
+        lines
+    }
+
+    fn is_subsequence(needle: &[&str], haystack: &[&str]) -> bool {
+        let mut it = haystack.iter();
+        needle.iter().all(|n| it.by_ref().any(|h| h == n))
+    }
+
+    #[tear_pbt::test]
+    fn legacy_notes_respects_bounds() {
+        let line_pool = r#gen::constant_from([
+            "".to_string(),
+            "## Head".to_string(),
+            "##".to_string(),
+            "- Faster pages.".to_string(),
+            "Plain text.".to_string(),
+            "trailing spaces   ".to_string(),
+            "x".repeat(700),
+            "é".repeat(400),
+            "word ".repeat(30),
+        ]);
+        let notes_gen = r#gen::vec(line_pool, 0..=12).map(|lines| lines.join("\n"));
+        property(notes_gen, |_cx, full| {
+            let out = legacy_notes(&full);
+            let processed = processed_lines(&full);
+            let processed_text = processed.join("\n");
+            let cut = out.ends_with(LEGACY_MORE);
+            // Bounds: at most LEGACY_BYTES bytes and LEGACY_LINES lines.
+            prop_assert!(out.len() <= LEGACY_BYTES, "output is {} bytes", out.len());
+            prop_assert!(out.len() <= MAX_NOTES);
+            if !out.is_empty() {
+                prop_assert!(out.lines().count() <= LEGACY_LINES, "output has {} lines", out.lines().count());
+            }
+            // No heading lines survive.
+            prop_assert!(out.lines().all(|l| !is_heading(l)), "heading leaked into output");
+            // Non-MORE output lines are a subsequence of the processed lines.
+            let mut out_lines: Vec<&str> = out.lines().collect();
+            if cut {
+                prop_assert_eq!(out_lines.last(), Some(&LEGACY_MORE));
+                out_lines.pop();
+            }
+            prop_assert!(
+                is_subsequence(&out_lines, &processed),
+                "output lines {:?} are not a subsequence of processed {:?}",
+                out_lines,
+                processed
+            );
+            // Uncut output equals the processed input; cut output ends with
+            // LEGACY_MORE and is a strict prefix-truncation of the lines.
+            if cut {
+                prop_assert!(processed_text.len() > LEGACY_BYTES || processed.len() > LEGACY_LINES);
+                prop_assert_ne!(out, processed_text);
+                // Whole lines only: every kept line is an original processed
+                // line (subsequence check above), and at most LEGACY_LINES-1
+                // content lines are kept.
+                prop_assert!(out_lines.len() < LEGACY_LINES);
+            } else {
+                prop_assert_eq!(out, processed_text);
+            }
+        })
+        .check();
     }
 }

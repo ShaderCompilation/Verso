@@ -27,7 +27,8 @@ pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
 /// Reads a file about to be rewritten. Unlike `read`, only a missing file
 /// is None: one that can't be read is an error, so a passing I/O failure
 /// never turns a whole history into the default. A file that doesn't parse
-/// is set aside as `<name>.bad` (it's lost either way) and read as missing.
+/// is set aside as `<name>.bad` (it's lost either way) and read as missing;
+/// in a frozen data folder it stays where it is.
 pub(crate) fn read_to_edit<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
@@ -37,13 +38,32 @@ pub(crate) fn read_to_edit<T: serde::de::DeserializeOwned>(path: &Path) -> Resul
     match serde_json::from_slice(&bytes) {
         Ok(value) => Ok(Some(value)),
         Err(e) => {
-            let mut bad = path.as_os_str().to_owned();
-            bad.push(".bad");
-            log::warn!("setting aside invalid {}: {e}", path.display());
-            std::fs::rename(path, &bad).with_context(|| format!("setting aside invalid {}", path.display()))?;
+            set_aside(path, &e)?;
             Ok(None)
         }
     }
+}
+/// Moves an invalid record aside as `<name>.bad`; in a frozen data folder it
+/// stays where it is.
+pub(crate) fn set_aside(path: &Path, error: &impl std::fmt::Display) -> Result<()> {
+    if frozen(path) {
+        return Ok(());
+    }
+    let mut bad = path.as_os_str().to_owned();
+    bad.push(".bad");
+    log::warn!("setting aside invalid {}: {error}", path.display());
+    std::fs::rename(path, &bad).with_context(|| format!("setting aside invalid {}", path.display()))
+}
+/// Reads a record that a caller decides a write from, leaving the file as it
+/// is: only a missing file is None. One that can't be read (an `io::Error`
+/// underneath) or doesn't parse is an error, never a default.
+pub(crate) fn read_checked<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(anyhow::Error::from(e).context(format!("reading {}", path.display()))),
+    };
+    serde_json::from_slice(&bytes).map(Some).with_context(|| format!("reading {}", path.display()))
 }
 pub(crate) fn atomic(path: &Path, value: &impl Serialize) -> Result<()> {
     atomic_bytes(path, &serde_json::to_vec(value)?)

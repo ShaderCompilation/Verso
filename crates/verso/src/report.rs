@@ -21,10 +21,25 @@ pub struct CrashNotice {
 }
 
 impl CrashNotice {
-    /// Display path relative to the Kindle's USB storage root.
+    /// Where the user finds the report over USB ([`shown_path`]).
     pub fn display_path(&self) -> String {
-        format!("verso/reports/{}", self.filename)
+        shown_path(&self.filename)
     }
+}
+
+/// The report `filename` as the user finds it over USB, from the root of
+/// the device's storage: `verso/reports/…` on the Kindle,
+/// `.adds/verso/reports/…` on the Kobo.
+pub fn shown_path(filename: &str) -> String {
+    shown_path_in(crate::platform::storage::paths(), filename)
+}
+
+/// [`shown_path`] with `paths`. Verso's folder outside the storage (the
+/// simulator's) shows as the Kindle's.
+fn shown_path_in(paths: &crate::platform::storage::DevicePaths, filename: &str) -> String {
+    let app = paths.storage.as_deref().and_then(|s| paths.app().strip_prefix(s).ok());
+    let app = app.map_or("verso".into(), |a| a.to_string_lossy());
+    format!("{app}/reports/{filename}")
 }
 
 /// Where crash and problem reports live (`<storage_root>/verso/reports`).
@@ -166,6 +181,14 @@ mod tests {
     }
 
     #[test]
+    fn report_paths_show_from_the_storage_root() {
+        let kobo = crate::platform::storage::kobo(Path::new("/mnt/onboard"));
+        assert_eq!(shown_path_in(&kobo, "crash-1.txt"), ".adds/verso/reports/crash-1.txt");
+        let outside = crate::platform::storage::DevicePaths { storage: None, ..kobo };
+        assert_eq!(shown_path_in(&outside, "crash-1.txt"), "verso/reports/crash-1.txt");
+    }
+
+    #[test]
     fn problem_report_has_all_sections_in_order_and_redacts_books() {
         let tmp = TempDir::new().unwrap();
         let root = tmp.path();
@@ -186,7 +209,7 @@ mod tests {
                 "hostname": "my-private-kindle",
                 "translate_provider": "deepl",
                 "deepl_api_key": "12345678-1234-1234-1234-1234567890ab:fx",
-                "progress_sync": {"on": true, "check": "manual", "send": "automatic", "check_on_open": true, "send_every": 15, "wifi": "battery_10", "preset": "other", "address": "http://sync.example.lan:3000", "username": "shelf-owner", "key": "0123456789abcdef0123456789abcdef"},
+                "progress_sync": {"on": true, "check": "manual", "send": "automatic", "check_on_open": true, "send_every": 15, "wifi": "battery_10", "preset": "other", "address": "http://sync.example.lan:3000", "username": "shelf-owner", "key": "0123456789abcdef0123456789abcdef", "matching": "filename"},
                 "orientation": "portrait",
                 "sleep_show": "pictures"
             }"#,
@@ -373,7 +396,7 @@ mod tests {
         assert!(text.contains("deepl_api_key: <redacted>"));
         assert!(
             text.contains(
-                r#"progress_sync: {"on": true, "check": "manual", "send": "automatic", "send_every": 15, "wifi": "battery_10", "preset": "other"} (address, username and key redacted)"#
+                r#"progress_sync: {"on": true, "check": "manual", "send": "automatic", "send_every": 15, "wifi": "battery_10", "preset": "other", "matching": "filename"} (address, username and key redacted)"#
             ),
             "{text}"
         );
