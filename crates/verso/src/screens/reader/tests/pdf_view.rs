@@ -159,7 +159,7 @@ fn a_pdf_view_change_is_saved_and_lays_out_again_at_the_same_page_with_full() {
 }
 
 #[test]
-fn a_pdf_contrast_change_draws_the_page_again_with_full_without_a_layout() {
+fn a_pdf_contrast_change_draws_the_page_again_calmly_without_a_layout() {
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("pdf-contrast-change");
     let width = PdfView { view: pdf::View::Width, ..PdfView::default() };
@@ -197,9 +197,10 @@ fn a_pdf_contrast_change_draws_the_page_again_with_full_without_a_layout() {
         "{} commands",
         sent.len()
     );
-    let (forced, _) = refreshes(&theme, |cx| r.receive(Reply::Page(page(2)), cx));
+    // Like a text book's contrast: a redraw, no flash.
+    let (forced, redraw) = refreshes(&theme, |cx| r.receive(Reply::Page(page(2)), cx));
     assert_eq!(r.shown.as_ref().map(|p| p.contrast), Some(2));
-    assert_eq!(forced.iter().map(|u| u.mode).collect::<Vec<_>>(), [RefreshMode::Full], "still flashes");
+    assert!(forced.is_empty() && redraw);
     r.persistence.flush().unwrap();
     assert_eq!(r.store.book("book").pdf, Some(darker.clone()));
     // While a layout is under way, contrast lays out again: that layout's

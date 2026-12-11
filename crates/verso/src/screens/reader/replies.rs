@@ -381,10 +381,7 @@ impl Reader {
                 let contrast_changed = shown.contrast != page.contrast;
                 let same = !polarity_changed && !contrast_changed && unmarked(shown) && unmarked(&page);
                 self.shown = Some(page);
-                if contrast_changed && self.pdf.is_some() {
-                    // Like a PDF's other Page view changes.
-                    cx.refresh(self.screen, RefreshMode::Full);
-                } else if !same {
+                if !same {
                     cx.redraw();
                 }
                 if polarity_changed {
