@@ -446,8 +446,30 @@ fn opens_draws_and_relays_out_a_book() {
     toc_checks(&engine, &layout).unwrap();
     partial_layout_checks(&engine, &layout);
     cache_eviction_checks(&engine, &cache_dir, &layout);
+    font_list_checks();
     // crengine is one per process: the book thread takes this one.
     preview_protocol_checks(engine, worker_paths, &layout);
+}
+
+/// A font that failed to register is left out of the font list, so the next
+/// start opens it again; an entry without faces, from an older list, too.
+fn font_list_checks() {
+    use crengine::{FONT_LIST_VERSION, FontFile, FontList, register_fonts};
+    let dir = tempfile::tempdir().unwrap();
+    let font = dir.path().join("ipa.ttf");
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/NotoSans-IPA.ttf");
+    std::fs::copy(fixture, &font).unwrap();
+    std::fs::write(dir.path().join("broken.ttf"), b"not a font").unwrap();
+    let meta = std::fs::metadata(&font).unwrap();
+    let modified_ns = meta.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64;
+    let list = dir.path().join("fonts.list");
+    let failed = FontFile { path: font.clone(), len: meta.len(), modified_ns, faces: String::new() };
+    let old = FontList { version: FONT_LIST_VERSION, files: vec![failed] };
+    std::fs::write(&list, serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(register_fonts(&[dir.path().to_owned()], Some(&list)).unwrap(), (1, 0), "opened, not from the list");
+    let new: FontList = serde_json::from_slice(&std::fs::read(&list).unwrap()).unwrap();
+    let listed: Vec<_> = new.files.iter().map(|f| (f.path.as_path(), f.faces.is_empty())).collect();
+    assert_eq!(listed, [(font.as_path(), false)], "the broken file isn't listed");
 }
 
 /// With a tiny cache limit, background prelayout (`keep_cache_top`) leaves the

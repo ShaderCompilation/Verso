@@ -52,23 +52,23 @@ pub(crate) fn cache_limit_for(free_bytes: Option<u64>) -> c_int {
 const FONT_LIST: &str = "fonts.list";
 /// Bump when crengine's font registration (`RegisterFont`, `inspectFTFace`)
 /// records something new about a face: older lists are then ignored.
-const FONT_LIST_VERSION: u32 = 1;
+pub(super) const FONT_LIST_VERSION: u32 = 1;
 
 /// The faces crengine registered from each font file, written on one start
 /// and read on the next, so fonts register without opening every file: the
 /// 93 on the Kindle took 0.4–1.3 s to open.
 #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-struct FontList {
-    version: u32,
-    files: Vec<FontFile>,
+pub(super) struct FontList {
+    pub(super) version: u32,
+    pub(super) files: Vec<FontFile>,
 }
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-struct FontFile {
-    path: std::path::PathBuf,
-    len: u64,
-    modified_ns: u64,
-    /// `verso_cre_describe_font`'s text; empty when the file has no usable face.
-    faces: String,
+pub(super) struct FontFile {
+    pub(super) path: std::path::PathBuf,
+    pub(super) len: u64,
+    pub(super) modified_ns: u64,
+    /// `verso_cre_describe_font`'s text, never empty.
+    pub(super) faces: String,
 }
 
 /// The registered font faces, read from the shim's snapshot.
@@ -91,7 +91,7 @@ fn list_fonts() -> Vec<FontFace> {
 /// crengine's font hash, which is part of each cached book's key, and those
 /// books would lay out again. Returns the fonts registered and how many of
 /// them came from the list.
-fn register_fonts(dirs: &[std::path::PathBuf], list: Option<&Path>) -> Result<(usize, usize)> {
+pub(super) fn register_fonts(dirs: &[std::path::PathBuf], list: Option<&Path>) -> Result<(usize, usize)> {
     let old = list
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|bytes| serde_json::from_slice::<FontList>(&bytes).ok())
@@ -114,8 +114,11 @@ fn register_fonts(dirs: &[std::path::PathBuf], list: Option<&Path>) -> Result<(u
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |d| d.as_nanos() as u64);
             let Ok(file) = cstr(&path) else { continue };
-            if let Some(entry) =
-                known.get(path.as_path()).filter(|f| f.len == meta.len() && f.modified_ns == modified_ns)
+            // An entry without faces is from a list written before failures
+            // were left out of it: open the file again.
+            if let Some(entry) = known
+                .get(path.as_path())
+                .filter(|f| f.len == meta.len() && f.modified_ns == modified_ns && !f.faces.is_empty())
                 && let Ok(faces) = CString::new(entry.faces.as_str())
             {
                 let count = unsafe { sys::verso_cre_register_font_faces(file.as_ptr(), faces.as_ptr()) };
@@ -139,8 +142,10 @@ fn register_fonts(dirs: &[std::path::PathBuf], list: Option<&Path>) -> Result<(u
             fonts += usize::from(registered);
             let faces = read_string(|buf, len| unsafe { sys::verso_cre_describe_font(file.as_ptr(), buf, len) })
                 .unwrap_or_default();
-            // A registered font crengine can't describe is opened every time.
-            if registered != faces.is_empty() {
+            // A font that didn't register, or that crengine can't describe, is
+            // opened every time: the failure may not happen again, and a font
+            // that always fails costs only that open.
+            if registered && !faces.is_empty() {
                 new.files.push(FontFile { path, len: meta.len(), modified_ns, faces });
             }
         }
