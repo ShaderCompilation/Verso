@@ -293,8 +293,7 @@ impl Sleep {
                 // through to preparing from the source in this pass.
                 match load(&entry.out, width, height, target.color) {
                     Ok(full) => {
-                        write_thumb(&full, &entry.thumb_out, &name);
-                        entry.thumb = entry.thumb_out.is_file();
+                        entry.thumb = write_thumb(&full, &entry.thumb_out, &name);
                         continue;
                     }
                     Err(e) => {
@@ -1009,8 +1008,12 @@ mod tests {
         let first = done(sleep.pass(&store, &|_| false));
         std::fs::remove_file(&first.ready[0].thumb).unwrap();
         std::fs::write(&first.ready[0].path, b"not a png").unwrap();
-        // The source cannot be prepared either.
-        std::fs::write(store.sleep_dir().join("a.png"), b"not a picture").unwrap();
+        // The source cannot be prepared either. Same size and mtime, so the
+        // key, and the corrupt cached PNG it names, stay the same.
+        let source = store.sleep_dir().join("a.png");
+        let meta = std::fs::metadata(&source).unwrap();
+        std::fs::write(&source, vec![0u8; meta.len() as usize]).unwrap();
+        std::fs::File::options().write(true).open(&source).unwrap().set_modified(meta.modified().unwrap()).unwrap();
         let pictures = done(sleep.pass(&store, &|_| false));
         assert!(pictures.ready.is_empty(), "not offered");
         assert_eq!(pictures.skipped, 1, "counted as skipped");
@@ -1120,12 +1123,20 @@ mod tests {
         })
         .save(&path)
         .unwrap();
-        let target = Target { width: W, height: H, fit: SleepFit::Fill, color: ColorMode::Gray8 };
-        let full = prepare(&path, target).unwrap();
-        let thumb = full.resize(W / 2, H / 2);
-        let Picture { image: CoverImage::Gray(img), alpha: Some(alpha) } = &thumb else { panic!("the mask survives") };
-        assert_eq!((img.get_pixel(0, 0)[0], alpha[(0, 0)][0]), (0, 0), "see-through, hidden colour gone");
-        assert_eq!((img.get_pixel(W / 2 - 1, 0)[0], alpha[(W / 2 - 1, 0)][0]), (128, 255), "opaque stays opaque");
+        // Gray+alpha and RGB+alpha resample through different paths.
+        for color in [ColorMode::Gray8, ColorMode::Color32] {
+            let target = Target { width: W, height: H, fit: SleepFit::Fill, color };
+            let thumb = prepare(&path, target).unwrap().resize(W / 2, H / 2);
+            let Picture { image, alpha: Some(alpha) } = &thumb else { panic!("{color:?}: the mask survives") };
+            let first = |x| match image {
+                CoverImage::Gray(img) => [img.get_pixel(x, 0)[0]; 3],
+                CoverImage::Rgb(img) => img.get_pixel(x, 0).0,
+            };
+            assert_eq!(matches!(image, CoverImage::Rgb(_)), color == ColorMode::Color32);
+            assert_eq!((first(0), alpha[(0, 0)][0]), ([0; 3], 0), "{color:?}: see-through, hidden colour gone");
+            let opaque = (first(W / 2 - 1), alpha[(W / 2 - 1, 0)][0]);
+            assert_eq!(opaque, ([128; 3], 255), "{color:?}: opaque stays opaque");
+        }
     }
 
     fn ready(names: &[&str]) -> Vec<Ready> {
