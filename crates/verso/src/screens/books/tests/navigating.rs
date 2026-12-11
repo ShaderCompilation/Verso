@@ -792,29 +792,31 @@ fn all_books_lists_every_library_book_in_sort_order_and_is_remembered() -> anyho
 
 #[test]
 fn jump_letters_mark_first_new_letters_and_fold_accents() {
-    let texts: Vec<String> = ["Apple", "Apricot", "Banana", "Cherry", "Fig", "Grape", "Tango", "Zebra"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    // Two per page over four pages: page 1 starts B (and C), page 2 starts
-    // F (and G), page 3 starts T (and Z). Each new letter gets a marker.
-    assert_eq!(Books::jump_markers(&texts, 2), [('A', 0), ('B', 1), ('C', 1), ('F', 2), ('G', 2), ('T', 3), ('Z', 3)]);
+    // The issue's example: B, F, G and T start over the pages, G on F's
+    // page. On each page the first letter not seen before gets a marker,
+    // so C, G and Z, which share a page with an earlier new letter, get none.
+    let texts = ["Apple", "Apricot", "Banana", "Cherry", "Fig", "Grape", "Tango", "Zebra"];
+    assert_eq!(Books::jump_markers(texts, 2), [('A', 0), ('B', 1), ('F', 2), ('T', 3)]);
 
-    // Accents fold as search folds them, digits share `#`. In the sort's own
-    // byte order ASCII Z comes before É, so the accented titles after Zebra
-    // add no second E.
-    let texts: Vec<String> =
-        ["1984", "2001", "Eel", "Zebra", "Éclair", "Émile", "Ωmega"].iter().map(|s| s.to_string()).collect();
-    assert_eq!(Books::jump_markers(&texts, 2), [('#', 0), ('E', 1), ('Z', 1), ('Ω', 3)]);
+    // Accents fold as search folds them, digits share `#` (a shorter number
+    // sorts first, so 300 before 2001 is in order). In the sort's own byte
+    // order ASCII Z comes before É, so the accented titles after Zebra add
+    // no second E and the markers stay.
+    let texts = ["300", "2001", "Eel", "Zebra", "Éclair", "Émile", "Ωmega"];
+    assert_eq!(Books::jump_markers(texts, 1), [('#', 0), ('E', 2), ('Z', 3), ('Ω', 6)]);
+
+    // A text starting with neither a letter nor a digit sorts ahead of the
+    // letters and gets no marker, not the letter after its quote.
+    assert_eq!(Books::jump_markers(["\"Quoted\"", "Apple", "Quince"], 1), [('A', 1), ('Q', 2)]);
 
     // A listing whose first characters go backwards has no markers: a folder's
     // name after a book's, and any other out-of-order text. (The Recent sorts
     // are covered at screen level: every label is empty, so no letter shows.)
-    for texts in [vec!["Zoo".to_string(), "Apple".to_string()], vec!["b".to_string(), "A".to_string()]] {
-        assert!(Books::jump_markers(&texts, 2).is_empty(), "{texts:?}");
+    for texts in [["Zoo", "Apple"], ["b", "A"]] {
+        assert!(Books::jump_markers(texts, 2).is_empty(), "{texts:?}");
     }
-    assert!(Books::jump_markers(&[], 2).is_empty());
-    assert!(Books::jump_markers(&["Apple".to_string()], 0).is_empty());
+    assert!(Books::jump_markers([""; 0], 2).is_empty());
+    assert!(Books::jump_markers(["Apple"], 0).is_empty());
 }
 
 #[test]
@@ -856,8 +858,8 @@ fn jump_sheet_letters_follow_the_sort_and_tapping_one_jumps() -> anyhow::Result<
         let counter = books.pager.rect().center();
         tap(&mut books, counter, cx);
         let jump = books.jump().expect("the sheet opens");
-        assert_eq!(jump.markers, [('A', 0), ('B', 0), ('F', 1), ('T', 1)]);
-        let rect = jump.marker_rects[2];
+        assert_eq!(jump.markers, [('A', 0), ('F', 1)]);
+        let rect = jump.marker_rects[1];
         tap(&mut books, rect.center(), cx);
         assert_eq!(books.pager.page, 1, "tapping F jumps to its page");
         assert!(books.jump().is_none());
@@ -883,7 +885,7 @@ fn jump_sheet_letters_follow_the_sort_and_tapping_one_jumps() -> anyhow::Result<
         // The Authors view orders by surname, not the displayed name: every
         // tile displays "Test …uthor NN" but sorts by "…uthor NN, Test".
         books.set_browse(Browse::Authors, cx);
-        assert_eq!(books.jump_markers_for_listing(), [('A', 0), ('B', 0), ('F', 1), ('T', 1), ('Z', 2)]);
+        assert_eq!(books.jump_markers_for_listing(), [('A', 0), ('F', 1), ('Z', 2)]);
 
         // The Status view is left out explicitly.
         books.set_browse(Browse::Status, cx);

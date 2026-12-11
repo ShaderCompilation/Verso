@@ -318,6 +318,8 @@ fn deleting_a_native_dictionary_shows_deleting_then_returns_to_the_list_without_
     assert!(matches!(&s.view, View::Dictionary(_, d) if d == "a.ifo"), "stays on the page while deleting");
     assert_eq!(s.list.rows[3].label, "Deleting…");
     assert!(s.deleting.as_deref() == Some("a.ifo"));
+    row(&mut s, 3, &t);
+    assert!(s.confirm.is_none(), "Deleting… can't be tapped into a second delete");
     wait(&mut s, &t);
     assert!(matches!(&s.view, View::Set(id) if id == DEFAULT), "back to the set's list");
     assert_eq!(s.dictionaries.iter().map(|d| d.id()).collect::<Vec<_>>(), ["b.ifo"]);

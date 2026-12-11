@@ -457,31 +457,35 @@ impl Books {
         self.save_navigation();
         self.refresh_grid(cx, self.grid.rect());
     }
-    /// The jump sheet's letter markers for the listing shown: one per first
-    /// new letter on each page, none when the listing isn't alphabetical.
-    /// `texts` is each item's sort text (`page_start`'s), `per_page` the
-    /// paging. Worked out when the sheet opens, over the whole listing.
-    pub(super) fn jump_markers(texts: &[String], per_page: usize) -> Vec<(char, usize)> {
-        if per_page == 0 || texts.is_empty() {
+    /// The jump sheet's letter markers for a listing: on each page, the first
+    /// letter not seen on an earlier page (a page with nothing new gets
+    /// none), and none at all when the listing isn't alphabetical. `texts`
+    /// is each item's sort text in display order (`page_start`'s),
+    /// `per_page` the paging. One pass, with no allocation per ASCII item.
+    pub(super) fn jump_markers<'a>(texts: impl IntoIterator<Item = &'a str>, per_page: usize) -> Vec<(char, usize)> {
+        if per_page == 0 {
             return Vec::new();
         }
-        // The order check: first characters as the sort compares them
-        // (lowercased, not folded) never go backwards.
         let mut prev: Option<char> = None;
-        for text in texts {
-            let Some(c) = text.chars().next().map(lower_first) else { continue };
-            if prev.is_some_and(|p| c < p) {
+        let mut seen: Vec<char> = Vec::new();
+        let mut markers: Vec<(char, usize)> = Vec::new();
+        for (i, text) in texts.into_iter().enumerate() {
+            let Some(first) = text.chars().next() else { continue };
+            // The order check: first characters as the sort compares them
+            // (lowercased, not folded, every digit alike) never go backwards.
+            let key = sort_first(first);
+            if prev.is_some_and(|p| key < p) {
                 return Vec::new();
             }
-            prev = Some(c);
-        }
-        let mut seen: Vec<char> = Vec::new();
-        let mut markers = Vec::new();
-        for (i, text) in texts.iter().enumerate() {
-            let Some(letter) = shown_letter(text) else { continue };
-            if !seen.contains(&letter) {
-                seen.push(letter);
-                markers.push((letter, i / per_page));
+            prev = Some(key);
+            let Some(letter) = shown_letter(first) else { continue };
+            if seen.contains(&letter) {
+                continue;
+            }
+            seen.push(letter);
+            let page = i / per_page;
+            if markers.last().is_none_or(|&(_, p)| p != page) {
+                markers.push((letter, page));
             }
         }
         markers
@@ -492,14 +496,13 @@ impl Books {
             Vec::new()
         } else {
             let per_page = self.grid.paging().per_page.max(1);
-            let texts: Vec<String> = self
-                .folders
+            let folders: Vec<String> = self.folders.iter().map(|p| collections::name(p)).collect();
+            let texts = folders
                 .iter()
-                .map(|p| collections::name(p))
-                .chain(self.tiles.iter().map(|t| t.sort.clone()))
-                .chain(self.books.iter().map(|b| self.sort.page_label(b)))
-                .collect();
-            Self::jump_markers(&texts, per_page)
+                .map(String::as_str)
+                .chain(self.tiles.iter().map(|t| t.sort.as_str()))
+                .chain(self.books.iter().map(|b| self.sort.page_label(b)));
+            Self::jump_markers(texts, per_page)
         };
         if self.books.len() + self.folders.len() + self.tiles.len() > 200 {
             log::debug!("jump markers for {} items took {:?}", self.lead() + self.books.len(), started.elapsed());
@@ -516,7 +519,7 @@ impl Books {
         if let Some(tile) = self.tile(i) {
             return tile.name.clone();
         }
-        self.grid_book(i).map_or_else(String::new, |b| self.sort.page_label(b))
+        self.grid_book(i).map_or_else(String::new, |b| self.sort.page_label(b).to_owned())
     }
     pub(super) fn open_sort_menu(&mut self, t: &Theme) {
         let items =
@@ -623,19 +626,28 @@ impl Books {
     }
 }
 
-/// A text's first character lowercased, as the sort compares it (the order
-/// check doesn't fold accents). Multi-char lowercase folds to its first char.
-fn lower_first(c: char) -> char {
+/// A text's first character as the sort compares it (`Natural`):
+/// lowercased, not folded, and every ASCII digit alike, since a digit run
+/// sorts by its length first (`300` before `2001`). A multi-char
+/// lowercase compares by its first char.
+fn sort_first(c: char) -> char {
+    if c.is_ascii_digit() {
+        return '0';
+    }
     c.to_lowercase().next().unwrap_or(c)
 }
 
-/// The letter a jump marker shows for `text`: its first letter or digit,
-/// uppercased and folded as search folds it (`É` shows as `E`); every digit
-/// is `#`. None when the text starts with neither.
-fn shown_letter(text: &str) -> Option<char> {
-    let c = text.chars().find(|c| c.is_alphanumeric())?;
-    if c.is_ascii_digit() {
-        return Some('#');
+/// The letter a jump marker shows for a text starting with `c`: `c`
+/// uppercased and folded as search folds it (`É` shows as `E`); every
+/// digit is `#`. None when it is neither a letter nor a digit: a leading
+/// quote or bracket sorts ahead of the letters, so the letter after it
+/// would mark the wrong page.
+fn shown_letter(c: char) -> Option<char> {
+    if !c.is_alphanumeric() {
+        return None;
+    }
+    if c.is_ascii() {
+        return Some(if c.is_ascii_digit() { '#' } else { c.to_ascii_uppercase() });
     }
     let folded = crate::library::search::fold(&c.to_string());
     let first = folded.chars().next()?;

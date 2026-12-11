@@ -110,7 +110,6 @@ impl Dictionaries {
         self.delete_request = Some(request);
         self.deleting = Some(dictionary);
         self.track(request);
-        self.delete_request = Some(request);
         self.pending = true;
     }
     /// Applies an on/off or order change here first, so the list answers
