@@ -1423,6 +1423,7 @@ dicts-err-delete-failed = Couldn't delete the dictionary. { $error }
 dicts-err-delete-missing = This dictionary is no longer installed.
 dicts-err-delete-not-native = Only a dictionary in Verso's folder can be deleted here.
 dicts-err-delete-read-detail = The installed dictionaries couldn't be read.
+dicts-err-delete-stopped = The dictionary service stopped. Try again.
 dicts-err-prefs-reread = Dictionary preferences could be read again, so nothing was changed. Make the change again.
 dicts-err-prefs-too-big = Dictionary preferences exceed the 1 MiB limit. Remove unused sets or forget missing dictionaries first.
 dicts-assigned-to = Assigned to { $name }

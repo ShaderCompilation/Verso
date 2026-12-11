@@ -823,10 +823,19 @@ fn jump_letters_mark_first_new_letters_and_fold_accents() {
 fn jump_letter_labels_drop_when_they_would_overlap() {
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let jump = PageJump::new(&t, screen, 0, 20, L10n::default(), vec![('A', 0), ('B', 1), ('C', 2), ('D', 19)]);
+    let mut jump = PageJump::new(&t, screen, 0, 20, L10n::default(), vec![('A', 0), ('B', 1), ('C', 2), ('D', 19)]);
     let placed = jump.layout_markers(|_| 60);
-    let letters: Vec<char> = placed.iter().map(|(c, _)| *c).collect();
+    let letters: Vec<char> = placed.iter().map(|(c, _, _)| *c).collect();
     assert_eq!(letters, ['A', 'C', 'D'], "B sits on A's label and drops; D keeps the far edge");
+    // Only a drawn label is tappable: B's slot still exists, but no label
+    // was placed there, so a tap on the part of the slot clear of A's and
+    // C's labels jumps nowhere.
+    let slot = jump.marker_rects[1];
+    let right_of_a = placed[0].1.right();
+    let left_of_c = placed[1].1.x;
+    let x = (right_of_a + left_of_c) / 2;
+    assert!(slot.contains(Point::new(x, slot.center().y)), "the point is on B's slot");
+    assert!(jump.on_gesture(&Gesture::Tap(Point::new(x, slot.center().y))).is_none(), "a dropped label isn't tappable");
 }
 
 #[test]
@@ -859,7 +868,9 @@ fn jump_sheet_letters_follow_the_sort_and_tapping_one_jumps() -> anyhow::Result<
         tap(&mut books, counter, cx);
         let jump = books.jump().expect("the sheet opens");
         assert_eq!(jump.markers, [('A', 0), ('F', 1)]);
-        let rect = jump.marker_rects[1];
+        // The drawn label: its slot is a whole page wide, the label sits
+        // at the slot's right end (page 1 is the track's far end).
+        let rect = jump.layout_markers(|_| 20)[1].1;
         tap(&mut books, rect.center(), cx);
         assert_eq!(books.pager.page, 1, "tapping F jumps to its page");
         assert!(books.jump().is_none());

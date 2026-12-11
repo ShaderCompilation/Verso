@@ -32,6 +32,15 @@ impl Dictionaries {
         };
         self.top = TopBar::new(title, true);
         self.top.place(self.screen, t);
+        // While a delete runs, no other action on the dictionary's page can
+        // be sent: a newer request would supersede the delete's reply and
+        // lose its failure. The `pending` pass below already grays the rows,
+        // the buttons and Rescan; this only has to reach the back arrow and
+        // Folders, which ones outside the list don't wait for it.
+        if self.deleting.is_some() {
+            self.top.set_back_enabled(false);
+            self.folders.enabled = false;
+        }
         let c = self.screen.split_top(t.top_bar).1.inset(t.margin);
         let gap = t.mm(3.0);
         let y = c.bottom() - t.button_h;
@@ -195,6 +204,13 @@ impl Dictionaries {
                     ];
                     // Retry only after a read failed; it reopens the dictionary.
                     rows[2].enabled = d.error.is_some();
+                    // While deleting, every row on the page is grayed like
+                    // Deleting… itself: no tap may send a newer request.
+                    if self.deleting.is_some() {
+                        for row in &mut rows {
+                            row.enabled = false;
+                        }
+                    }
                     if self.pack(d) {
                         rows.push(Row::new(l10n.t("dicts-remove-in-get-dictionaries")).chevron());
                     } else if self.native(d) {
