@@ -877,6 +877,7 @@ mod tests {
             "tap_zones",
             "orientation",
             "auto_rotate",
+            "auto_brightness",
             "dark_pictures",
             "drawer_tiles",
             "keyboard_layouts",

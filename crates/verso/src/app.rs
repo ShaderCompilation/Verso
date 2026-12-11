@@ -1120,6 +1120,7 @@ impl App {
         self.auto_brightness = on;
         if on {
             self.follower.reset(Start::On);
+            self.ambient_seen = 0;
         }
     }
 
@@ -1138,6 +1139,8 @@ impl App {
         }
         self.auto_brightness = false;
         self.auto_brightness_request = Some(false);
+        // The next summary window starts with the next reading.
+        self.ambient_seen = 0;
         if let Some(services) = &self.services
             && let Err(e) = services.store.update_settings(|s| s.auto_brightness = false)
         {
@@ -1176,12 +1179,7 @@ impl App {
             self.light_changed = true;
             let bucket = self.follower.bucket().map_or("?", |b| b.name());
             log::info!("ambient: lux={lux} bucket={bucket} level={previous}→{next}");
-            if let Some(drawer) = &mut self.drawer
-                && let Some(row) = drawer.set_light_level(next)
-            {
-                // Only the slider row refreshes, with Ui: the slider's gray
-                // track needs it, and a Fast refresh would leave debt.
-                self.forced.push(Update { rect: row, mode: RefreshMode::Ui });
+            if self.drawer.as_mut().is_some_and(|drawer| drawer.set_light_level(next)) {
                 self.needs_redraw = true;
             }
         }

@@ -40,15 +40,15 @@ fn a_reading_moves_an_open_drawers_slider_and_refreshes_only_its_row() {
     assert!(d.app.needs_redraw);
     assert_eq!(d.app.drawer.as_ref().unwrap().light_value(), Some(8.0));
     let updates = d.app.frame();
-    // Damage planning expands forced areas to tile boundaries, so the row
-    // comes back a little larger; the guarantee is one tight Ui area at
-    // the row, nothing else.
-    assert_eq!(updates.len(), 1, "{updates:?}");
-    let (rect, mode) = (updates[0].rect, updates[0].mode);
-    assert_eq!(mode, RefreshMode::Ui, "{updates:?}");
-    assert!(rect.contains(row.center()), "the refresh covers the row: {rect:?} vs {row:?}");
-    assert!(rect.y < row.bottom() && rect.bottom() > row.y, "{rect:?}");
-    assert!(rect.h <= row.h * 3, "tight around the row: {rect:?} vs {row:?}");
+    // The frame diff refreshes what moved (the knob, the fill, the value)
+    // with Ui, in tiles at the row: less than the row itself.
+    assert!(!updates.is_empty());
+    for u in &updates {
+        assert_eq!(u.mode, RefreshMode::Ui, "{updates:?}");
+        assert!(u.rect.intersect(&row).is_some() && u.rect.h <= row.h, "at the row {row:?}: {updates:?}");
+    }
+    let area: i64 = updates.iter().map(|u| i64::from(u.rect.w) * i64::from(u.rect.h)).sum();
+    assert!(area < i64::from(row.w) * i64::from(row.h), "tighter than the row {row:?}: {updates:?}");
 }
 
 #[test]
@@ -94,9 +94,10 @@ fn after_an_auto_change_a_warmth_drag_leaves_auto_on_and_a_brightness_drag_turns
 
     // Warmth drag: carries the new brightness, so auto stays on.
     let warmth_row = d.app.drawer.as_ref().unwrap().layout().sliders[1];
-    let mid = Point::new(warmth_row.x + 40, warmth_row.center().y);
+    let mid = Point::new(warmth_row.right() - d.app.theme.mm(8.0), warmth_row.center().y);
     d.app.on_gesture(Gesture::Down(mid));
     let after_warmth = d.app.frontlight.unwrap();
+    assert_ne!(after_warmth.warmth, Some(4), "the touch moved the warmth slider");
     assert_eq!(after_warmth.brightness, 8, "the slider follows auto, so warmth keeps its level");
     assert!(d.app.auto_brightness(), "warmth-only drag leaves auto on");
     assert!(store.settings().auto_brightness);
@@ -125,8 +126,11 @@ fn the_drawer_leaves_a_slider_being_dragged_alone() {
     d.app.on_gesture(Gesture::Down(right));
     let dragged = d.app.drawer.as_ref().unwrap().light_value();
     assert!(d.app.drawer.as_ref().unwrap().light_dragging());
-    // A reading while the finger is down doesn't fight the thumb.
+    // The press turned auto off; on again (as the Auto button will), a
+    // reading that changes the level doesn't fight the thumb.
+    d.app.set_auto_brightness(true);
     d.app.on_ambient(3);
+    assert_ne!(d.app.frontlight.map(|l| f32::from(l.brightness)), dragged, "the level changed");
     assert_eq!(d.app.drawer.as_ref().unwrap().light_value(), dragged);
     d.app.on_gesture(Gesture::Tap(right));
 }

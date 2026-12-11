@@ -240,19 +240,17 @@ impl TopDrawer {
     }
 
     /// The ambient reading moved the level: the Light slider (and its value)
-    /// follow. The row it moved in comes back so the app can refresh only
-    /// that area with `Ui`; a slider being dragged is left alone (`None`).
-    pub fn set_light_level(&mut self, brightness: u8) -> Option<Rect> {
-        if self.light.as_ref().is_none_or(Slider::is_dragging) {
-            return None;
-        }
-        let slider = self.light.as_mut()?;
+    /// follow. True if the slider moved; the frame diff refreshes just the
+    /// knob and the value with `Ui` (the slider hints `Fast` only while
+    /// dragged). A slider being dragged is left alone.
+    pub fn set_light_level(&mut self, brightness: u8) -> bool {
+        let Some(slider) = self.light.as_mut().filter(|s| !s.is_dragging()) else { return false };
         let value = (brightness as f32).min(self.range.brightness as f32);
         if slider.value == value {
-            return None;
+            return false;
         }
         slider.value = value;
-        self.layout.sliders.first().copied()
+        true
     }
 
     /// Adds the light controls if the drawer opened before the startup

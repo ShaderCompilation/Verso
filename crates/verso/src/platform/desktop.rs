@@ -554,11 +554,10 @@ impl Sim {
                 self.dirty = true;
             }
             Key::Character("l" | "L") if self.ambient.sensor => {
+                // The reader sends the new room at once (`take`); pushing it
+                // here too would be two readings, confirming it at once.
                 let (lux, name) = self.ambient.cycle_room();
                 log::info!("simulated room: {name} ({lux} lux)");
-                if self.ambient.on && !self.asleep {
-                    self.events.push_back(Event::Ambient(lux));
-                }
             }
             Key::Character("p" | "P") => {
                 let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../screenshots");
