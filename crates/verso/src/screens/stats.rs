@@ -13,9 +13,9 @@
 //! new ones replace them. Switching tabs, periods, months or pages, or
 //! picking a goal, reads nothing from disk. Each change redraws the
 //! whole scene and `FrameDiff` refreshes only what changed, with `Ui`;
-//! nothing here forces a refresh. A goal picked is saved to
-//! `Settings::daily_reading_goal_mins` at once, or when a held stepper side
-//! lifts. The Day and Book Stats
+//! nothing here forces a refresh. A goal picked is saved at once — each kind
+//! to its own field, switching kind to `daily_goal_kind` — or, while a
+//! stepper side is held, when it lifts. The Day and Book Stats
 //! sheets take the touches while they are open.
 
 mod books;
@@ -32,16 +32,16 @@ use crate::i18n::L10n;
 use crate::platform::Waker;
 use crate::screens::{Action, EventCx, RelayoutState, Screen, format};
 use crate::stats::Day;
-use crate::stats::aggregate::{Entry, Filter, Goal, History, Period, Span, mins};
+use crate::stats::aggregate::{Entry, Filter, History, Period, Span, mins};
 use crate::stats::store::Books;
-use crate::store::{BookStateIds, Store};
+use crate::store::{BookStateIds, GoalKind, Store};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, INK3, LINE, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Segmented, TopBar};
 use books::BooksTab;
 use calendar::Calendar;
-use overview::Overview;
+use overview::{GoalPick, Overview};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -225,12 +225,11 @@ impl StatsScreen {
     ) -> Self {
         let (history, kept) = loaded;
         let settings = store.settings();
-        let goal = Goal::from_settings(&settings);
         let group_by_book = settings.stats_group_by_book;
         let tab_labels = Tab::labels(l10n);
         let tab_refs = tab_labels.each_ref().map(Cow::as_ref);
         let mut s = Self {
-            overview: Overview::new(t, history.period(Span::Week), goal, l10n),
+            overview: Overview::new(t, history.period(Span::Week), &settings, l10n),
             calendar: Calendar::new(history.period(Span::Month), group_by_book),
             books: BooksTab::new(kept, l10n),
             store,
@@ -297,7 +296,7 @@ impl StatsScreen {
     fn reloaded(&mut self, (history, kept): Loaded, today: Option<Day>) {
         self.history = history;
         let settings = self.store.settings();
-        self.overview.goal = Goal::from_settings(&settings);
+        self.overview.set_goal(&settings, self.l10n);
         self.calendar.sync_group_by_book(settings.stats_group_by_book);
         if today != self.today {
             self.today = today;
@@ -308,9 +307,16 @@ impl StatsScreen {
         self.books.reload(&self.history, kept);
     }
 
-    fn save_goal(&mut self, goal: u32, cx: &mut EventCx) {
-        // Minutes only until the page picker lands; the kind is kept.
-        if let Err(e) = self.store.update_settings(|s| s.daily_reading_goal_mins = goal) {
+    fn save_goal(&mut self, pick: GoalPick, cx: &mut EventCx) {
+        // Each kind saves only its own field; switching kind saves the kind.
+        let saved = match pick {
+            GoalPick::Kind(kind) => self.store.update_settings(|s| s.daily_goal_kind = kind),
+            GoalPick::Value(value) => match self.overview.kind() {
+                GoalKind::Time => self.store.update_settings(|s| s.daily_reading_goal_mins = value),
+                GoalKind::Pages => self.store.update_settings(|s| s.daily_reading_goal_pages = value),
+            },
+        };
+        if let Err(e) = saved {
             log::error!("saving the daily reading goal: {e:#}");
             cx.toast(cx.l10n.t("stats-save-goal-error"), None);
         }
@@ -359,7 +365,7 @@ impl Screen for StatsScreen {
         }
         match self.tab {
             Tab::Overview => self.overview.draw(cx, &self.history),
-            Tab::Calendar => self.calendar.draw(cx, &self.history, self.overview.goal),
+            Tab::Calendar => self.calendar.draw(cx, &self.history, self.overview.goal()),
             Tab::Books => self.books.draw(cx, &self.history),
         }
     }
@@ -392,8 +398,8 @@ impl Screen for StatsScreen {
         match self.tab {
             _ if empty => {}
             Tab::Overview => {
-                if let Some(goal) = self.overview.on_gesture(&g, &self.history, cx.l10n) {
-                    self.save_goal(goal, cx);
+                if let Some(pick) = self.overview.on_gesture(&g, &self.history, cx.l10n) {
+                    self.save_goal(pick, cx);
                 }
             }
             Tab::Calendar => {

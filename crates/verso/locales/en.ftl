@@ -1816,8 +1816,30 @@ stats-filter-finished = Finished
 stats-finished-date = Finished: { $date }
 stats-finished-on = Finished { $date }
 stats-first-read = First read: { $date }
+stats-goal-kind-pages = Pages
+stats-goal-kind-time = Time
 stats-goal-left = { $duration } left
 stats-goal-met = Goal met
+stats-goal-pages-label =
+    { $count ->
+        [one] { $formatted } page
+       *[other] { $formatted } pages
+    }
+stats-goal-pages-left =
+    { $count ->
+        [one] { $formatted } page left
+       *[other] { $formatted } pages left
+    }
+stats-goal-pages-pill =
+    { $count ->
+        [one] Goal: { $goal } page
+       *[other] Goal: { $goal } pages
+    }
+stats-goal-pages-today-progress =
+    { $count ->
+        [one] Today: { $done } / { $goal } page
+       *[other] Today: { $done } / { $goal } pages
+    }
 stats-goal-pill = Goal: { $goal }
 stats-goal-today-progress = Today: { $done } / { $goal }
 stats-group-by-book = Group by book

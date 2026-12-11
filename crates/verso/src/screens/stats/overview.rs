@@ -5,10 +5,14 @@
 //! stacks them; landscape puts the chart to the right of the rest.
 //!
 //! The goal area is as tall as the picker, so opening it never moves the
-//! chart. The picker is a stepper from Off to 8 hours in 15 minute steps;
-//! a value saved off that grid steps to the grid's next one. A tap saves at
-//! once; a held side repeats on screen and saves when the finger lifts, as
-//! each save is a synced write.
+//! chart. The picker is a Time · Pages switch over a stepper: minutes from
+//! Off to 8 hours in 15 minute steps, pages from Off to 1,000 on a coarser
+//! grid; a value saved off its grid steps to the grid's next one. A tap saves
+//! at once — switching kind saves it at once too — and a held side repeats on
+//! screen and saves when the finger lifts, as each save is a synced write.
+//! The switch shows the chosen kind even when its value is Off, so the
+//! Overview keeps the selection with both values and derives the effective
+//! goal through the same function as `Goal::from_settings`.
 
 use std::borrow::Cow;
 use std::time::Instant;
@@ -21,8 +25,8 @@ use crate::i18n::L10n;
 use crate::platform::RefreshMode;
 use crate::screens::format;
 use crate::stats::Day;
-use crate::stats::aggregate::{Bar, Goal, History, Period, Span, mins};
-use crate::store::MAX_DAILY_GOAL_MINS;
+use crate::stats::aggregate::{Bar, Goal, History, Measure, Period, Span, mins};
+use crate::store::{GoalKind, MAX_DAILY_GOAL_MINS, MAX_DAILY_GOAL_PAGES, Settings};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
@@ -44,6 +48,8 @@ fn span_labels(l10n: L10n) -> [Cow<'static, str>; 4] {
 }
 /// The goal picker's step, in minutes.
 const GOAL_STEP: u32 = 15;
+/// Where the page goal's steps widen: 5 up to 50, 10 up to 200, 50 beyond.
+const PAGE_GOAL_GRID: [u32; 3] = [50, 200, MAX_DAILY_GOAL_PAGES];
 /// Where everything goes; see `Overview::place`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Layout {
@@ -57,14 +63,27 @@ pub(super) struct Layout {
     pub(super) chart: Rect,
 }
 
+/// What a tap on the goal picker saves: the kind switched to, or the value
+/// stepped to in the kind it shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GoalPick {
+    Kind(GoalKind),
+    Value(u32),
+}
+
 pub struct Overview {
     pub period: Period,
-    /// The daily goal; target 0 is off. Still set and shown in minutes
-    /// until the page picker lands.
-    pub goal: Goal,
+    /// The kind the picker shows; kept even when its value is Off, which the
+    /// effective `Goal` alone cannot say.
+    kind: GoalKind,
+    /// Each kind's kept value; stepping one never touches the other.
+    mins: u32,
+    pages: u32,
     /// The goal picker shows in place of today's progress.
     pub picker: bool,
     pub(super) spans: Segmented,
+    /// The picker's Time · Pages switch.
+    pub(super) kinds: Segmented,
     pub(super) prev: IconButton,
     pub(super) next: IconButton,
     pill: Press,
@@ -78,15 +97,20 @@ pub struct Overview {
 }
 
 impl Overview {
-    pub fn new(t: &Theme, period: Period, goal: Goal, l10n: L10n) -> Self {
+    pub fn new(t: &Theme, period: Period, settings: &Settings, l10n: L10n) -> Self {
         let sign = |text: &str| SideLabel { text: text.into(), style: t.heading };
         let labels = span_labels(l10n);
         let label_refs = labels.each_ref().map(Cow::as_ref);
+        let kind_labels = [l10n.t("stats-goal-kind-time"), l10n.t("stats-goal-kind-pages")];
+        let kind_refs = kind_labels.each_ref().map(Cow::as_ref);
         let mut s = Self {
             period,
-            goal,
+            kind: GoalKind::Time,
+            mins: 0,
+            pages: 0,
             picker: false,
             spans: Segmented::texts(&label_refs, 0),
+            kinds: Segmented::texts(&kind_refs, 0),
             prev: IconButton::new(Icon::ChevronLeft),
             next: IconButton::new(Icon::ChevronRight),
             pill: Press::default(),
@@ -97,20 +121,62 @@ impl Overview {
             compact: false,
             landscape: false,
         };
+        s.set_goal(settings, l10n);
         s.show(period);
-        s.sync_goals(l10n);
         s
     }
 
-    /// The picker shows the goal and greys out a side at its limit.
+    /// The kind the picker (and the goal) shows.
+    pub fn kind(&self) -> GoalKind {
+        self.kind
+    }
+
+    /// The chosen kind's value, and the effective goal through the one
+    /// derivation `Goal::from_settings` uses: a kind worth 0 is no goal, in
+    /// time, whatever the switch shows.
+    pub fn goal(&self) -> Goal {
+        let (measure, target) = match self.kind {
+            GoalKind::Time => (Measure::Time, self.mins),
+            GoalKind::Pages => (Measure::Pages, self.pages),
+        };
+        Goal::from_kind(measure, u64::from(target))
+    }
+
+    /// The value the stepper edits: the chosen kind's own.
+    fn value(&self) -> u32 {
+        match self.kind {
+            GoalKind::Time => self.mins,
+            GoalKind::Pages => self.pages,
+        }
+    }
+
+    /// Takes the whole goal from `settings`, the switch's selection included.
+    pub fn set_goal(&mut self, settings: &Settings, l10n: L10n) {
+        self.kind = settings.daily_goal_kind;
+        self.mins = settings.daily_reading_goal_mins;
+        self.pages = settings.daily_reading_goal_pages;
+        self.kinds.selected = match self.kind {
+            GoalKind::Time => 0,
+            GoalKind::Pages => 1,
+        };
+        self.sync_goals(l10n);
+    }
+
+    /// The picker shows the chosen kind's value and greys out a side at its
+    /// limit.
     fn sync_goals(&mut self, l10n: L10n) {
-        self.goals.value = goal_label(self.goal.target as u32, l10n);
-        self.goals.can_less = self.goal.target > 0;
-        self.goals.can_more = self.goal.target < u64::from(MAX_DAILY_GOAL_MINS);
+        let value = self.value();
+        self.goals.value = goal_label(self.kind, value, l10n);
+        self.goals.can_less = value > 0;
+        self.goals.can_more = value < max_goal(self.kind);
     }
 
     fn step_goal(&mut self, step: Step, l10n: L10n) {
-        self.goal.target = u64::from(stepped_goal(self.goal.target as u32, step));
+        let stepped = stepped_goal(self.kind, self.value(), step);
+        match self.kind {
+            GoalKind::Time => self.mins = stepped,
+            GoalKind::Pages => self.pages = stepped,
+        }
         self.sync_goals(l10n);
     }
 
@@ -141,7 +207,7 @@ impl Overview {
         let z = Sizes::new(t, self.compact);
         let (left, chart) = if self.landscape {
             // Wider on a 6" Kindle, so the totals' labels show whole.
-            let w = area.w * if self.compact { 53 } else { 47 } / 100;
+            let w = area.w * if self.compact { 55 } else { 47 } / 100;
             let gap = t.mm(4.5);
             (Rect { w, ..area }, Rect::new(area.x + w + gap, area.y, area.w - w - gap, area.h))
         } else {
@@ -156,7 +222,7 @@ impl Overview {
         self.spans.place(row(z.seg_h, z.gap));
         let nav = row(z.nav_h, z.gap);
         let kpis = row(z.kpis_h(t), z.gap);
-        let streak = row(t.small.line_height().round() as i32, t.mm(1.5));
+        let streak = row(t.small.line_height().round() as i32, t.mm(if self.compact { 0.5 } else { 1.5 }));
         let goal = row(z.picker_h(t), z.gap);
         let chart = if self.landscape { chart } else { Rect::new(left.x, y, left.w, area.bottom() - y) };
         self.prev.place(Rect { w: z.nav_h, ..nav });
@@ -165,7 +231,10 @@ impl Overview {
         self.next.size = Some(t.mm(4.4));
         let pill_w = z.pill_w;
         let header = Rect { h: z.header_h, ..goal };
-        self.goals.place(Rect::new(goal.x, header.bottom() + t.mm(1.1), goal.w, z.seg_h), t.mm(16.0).max(t.target));
+        let inner = t.mm(if self.compact { 0.8 } else { 1.1 });
+        let kind = Rect::new(goal.x, header.bottom() + inner, goal.w, z.seg_h);
+        self.kinds.place(kind);
+        self.goals.place(Rect::new(goal.x, kind.bottom() + inner, goal.w, z.seg_h), t.mm(16.0).max(t.target));
         self.l = Layout {
             label: nav.inset_xy(z.nav_h, 0),
             kpis,
@@ -183,15 +252,15 @@ impl Overview {
         self.next.enabled = history.step(self.period, true).is_some();
     }
 
-    /// A new goal to save when one was picked.
-    pub fn on_gesture(&mut self, g: &Gesture, history: &History, l10n: L10n) -> Option<u32> {
+    /// What a tap on the picker saves, when one does.
+    pub fn on_gesture(&mut self, g: &Gesture, history: &History, l10n: L10n) -> Option<GoalPick> {
         self.sync(history);
         let goal = self.picked(g, history, l10n);
         self.sync(history);
         goal
     }
 
-    fn picked(&mut self, g: &Gesture, history: &History, l10n: L10n) -> Option<u32> {
+    fn picked(&mut self, g: &Gesture, history: &History, l10n: L10n) -> Option<GoalPick> {
         if let Some(i) = self.spans.on_gesture(g) {
             self.period = history.period(SPANS[i]);
         }
@@ -215,6 +284,12 @@ impl Overview {
         if self.done.on_gesture(g, self.l.done) == Some(PressEvent::Tap) {
             self.picker = false;
         }
+        // Switching kind saves it at once, like a tap on the stepper.
+        if let Some(i) = self.kinds.on_gesture(g) {
+            self.kind = if i == 0 { GoalKind::Time } else { GoalKind::Pages };
+            self.sync_goals(l10n);
+            return Some(GoalPick::Kind(self.kind));
+        }
         if let Some(step) = self.goals.on_gesture(g) {
             self.step_goal(step, l10n);
             self.unsaved = true;
@@ -224,7 +299,7 @@ impl Overview {
             return None;
         }
         self.unsaved = false;
-        Some(self.goal.target as u32)
+        Some(GoalPick::Value(self.value()))
     }
 
     pub fn draw(&mut self, cx: &mut DrawCx, history: &History) {
@@ -245,19 +320,21 @@ impl Overview {
             (summary.books_finished.to_string(), l10n.t("stats-kpi-books-finished")),
         ];
         draw_kpis(cx, self.l.kpis, &cells, &z);
-        let streaks = history.streaks(self.goal);
+        let goal = self.goal();
+        let streaks = history.streaks(goal);
         draw_streaks(cx, self.l.streak, streaks.current, streaks.longest);
         if self.picker {
             self.sync_goals(l10n);
             self.draw_picker(cx, &z);
         } else {
-            self.draw_goal(cx, mins(history.totals_on(history.today()).secs));
+            self.draw_goal(cx, goal, history.totals_on(history.today()));
         }
         let chart = Chart {
             bars: history.bars(self.period),
             span: self.period.span,
             today: history.today(),
-            goal: self.goal.target as u32,
+            // Minutes until the chart counts pages (Phase 4).
+            goal: if goal.measure == Measure::Time { goal.target as u32 } else { 0 },
             days_read: summary.days_read,
             landscape: self.landscape,
         };
@@ -265,14 +342,13 @@ impl Overview {
     }
 
     /// Today against the goal, or that there is none, and the Goal button.
-    fn draw_goal(&self, cx: &mut DrawCx, today_mins: u64) {
+    fn draw_goal(&self, cx: &mut DrawCx, goal: Goal, today: crate::stats::Totals) {
         let t = cx.theme;
         let l10n = cx.l10n;
         let r = self.l.goal;
-        let text_w = self.l.pill.x - r.x - t.mm(2.0);
+        let text_w = self.l.pill.x - r.x - t.mm(1.0);
         let line_h = t.small.line_height().round() as i32;
-        let goal = u64::from(self.goal.target as u32);
-        if goal == 0 {
+        if goal.target == 0 {
             let line = Rect::new(r.x, r.center().y - line_h / 2, text_w, line_h);
             runs(
                 cx,
@@ -284,24 +360,52 @@ impl Overview {
                 ],
             );
         } else {
+            // Pages keep the grouped count whole; minutes shrink to the
+            // short form where the line is narrow, as before.
+            let done = goal.measure.amount(&today);
             let bar_h = t.mm(1.6);
             let gap = t.mm(1.1);
             let y = r.center().y - (line_h + gap + bar_h) / 2;
             let rest = format!(
                 " · {}",
-                match goal.saturating_sub(today_mins) {
+                match goal.target.saturating_sub(done) {
                     0 => l10n.t("stats-goal-met").into_owned(),
-                    left => l10n.fmt("stats-goal-left", &[("duration", duration(left * 60, l10n).into())]),
+                    left => goal_left(goal.measure, left, l10n),
                 }
             );
-            let long = l10n.fmt(
-                "stats-goal-today-progress",
-                &[("done", duration(today_mins * 60, l10n).into()), ("goal", duration(goal * 60, l10n).into())],
-            );
-            let short = l10n.fmt(
-                "stats-goal-today-progress",
-                &[("done", short_mins(today_mins, l10n).into()), ("goal", short_mins(goal, l10n).into())],
-            );
+            let (long, short) = match goal.measure {
+                Measure::Time => (
+                    l10n.fmt(
+                        "stats-goal-today-progress",
+                        &[
+                            ("done", duration(done * 60, l10n).into()),
+                            ("goal", duration(goal.target * 60, l10n).into()),
+                        ],
+                    ),
+                    l10n.fmt(
+                        "stats-goal-today-progress",
+                        &[("done", short_mins(done, l10n).into()), ("goal", short_mins(goal.target, l10n).into())],
+                    ),
+                ),
+                Measure::Pages => (
+                    l10n.fmt(
+                        "stats-goal-pages-today-progress",
+                        &[
+                            ("count", done.into()),
+                            ("done", grouped(done, l10n).into()),
+                            ("goal", grouped(goal.target, l10n).into()),
+                        ],
+                    ),
+                    l10n.fmt(
+                        "stats-goal-pages-today-progress",
+                        &[
+                            ("count", done.into()),
+                            ("done", grouped(done, l10n).into()),
+                            ("goal", grouped(goal.target, l10n).into()),
+                        ],
+                    ),
+                ),
+            };
             let semibold = t.small.weight(Weight::SemiBold);
             // Where the line is narrow, short units come first, then what's
             // left gives way.
@@ -316,16 +420,22 @@ impl Overview {
             let bar = Rect::new(r.x, y + line_h + gap, text_w, bar_h);
             let radius = bar_h as f32 / 2.0;
             cx.canvas.fill_rounded_rect(bar, radius, FILL);
-            let done = (i64::from(bar.w) * today_mins.min(goal) as i64 / goal as i64) as i32;
-            if done > 0 {
-                cx.canvas.fill_rounded_rect(Rect { w: done.max(bar_h), ..bar }, radius, INK_FILL);
+            let filled = (i64::from(bar.w) * done.min(goal.target) as i64 / goal.target as i64) as i32;
+            if filled > 0 {
+                cx.canvas.fill_rounded_rect(Rect { w: filled.max(bar_h), ..bar }, radius, INK_FILL);
             }
             cx.canvas.stroke_rounded_rect(bar, radius, t.hairline as f32, LINE);
         }
-        let label = if goal == 0 {
+        let label = if goal.target == 0 {
             l10n.t("stats-set-goal").into_owned()
         } else {
-            l10n.fmt("stats-goal-pill", &[("goal", short_mins(goal, l10n).into())])
+            match goal.measure {
+                Measure::Time => l10n.fmt("stats-goal-pill", &[("goal", short_mins(goal.target, l10n).into())]),
+                Measure::Pages => l10n.fmt(
+                    "stats-goal-pages-pill",
+                    &[("count", goal.target.into()), ("goal", grouped(goal.target, l10n).into())],
+                ),
+            }
         };
         pill(cx, self.l.pill, &label, self.pill.is_down());
     }
@@ -334,6 +444,7 @@ impl Overview {
         let header = Rect { h: z.header_h, ..self.l.goal };
         cx.section_label(&cx.l10n.t("stats-daily-goal-heading"), Rect { w: self.l.done.x - header.x, ..header });
         pill(cx, self.l.done, &cx.l10n.t("action-done"), self.done.is_down());
+        self.kinds.draw(cx);
         self.goals.draw(cx);
     }
 }
@@ -342,6 +453,7 @@ impl Overview {
 pub(super) struct Sizes {
     pub(super) seg_h: i32,
     pub(super) nav_h: i32,
+    compact: bool,
     gap: i32,
     pill_h: i32,
     /// The picker's label row, with its Done button.
@@ -360,12 +472,14 @@ impl Sizes {
         Self {
             seg_h: t.mm(pick(7.2, 7.8)),
             nav_h: t.mm(pick(7.6, 8.8)),
+            compact,
             gap: t.mm(pick(1.6, 2.4)),
             pill_h: t.mm(6.8),
             header_h: t.mm(6.8),
-            kpi_pad: t.mm(pick(1.5, 2.1)),
+            kpi_pad: t.mm(pick(1.2, 2.1)),
             kpi_inset: t.mm(pick(1.8, 2.4)),
-            pill_w: t.mm(pick(20.0, 21.0)),
+            // Room for the longest pill, "Goal: 1,000 pages".
+            pill_w: t.mm(pick(25.8, 26.5)),
             kpi_value: TextStyle::new(t.pt(pick(9.8, 11.0)), Weight::SemiBold, Family::Sans),
             bar_value: t.caption.size(t.pt(pick(5.6, 6.2))).gray(INK2),
             bar_label: t.caption.size(t.pt(pick(5.8, 6.4))).gray(INK2),
@@ -381,22 +495,68 @@ impl Sizes {
     }
 
     fn picker_h(&self, t: &Theme) -> i32 {
-        self.header_h + t.mm(1.1) + self.seg_h
+        // Header, the switch, the stepper.
+        self.header_h + 2 * (t.mm(if self.compact { 0.8 } else { 1.1 }) + self.seg_h)
     }
 }
 
-/// The picker's value: `Off`, `45 min`, `1 h`, `1 h 15 min`.
-pub(super) fn goal_label(goal: u32, l10n: L10n) -> String {
-    if goal == 0 { l10n.t("switch-off").into_owned() } else { duration(u64::from(goal) * 60, l10n) }
+/// The longest goal of a kind.
+fn max_goal(kind: GoalKind) -> u32 {
+    match kind {
+        GoalKind::Time => MAX_DAILY_GOAL_MINS,
+        GoalKind::Pages => MAX_DAILY_GOAL_PAGES,
+    }
 }
 
-/// The goal a step of the picker leads to: the grid's next value that way,
-/// from Off to the most.
-pub(super) fn stepped_goal(goal: u32, step: Step) -> u32 {
-    let goal = goal.min(MAX_DAILY_GOAL_MINS);
-    match step {
-        Step::Less => goal.saturating_sub(1) / GOAL_STEP * GOAL_STEP,
-        Step::More => (goal / GOAL_STEP * GOAL_STEP + GOAL_STEP).min(MAX_DAILY_GOAL_MINS),
+/// The picker's value: `Off`, `45 min`, `1 h`, `1 h 15 min`, or `50 pages`,
+/// `1,000 pages`.
+pub(super) fn goal_label(kind: GoalKind, goal: u32, l10n: L10n) -> String {
+    if goal == 0 {
+        return l10n.t("switch-off").into_owned();
+    }
+    match kind {
+        GoalKind::Time => duration(u64::from(goal) * 60, l10n),
+        GoalKind::Pages => l10n.fmt(
+            "stats-goal-pages-label",
+            &[("count", goal.into()), ("formatted", grouped(u64::from(goal), l10n).into())],
+        ),
+    }
+}
+
+/// What is still left of the goal: `15 min left`, `18 pages left`.
+fn goal_left(measure: Measure, left: u64, l10n: L10n) -> String {
+    match measure {
+        Measure::Time => l10n.fmt("stats-goal-left", &[("duration", duration(left * 60, l10n).into())]),
+        Measure::Pages => {
+            l10n.fmt("stats-goal-pages-left", &[("count", left.into()), ("formatted", grouped(left, l10n).into())])
+        }
+    }
+}
+
+/// The goal a step of the picker leads to, in the kind it shows: the grid's
+/// next value that way, from Off to the most. The page grid is 5 up to 50,
+/// 10 up to 200, then 50.
+pub(super) fn stepped_goal(kind: GoalKind, goal: u32, step: Step) -> u32 {
+    let goal = goal.min(max_goal(kind));
+    match (kind, step) {
+        (GoalKind::Time, Step::Less) => goal.saturating_sub(1) / GOAL_STEP * GOAL_STEP,
+        (GoalKind::Time, Step::More) => (goal / GOAL_STEP * GOAL_STEP + GOAL_STEP).min(MAX_DAILY_GOAL_MINS),
+        (GoalKind::Pages, Step::Less) => {
+            let step_at = |at: u32| match at {
+                0..=1 => 0,
+                2..=50 => 5,
+                51..=200 => 10,
+                _ => 50,
+            };
+            let below = goal.saturating_sub(1);
+            below / step_at(below) * step_at(below)
+        }
+        (GoalKind::Pages, Step::More) => {
+            let steps = [5, 10, 50];
+            let from = PAGE_GOAL_GRID.iter().position(|&top| goal < top).unwrap_or(PAGE_GOAL_GRID.len() - 1);
+            let step = steps[from.min(steps.len() - 1)];
+            (goal / step * step + step).min(MAX_DAILY_GOAL_PAGES)
+        }
     }
 }
 
@@ -647,12 +807,18 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui:
     let picker = Parts::new(
         "Reading stats goal picker",
         panel,
-        [s.tabs.rect(), o.spans.rect(), o.prev.rect(), o.next.rect(), o.l.done, o.goals.rect()],
+        [s.tabs.rect(), o.spans.rect(), o.prev.rect(), o.next.rect(), o.l.done, o.kinds.rect(), o.goals.rect()],
     )
     .dense(z.pill_h.min(z.seg_h));
     // Text that must show whole: totals and their labels, today's progress,
     // the Goal button.
     let mut parts = vec![closed, picker];
+    for (label, seg) in [l10n.t("stats-goal-kind-time"), l10n.t("stats-goal-kind-pages")].iter().zip(o.kinds.segments())
+    {
+        parts.push(
+            Parts::new("Reading stats goal switch", panel, []).title(seg, text.width(label, t.button).ceil() as i32),
+        );
+    }
     let cells = kpi_cells(o.l.kpis, &z);
     for (cell, label) in cells.iter().zip([
         l10n.t("stats-kpi-time-read"),
@@ -672,13 +838,28 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui:
         &[("done", short_mins(7 * 60 + 44, l10n).into()), ("goal", short_mins(7 * 60 + 45, l10n).into())],
     );
     let today = text.width(&today_text, semibold);
-    let line = Rect { w: o.l.pill.x - o.l.goal.x - t.mm(2.0), ..o.l.goal };
+    // The longest a page goal's progress can run: 999 of 1,000 pages.
+    let pages_text = l10n.fmt(
+        "stats-goal-pages-today-progress",
+        &[("count", 999_usize.into()), ("done", grouped(999, l10n).into()), ("goal", grouped(1000, l10n).into())],
+    );
+    let today = today.max(text.width(&pages_text, semibold));
+    let line = Rect { w: o.l.pill.x - o.l.goal.x - t.mm(1.0), ..o.l.goal };
     parts.push(Parts::new("Reading stats today", panel, []).title(line, today.ceil() as i32));
     let goal_text = l10n.fmt("stats-goal-pill", &[("goal", short_mins(7 * 60 + 45, l10n).into())]);
     let goal = text.width(&goal_text, semibold).max(text.width(&l10n.t("stats-set-goal"), semibold)).ceil() as i32;
+    let pages_pill =
+        l10n.fmt("stats-goal-pages-pill", &[("count", 1000_usize.into()), ("goal", grouped(1000, l10n).into())]);
+    let pages_goal = text.width(&pages_pill, semibold).ceil() as i32;
     let (_, value, _) = o.goals.parts();
-    let longest = text.width(&goal_label(7 * 60 + 45, l10n), t.button).ceil() as i32;
+    let longest = text
+        .width(&goal_label(GoalKind::Time, 7 * 60 + 45, l10n), t.button)
+        .max(text.width(&goal_label(GoalKind::Pages, MAX_DAILY_GOAL_PAGES, l10n), t.button))
+        .ceil() as i32;
     parts.push(Parts::new("Reading stats goal picker value", panel, []).title(value, longest));
     parts.push(Parts::new("Reading stats goal button", panel, []).title(o.l.pill.inset_xy(t.mm(1.5), 0), goal));
+    parts.push(
+        Parts::new("Reading stats page goal button", panel, []).title(o.l.pill.inset_xy(t.mm(1.5), 0), pages_goal),
+    );
     parts
 }

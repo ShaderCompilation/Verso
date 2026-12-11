@@ -80,6 +80,12 @@ pub struct Goal {
     pub target: u64,
 }
 impl Goal {
+    /// The goal of one measure at one target: a target of 0 is no goal, in
+    /// time. One derivation for settings and for the goal picker's choice.
+    pub fn from_kind(measure: Measure, target: u64) -> Self {
+        if target > 0 { Goal { measure, target } } else { Goal::default() }
+    }
+
     /// The goal's chosen kind and value from `settings`; a kind whose value
     /// is 0 is no goal, in time.
     pub fn from_settings(settings: &Settings) -> Self {
@@ -88,12 +94,7 @@ impl Goal {
             Measure::Time => settings.daily_reading_goal_mins,
             Measure::Pages => settings.daily_reading_goal_pages,
         };
-        let target = u64::from(settings_target);
-        match (measure, target) {
-            (Measure::Pages, target) if target > 0 => Goal { measure, target },
-            (Measure::Time, target) if target > 0 => Goal { measure, target },
-            _ => Goal::default(),
-        }
+        Self::from_kind(measure, u64::from(settings_target))
     }
 
     /// Whether `totals` reached this goal's target in its measure.

@@ -204,11 +204,11 @@ fn a_goal_picked_inline_is_saved_and_shows_at_once() {
     let more = |s: &StatsScreen| s.overview.goals.parts().2.center();
     tap(&mut s, more, &t, PORTRAIT);
     tap(&mut s, more, &t, PORTRAIT);
-    assert_eq!((s.overview.goal.target, s.overview.goals.value.as_str()), (30, "30 min"));
+    assert_eq!((s.overview.goal().target, s.overview.goals.value.as_str()), (30, "30 min"));
     let saved = Store::at(dir.path().to_path_buf()).settings().daily_reading_goal_mins;
     assert_eq!(saved, 30, "saved to settings.json");
     // 20 minutes a day no longer keeps a streak, and the week shows the goal.
-    assert_eq!(s.history.streaks(s.overview.goal).current, 0);
+    assert_eq!(s.history.streaks(s.overview.goal()).current, 0);
     frame.draw(&mut s, &t);
     assert_ne!(frame.pixels(streak), before.0);
     assert_ne!(frame.pixels(chart), before.1);
@@ -225,7 +225,7 @@ fn a_goal_picked_inline_is_saved_and_shows_at_once() {
         })
     };
     tick(&mut s, at);
-    assert_eq!((s.overview.goal.target, s.overview.goals.value.as_str(), saved()), (60, "1 h", 30));
+    assert_eq!((s.overview.goal().target, s.overview.goals.value.as_str(), saved()), (60, "1 h", 30));
     gesture(&mut s, Gesture::End(p), &t, PORTRAIT);
     assert_eq!((saved(), s.deadline()), (60, None));
     tap(&mut s, |s| s.overview.l.done.center(), &t, PORTRAIT);
@@ -233,19 +233,107 @@ fn a_goal_picked_inline_is_saved_and_shows_at_once() {
     // A new screen opens with the saved goal.
     let reopened =
         StatsScreen::load(&t, PORTRAIT, Store::at(dir.path().to_path_buf()), no_wake(), Some(day("2026-12-01")));
-    assert_eq!(reopened.overview.goal.target, 60);
+    assert_eq!(reopened.overview.goal().target, 60);
 }
 
 #[test]
 fn the_goal_steps_by_15_minutes_from_off_to_8_hours() {
     use super::overview::{goal_label, stepped_goal};
+    use crate::store::GoalKind;
     use crate::ui::widgets::Step::{Less, More};
     let steps = [(0, More), (15, Less), (60, More), (465, More), (480, More), (20, More), (20, Less), (999, Less)];
-    assert_eq!(steps.map(|(goal, step)| stepped_goal(goal, step)), [15, 0, 75, 480, 480, 30, 15, 465]);
+    assert_eq!(steps.map(|(goal, step)| stepped_goal(GoalKind::Time, goal, step)), [15, 0, 75, 480, 480, 30, 15, 465]);
     assert_eq!(
-        [0, 45, 60, 75, 480].map(|m| goal_label(m, L10n::default())),
+        [0, 45, 60, 75, 480].map(|m| goal_label(GoalKind::Time, m, L10n::default())),
         ["Off", "45 min", "1 h", "1 h 15 min", "8 h"]
     );
+}
+
+#[test]
+fn the_page_goal_steps_on_its_grid_from_off_to_a_thousand() {
+    use super::overview::{goal_label, stepped_goal};
+    use crate::store::GoalKind;
+    use crate::ui::widgets::Step::{Less, More};
+    // 5 up to 50, 10 up to 200, 50 beyond; ends and off-grid values step to
+    // the grid's next one that way.
+    let steps = [
+        (0, More),
+        (5, More),
+        (50, More),
+        (60, More),
+        (200, More),
+        (250, Less),
+        (1000, More),
+        (1050, Less),
+        (5, Less),
+        (55, More),
+        (55, Less),
+        (7, More),
+        (7, Less),
+    ];
+    assert_eq!(
+        steps.map(|(goal, step)| stepped_goal(GoalKind::Pages, goal, step)),
+        [5, 10, 60, 70, 250, 200, 1000, 950, 0, 60, 50, 10, 5]
+    );
+    assert_eq!(
+        [0, 1, 50, 1000].map(|p| goal_label(GoalKind::Pages, p, L10n::default())),
+        ["Off", "1 page", "50 pages", "1,000 pages"]
+    );
+}
+
+#[test]
+fn switching_the_goal_kind_saves_it_and_shows_that_kinds_kept_value() {
+    use crate::stats::aggregate::{Goal, Measure};
+    use crate::store::GoalKind;
+    let t = Theme::for_dpi(300);
+    let (dir, mut s) = screen_with(&[("2026-12-01", 20)], &t, PORTRAIT);
+    s.store
+        .update_settings(|x| {
+            x.daily_reading_goal_mins = 45;
+            x.daily_reading_goal_pages = 50;
+        })
+        .unwrap();
+    s.overview.set_goal(&s.store.settings(), L10n::default());
+    tap(&mut s, |s| s.overview.l.pill.center(), &t, PORTRAIT);
+    let saved = || {
+        let s = Store::at(dir.path().to_path_buf()).settings();
+        (s.daily_goal_kind, s.daily_reading_goal_mins, s.daily_reading_goal_pages)
+    };
+    let pages = |s: &StatsScreen| segment(s.overview.kinds.rect(), 2, 1);
+    let time = |s: &StatsScreen| segment(s.overview.kinds.rect(), 2, 0);
+    let more = |s: &StatsScreen| s.overview.goals.parts().2.center();
+    // To Pages: the kind is saved at once, its kept value shows, and the
+    // minutes goal stands until a page is stepped.
+    tap(&mut s, pages, &t, PORTRAIT);
+    assert_eq!(
+        (s.overview.kind(), s.overview.goals.value.as_str(), s.overview.goal(), saved()),
+        (GoalKind::Pages, "50 pages", Goal { measure: Measure::Pages, target: 50 }, (GoalKind::Pages, 45, 50))
+    );
+    // Stepping pages saves only the page goal.
+    tap(&mut s, more, &t, PORTRAIT);
+    assert_eq!(
+        (s.overview.goals.value.as_str(), saved()),
+        ("60 pages", (GoalKind::Pages, 45, 60)),
+        "a page step never writes the minutes goal"
+    );
+    // Back to Time: its kept 45 minutes show again, untouched.
+    tap(&mut s, time, &t, PORTRAIT);
+    assert_eq!(
+        (s.overview.kind(), s.overview.goals.value.as_str(), s.overview.goal(), saved()),
+        (GoalKind::Time, "45 min", Goal { measure: Measure::Time, target: 45 }, (GoalKind::Time, 45, 60))
+    );
+    // Holding + on minutes saves minutes only, on lift.
+    let p = more(&s);
+    gesture(&mut s, Gesture::Down(p), &t, PORTRAIT);
+    gesture(&mut s, Gesture::LongPress(p), &t, PORTRAIT);
+    let at = s.deadline().expect("the held side repeats");
+    with_cx(&t, PORTRAIT, |cx| {
+        cx.now = at;
+        s.on_tick(cx)
+    });
+    assert_eq!((s.overview.goals.value.as_str(), saved()), ("1 h 15 min", (GoalKind::Time, 45, 60)));
+    gesture(&mut s, Gesture::End(p), &t, PORTRAIT);
+    assert_eq!(saved(), (GoalKind::Time, 75, 60), "a minute step never writes the page goal");
 }
 
 #[test]
@@ -410,8 +498,14 @@ fn returning_over_the_screen_reads_the_files_again() {
     tap(&mut s, |s| segment(s.tabs.rect(), 3, 2), &t, PORTRAIT);
     s.books.open_book(&t, "a", &s.history, L10n::default());
     assert!(s.books.is_kept("a"));
-    // Over it, Settings sets a goal and imports a day; Wi-Fi transfer deletes the book.
-    s.store.update_settings(|x| x.daily_reading_goal_mins = 30).unwrap();
+    // Over it, Settings sets a page goal and imports a day; Wi-Fi transfer deletes the book.
+    s.store
+        .update_settings(|x| {
+            x.daily_goal_kind = crate::store::GoalKind::Pages;
+            x.daily_reading_goal_mins = 30;
+            x.daily_reading_goal_pages = 25;
+        })
+        .unwrap();
     write_files(&s.store, &[("a", "2026-11-30", 40), ("a", "2026-12-01", 20)], &records);
     s.store.remove_book("a").unwrap();
     let (woke_tx, woke) = std::sync::mpsc::channel();
@@ -437,7 +531,21 @@ fn returning_over_the_screen_reads_the_files_again() {
     woke.recv_timeout(std::time::Duration::from_secs(10)).expect("the thread wakes the UI when done");
     s.on_background(&mut cx);
     assert!(!s.busy());
-    assert_eq!((s.history.book("a").unwrap().totals.secs, s.overview.goal.target), (3600, 30));
+    assert_eq!(
+        (
+            s.history.book("a").unwrap().totals.secs,
+            s.overview.kind(),
+            s.overview.goal(),
+            s.overview.goals.value.as_str()
+        ),
+        (
+            3600,
+            crate::store::GoalKind::Pages,
+            crate::stats::aggregate::Goal { measure: crate::stats::aggregate::Measure::Pages, target: 25 },
+            "25 pages"
+        ),
+        "the kind changed under the screen shows on return"
+    );
     assert_eq!((s.tab, s.books.sheet.as_ref().map(|b| b.id.as_str())), (Tab::Books, Some("a")), "what it showed stays");
     assert!(!s.books.is_kept("a"), "the book deleted shows as Removed");
 }

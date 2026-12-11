@@ -141,20 +141,27 @@ def day_center(s, year, month, day):
 
 
 def goal_points(s):
-    """The Overview's Goal button, and the picker's + side once it opens."""
+    """The Overview's Goal button, the picker's Pages segment, and the
+    picker's + side once it opens. The picker is header, switch, stepper."""
     _, _, y, _, compact = body(s)
     pick = (lambda small, large: s.mm(small if compact else large))
     gap, seg_h = pick(1.6, 2.4), pick(7.2, 7.8)
-    kpi_cell = 2 * pick(1.5, 2.1) + line_h(s, 9.8 if compact else 11.0) + s.mm(0.45) + line_h(s, 6.5)
-    y += seg_h + gap + pick(7.6, 8.8) + gap + 2 * kpi_cell + gap + line_h(s, 7.5) + s.mm(1.5)
+    kpi_cell = 2 * pick(1.2, 2.1) + line_h(s, 9.8 if compact else 11.0) + s.mm(0.45) + line_h(s, 6.5)
+    y += seg_h + gap + pick(7.6, 8.8) + gap + 2 * kpi_cell + gap + line_h(s, 7.5) + s.mm(0.5 if compact else 1.5)
     width = s.w - 2 * s.mm(5)
     if s.w > s.h:
-        width = width * (53 if compact else 47) // 100
+        width = width * (55 if compact else 47) // 100
     right = s.mm(5) + width
-    picker_h = s.mm(6.8) + s.mm(1.1) + seg_h
-    button = (right - pick(20.0, 21.0) // 2, y + picker_h // 2)
-    more = (right - s.mm(16) // 2, y + s.mm(6.8) + s.mm(1.1) + seg_h // 2)
-    return button, more
+    inner = s.mm(0.8 if compact else 1.1)
+    picker_h = s.mm(6.8) + 2 * (inner + seg_h)
+    # Closed, the Goal pill is centred in the goal area; open, Done sits in
+    # the header row.
+    button = (right - pick(25.8, 26.5) // 2, y + picker_h // 2)
+    done = (right - s.mm(14) // 2, y + s.mm(6.8) // 2)
+    kinds_y = y + s.mm(6.8) + inner + seg_h // 2
+    pages = (s.mm(5) + width * 3 // 4, kinds_y)
+    more = (right - s.mm(16) // 2, y + s.mm(6.8) + 2 * (inner + seg_h) - seg_h // 2)
+    return button, pages, more, done
 
 
 def book_row_center(s, index):
@@ -196,9 +203,14 @@ def overview(books):
             )
         sim.run(OUT / f'overview-week-{name}.png', stats, state, books, size=(s.size, s.dpi))
         # The goal picker, stepped from 30 min to 1 h 15 min.
-        button, more = goal_points(s)
+        button, pages, more, done = goal_points(s)
         sim.run(OUT / f'overview-goal-{name}.png', [*stats, *sim.tap(button), *sim.tap(more) * 3], state, books,
                 size=(s.size, s.dpi))
+        # The picker on Pages, and Overview carrying a page goal.
+        sim.run(OUT / f'overview-goal-pages-{name}.png', [*stats, *sim.tap(button), *sim.tap(pages), *sim.tap(more) * 2],
+                state, books, size=(s.size, s.dpi))
+        sim.run(OUT / f'overview-pages-goal-{name}.png', [*stats, *sim.tap(button), *sim.tap(pages), *sim.tap(more) * 2,
+                *sim.tap(done)], state, books, size=(s.size, s.dpi))
         sim.run(OUT / f'overview-year-{name}.png', [*stats, *sim.tap(span_center(s, 2))], state, books,
                 size=(s.size, s.dpi))
         # November 2026: six rows.
