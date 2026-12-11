@@ -185,7 +185,7 @@ fn orientation_tile_opens_the_rotation_panel_whose_arrows_turn_the_screen() {
     // panel ends above the handle.
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1696, 1272);
-    let mut l = DrawerLayout::new(&t, screen, 2, 7, false, false);
+    let mut l = DrawerLayout::new(&t, screen, 2, 7, false, false, false);
     let closed = l.clone();
     l.show_rotation(true, screen);
     assert!(l.rotation.h >= RotationPicker::size(&t).1 && l.rotation.bottom() < l.handle.y);
@@ -329,6 +329,110 @@ fn light_sliders_follow_the_model_range() {
     let mid = Point::new(warmth.center().x, warmth.center().y);
     let Some(DrawerEvent::Light(l)) = d.on_gesture(&Gesture::Down(mid)) else { panic!("no light event") };
     assert!((2..=3).contains(&l.warmth.unwrap()), "{l:?}");
+}
+
+#[test]
+fn the_auto_button_shows_only_with_a_sensor_and_a_frontlight_and_fits() {
+    // With a sensor and a frontlight (small portrait and wide landscape):
+    // the button is at the Light row's right end, at least a target wide and
+    // tall, inside the row, clear of the value and the slider; Warmth's
+    // slider ends where Light's does.
+    for (dpi, screen, orientation) in [
+        (167, Rect::new(0, 0, 600, 800), Orientation::Portrait),
+        (300, Rect::new(0, 0, 1272, 1696), Orientation::Portrait),
+        (300, Rect::new(0, 0, 1696, 1272), Orientation::Landscape),
+    ] {
+        let t = Theme::for_dpi(dpi);
+        let mut d = TopDrawer::new(
+            &t,
+            screen,
+            orientation,
+            false,
+            Some(LIGHT),
+            LightRange::default(),
+            net(Some(true), false),
+            LEGACY_DRAWER_TILES.to_vec(),
+            None,
+            Instant::now(),
+            crate::i18n::L10n::english(),
+        )
+        .with_auto_brightness(&t, Some(false));
+        let wide = screen.w > screen.h;
+        let light_row = d.layout().sliders[0];
+        let parts = row_parts_auto(&t, light_row, wide, true);
+        let auto = d.auto_button_rect().expect("sensor: button shows");
+        assert_eq!(auto, parts.auto.unwrap(), "{screen:?}");
+        let hit = d.auto_button_hit();
+        assert!(hit.w >= t.target && hit.h >= t.target, "{hit:?} tap rect at least a target");
+        assert!(hit.intersect(&auto).is_some(), "the tap rect covers the button");
+        for s in [d.light.as_ref(), d.warmth.as_ref()].into_iter().flatten() {
+            assert!(hit.intersect(&s.bounds()).is_none(), "{screen:?}: tap rect {hit:?} clear of {:?}", s.bounds());
+        }
+        assert_eq!(auto.right(), light_row.right(), "{auto:?} at the row's right end");
+        assert!(light_row.contains_rect(&auto), "{auto:?} drawn inside the row {light_row:?}");
+        assert!(parts.value.right() <= auto.x, "clear of the value");
+        assert!(parts.slider.right() <= parts.value.x, "clear of the slider");
+        // Stacked, Warmth's slider ends where Light's does (its value keeps
+        // the row's end); side by side (wide) it keeps its own row's slider,
+        // and Light's half grows by the button so the tracks stay equal.
+        let warmth_row = d.layout().sliders[1];
+        let wparts = row_parts(&t, warmth_row, wide);
+        let placed = d.warmth.as_ref().unwrap().rect();
+        if wide {
+            assert_eq!(placed, wparts.slider, "{screen:?}: warmth keeps its row");
+            let light = d.light.as_ref().unwrap().rect();
+            assert!(
+                (light.w - placed.w).abs() <= t.mm(1.0),
+                "{screen:?}: wide sliders about equal (light {light:?} warmth {placed:?})"
+            );
+            assert!(light_row.right() < warmth_row.x, "{screen:?}: halves don't overlap");
+        } else {
+            assert_eq!(placed.right(), parts.slider.right(), "warmth aligns: {placed:?} vs {:?}", parts.slider);
+            assert_eq!(placed.x, wparts.slider.x);
+        }
+        assert_eq!(wparts.value.right(), warmth_row.right(), "warmth value at the end");
+        // A tap toggles and reports.
+        assert_eq!(tap(&mut d, auto.center()), Some(DrawerEvent::AutoBrightness(true)));
+        assert_eq!(d.auto_brightness_on(), Some(true));
+        assert_eq!(tap(&mut d, auto.center()), Some(DrawerEvent::AutoBrightness(false)));
+
+        // Without a sensor: no button, and the sliders keep their full width.
+        let plain = TopDrawer::new(
+            &t,
+            screen,
+            orientation,
+            false,
+            Some(LIGHT),
+            LightRange::default(),
+            net(Some(true), false),
+            LEGACY_DRAWER_TILES.to_vec(),
+            None,
+            Instant::now(),
+            crate::i18n::L10n::english(),
+        );
+        assert_eq!(plain.auto_button_rect(), None, "{screen:?}: no sensor, no button");
+        assert_eq!(plain.auto_brightness_on(), None);
+
+        // With a sensor but no frontlight reading yet: no button (the row
+        // doesn't exist); a late reading adds the sliders and the button.
+        let mut late = TopDrawer::new(
+            &t,
+            screen,
+            orientation,
+            false,
+            None,
+            LightRange::default(),
+            net(Some(true), false),
+            LEGACY_DRAWER_TILES.to_vec(),
+            None,
+            Instant::now(),
+            crate::i18n::L10n::english(),
+        )
+        .with_auto_brightness(&t, Some(true));
+        assert_eq!(late.auto_button_rect(), None, "{screen:?}: no frontlight, no button");
+        assert!(late.set_frontlight(&t, LIGHT));
+        assert!(late.auto_button_rect().is_some(), "{screen:?}: the late reading adds it");
+    }
 }
 
 #[test]

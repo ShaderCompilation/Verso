@@ -434,6 +434,8 @@ Reader Menu.
 
 - **Light** and **Warmth** sliders, from 0 to 24. Kindles without warm LEDs have
   no Warmth slider.
+- **Auto**, at the end of the Light row, on Kindles with a light sensor (see
+  below).
 - Up to 12 quick tiles, the same on every screen. More than 8 take a third row
   when the Kindle is upright. A new install has:
   - **Wi-Fi**
@@ -478,6 +480,16 @@ without the countdown or other messages. Verso saves it as a PNG named by the
 date and time, such as `2026-12-08 14-03-21.png`, in the
 `verso/data/screenshots` folder. You can copy it over USB, or from the
 **Screenshots** tab of Wi-Fi transfer. Sleep cancels the countdown.
+
+**Auto** sets the brightness from the light around you. It is experimental and
+off by default. Only Kindles with a light sensor have the button, such as the
+Paperwhite Signature Edition, the Colorsoft, the Oasis, the Voyage and the
+Scribe. When Auto is on, Verso checks the light every few seconds while the
+Kindle is awake. When the room gets darker or brighter, the brightness starts
+to follow within about ten seconds and changes in small steps. Warmth stays
+where you set it. Moving the Light slider turns Auto off, but moving the Warmth
+slider doesn't. When you turn Auto off, the brightness stays where Auto left
+it.
 
 **Orientation** (also in **Settings → Display**) shows four arrows: tap the one
 on the side that should be the top. Oasis Kindles and the Kindle Scribe 2

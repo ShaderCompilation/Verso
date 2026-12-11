@@ -30,6 +30,15 @@ impl TopDrawer {
         {
             return None;
         }
+        // The Light row's Auto button (after the sliders, so a drag that
+        // started on the slider still owns the touch).
+        if self.auto_button_rect().is_some()
+            && let Some((on, press)) = &mut self.auto_button
+            && press.on_gesture(g, self.auto_hit) == Some(PressEvent::Tap)
+        {
+            *on = !*on;
+            return Some(DrawerEvent::AutoBrightness(*on));
+        }
         if self.outside {
             return matches!(g, Gesture::Tap(_) | Gesture::Swipe { dir: Direction::Up, .. })
                 .then_some(DrawerEvent::Close);

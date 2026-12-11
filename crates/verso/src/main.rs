@@ -360,6 +360,9 @@ fn run() -> Result<i32> {
         platform.set_orientation(orientation)?;
     }
     platform.set_auto_rotate(auto_rotate.is_on());
+    // Auto brightness: no sensor check here (the probe hasn't landed yet;
+    // the backend gates on it), and off by default.
+    platform.set_auto_brightness(settings.auto_brightness);
     let info = platform.info().clone();
     let store = store
         .with_color(info.color)
@@ -441,6 +444,7 @@ fn run() -> Result<i32> {
     let t_setup = Instant::now();
     app.set_orientation(orientation);
     app.set_auto_rotate(auto_rotate);
+    app.set_auto_brightness(settings.auto_brightness);
     app.set_dark(settings.dark_mode);
     app.set_services(services);
     app.set_net(net.clone());
@@ -495,8 +499,8 @@ fn run() -> Result<i32> {
             store.l10n(),
         ))));
     }
-    if let Some(light) = platform.initial_frontlight() {
-        app.frontlight = light;
+    if let Some(reading) = platform.initial_frontlight() {
+        app.set_initial_frontlight(reading);
     }
     // The light can't be read back: set the level Verso kept, else keep the
     // platform's starting one (Nickel's on a Kobo).
@@ -542,6 +546,9 @@ fn run() -> Result<i32> {
             if on {
                 app.seed_held(platform.held_orientation());
             }
+        }
+        if let Some(on) = app.auto_brightness_request() {
+            platform.set_auto_brightness(on);
         }
         let frame_started = Instant::now();
         let updates = app.frame();
@@ -780,7 +787,8 @@ fn run() -> Result<i32> {
                         gestures.reset();
                     }
                 }
-                Some(Event::Frontlight(light)) => app.set_initial_frontlight(light),
+                Some(Event::Frontlight(reading)) => app.set_initial_frontlight(reading),
+                Some(Event::Ambient(lux)) => app.on_ambient(lux),
                 Some(Event::SleepRefused(why)) => app.on_sleep_refused(why),
                 Some(Event::Turned(orientation)) => app.on_turned(orientation),
                 #[cfg(feature = "desktop")]

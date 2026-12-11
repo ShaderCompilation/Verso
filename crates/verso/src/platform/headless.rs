@@ -35,6 +35,9 @@ pub struct Headless {
     wake_tx: std::sync::mpsc::Sender<()>,
     wake_rx: std::sync::mpsc::Receiver<()>,
     light: Option<Frontlight>,
+    /// The simulated ambient reader (sim_device.rs): while auto brightness
+    /// is on and awake, the room lux every 5 s.
+    ambient: super::sim_device::AmbientReader,
     device: SimDevice,
     busy: bool,
     barrier: bool,
@@ -120,6 +123,7 @@ impl Headless {
             wake_tx,
             wake_rx,
             light: device.initial_light(),
+            ambient: super::sim_device::AmbientReader::new(device.light_sensor),
             device,
             busy: false,
             barrier: false,
@@ -164,6 +168,20 @@ impl Platform for Headless {
     fn frontlight(&mut self) -> Option<Frontlight> {
         self.light
     }
+    fn initial_frontlight(&mut self) -> Option<super::StartupLight> {
+        Some(super::StartupLight { light: self.light, sensor: self.device.light_sensor })
+    }
+    fn set_auto_brightness(&mut self, on: bool) {
+        self.ambient.set_on(on);
+    }
+    fn prepare_sleep(&mut self) -> Result<()> {
+        self.ambient.set_asleep(true);
+        Ok(())
+    }
+    fn resume(&mut self) -> Result<()> {
+        self.ambient.set_asleep(false);
+        Ok(())
+    }
     fn set_frontlight(&mut self, value: Frontlight) -> Result<()> {
         self.light = self.device.accept_light(value);
         Ok(())
@@ -190,6 +208,12 @@ impl Platform for Headless {
     }
 
     fn next_event(&mut self, timeout: Option<Duration>) -> Result<Option<Event>> {
+        // Deterministic for captures: one fixed reading per run (the room's
+        // dark sample), sent once auto brightness is on and awake, never a
+        // timer. The window simulator keeps the 5 s cadence and the L key.
+        if self.ambient.take_fixed() {
+            return Ok(Some(Event::Ambient(super::sim_device::ROOM_LUX[0].0)));
+        }
         if self.wake_rx.try_recv().is_ok() {
             return Ok(Some(Event::Background));
         }
@@ -218,7 +242,8 @@ impl Platform for Headless {
             }
         }
         self.taken += 1;
-        Ok(self.events.pop_front().unwrap_or(Some(Event::Quit)))
+        let event = self.events.pop_front().unwrap_or(Some(Event::Quit));
+        Ok(event)
     }
 
     fn present(&mut self, canvas: &Canvas, updates: &[Update]) -> Result<()> {

@@ -134,7 +134,8 @@ impl App {
                 &self.theme,
                 services.store.has_page_buttons().then_some(settings.swap_page_buttons),
             )
-            .with_sync(&self.theme, settings.progress_sync.on),
+            .with_sync(&self.theme, settings.progress_sync.on)
+            .with_auto_brightness(&self.theme, services.store.has_light_sensor().then_some(self.auto_brightness)),
         );
         self.needs_redraw = true;
     }
@@ -177,9 +178,9 @@ impl App {
 
     fn drawer_gesture(&mut self, g: Gesture) {
         let Some(drawer) = &mut self.drawer else { return };
-        let before = drawer.visual_state();
+        let before = (drawer.visual_state(), drawer.auto_pressed());
         let event = drawer.on_gesture(&g);
-        if event.is_some() || drawer.visual_state() != before {
+        if event.is_some() || (drawer.visual_state(), drawer.auto_pressed()) != before {
             self.needs_redraw = true;
         }
         let Some(event) = event else { return };
@@ -194,12 +195,23 @@ impl App {
                 self.close_drawer();
                 self.with_screen(|screen, cx| screen.on_top_drawer_book(TopDrawerBookAction::Search, cx));
             }
+            // The drawer's Auto button: save it, restart the follower, and
+            // tell the platform. The drawer stays open.
+            DrawerEvent::AutoBrightness(on) => {
+                self.set_auto_brightness_from_drawer(on);
+            }
             // The slider reports its value again on release: only a change
-            // reaches powerd.
+            // reaches powerd. A brightness the user chose turns auto
+            // brightness off; warmth-only drags carry the current brightness
+            // (the slider follows auto), so they leave it on.
             DrawerEvent::Light(light) if self.frontlight != Some(light) => {
+                let brightness_moved = self.frontlight.is_none_or(|now| now.brightness != light.brightness);
                 self.frontlight = Some(light);
                 self.light_request = Some(light);
                 self.light_changed = true;
+                if brightness_moved {
+                    self.switch_auto_brightness_off();
+                }
             }
             DrawerEvent::Light(_) => {}
             DrawerEvent::Wifi(on) => {
@@ -572,7 +584,10 @@ pub(super) mod tests {
         let mut d = drawer_app(true, true);
         tap(&mut d.app, Point::new(300, 600));
         assert!(d.app.drawer.as_ref().unwrap().layout().sliders.is_empty(), "no reading yet");
-        d.app.set_initial_frontlight(Some(Frontlight { brightness: 9, warmth: Some(4) }));
+        d.app.set_initial_frontlight(crate::platform::StartupLight {
+            light: Some(Frontlight { brightness: 9, warmth: Some(4) }),
+            sensor: false,
+        });
         assert_eq!(d.app.drawer.as_ref().unwrap().layout().sliders.len(), 2);
         // Dragging light reaches the hardware.
         let row = d.app.drawer.as_ref().unwrap().layout().sliders[0];
@@ -600,7 +615,10 @@ pub(super) mod tests {
             net: d.ops.clone(),
             wifi: d.ops.keeper(),
         });
-        d.app.set_initial_frontlight(Some(Frontlight { brightness: 9, warmth: Some(4) }));
+        d.app.set_initial_frontlight(crate::platform::StartupLight {
+            light: Some(Frontlight { brightness: 9, warmth: Some(4) }),
+            sensor: false,
+        });
         tap(&mut d.app, Point::new(300, 600));
         let row = d.app.drawer.as_ref().unwrap().layout().sliders[0];
         let p = Point::new(row.right() - d.app.theme.mm(8.0), row.center().y);

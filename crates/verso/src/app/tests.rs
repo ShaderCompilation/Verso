@@ -7,6 +7,7 @@ pub(super) use super::*;
 use crate::geom::Point;
 use std::{cell::Cell, rc::Rc};
 
+mod ambient;
 mod exit_usb;
 mod refreshes;
 mod relayouts;

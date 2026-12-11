@@ -231,8 +231,13 @@ stops its background upstart jobs, but leaves `cvm` and `KPPMainApp` running:
   banner. A short wake is verified **(measured)**; overnight hibernation is
   **(to verify)**.
 - **Frontlight:** through `lipc` (`flIntensity`, `currentAmberLevel`, 0..=24
-  **(measured)**), not sysfs, so Verso doesn't fight `powerd`. The PW6 has
-  no auto-brightness: `flAuto` reads 0 and a set to 1 reverts **(measured)**.
+  **(measured)**), not sysfs, so Verso doesn't fight `powerd`. The base PW6
+  has no auto-brightness: `flAuto` reads 0 and a set to 1 reverts
+  **(measured)**.
+- **Light sensor:** the `verso-frontlight` thread probes `alsLux` after the
+  light reading; any integer (0 included) means a sensor. The base PW6 has
+  none **(measured)**; sensor models are **(to verify)**. Auto brightness
+  polls `alsLux` and never writes `flAuto`.
 - **Keep-awake gotcha (measured):** `preventScreenSaver=1` (update downloads,
   guarded by `update/awake`, and `scripts/kindle-awake.sh on`) makes `powerd`
   ignore the power button. Wi-Fi drops while the Kindle is suspended, so SSH

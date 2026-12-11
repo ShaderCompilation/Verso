@@ -11,7 +11,19 @@ impl DrawerLayout {
     /// warmth). `tiles`: 1 to `MAX_DRAWER_TILES` (balanced, 4 + 3 say, when
     /// wrapped).
     /// `book`: in-book header instead of the Home/Library status strip.
-    pub fn new(t: &Theme, screen: Rect, sliders: usize, tiles: usize, book: bool, ssh_note: bool) -> Self {
+    /// `sensor`: an ambient light sensor (the Light row's Auto button), which
+    /// widens Light's half of the wide layout by the button's width so both
+    /// sliders keep about the same track. Callers who can't know yet pass
+    /// `false` and `place` rebuilds the layout when the probe lands.
+    pub fn new(
+        t: &Theme,
+        screen: Rect,
+        sliders: usize,
+        tiles: usize,
+        book: bool,
+        ssh_note: bool,
+        sensor: bool,
+    ) -> Self {
         let wide = screen.w > screen.h;
         let m = t.margin;
         let content_w = screen.w - 2 * m;
@@ -36,11 +48,17 @@ impl DrawerLayout {
         let mut rows = Vec::new();
         if sliders > 0 {
             if wide && sliders == 2 {
-                // Side by side, so the drawer stays short in landscape.
+                // Side by side, so the drawer stays short in landscape. With
+                // the Auto button Light's half grows so its slider track
+                // matches Warmth's (the button and its gap sit in Light's
+                // half): the split moves by half the button-plus-gap, not
+                // the whole button, and the halves keep their gap.
                 let gap = t.mm(4.7);
-                let w = (content_w - gap) / 2;
-                rows.push(Rect::new(status.x, y, w, row_h));
-                rows.push(Rect::new(status.right() - w, y, w, row_h));
+                let extra = if sensor { t.target.max(t.mm(13.0)) + t.mm(1.0) } else { 0 };
+                let light_w = (content_w - gap + extra) / 2;
+                let warmth_w = content_w - gap - light_w;
+                rows.push(Rect::new(status.x, y, light_w, row_h));
+                rows.push(Rect::new(status.right() - warmth_w, y, warmth_w, row_h));
                 y += row_h;
             } else {
                 for i in 0..sliders {
@@ -160,13 +178,28 @@ pub(super) fn tile_rows(t: &Theme, content_w: i32, tiles: usize) -> usize {
 }
 
 pub(super) fn row_parts(t: &Theme, row: Rect, wide: bool) -> RowParts {
+    row_parts_auto(t, row, wide, false)
+}
+
+/// `auto` (the Light row, with a sensor): an Auto button at the row's right
+/// end (the row's height; `place` expands its tap rect to at least a target,
+/// like the slider's), and the slider shrinks to make room for it. The Warmth
+/// row keeps its full width (no button), and its slider's right end lines up
+/// with Light's (the drawer aligns it).
+pub(super) fn row_parts_auto(t: &Theme, row: Rect, wide: bool, auto: bool) -> RowParts {
     let gap = t.mm(if wide { 1.0 } else { 1.2 });
     let icon = Rect::new(row.x, row.y, t.mm(3.7), row.h);
     let label = Rect::new(icon.right() + gap, row.y, t.mm(if wide { 11.5 } else { 12.4 }), row.h);
     let value_w = t.mm(if wide { 4.7 } else { 5.2 });
-    let value = Rect::new(row.right() - value_w, row.y, value_w, row.h);
+    let auto = auto.then(|| {
+        let w = t.target.max(t.mm(13.0));
+        Rect::new(row.right() - w, row.y, w, row.h)
+    });
+    // The value sits left of the button where there is one.
+    let value_right = auto.map_or(row.right(), |a| a.x - gap);
+    let value = Rect::new(value_right - value_w, row.y, value_w, row.h);
     let x = label.right() + gap;
     let h = t.mm(6.0);
     let slider = Rect::new(x, row.center().y - h / 2, value.x - gap - x, h);
-    RowParts { icon, label, slider, value }
+    RowParts { icon, label, slider, value, auto }
 }

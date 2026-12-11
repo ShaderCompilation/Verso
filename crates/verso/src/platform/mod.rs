@@ -9,6 +9,8 @@ use anyhow::Result;
 use crate::geom::{Point, Rect};
 use crate::gfx::{Canvas, ColorMode};
 
+#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+pub mod ambient;
 pub mod awake;
 pub mod bluetooth;
 #[cfg(feature = "desktop")]
@@ -361,7 +363,9 @@ pub enum Event {
     PowerChanged,
     Usb(bool),
     /// Asynchronous startup frontlight reading from hardware.
-    Frontlight(Option<Frontlight>),
+    Frontlight(StartupLight),
+    /// Auto brightness: a room-light reading in lux (`Platform::set_auto_brightness`).
+    Ambient(u32),
     /// A page-turn button or remote was pressed, or the frame double-tapped
     /// (PgUp/PgDn and T in the simulator), already turned to the way the
     /// device is held.
@@ -518,6 +522,15 @@ pub struct Frontlight {
     pub warmth: Option<u8>,
 }
 
+/// One startup frontlight reading: the light, and whether the device has an
+/// ambient light sensor (for auto brightness). `light` is `None` when the
+/// device has no frontlight; the sensor was probed only with a light reading.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StartupLight {
+    pub light: Option<Frontlight>,
+    pub sensor: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Battery {
     pub percent: u8,
@@ -559,12 +572,15 @@ pub trait Platform {
     /// Non-blocking startup frontlight read. Immediate backends return `Some`;
     /// backends that query hardware off-thread return `None` until ready and
     /// deliver `Event::Frontlight` when the read completes.
-    fn initial_frontlight(&mut self) -> Option<Option<Frontlight>> {
-        Some(self.frontlight())
+    fn initial_frontlight(&mut self) -> Option<StartupLight> {
+        Some(StartupLight { light: self.frontlight(), sensor: false })
     }
     fn set_frontlight(&mut self, _value: Frontlight) -> Result<()> {
         Ok(())
     }
+    /// Follows the ambient light sensor while on and awake, sending
+    /// `Event::Ambient` readings. Only with a sensor (probed at startup).
+    fn set_auto_brightness(&mut self, _on: bool) {}
 
     fn info(&self) -> &DeviceInfo;
 

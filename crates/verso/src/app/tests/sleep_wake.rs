@@ -228,17 +228,52 @@ fn initial_frontlight_notifies_screen_once_without_overwriting_user_choice() {
     };
     let mut app = App::new(&info, Theme::for_dpi(150), Box::new(screen));
     assert_eq!(app.frontlight, None);
-    app.set_initial_frontlight(None);
+    app.set_initial_frontlight(StartupLight::default());
     assert_eq!(app.frontlight, None);
     assert_eq!(backgrounds.get(), 0);
     let hw = Frontlight { brightness: 9, warmth: Some(4) };
-    app.set_initial_frontlight(Some(hw));
+    app.set_initial_frontlight(StartupLight { light: Some(hw), sensor: false });
     assert_eq!(app.frontlight, Some(hw));
     assert_eq!(backgrounds.get(), 1);
     // A later delivery must never overwrite an existing value.
-    app.set_initial_frontlight(Some(Frontlight { brightness: 1, warmth: Some(0) }));
+    app.set_initial_frontlight(StartupLight {
+        light: Some(Frontlight { brightness: 1, warmth: Some(0) }),
+        sensor: false,
+    });
     assert_eq!(app.frontlight, Some(hw));
     assert_eq!(backgrounds.get(), 1);
+}
+
+/// A reading that found a sensor reaches the store. `main` hands both
+/// arrival paths (`initial_frontlight` before the first frame, after
+/// `set_services`, and `Event::Frontlight`) to `set_initial_frontlight`.
+#[test]
+fn a_sensor_reading_reaches_the_store() {
+    use crate::platform::Waker;
+    use crate::store::Store;
+    use std::sync::Arc;
+
+    let hw = Frontlight { brightness: 9, warmth: Some(4) };
+    let reading = StartupLight { light: Some(hw), sensor: true };
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    assert!(!store.has_light_sensor());
+    let ops = Arc::new(crate::screens::top_drawer::tests::FakeNet::new(false, false));
+    let mut app = book_app(false);
+    app.set_services(Services { store: store.clone(), waker: Waker::new(|| {}), net: ops.clone(), wifi: ops.keeper() });
+    app.set_initial_frontlight(reading);
+    assert!(store.has_light_sensor());
+    assert_eq!(app.frontlight, Some(hw));
+
+    // No sensor: nothing is recorded, and no light means no frontlight.
+    let store = Store::at(dir.path().join("data2"));
+    let ops = Arc::new(crate::screens::top_drawer::tests::FakeNet::new(false, false));
+    let mut app = book_app(false);
+    app.set_services(Services { store: store.clone(), waker: Waker::new(|| {}), net: ops.clone(), wifi: ops.keeper() });
+    app.set_initial_frontlight(StartupLight { light: None, sensor: false });
+    assert!(!store.has_light_sensor());
+    assert_eq!(app.frontlight, None);
 }
 
 /// Waking on Home sends what a sleep with Wi-Fi off left waiting while

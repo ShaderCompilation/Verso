@@ -36,6 +36,9 @@ pub struct Preset {
     pub accelerometer: bool,
     /// Frame double-taps, as on the Colorsoft and the PW6 Signature Edition.
     pub frame_tap: bool,
+    /// An ambient light sensor, as on the Colorsoft and the PW6 Signature
+    /// Edition: the simulator reports it and L cycles the room's light.
+    pub light_sensor: bool,
     /// Animated page turns, as on MediaTek Kindles.
     pub page_animation: bool,
     /// A Kobo: Verso's text calls the device "Kobo".
@@ -56,6 +59,7 @@ const fn preset(name: &'static str, width: u32, height: u32, dpi: u32, light: Li
         eclipse: false,
         accelerometer: false,
         frame_tap: false,
+        light_sensor: false,
         page_animation: false,
         kobo: false,
         scale: 0.5,
@@ -81,6 +85,7 @@ pub const PRESETS: &[Preset] = &[
         color: true,
         eclipse: true,
         frame_tap: true,
+        light_sensor: true,
         page_animation: true,
         ..preset("colorsoft", 1264, 1680, 300, Light::WhiteWarm)
     },
@@ -113,6 +118,7 @@ pub struct SimDevice {
     pub eclipse: bool,
     pub accelerometer: bool,
     pub frame_tap: bool,
+    pub light_sensor: bool,
     pub page_animation: bool,
     pub kobo: bool,
     pub scale: f64,
@@ -205,6 +211,92 @@ fn yes_no(v: bool) -> &'static str {
     if v { "yes" } else { "no" }
 }
 
+/// The simulated room's light, cycled by the window's L key: sample lux for
+/// dark, dim, neutral, bright and dazzling.
+pub const ROOM_LUX: [(u32, &str); 5] =
+    [(3, "dark"), (50, "dim"), (150, "neutral"), (1000, "bright"), (40000, "dazzling")];
+
+/// The simulated ambient reader shared by the window and headless backends:
+/// while auto brightness is on and the simulator is awake it sends the
+/// current room lux every 5 s (at once when it starts). Without the preset's
+/// sensor it never starts.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AmbientReader {
+    pub sensor: bool,
+    pub on: bool,
+    pub asleep: bool,
+    /// Index into [`ROOM_LUX`].
+    pub room: usize,
+    /// When the next reading is due.
+    pub due: Option<std::time::Instant>,
+    /// The headless backend already sent its one fixed reading this run.
+    pub fixed_sent: bool,
+}
+
+impl AmbientReader {
+    pub fn new(sensor: bool) -> Self {
+        Self { sensor, ..Self::default() }
+    }
+
+    fn wants(&self) -> bool {
+        self.sensor && self.on && !self.asleep
+    }
+
+    /// The lux to send now, when one is due; starts the 5 s cadence.
+    pub fn take(&mut self) -> Option<u32> {
+        if !self.wants() {
+            self.due = None;
+            return None;
+        }
+        let now = std::time::Instant::now();
+        if self.due.is_some_and(|due| now < due) {
+            return None;
+        }
+        self.due = Some(now + std::time::Duration::from_secs(5));
+        Some(ROOM_LUX[self.room].0)
+    }
+
+    /// The next reading's time, for the window's event wait.
+    pub fn due(&self) -> Option<std::time::Instant> {
+        self.wants().then_some(self.due).flatten()
+    }
+
+    /// For the headless backend: one fixed reading per run, never a timer, so
+    /// a capture's level doesn't depend on run time. True once while auto
+    /// brightness is on and awake (and again after a wake, like the start).
+    pub fn take_fixed(&mut self) -> bool {
+        if !self.wants() || self.fixed_sent {
+            return false;
+        }
+        self.fixed_sent = true;
+        true
+    }
+
+    /// L: the next room, wrapping. A start (or a new room) sends at once.
+    pub fn cycle_room(&mut self) -> (u32, &'static str) {
+        self.room = (self.room + 1) % ROOM_LUX.len();
+        self.due = None;
+        ROOM_LUX[self.room]
+    }
+
+    pub fn set_on(&mut self, on: bool) {
+        self.on = on;
+        if !on {
+            self.due = None;
+            self.fixed_sent = false;
+        }
+    }
+
+    pub fn set_asleep(&mut self, asleep: bool) {
+        self.asleep = asleep;
+        if asleep {
+            self.due = None;
+        } else {
+            self.fixed_sent = false;
+        }
+    }
+}
+
 pub fn find(name: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|p| p.name.eq_ignore_ascii_case(name.trim()))
 }
@@ -234,6 +326,7 @@ pub fn resolve(flag: Option<&str>, env: impl Fn(&str) -> Option<String>) -> Resu
         eclipse: p.eclipse,
         accelerometer: p.accelerometer,
         frame_tap: p.frame_tap,
+        light_sensor: p.light_sensor,
         page_animation: p.page_animation,
         kobo: p.kobo,
         scale: p.scale,
@@ -341,6 +434,7 @@ mod tests {
         assert!(get("oasis3").model().accelerometer && !get("pw6").model().accelerometer);
         assert!(get("pw6").model().page_animation && !get("oasis3").model().page_animation);
         assert!(get("colorsoft").color && !get("oasis3").color);
+        assert!(get("colorsoft").light_sensor && !get("pw6").light_sensor, "the Colorsoft has the sensor");
         assert!(get("pw5").eclipse && get("colorsoft").eclipse && !get("basic-167").eclipse && !get("oasis3").eclipse);
         assert_eq!(get("colorsoft").color_mode(), ColorMode::Color32);
         assert_eq!(get("pw6").color_mode(), ColorMode::Gray8);
@@ -396,6 +490,36 @@ mod tests {
         assert!(resolve(None, env(&[("VERSO_SIM_DPI", "-3")])).is_err());
         assert!(resolve(None, env(&[("VERSO_SIM_SCALE", "zero")])).is_err());
         assert!(resolve(None, env(&[("VERSO_SIM_LIGHT", "bright")])).is_err());
+    }
+
+    #[test]
+    fn the_simulated_reader_sends_the_room_while_on_and_awake() {
+        // No sensor: never sends, whatever the toggle says.
+        let mut no_sensor = AmbientReader::new(false);
+        no_sensor.set_on(true);
+        assert_eq!(no_sensor.take(), None);
+
+        let mut reader = AmbientReader::new(true);
+        assert_eq!(reader.take(), None, "off: nothing");
+        assert!(!reader.take_fixed(), "off: no fixed reading either");
+        reader.set_on(true);
+        assert!(reader.take_fixed(), "headless: one fixed reading at once");
+        assert!(!reader.take_fixed(), "and no second one (no timer)");
+        assert_eq!(reader.take(), Some(3), "dark at once when it starts");
+        assert_eq!(reader.take(), None, "then every 5 s");
+        assert!(reader.due().is_some_and(|d| d > std::time::Instant::now()));
+        // L cycles the room and sends at once.
+        assert_eq!(reader.cycle_room(), (50, "dim"));
+        assert_eq!(reader.take(), Some(50));
+        // Asleep: nothing; waking sends again.
+        reader.set_asleep(true);
+        assert_eq!(reader.take(), None);
+        reader.set_asleep(false);
+        assert_eq!(reader.take(), Some(50));
+        // Off stops it.
+        reader.set_on(false);
+        assert_eq!(reader.take(), None);
+        assert_eq!(reader.due(), None);
     }
 
     #[test]

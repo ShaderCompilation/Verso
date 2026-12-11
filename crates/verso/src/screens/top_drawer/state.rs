@@ -28,9 +28,12 @@ impl TopDrawer {
             back: None,
             search: None,
             search_slot: Rect::default(),
-            layout: DrawerLayout::new(t, screen, 0, 7, false, false),
+            layout: DrawerLayout::new(t, screen, 0, 7, false, false, false),
             light: None,
             warmth: None,
+            auto_button: None,
+            auto_rect: None,
+            auto_hit: Rect::default(),
             tiles: Vec::new(),
             rotation: RotationPanel::new(t, Rect::default(), orientation, None, l10n),
             rotation_open: false,
@@ -73,6 +76,14 @@ impl TopDrawer {
         if self.page_animation.is_some() {
             self.page_animation = Some(on);
         }
+    }
+
+    /// With an ambient light sensor: the Light row's Auto button, on or off
+    /// (`Settings::auto_brightness`). `None` without a sensor.
+    pub fn with_auto_brightness(mut self, t: &Theme, on: Option<bool>) -> Self {
+        self.auto_button = on.map(|on| (on, Press::default()));
+        self.place(t);
+        self
     }
 
     /// With page buttons: whether they are swapped.
@@ -155,6 +166,57 @@ impl TopDrawer {
         &self.layout
     }
 
+    /// The Light slider's value, for tests.
+    #[cfg(test)]
+    pub fn light_value(&self) -> Option<f32> {
+        self.light.as_ref().map(|s| s.value)
+    }
+
+    /// The Light and Warmth sliders' placed rects, for tests.
+    #[cfg(test)]
+    pub fn slider_rects(&self) -> (Option<Rect>, Option<Rect>) {
+        (self.light.as_ref().map(Slider::rect), self.warmth.as_ref().map(Slider::rect))
+    }
+
+    /// Whether the Light slider is being dragged (held, even without moving).
+    pub fn light_dragging(&self) -> bool {
+        self.light.as_ref().is_some_and(Slider::is_dragging)
+    }
+
+    /// The Auto button's rect, placed in `place` like the tiles'; `None`
+    /// without a sensor or a frontlight reading.
+    pub(crate) fn auto_button_rect(&self) -> Option<Rect> {
+        self.auto_rect
+    }
+
+    /// Its tap rect (at least a target each way), for tests.
+    #[cfg(test)]
+    pub fn auto_button_hit(&self) -> Rect {
+        self.auto_hit
+    }
+
+    /// Whether the Auto button is pressed (for the app's redraw check).
+    pub(crate) fn auto_pressed(&self) -> bool {
+        self.auto_button.as_ref().is_some_and(|(_, press)| press.is_down())
+    }
+
+    /// Whether the Auto button shows on, for tests.
+    #[cfg(test)]
+    pub fn auto_brightness_on(&self) -> Option<bool> {
+        self.auto_button.map(|(on, _)| on)
+    }
+
+    /// Turns the Auto button off in the open drawer (a brightness drag ended
+    /// auto brightness): true if it was on, so only its area refreshes.
+    pub fn set_auto_brightness(&mut self, on: bool) -> bool {
+        let Some(button) = self.auto_button.as_mut() else { return false };
+        if button.0 == on {
+            return false;
+        }
+        button.0 = on;
+        true
+    }
+
     #[cfg(test)]
     pub fn back_rect(&self) -> Option<Rect> {
         self.back.as_ref().map(IconButton::rect)
@@ -193,7 +255,8 @@ impl TopDrawer {
         let sliders = usize::from(self.light.is_some()) + usize::from(self.warmth.is_some());
         let in_book = self.book.is_some();
         let ssh_note = in_book && self.net.ssh.running;
-        self.layout = DrawerLayout::new(t, self.screen, sliders, kinds.len(), in_book, ssh_note);
+        let sensor = self.auto_button.is_some() && self.light.is_some();
+        self.layout = DrawerLayout::new(t, self.screen, sliders, kinds.len(), in_book, ssh_note, sensor);
         if in_book {
             let s = self.layout.status;
             let mut back = IconButton::new(Icon::ArrowLeft);
@@ -220,11 +283,43 @@ impl TopDrawer {
         self.rotation = RotationPanel::new(t, self.layout.rotation, self.orientation, self.auto_rotate, self.l10n);
         let wide = self.screen.w > self.screen.h;
         let rows = self.layout.sliders.clone();
-        for (slider, row) in [&mut self.light, &mut self.warmth].into_iter().zip(rows) {
+        let has_auto = self.auto_button.is_some() && self.light.is_some();
+        // Where the Auto button sits and is tapped, for its draw and touch.
+        self.auto_rect =
+            if has_auto { rows.first().and_then(|row| row_parts_auto(t, *row, wide, true).auto) } else { None };
+        self.auto_hit = self.auto_rect.map_or(Rect::default(), |r| r.at_least(t.target, t.target));
+        for (i, (slider, row)) in [&mut self.light, &mut self.warmth].into_iter().zip(rows.clone()).enumerate() {
             if let Some(s) = slider {
-                s.place(row_parts(t, row, wide).slider, t);
+                let parts = if i == 0 && has_auto {
+                    row_parts_auto(t, row, wide, true)
+                } else if i == 1 && has_auto && row.x == rows[0].x {
+                    // Stacked rows: Warmth's slider ends where Light's does
+                    // (the value keeps its place at the row's right end).
+                    // Side by side (wide) it keeps its own row's slider.
+                    let mut parts = row_parts(t, row, wide);
+                    let light = row_parts_auto(t, rows[0], wide, true);
+                    parts.slider.w = light.slider.right() - parts.slider.x;
+                    parts
+                } else {
+                    row_parts(t, row, wide)
+                };
+                s.place(parts.slider, t);
             }
         }
+    }
+
+    /// The ambient reading moved the level: the Light slider (and its value)
+    /// follow. True if the slider moved; the frame diff refreshes just the
+    /// knob and the value with `Ui` (the slider hints `Fast` only while
+    /// dragged). A slider being dragged is left alone.
+    pub fn set_light_level(&mut self, brightness: u8) -> bool {
+        let Some(slider) = self.light.as_mut().filter(|s| !s.is_dragging()) else { return false };
+        let value = (brightness as f32).min(self.range.brightness as f32);
+        if slider.value == value {
+            return false;
+        }
+        slider.value = value;
+        true
     }
 
     /// Adds the light controls if the drawer opened before the startup
