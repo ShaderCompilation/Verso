@@ -298,6 +298,39 @@ mod tests {
                 "web app: refusing a name in /mnt/us/documents: not",
             ),
             ("File ABC_.epub_noname.571d7876.0.cr3 is not", "File <cache> is not"),
+            // crengine naming a book's insides: raw, %-encoded and bare names.
+            (
+                "[x ERROR crengine] Cannot open stream by name images/01. Secret Map - Frontispiece.jpg",
+                "[x ERROR crengine] Cannot open stream by name <redacted>",
+            ),
+            (
+                "[x ERROR crengine] Cannot open stream by name images/01.%20Secret%20Map%20-%20Frontispiece.jpg",
+                "[x ERROR crengine] Cannot open stream by name <redacted>",
+            ),
+            (
+                "[x ERROR crengine] Cannot open stream by name V01A%20-%20Front%20Cover.jpg",
+                "[x ERROR crengine] Cannot open stream by name <redacted>",
+            ),
+            (
+                "[x ERROR crengine prelayout] Cannot open stream by name revolution.jpg",
+                "[x ERROR crengine prelayout] Cannot open stream by name <redacted>",
+            ),
+            (
+                "[x ERROR crengine] Cannot open archive file /mnt/us/documents/My Novels/Secret Book.zip",
+                "[x ERROR crengine] Cannot open archive file <redacted>",
+            ),
+            (
+                "[x ERROR crengine] Cannot read archive contents from OEBPS/content.opf",
+                "[x ERROR crengine] Cannot read archive contents from <redacted>",
+            ),
+            (
+                "[x ERROR crengine] Cannot open archive file item stream chapter1.html",
+                "[x ERROR crengine] Cannot open archive file <redacted>",
+            ),
+            (
+                "[x ERROR crengine] Cannot open coverpage image from images/cover photo.jpg",
+                "[x ERROR crengine] Cannot open coverpage image from <redacted>",
+            ),
             // The device's name and addresses.
             ("mDNS: advertising my-private-kindle.local", "mDNS: advertising <redacted>"),
             (
