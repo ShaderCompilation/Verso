@@ -212,13 +212,13 @@ impl ContextWindow {
             return Ok(None);
         }
         let (anchor, count) = (self.anchor, self.units.len());
-        // Gate: probe the spans covering the anchor that start at most
-        // SPLIT_BEFORE before it. None being a word, a dictionary without
-        // the word costs no more probes.
+        // Gate: probe the spans of two or more units covering the anchor
+        // that start at most SPLIT_BEFORE before it. None being a word, a
+        // dictionary without the word costs no more probes.
         let start_gate = anchor.saturating_sub(Self::SPLIT_BEFORE);
         let mut gate = false;
         for start in start_gate..=anchor {
-            for end in (anchor + 1)..=count.min(start + Self::MAX_CLUSTERS) {
+            for end in (anchor + 1).max(start + 2)..=count.min(start + Self::MAX_CLUSTERS) {
                 if self.probe_span(start..end, memo, is_word)? {
                     gate = true;
                 }
@@ -246,7 +246,7 @@ impl ContextWindow {
         let mut at = count;
         while at > 0 {
             let mut next = at - 1;
-            for start in (at.saturating_sub(Self::MAX_CLUSTERS)..at - 1).rev() {
+            for start in at.saturating_sub(Self::MAX_CLUSTERS)..at - 1 {
                 if self.probe_span(start..at, memo, is_word)? {
                     next = start;
                     break;
@@ -318,8 +318,8 @@ impl Probe {
         Ok(Hits { records, forms: None, parts: false })
     }
     /// The first span this dictionary has, trying an all-Han window's split
-    /// word first (its hits come from the split's probes, so there is no new
-    /// probe for it), then `spans` (`ContextWindow::spans`), answered from the
+    /// word first (the split knows it is a word; one more probe fetches its
+    /// hits), then `spans` (`ContextWindow::spans`), answered from the
     /// same `memo` where the split already probed them. Each probe checks
     /// `current()` once. Returns the matched units and its hits.
     fn find_span(

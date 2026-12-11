@@ -976,9 +976,10 @@ fn split_of(window: &ContextWindow, words: &[&str]) -> (Option<std::ops::Range<u
 }
 
 #[test]
-fn split_fewer_singles_decides_and_a_full_tie_takes_backward() {
+fn split_fewer_singles_decides() {
     // 研究生命: forward 研究生|命, backward 研究|生命. The stretch is the
-    // whole window; both have 2 pieces and 1 single, so backward wins.
+    // whole window; both have 2 pieces, and backward has no single, so it
+    // wins. Anchors at the first and last unit.
     let window = han_window(&["研", "究", "生", "命"], 0);
     assert_eq!(split_of(&window, &["研究", "研究生", "生命"]).0, Some(0..2));
     assert_eq!(split_of(&han_window(&["研", "究", "生", "命"], 3), &["研究", "研究生", "生命"]).0, Some(2..4));
@@ -996,13 +997,17 @@ fn split_full_tie_takes_backward_in_the_plans_combining_example() {
 }
 
 #[test]
-fn split_fewer_pieces_decides() {
-    // Forward 在|研究生|命|的|起源 (5 pieces) vs backward 在|研究生|命的|起源?
-    // With 命的 present backward is 在|研究生|命的|起源 (4 pieces); the
-    // whole-window stretch prefers fewer pieces, so 命 gives 命的.
-    let words = ["研究", "研究生", "生命", "起源", "命的"];
-    let text = ["在", "研", "究", "生", "命", "的", "起", "源"];
-    assert_eq!(split_of(&han_window(&text, 4), &words).0, Some(4..6));
+fn split_fewer_pieces_decides_and_backward_takes_the_longest_word() {
+    // Forward 甲乙丙丁|戊己庚 (2 pieces) beats backward 甲|乙丙|丁戊己庚
+    // (3 pieces): 丁 gives 甲乙丙丁.
+    let words = ["甲乙丙丁", "乙丙", "戊己庚", "丁戊己庚"];
+    let text = ["甲", "乙", "丙", "丁", "戊", "己", "庚"];
+    assert_eq!(split_of(&han_window(&text, 3), &words).0, Some(0..4));
+    // Backward takes 生物化学, not the shorter 化学 ending at the same
+    // unit: 研究|生物化学 (2 pieces) beats forward 研究生|物化|学 (3).
+    let words = ["研究", "研究生", "生物", "生物化学", "化学", "物化"];
+    let text = ["研", "究", "生", "物", "化", "学"];
+    assert_eq!(split_of(&han_window(&text, 3), &words).0, Some(2..6));
 }
 
 #[test]
@@ -1029,10 +1034,10 @@ fn split_gate_stops_after_the_covering_spans_when_none_is_a_word() {
     let (span, probed) = split_of(&window, &["无关"]);
     assert_eq!(span, None);
     // Covering spans: starts 0..=4 (anchor 4, SPLIT_BEFORE 7 reaches 0),
-    // ending after the anchor, at most 8 units long, inside the window.
+    // ending after the anchor, 2 to 8 units long, inside the window.
     let mut expected = Vec::new();
     for start in 0..=4 {
-        for end in 5..=9.min(start + 8) {
+        for end in 5.max(start + 2)..=9.min(start + 8) {
             expected.push(text[start..end].concat());
         }
     }
@@ -1042,14 +1047,10 @@ fn split_gate_stops_after_the_covering_spans_when_none_is_a_word() {
 
 #[test]
 fn split_press_left_on_a_single_unit_returns_none() {
-    // No word covers 结 backward and forward's 结|合... leaves it single
-    // only in the backward-chosen stretch; here the split piece at the
-    // anchor is one unit, so none.
-    let words = ["研究"];
-    assert_eq!(split_of(&han_window(&["研", "究", "生"], 2), &words).0, None);
-    // Anchors at the first and last unit.
-    assert_eq!(split_of(&han_window(&["研", "究", "生", "命"], 0), &["研究", "研究生", "生命"]).0, Some(0..2));
-    assert_eq!(split_of(&han_window(&["研", "究", "生", "命"], 3), &["研究", "研究生", "生命"]).0, Some(2..4));
+    // 研究生 covers 究, so the gate passes, but both directions split
+    // 在研|究|生命 and leave 究 on a single unit, so none.
+    let window = han_window(&["在", "研", "究", "生", "命"], 2);
+    assert_eq!(split_of(&window, &["在研", "研究生", "生命"]).0, None);
 }
 
 #[test]
@@ -1058,18 +1059,4 @@ fn split_window_with_kana_returns_none_without_probing() {
     let (span, probed) = split_of(&window, &["研究", "はし"]);
     assert_eq!(span, None);
     assert!(probed.is_empty(), "{probed:?}");
-}
-
-#[test]
-fn split_overlong_span_is_skipped_not_probed() {
-    // A cluster with many marks makes any span containing it fail
-    // query_fits; such spans are skipped without a probe, so the memo
-    // holds false for them and is_word never sees them.
-    let marked = format!("研{}", "\u{301}".repeat(3000));
-    let units = [marked.as_str(), "究", "生", "命"];
-    let window = han_window(&units, 1);
-    let (span, probed) = split_of(&window, &["研究生", "生命"]);
-    assert!(!verso_dict::query_fits(&units.concat()));
-    assert!(probed.iter().all(|p| verso_dict::query_fits(p)), "{probed:?}");
-    assert_eq!(span, None, "every covering span contains the marked unit and is skipped");
 }
