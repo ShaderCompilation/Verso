@@ -41,6 +41,10 @@ pub struct Preference {
     pub id: String,
     pub disabled: bool,
 }
+/// A StarDict dictionary's file suffixes: metadata, index, definitions and
+/// synonyms, plain or compressed.
+pub(crate) const COMPANION_EXTS: [&str; 8] = ["ifo", "ifo.gz", "idx", "idx.gz", "dict", "dict.dz", "syn", "syn.dz"];
+
 #[derive(Clone, Debug)]
 pub struct Dictionary {
     pub id: String,
