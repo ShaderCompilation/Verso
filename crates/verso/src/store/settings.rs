@@ -776,6 +776,9 @@ mod tests {
                 developer: true,
                 hostname: "verso".into(),
                 library_sort: crate::library::sort::Sort::Author,
+                daily_reading_goal_mins: 30,
+                daily_goal_kind: GoalKind::Pages,
+                daily_reading_goal_pages: 50,
                 ..Settings::default()
             };
             match serde_json::to_value(&s).unwrap() {
@@ -789,6 +792,9 @@ mod tests {
                 developer: true,
                 hostname: "verso".into(),
                 library_sort: crate::library::sort::Sort::Author,
+                daily_reading_goal_mins: 30,
+                daily_goal_kind: GoalKind::Pages,
+                daily_reading_goal_pages: 50,
                 ..Settings::default()
             }
         }
@@ -868,6 +874,8 @@ mod tests {
             "hostname",
             "page_numbers",
             "footer",
+            "daily_goal_kind",
+            "daily_reading_goal_pages",
             "dark_variant",
             "unknown_zzz",
         ]);
@@ -880,7 +888,12 @@ mod tests {
             let mut map = base_map();
             map.insert(key.to_owned(), bad.clone());
             std::fs::write(&path, serde_json::to_vec(&serde_json::Value::Object(map)).unwrap()).unwrap();
-            let got = read_settings(&path).unwrap();
+            // `Store::settings()` normalizes what `read_settings` returns, and
+            // the oracle below is normalized too, so compare like with like:
+            // the legacy `footer` migration into `page_layout` only happens
+            // in `normalize`, not in the raw read.
+            let mut got = read_settings(&path).unwrap();
+            got.normalize();
             let mut base = base_settings();
             base.normalize();
             let want = expected_mutated(key, &bad);
@@ -944,6 +957,8 @@ mod tests {
                 "sleep_cover_background",
                 "drawer_tiles",
                 "daily_reading_goal_mins",
+                "daily_goal_kind",
+                "daily_reading_goal_pages",
                 "stats_group_by_book",
                 "confirm_exit",
                 "stop_kindle_store",
@@ -964,12 +979,13 @@ mod tests {
                 );
             }
             // The mutated field itself: salvaged or reset, never a neighbour's.
-            // `language` and `page_numbers` are exempt: `read_settings` alone
-            // keeps the raw value ("" stays "", a bad `page_numbers` resets to
-            // `None`), and only `normalize` folds them (`normalize_code`, and
-            // the bars migration) — that folding is checked by the idempotence
-            // assertions below and by the example tests.
-            if key != "language" && key != "page_numbers" {
+            // `language`, `page_numbers` and `footer` are exempt: `language`
+            // and `page_numbers` are folded only by `normalize`
+            // (`normalize_code`, and the bars migration), and `footer` is a
+            // legacy key with no field of its own — its effect lands in
+            // `page_layout`, checked above. That folding is checked by the
+            // idempotence assertions below and by the example tests.
+            if key != "language" && key != "page_numbers" && key != "footer" {
                 prop_assert_eq!(
                     field_value(&got, &field),
                     field_value(&want, &field),
