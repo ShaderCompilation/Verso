@@ -45,10 +45,15 @@ fn zones_index(zones: TapZones) -> usize {
     TapZones::ALL.iter().position(|&z| z == zones).unwrap_or(0)
 }
 
+/// The zones, and each of the page's three switches that is off, named:
+/// with them on (the defaults) the line is the zones alone, and an off
+/// switch is the only thing that hides a setting here.
 pub(super) fn tap_zones_summary(s: &Settings, l10n: L10n) -> String {
     join(&[
         Some(zone_names(l10n)[zones_index(s.tap_zones)].clone().into_owned()),
-        (!s.rtl_page_turns).then(|| l10n.t("zones-rtl-off").into_owned()),
+        (!s.bookmark_corner).then(|| l10n.t("zones-summary-corner").into_owned()),
+        (!s.reading_mark).then(|| l10n.t("zones-summary-mark").into_owned()),
+        (!s.rtl_page_turns).then(|| l10n.t("zones-rtl-turned-off").into_owned()),
     ])
 }
 
@@ -69,7 +74,9 @@ pub(super) fn summary(s: &Settings, l10n: L10n) -> String {
             &[("font", s.typography.font.as_str().into()), ("size", (s.typography.size_pt.round() as i32).into())],
         )),
         Some(zones_str),
-        s.bookmark_corner.then(|| l10n.t("reading-summary-bookmark-corner").into_owned()),
+        (!s.bookmark_corner).then(|| l10n.t("zones-summary-corner").into_owned()),
+        (!s.reading_mark).then(|| l10n.t("zones-summary-mark").into_owned()),
+        (!s.rtl_page_turns).then(|| l10n.t("zones-rtl-turned-off").into_owned()),
         s.koreader_progress.then(|| l10n.t("reading-summary-koreader").into_owned()),
         s.progress_sync.on.then(|| l10n.t("reading-summary-sync").into_owned()),
     ])

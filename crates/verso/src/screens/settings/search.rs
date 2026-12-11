@@ -72,14 +72,24 @@ impl Entry {
         }
     }
 
-    /// The line under its name: the pages it's on, and its value.
+    /// The line under its name: the pages it's on, what the page holds, and
+    /// its value. A page's own entry names its contents where the value
+    /// alone would hide them (Interface, Lookup); for a row the path already
+    /// says the page.
     pub(super) fn sub(&self, l10n: L10n) -> String {
         let mut path = self.page.path();
+        // A page's own entry ("Interface") stops above itself, so it doesn't
+        // repeat its name; a row's path keeps its page ("Display › Interface").
         if self.row.is_none() {
             path.pop();
         }
         let path = path.iter().map(|id| id.title(l10n)).collect::<Vec<_>>().join(" › ");
-        [Some(path).filter(|p| !p.is_empty()), self.value.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+        let held = self.row.is_none().then(|| self.page.page_sub(l10n)).flatten();
+        [Some(path).filter(|p| !p.is_empty()), held, self.value.clone()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ")
     }
 
     /// 0 when every word of `query` starts a word of the name (or of the
@@ -652,6 +662,27 @@ mod tests {
         let dark = index.iter().find(|e| (e.page, e.row) == (PageId::DarkMode, None)).unwrap();
         assert_eq!(dark.name, PageId::DarkMode.title(crate::i18n::locale("ru")));
         assert_ne!(dark.name, "Dark mode");
+    }
+
+    /// A page's own result names what it holds where its value alone would
+    /// hide it: "Display · Font, Dark mode, … · Inter" for Interface, and
+    /// the dictionaries and Translate for Lookup. A row's sub stays its
+    /// path and value.
+    #[test]
+    fn a_pages_result_names_what_it_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        let t = Theme::for_dpi(300);
+        let index = index(&t, SCREEN, &env(&store));
+        let en = L10n::default();
+        let page = |id| index.iter().find(|e| (e.page, e.row) == (id, None)).unwrap().sub(en);
+        assert_eq!(
+            page(PageId::Interface),
+            "Display · Font, Dark mode, Top Drawer, Keyboard layouts and Language · Inter"
+        );
+        assert_eq!(page(PageId::Lookup), "Dictionaries, Get dictionaries and Translate · Translate: Google");
+        let dark = index.iter().find(|e| (e.page, e.row) == (PageId::DarkMode, None)).unwrap();
+        assert_eq!(dark.sub(en), "Display › Interface · Off", "other pages keep their path and value");
     }
 
     /// Rows their page hides now aren't found.
