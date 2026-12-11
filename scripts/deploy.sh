@@ -120,8 +120,8 @@ fi
 # its binary open. (Verso restarts a responder left on the old binary.)
 tar -C "$STAGE/tools" --owner=0 --group=0 -cf - . | ssh "$HOST" "rm -rf $APP/bin.new && mkdir -p $APP/bin.new $APP/bin $APP/ssh &&
     tar -xf - -C $APP/bin.new && for f in $APP/bin.new/*; do mv -f \$f $APP/bin/; done && rmdir $APP/bin.new"
-# The licence and notices that ship with the app.
-tar -C "$STAGE/app" --owner=0 --group=0 -cf - LICENSE NOTICE.md | ssh "$HOST" "tar -xf - -C $APP"
+# The licence, notices and user guide that ship with the app.
+tar -C "$STAGE/app" --owner=0 --group=0 -cf - LICENSE NOTICE.md guide | ssh "$HOST" "mkdir -p $APP/guide && tar -xf - -C $APP"
 # Copy under a temporary name first, so a broken transfer never leaves half a binary.
 ssh "$HOST" "cat > $APP/verso.new && chmod 755 $APP/verso.new && mv -f $APP/verso.new $APP/verso" <"$STAGE/app/verso"
 # Removed before copying and written last, so it never describes files that
