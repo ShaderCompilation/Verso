@@ -517,6 +517,17 @@ pub fn short_duration(secs: u64, l10n: L10n) -> String {
     }
 }
 
+/// A page count where room is short: grouped below ten thousand (`980`,
+/// `1,250`), then thousands (`3.4k` from 10,000 up).
+pub fn short_pages(pages: u64, l10n: L10n) -> String {
+    if pages >= 10_000 {
+        let thousands = format::decimal(pages as f64 / 1_000.0, 1, l10n);
+        l10n.fmt("stats-short-kpages", &[("thousands", thousands.into())])
+    } else {
+        grouped(pages, l10n)
+    }
+}
+
 /// `45m`, `1h`, `1h 15m`: where room is short.
 pub fn short_mins(mins: u64, l10n: L10n) -> String {
     match (mins / 60, mins % 60) {

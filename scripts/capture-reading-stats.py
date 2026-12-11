@@ -213,6 +213,21 @@ def overview(books):
                 *sim.tap(done)], state, books, size=(s.size, s.dpi))
         sim.run(OUT / f'overview-year-{name}.png', [*stats, *sim.tap(span_center(s, 2))], state, books,
                 size=(s.size, s.dpi))
+        # Overview's Year and November 2026 under a page goal (portrait).
+        if orientation == 'portrait':
+            settings = sim.read_json(state / 'settings.json')
+            sim.write_json(state / 'settings.json',
+                           sim.with_language({**settings, 'daily_goal_kind': 'pages',
+                                              'daily_reading_goal_pages': 50}))
+            sim.run(OUT / f'overview-year-pages-goal-{name}.png',
+                    [*stats, *sim.tap(span_center(s, 2))], state, books, size=(s.size, s.dpi))
+            today = datetime.date.today()
+            back = (today.year - 2026) * 12 + today.month - 11
+            calendar_pages = [*stats, *sim.tap(tab_center(s, 1)), *months_back(s, back)]
+            sim.run(OUT / f'calendar-pages-goal-{name}.png', calendar_pages, state, books,
+                    size=(s.size, s.dpi))
+            sim.write_json(state / 'settings.json',
+                           sim.with_language({**settings, 'daily_reading_goal_mins': 30}))
         # November 2026: six rows.
         today = datetime.date.today()
         back = (today.year - 2026) * 12 + today.month - 11

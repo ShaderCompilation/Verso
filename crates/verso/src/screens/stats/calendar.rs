@@ -12,12 +12,12 @@
 use std::borrow::Cow;
 
 use super::overview::{Sizes, period_label};
-use super::{compact, days, duration, line_h, long_date, pages, session_h, short_duration};
+use super::{compact, days, duration, line_h, long_date, pages, session_h, short_duration, short_pages};
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, TextStyle, Weight};
 use crate::i18n::L10n;
 use crate::stats::Day;
-use crate::stats::aggregate::{Goal, History, Period, shade};
+use crate::stats::aggregate::{Goal, History, Measure, Period, shade};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
@@ -350,9 +350,12 @@ impl Calendar {
         }
         let picked = if self.landscape { Some(self.shown(history)) } else { self.selected };
         let styles = CellStyles::new(t, self.landscape, self.compact);
+        let pages_goal = goal.measure == Measure::Pages && goal.target > 0;
         for (&(day, totals), cell) in calendar.days.iter().zip(&cells[calendar.lead..]) {
             let state = CellState {
                 secs: totals.secs,
+                pages: totals.pages,
+                pages_goal,
                 shade: shade(&totals, goal),
                 today: day == history.today(),
                 future: day > history.today(),
@@ -489,11 +492,13 @@ impl CellStyles {
 }
 
 #[derive(Clone, Copy)]
-struct CellState {
-    secs: u64,
-    shade: u8,
-    today: bool,
-    future: bool,
+pub(super) struct CellState {
+    pub(super) secs: u64,
+    pub(super) pages: u64,
+    pub(super) pages_goal: bool,
+    pub(super) shade: u8,
+    pub(super) today: bool,
+    pub(super) future: bool,
 }
 
 /// One day: shaded by `shade`, its number over its time read (`35m`,
@@ -522,16 +527,17 @@ fn draw_cell(cx: &mut DrawCx, r: Rect, day: Day, s: CellState, picked: bool, z: 
         _ => z.day.gray(fg),
     };
     let (day_h, mins_h, gap) = (line_h(z.day), line_h(z.mins), t.mm(0.45));
-    let block = if s.secs > 0 { day_h + gap + mins_h } else { day_h };
+    let shows_value = s.secs > 0;
+    let block = if shows_value { day_h + gap + mins_h } else { day_h };
     let y = r.y + (r.h - block) / 2;
     cx.line(&number, style, Rect::new(r.x, y, r.w, day_h), HAlign::Center);
-    if s.secs > 0 {
-        cx.line(
-            &cell_time(s.secs, cx.l10n),
-            z.mins.gray(fg),
-            Rect::new(r.x, y + day_h + gap, r.w, mins_h),
-            HAlign::Center,
-        );
+    if shows_value {
+        let value = if s.pages_goal {
+            cx.l10n.fmt("stats-compact-pages", &[("pages", short_pages(s.pages, cx.l10n).into())])
+        } else {
+            cell_time(s.secs, cx.l10n)
+        };
+        cx.line(&value, z.mins.gray(fg), Rect::new(r.x, y + day_h + gap, r.w, mins_h), HAlign::Center);
     }
     if s.today {
         let d = t.mm(1.1).max(2);
@@ -542,7 +548,7 @@ fn draw_cell(cx: &mut DrawCx, r: Rect, day: Day, s: CellState, picked: bool, z: 
 }
 
 /// `35m`, `1h05`, `2h`, `<1m`.
-fn cell_time(secs: u64, l10n: L10n) -> String {
+pub(super) fn cell_time(secs: u64, l10n: L10n) -> String {
     let mins = crate::stats::aggregate::mins(secs);
     match (mins / 60, mins % 60) {
         (0, 0) => l10n.t("stats-under-min-short").into_owned(),
@@ -702,6 +708,19 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui:
     let cell_text = line_h(z.day) + t.mm(0.45) + line_h(z.mins);
     let widest = text.width(&cell_time(10 * 3600 + 59 * 60, l10n), z.mins).max(text.width("30", z.day)).ceil() as i32;
     parts.push(Parts::new("Reading stats calendar day", panel, []).title(cells[0], widest).body(cells[0], cell_text));
+    // Under a page goal the cell shows short pages instead: the widest a
+    // day can carry, in the same cell.
+    let pages_widest = text
+        .width(&l10n.fmt("stats-compact-pages", &[("pages", super::short_pages(9_999, l10n).into())]), z.mins)
+        .max(
+            text.width(&l10n.fmt("stats-compact-pages", &[("pages", super::short_pages(10_000, l10n).into())]), z.mins),
+        )
+        .ceil() as i32;
+    parts.push(
+        Parts::new("Reading stats calendar day pages", panel, [])
+            .title(cells[0], pages_widest)
+            .body(cells[0], cell_text),
+    );
     let weekday = (0..7)
         .map(|i| {
             let name = if c.landscape && c.compact { weekday_initial(i, l10n) } else { weekday_short(i, l10n) };

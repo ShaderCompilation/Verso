@@ -17,7 +17,7 @@
 use std::borrow::Cow;
 use std::time::Instant;
 
-use super::{compact, days, duration, grouped, line_h, runs, short_mins};
+use super::{compact, days, duration, grouped, line_h, runs, short_mins, short_pages};
 use crate::clock::civil_from_days;
 use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
@@ -333,8 +333,7 @@ impl Overview {
             bars: history.bars(self.period),
             span: self.period.span,
             today: history.today(),
-            // Minutes until the chart counts pages (Phase 4).
-            goal: if goal.measure == Measure::Time { goal.target as u32 } else { 0 },
+            goal,
             days_read: summary.days_read,
             landscape: self.landscape,
         };
@@ -638,13 +637,13 @@ pub fn period_label(p: Period, l10n: L10n) -> String {
 }
 
 /// A period's bar chart.
-struct Chart {
-    bars: Vec<Bar>,
-    span: Span,
-    today: Day,
-    goal: u32,
-    days_read: u32,
-    landscape: bool,
+pub(super) struct Chart {
+    pub(super) bars: Vec<Bar>,
+    pub(super) span: Span,
+    pub(super) today: Day,
+    pub(super) goal: Goal,
+    pub(super) days_read: u32,
+    pub(super) landscape: bool,
 }
 
 impl Chart {
@@ -657,9 +656,15 @@ impl Chart {
         })
     }
 
-    /// The dashed goal line shows on a week's days, in minutes.
-    fn goal_mins(&self) -> Option<u64> {
-        (self.span == Span::Week && self.goal > 0).then(|| u64::from(self.goal))
+    /// The measure the bars and values show: the goal's when a page goal is
+    /// set, time otherwise (no goal, or a minutes goal).
+    pub(super) fn measure(&self) -> Measure {
+        if self.goal.measure == Measure::Pages && self.goal.target > 0 { Measure::Pages } else { Measure::Time }
+    }
+
+    /// The dashed goal line shows on a week's days, in the goal's measure.
+    pub(super) fn goal_line(&self) -> Option<u64> {
+        (self.span == Span::Week && self.goal.target > 0).then_some(self.goal.target)
     }
 
     fn label(&self, bar: &Bar, l10n: L10n) -> String {
@@ -674,15 +679,19 @@ impl Chart {
         }
     }
 
-    /// Minutes under an hour; hours and minutes for days and weeks, whole
-    /// hours for months and years.
-    fn value(&self, secs: u64, l10n: L10n) -> String {
-        match mins(secs) {
-            0 => l10n.t("stats-under-min-short").into_owned(),
-            m if m >= 60 && matches!(self.span, Span::Year | Span::AllTime) => {
-                l10n.fmt("stats-short-hours", &[("hours", ((m + 30) / 60).into())])
-            }
-            m => short_mins(m, l10n),
+    /// A bar's value in the chart's measure: minutes under an hour; hours
+    /// and minutes for days and weeks, whole hours for months and years —
+    /// or short page counts under a page goal.
+    pub(super) fn value(&self, totals: &crate::stats::Totals, l10n: L10n) -> String {
+        match self.measure() {
+            Measure::Pages => short_pages(totals.pages, l10n),
+            Measure::Time => match mins(totals.secs) {
+                0 => l10n.t("stats-under-min-short").into_owned(),
+                m if m >= 60 && matches!(self.span, Span::Year | Span::AllTime) => {
+                    l10n.fmt("stats-short-hours", &[("hours", ((m + 30) / 60).into())])
+                }
+                m => short_mins(m, l10n),
+            },
         }
     }
 
@@ -702,11 +711,15 @@ impl Chart {
         // The meta gives way, the goal first, where the chart is narrow.
         let days_read = days(self.days_read, l10n);
         let read = l10n.fmt("stats-chart-days-read", &[("days", days_read.as_str().into())]);
-        let goal = self.goal_mins().map(|goal| {
-            l10n.fmt(
+        let goal = self.goal_line().map(|goal| match self.goal.measure {
+            Measure::Time => l10n.fmt(
                 "stats-chart-days-read-goal",
                 &[("days", days_read.as_str().into()), ("goal", short_mins(goal, l10n).into())],
-            )
+            ),
+            Measure::Pages => l10n.fmt(
+                "stats-chart-pages-goal",
+                &[("days", days_read.as_str().into()), ("goal", short_pages(goal, l10n).into())],
+            ),
         });
         let room = header.w - t.mm(2.0) - cx.text.width(&title.to_uppercase(), t.section).ceil() as i32;
         let meta = goal.into_iter().chain([read]).find(|m| cx.text.width(m, t.caption) <= room as f32);
@@ -719,10 +732,11 @@ impl Chart {
         // Room above the tallest bar for its value.
         let bars_top = plot_y + t.mm(3.0);
         let bars_h = (baseline - bars_top).max(1);
-        let goal_secs = self.goal_mins().map(|goal| goal * 60);
-        let most = self.bars.iter().map(|b| b.totals.secs).max().unwrap_or(0).max(goal_secs.unwrap_or(0));
+        let measure = self.measure();
+        let goal_amount = self.goal_line();
+        let most = self.bars.iter().map(|b| measure.amount(&b.totals)).max().unwrap_or(0).max(goal_amount.unwrap_or(0));
         let scale = (most * 115 / 100).max(1);
-        let height = |secs: u64| (secs * bars_h as u64 / scale) as i32;
+        let height = |amount: u64| (amount * bars_h as u64 / scale) as i32;
         let gap = t.mm(if self.bars.len() >= 10 { 0.9 } else { 1.8 });
         let columns = Rect::new(inner.x, plot_y, inner.w, baseline - plot_y).columns(self.bars.len(), gap);
         let value_h = line_h(z.bar_value);
@@ -734,28 +748,44 @@ impl Chart {
             let current = (bar.first..=bar.last).contains(&self.today);
             let w = col.w.min(t.mm(9.5));
             let x = col.center().x - w / 2;
+            let amount = measure.amount(&bar.totals);
+            // A bar with no amount in the chart's measure is the hairline; a
+            // read day with 0 pages still gets one under a page goal, and
+            // its "0" value shows.
             if bar.totals.secs == 0 {
                 cx.fill(Rect::new(x, baseline - t.hairline, w, t.hairline), LINE);
+            } else if measure == Measure::Pages && amount == 0 {
+                cx.fill(Rect::new(x, baseline - t.hairline, w, t.hairline), LINE);
+                let style = if current { z.bar_value.gray(INK).weight(Weight::SemiBold) } else { z.bar_value };
+                let text = self.value(&bar.totals, l10n);
+                let text_w = cx.text.width(&text, style).ceil() as i32;
+                let value = Rect::new(
+                    col.center().x - text_w / 2,
+                    baseline - t.hairline - t.mm(0.6) - value_h,
+                    text_w,
+                    value_h,
+                );
+                values.push((current, amount, text, style, value));
             } else {
-                let h = height(bar.totals.secs).max(bars_h * 4 / 100).max(1);
+                let h = height(amount).max(bars_h * 4 / 100).max(1);
                 let rect = Rect::new(x, baseline - h, w, h);
-                let under_goal = self.goal_mins().is_some_and(|goal| mins(bar.totals.secs) < goal);
+                let under_goal = goal_amount.is_some_and(|goal| amount < goal);
                 let gray = if under_goal { INK2 } else { INK_FILL };
                 let radius = t.mm(0.5).min(h);
                 cx.canvas.fill_rounded_rect(rect, radius as f32, gray);
                 cx.fill(Rect { y: rect.bottom() - radius, h: radius, ..rect }, gray);
                 let style = if current { z.bar_value.gray(INK).weight(Weight::SemiBold) } else { z.bar_value };
-                let text = self.value(bar.totals.secs, l10n);
+                let text = self.value(&bar.totals, l10n);
                 let text_w = cx.text.width(&text, style).ceil() as i32;
                 let value = Rect::new(col.center().x - text_w / 2, rect.y - t.mm(0.6) - value_h, text_w, value_h);
-                values.push((current, bar.totals.secs, text, style, value));
+                values.push((current, amount, text, style, value));
             }
             let style = if current { z.bar_label.gray(INK).weight(Weight::SemiBold) } else { z.bar_label };
             let label = Rect::new(col.x, baseline + t.mm(1.1), col.w, label_h);
             cx.line(&self.label(bar, l10n), style, label, HAlign::Center);
         }
         cx.fill(Rect::new(inner.x, baseline, inner.w, t.hairline), INK);
-        if let Some(goal) = goal_secs {
+        if let Some(goal) = goal_amount {
             let y = baseline - height(goal) - t.border / 2;
             let (dash, space) = (t.mm(1.2), t.mm(0.8));
             let mut x = inner.x;
@@ -860,5 +890,29 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui:
     parts.push(
         Parts::new("Reading stats page goal button", panel, []).title(o.l.pill.inset_xy(t.mm(1.5), 0), pages_goal),
     );
+    // The chart meta with a page goal: the days-read text, the goal and the
+    // section title it shares the header with.
+    let chart_days = super::days(365, l10n);
+    let meta_pages = l10n.fmt(
+        "stats-chart-pages-goal",
+        &[("days", chart_days.as_str().into()), ("goal", super::short_pages(1000, l10n).into())],
+    );
+    let meta_time = l10n.fmt(
+        "stats-chart-days-read-goal",
+        &[("days", chart_days.as_str().into()), ("goal", short_mins(480, l10n).into())],
+    );
+    let meta_read = l10n.fmt("stats-chart-days-read", &[("days", chart_days.as_str().into())]);
+    // The meta gives way where the chart is narrow, so each form only has
+    // to fit its own line; the title sharing the header is checked with the
+    // overview part.
+    let meta_w =
+        [meta_pages, meta_time, meta_read].iter().map(|m| text.width(m, t.caption).ceil() as i32).max().unwrap_or(0);
+    parts.push(Parts::new("Reading stats chart meta pages", panel, []).title(o.l.chart, meta_w));
+    parts.push(Parts::new("Reading stats chart meta", panel, []).title(o.l.chart, meta_w));
+    // The widest short page value a bar can carry.
+    let bar_pages = text.width(&super::short_pages(9_999, l10n), z.bar_value).ceil() as i32;
+    let bar_kpages = text.width(&super::short_pages(10_000, l10n), z.bar_value).ceil() as i32;
+    parts
+        .push(Parts::new("Reading stats chart bar pages value", panel, []).title(o.l.chart, bar_pages.max(bar_kpages)));
     parts
 }

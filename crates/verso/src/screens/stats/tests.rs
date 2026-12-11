@@ -625,3 +625,73 @@ fn group_by_book_toggle_persists_and_merges_day_rows() {
     assert!(!s2.calendar.group_by_book);
     assert!(!s2.store.settings().stats_group_by_book);
 }
+
+#[test]
+fn short_page_values_group_below_ten_thousand_and_abbreviate_above() {
+    use super::short_pages;
+    let values: Vec<_> =
+        [0, 1, 980, 1_250, 9_999, 10_000, 3_400, 12_345].iter().map(|&n| short_pages(n, L10n::default())).collect();
+    assert_eq!(values, ["0", "1", "980", "1,250", "9,999", "10.0k", "3,400", "12.3k"]);
+}
+
+#[test]
+fn the_chart_and_calendar_follow_a_page_goal_and_stay_in_time_without_one() {
+    use crate::stats::Totals;
+    use crate::stats::aggregate::{Bar, Goal, Measure, Span};
+    let totals = |secs: u64, pages: u64| Totals { secs, pages, ..Default::default() };
+    let bar = |d: &str, secs: u64, pages: u64| Bar { first: day(d), last: day(d), totals: totals(secs, pages) };
+    let chart = |goal: Goal, bars: Vec<Bar>| super::overview::Chart {
+        bars,
+        span: Span::Week,
+        today: day("2026-12-01"),
+        goal,
+        days_read: 2,
+        landscape: false,
+    };
+    let l10n = L10n::default();
+    // A week: a day read in pages, one read with time but no pages, one
+    // unread. Under a page goal the bars count pages.
+    let bars = vec![bar("2026-11-30", 30 * 60, 25), bar("2026-12-01", 60 * 60, 0), bar("2026-12-02", 0, 0)];
+    let page_goal = Goal { measure: Measure::Pages, target: 50 };
+    let c = chart(page_goal, bars.clone());
+    assert_eq!(c.measure(), Measure::Pages);
+    assert_eq!(c.goal_line(), Some(50));
+    assert_eq!([c.value(&bars[0].totals, l10n).as_str(), c.value(&bars[1].totals, l10n).as_str()], ["25", "0"]);
+    // Without a goal (and with a minutes goal) everything stays in time.
+    let c = chart(Goal::default(), bars.clone());
+    assert_eq!(c.measure(), Measure::Time);
+    assert_eq!(c.goal_line(), None, "no goal, no line");
+    assert_eq!(c.value(&bars[0].totals, l10n).as_str(), "30m");
+    let c = chart(Goal { measure: Measure::Time, target: 30 }, bars.clone());
+    assert_eq!((c.measure(), c.goal_line()), (Measure::Time, Some(30)));
+    assert_eq!(c.value(&bars[1].totals, l10n).as_str(), "1h");
+    // A page kind worth 0 is no goal: time, no line.
+    let c = chart(Goal { measure: Measure::Pages, target: 0 }, bars.clone());
+    assert_eq!((c.measure(), c.goal_line()), (Measure::Time, None));
+    // The line shows only on a week.
+    let mut c = chart(page_goal, bars.clone());
+    c.span = Span::Year;
+    assert_eq!(c.goal_line(), None, "no goal line on a year");
+    assert_eq!(c.value(&bars[0].totals, l10n).as_str(), "25", "still pages every span");
+    // The calendar's values follow the same rule, staying on time
+    // (`secs > 0`) for whether a cell shows a value at all.
+    let state = |secs: u64, pages: u64, goal: Goal| super::calendar::CellState {
+        secs,
+        pages,
+        pages_goal: goal.measure == Measure::Pages && goal.target > 0,
+        shade: crate::stats::aggregate::shade(&totals(secs, pages), goal),
+        today: false,
+        future: false,
+    };
+    let cell = |s: super::calendar::CellState| {
+        let text = if s.pages_goal {
+            l10n.fmt("stats-compact-pages", &[("pages", super::short_pages(s.pages, l10n).into())])
+        } else {
+            super::calendar::cell_time(s.secs, l10n)
+        };
+        (text, s.shade)
+    };
+    assert_eq!(cell(state(30 * 60, 25, page_goal)), ("25p".into(), 1), "pages under the goal shade light");
+    assert_eq!(cell(state(60 * 60, 0, page_goal)), ("0p".into(), 1), "read with no pages still shows 0p");
+    assert_eq!(cell(state(30 * 60, 25, Goal::default())), ("30m".into(), 2), "no goal: time and its shades");
+}
