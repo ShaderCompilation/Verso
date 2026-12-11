@@ -134,6 +134,7 @@ pub(super) fn render(
         progress: info.progress,
         offset: info.offset,
         images: info.has_images,
+        panels: info.panels,
         annotation_revision: revision,
         contrast,
         dark,

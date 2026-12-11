@@ -1277,6 +1277,30 @@ mod tests {
         let state = BookState { pdf: Some(view.clone()), ..Default::default() };
         let restored: BookState = serde_json::from_str(&serde_json::to_string(&state)?)?;
         assert_eq!(restored.pdf, Some(view));
+        // Panels round-trips, and only when on: a build without the field
+        // ignores it and keeps the book's place (and an old file without it
+        // reads as off).
+        let panels = crate::document::pdf::PdfView { panels: true, ..Default::default() };
+        let json = serde_json::to_string(&BookState { pdf: Some(panels.clone()), ..Default::default() })?;
+        assert!(json.contains("\"panels\":true"), "{json}");
+        let restored: BookState = serde_json::from_str(&json)?;
+        assert_eq!(restored.pdf, Some(panels));
+        let old_json = json.replace(",\"panels\":true", "");
+        let old: BookState = serde_json::from_str(&old_json)?;
+        assert_eq!(old.pdf.as_ref().map(|v| v.panels), Some(false));
+        // A build without the field reads the same file the same way.
+        #[derive(serde::Deserialize, PartialEq, Debug)]
+        struct OldPdfView {
+            #[serde(default)]
+            view: crate::document::pdf::View,
+            #[serde(default)]
+            crop: bool,
+            #[serde(default)]
+            contrast: i32,
+        }
+        let value: serde_json::Value = serde_json::from_str(&json)?;
+        let old_view: OldPdfView = serde_json::from_value(value["pdf"].clone())?;
+        assert_eq!(old_view, OldPdfView { view: crate::document::pdf::View::Page, crop: true, contrast: 0 });
         let seen = crate::koreader::Seen { modified: 1763800000, position: Position("/body/p[3]".into()) };
         let state = BookState { koreader_seen: Some(seen.clone()), ..Default::default() };
         let restored: BookState = serde_json::from_str(&serde_json::to_string(&state)?)?;

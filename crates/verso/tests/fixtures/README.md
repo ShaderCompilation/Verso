@@ -65,6 +65,10 @@ and a two-page spread, stored out of order, with a `ComicInfo.xml` (a title,
 writers and language in the ZIP; a series and number in the TAR); a lossy WebP
 page and a lossless one with transparency; and a ZIP with no images.
 
+panels.cbz is an original five-page comic drawn by the same script for panel
+detection: a 3×3 grid on white gutters, a 2×2 grid on black gutters, uneven
+rows with a tiny panel, a borderless splash page, and a two-page spread.
+
 tale.fb2, tale.fbz, prose.txt and russian.txt are original FB2 and TXT books.
 tale.fb2 is windows-1251 Russian with two authors (one a nickname), a sequence,
 nested sections, a notes body and a base64 PNG cover; tale.fbz is the same

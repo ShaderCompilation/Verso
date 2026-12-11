@@ -790,7 +790,7 @@ impl Document for CreDocument {
         } else {
             Vec::new()
         };
-        Ok(PageInfo { page, position, progress, offset, has_images: raw.has_images > 0, links, images })
+        Ok(PageInfo { page, position, progress, offset, has_images: raw.has_images > 0, panels: false, links, images })
     }
 
     fn go_to_position(&mut self, p: &Position) -> Result<()> {

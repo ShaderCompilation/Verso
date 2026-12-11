@@ -522,6 +522,7 @@ page-view-contrast = Contrast
 page-view-page = Page
 page-view-width = Width
 page-view-columns = Columns
+page-view-panels = Panels
 
 ## Folders, Folder Choice, Dictionary Folders & KOReader Import
 

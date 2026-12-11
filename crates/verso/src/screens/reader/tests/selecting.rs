@@ -730,6 +730,7 @@ fn selection_composes_on_canvas_and_dismissal_or_sleep_restores_cached_pixels() 
             progress: 0,
             offset: None,
             images: false,
+            panels: false,
             annotation_revision: 0,
             contrast: 0,
             dark: false,

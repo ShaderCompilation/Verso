@@ -205,6 +205,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
             progress: 2500,
             offset: None,
             images: false,
+            panels: false,
             annotation_revision: 0,
             contrast: 0,
             dark: false,

@@ -28,6 +28,8 @@ pub struct PageInfo {
     pub progress: u32,
     pub offset: Option<u64>,
     pub has_images: bool,
+    /// A PDF page shown as a panel (Panels view on a comic).
+    pub panels: bool,
     pub links: Vec<(usize, crate::geom::Rect)>,
     /// Where each image is drawn; the index is the image's number for
     /// `CreDocument::image`.

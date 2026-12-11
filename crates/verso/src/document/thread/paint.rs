@@ -21,6 +21,8 @@ pub struct Page {
     /// Characters of text before the page, when known (see `Document::text_offset`).
     pub offset: Option<u64>,
     pub images: bool,
+    /// A PDF page shown as a panel (Panels view on a comic).
+    pub panels: bool,
     pub annotation_revision: u64,
     /// The `Typography::contrast` it was drawn with.
     pub contrast: i32,

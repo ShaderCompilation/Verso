@@ -32,6 +32,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
             progress: 0,
             offset: None,
             images: false,
+            panels: false,
             annotation_revision: 0,
             contrast: 0,
             dark: false,

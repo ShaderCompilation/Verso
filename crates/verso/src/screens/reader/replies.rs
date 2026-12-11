@@ -399,6 +399,8 @@ impl Reader {
         // A page turn rather than a jump (links, Contents, Back), however
         // many pages a quick run of turns skipped.
         let stepped = self.bars.stepping && !layout_changed;
+        // The page on screen before this one, for the refresh below.
+        let shown_page = self.shown.as_ref().map(|p| p.number);
         let turn = match self.shown.as_deref() {
             Some(p) if std::mem::take(&mut self.bars.stepping) && !layout_changed => {
                 let last = p.part + 1 >= p.parts;
@@ -437,7 +439,14 @@ impl Reader {
         }
         self.highlight = None;
         if !self.trying_text() {
-            self.anchor = page.position.clone();
+            // Switching Panels re-anchors to the page's first part, so a
+            // Width part 2 never lands on panel 2: a page drawn in the other
+            // mode landing after the switch (no layout for the new mode
+            // running yet, so `pdf_changed`'s anchor stands) must not move
+            // the anchor back to its own part.
+            let panels_switched = !layout_changed
+                && self.pdf.as_ref().is_some_and(|v| v.panels) != self.shown.as_ref().is_some_and(|p| p.panels);
+            self.anchor = if panels_switched { pdf::position(page.number, 0) } else { page.position.clone() };
         }
         if let Some((request, _, rects)) = self.highlight_found.take_if(|(r, at, _)| {
             page.generation == r.generation
@@ -477,7 +486,12 @@ impl Reader {
             Some(RefreshMode::Ui)
         } else if self.turn_pending {
             self.turned = true;
-            let mode = self.refresh.turn(page.images, chapter_start, cx.dark, cx.now);
+            // Panels view: a step to another panel of the same page does not
+            // flash (the page's first part keeps today's comic refresh, a
+            // `Clean` full flash in light mode); the flash cadence counts
+            // the step as any turn.
+            let within_page = self.pdf.as_ref().is_some_and(|v| v.panels) && shown_page == Some(page.number);
+            let mode = self.refresh.turn(page.images && !within_page, chapter_start, cx.dark, cx.now);
             // Only a plain turn: flashes stay as they are.
             if mode == RefreshMode::Page
                 && self.settings.page_animation

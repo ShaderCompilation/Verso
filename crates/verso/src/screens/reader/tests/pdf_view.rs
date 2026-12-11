@@ -116,13 +116,11 @@ fn a_pdf_view_change_is_saved_and_lays_out_again_at_the_same_page_with_full() {
         r.receive(Reply::Page(page(1, 1, 3)), cx);
     });
     let _ = commands.try_iter().count();
-    // Page view: View → Page, the first segment.
+    // Page view: View → Page, the first segment. A PDF's sheet has three
+    // segments; the point is the first one's centre, from the sheet itself.
     r.page_view(&theme);
-    let Overlay::PageView(_) = &r.overlay else { panic!("the Page view sheet opens") };
-    let segment = crate::geom::Point::new(
-        theme.margin + theme.mm(32.0) + 4,
-        r.screen.bottom() - theme.mm(PageViewSheet::HEIGHT_MM) + theme.mm(13.0) + theme.mm(5.5),
-    );
+    let Overlay::PageView(sheet) = &r.overlay else { panic!("the Page view sheet opens") };
+    let segment = sheet.segment_center(0);
     tap_at(&mut r, &theme, segment);
     let page_view = PdfView { view: pdf::View::Page, ..width };
     assert_eq!(r.pdf, Some(page_view.clone()));
@@ -218,4 +216,115 @@ fn a_pdf_contrast_change_draws_the_page_again_calmly_without_a_layout() {
     assert_eq!((r.contrast(), r.pdf.as_ref()), (1, Some(&lighter)));
     assert!(!commands.try_iter().any(|c| matches!(c, Command::Contrast(_))));
     remove_store("pdf-contrast-change");
+}
+
+#[test]
+fn switching_panels_reanchors_to_the_pages_first_part() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("pdf-panels-anchor");
+    let width = PdfView { view: pdf::View::Width, ..PdfView::default() };
+    let opened = |generation, part, view: &PdfView| Reply::Opened {
+        contents_pending: false,
+        generation,
+        metadata: Default::default(),
+        toc: vec![],
+        page_map: Default::default(),
+        pages: 5,
+        current: 2,
+        part,
+        lost: false,
+        pdf: Some(view.clone()),
+        flows: vec![],
+        starts: vec![],
+    };
+    let page = |generation, part, parts, panels| {
+        let mut page = (*test_page(generation, 2)).clone();
+        (page.part, page.parts, page.position, page.panels) = (part, parts, pdf::position(2, part), panels);
+        Arc::new(page)
+    };
+    test_cx(&theme, |cx| {
+        r.receive(opened(1, 1, &width), cx);
+        r.receive(Reply::Page(page(1, 1, 3, false)), cx);
+    });
+    assert_eq!(r.anchor, pdf::position(2, 1));
+    let _ = commands.try_iter().count();
+    // Panels on, through the sheet as a reader: the page drawn in Width is
+    // still on screen, but the re-layout goes to its first part, not the
+    // Width part shown. (The sheet is Panels-capable only for a comic; this
+    // reader's book path is unset, so open it as one.)
+    r.book_path = Some("comic.cbz".into());
+    r.page_view(&theme);
+    let Overlay::PageView(sheet) = &r.overlay else { panic!("the Page view sheet opens") };
+    let segment = sheet.segment_center(3);
+    tap_at(&mut r, &theme, segment);
+    r.layout.debounce(Instant::now() - std::time::Duration::from_secs(1));
+    test_cx(&theme, |cx| {
+        r.on_tick(cx);
+    });
+    let sent: Vec<_> = commands.try_iter().collect();
+    assert!(
+        sent.iter().any(|c| matches!(c, Command::Layout { position, pdf: Some(v), .. } if position == &pdf::position(2, 0) && v.panels)),
+        "no layout at part 0 with Panels: {} commands",
+        sent.len()
+    );
+    // The switch already put the anchor at part 0.
+    assert_eq!(r.anchor, pdf::position(2, 0));
+    // A Width part drawn before the switch landing late (the new layout
+    // has landed in the meantime) must not pull the anchor back to its
+    // part.
+    r.layout = LayoutState::Idle { trying: false };
+    test_cx(&theme, |cx| r.display(page(1, 2, 3, false), cx));
+    assert_eq!(r.anchor, pdf::position(2, 0));
+    // Panels off again: part 0 once more.
+    r.pdf_changed(width.clone());
+    assert_eq!(r.anchor, pdf::position(2, 0));
+    remove_store("pdf-panels-anchor");
+}
+
+#[test]
+fn a_panel_step_within_a_page_does_not_flash_but_a_new_page_does() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, _commands) = test_reader("pdf-panels-refresh");
+    r.refresh = Refresh::new(0);
+    let panels = PdfView { panels: true, ..PdfView::default() };
+    let page = |number, part, parts| {
+        let mut page = (*test_page(1, number)).clone();
+        (page.part, page.parts, page.position, page.images, page.panels) =
+            (part, parts, pdf::position(number, part), true, true);
+        Arc::new(page)
+    };
+    let state = |r: &mut Reader, number, part, parts| {
+        r.target = number;
+        r.shown = Some(page(number, part, parts));
+    };
+    // Shown at page 2's first panel, the opening layout landed.
+    state(&mut r, 2, 0, 4);
+    r.layout.landed(true);
+    r.pdf = Some(panels.clone());
+    // A step to the next panel of the same page: no flash at all.
+    r.turn_pending = true;
+    let (forced, _) = refreshes(&theme, |cx| r.display(page(2, 1, 4), cx));
+    assert!(forced.iter().all(|u| u.mode < RefreshMode::Clean), "within-page panel step flashed: {forced:?}");
+    assert_eq!(r.shown.as_ref().map(|p| (p.number, p.part)), Some((2, 1)));
+    // Onto the next page's first panel: the comic Clean flash.
+    r.turn_pending = true;
+    let (forced, _) = refreshes(&theme, |cx| r.display(page(3, 0, 3), cx));
+    assert_eq!(
+        forced.iter().map(|u| u.mode).collect::<Vec<_>>(),
+        [RefreshMode::Clean],
+        "a new page flashes Clean: {forced:?}"
+    );
+    // Back within the page: calm again.
+    r.turn_pending = true;
+    let (forced, _) = refreshes(&theme, |cx| r.display(page(3, 1, 3), cx));
+    assert!(forced.iter().all(|u| u.mode < RefreshMode::Clean), "back within the page flashed: {forced:?}");
+    // Without Panels, an image page's parts flash as before.
+    r.pdf = Some(PdfView::default());
+    r.turn_pending = true;
+    let (forced, _) = refreshes(&theme, |cx| {
+        let _ = cx;
+        r.display(page(3, 2, 3), cx)
+    });
+    assert!(forced.iter().any(|u| u.mode == RefreshMode::Clean), "Panels off: the image flash is back: {forced:?}");
+    remove_store("pdf-panels-refresh");
 }

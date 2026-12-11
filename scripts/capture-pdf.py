@@ -18,10 +18,10 @@ MENU = S.tap(S.w / 2, S.h / 2)
 PAGE_VIEW = S.tap(782, 1584)
 
 
-def sheet_point(row, segment=None):
+def sheet_point(row, segment=None, segments=3):
     """Row `row` of the Page view sheet (View, Crop margins, Contrast); for
-    the View row, `segment` 0-2 is Page, Width, Columns. Sizes from
-    `screens/page_view.rs`."""
+    the View row, `segment` is 0..segments-1 (Page, Width, Columns, and
+    Panels last for a comic). Sizes from `screens/page_view.rs`."""
     height = S.mm(13.0 + 3 * 11.5 + 6.0)
     y = S.h - height + S.mm(13.0) + row * S.mm(11.5) + S.mm(11.5) // 2
     margin = S.mm(5.0)
@@ -29,12 +29,12 @@ def sheet_point(row, segment=None):
     width = S.w - margin - x
     if segment is None:
         return S.tap(S.w - margin - S.mm(5.0), y)
-    return S.tap(x + width * (2 * segment + 1) / 6, y)
+    return S.tap(x + width * (2 * segment + 1) / (2 * segments), y)
 
 
-def view(segment):
+def view(segment, segments=3):
     """Open the sheet, pick a view and close the sheet with a tap above it."""
-    return [*MENU, *PAGE_VIEW, *sheet_point(0, segment), *S.tap(S.w / 2, S.mm(30.0))]
+    return [*MENU, *PAGE_VIEW, *sheet_point(0, segment, segments), *S.tap(S.w / 2, S.mm(30.0))]
 
 
 NEXT = ['--key', 'next']
@@ -77,6 +77,11 @@ SCENES = {
     'comic-spread-columns-right': ('comic.cbz', {}, [*NEXT, *NEXT, *view(2), *NEXT, *NEXT]),
     'comic-dark': ('comic.cbz', {'dark_mode': True}, NEXT),
     'comic-menu': ('comic.cbz', {}, MENU),
+    # Panels: a fixture page's first panel, then one stepped in (the second
+    # of the 3x3 grid) and the sheet with Panels selected.
+    'comic-panels': ('panels.cbz', {}, view(3, 4)),
+    'comic-panel-zoom': ('panels.cbz', {}, [*view(3, 4), *NEXT]),
+    'comic-panels-sheet': ('panels.cbz', {}, [*view(3, 4), *MENU, *PAGE_VIEW]),
 }
 
 
