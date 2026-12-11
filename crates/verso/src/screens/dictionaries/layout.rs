@@ -195,6 +195,18 @@ impl Dictionaries {
                     ];
                     // Retry only after a read failed; it reopens the dictionary.
                     rows[2].enabled = d.error.is_some();
+                    if self.pack(d) {
+                        rows.push(Row::new(l10n.t("dicts-remove-in-get-dictionaries")).chevron());
+                    } else if self.native(d) {
+                        let label = if self.deleting.as_deref() == Some(d.id.as_str()) {
+                            "dicts-deleting"
+                        } else {
+                            "dicts-delete-dictionary"
+                        };
+                        rows.push(Row::new(l10n.t(label)));
+                    } else {
+                        rows.push(Row::new(l10n.t("dicts-note-dictionary-other")).inert());
+                    }
                     rows
                 })
                 .unwrap_or_default(),

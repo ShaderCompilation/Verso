@@ -45,7 +45,7 @@ impl Dictionaries {
                     self.confirm = Some(ConfirmDelete::new(
                         cx.theme,
                         self.screen,
-                        set,
+                        ConfirmTarget::Set(set),
                         &*cx.l10n.t("dicts-delete-set-title"),
                         message,
                         cx.l10n,
@@ -57,6 +57,33 @@ impl Dictionaries {
             _ => {}
         }
         Action::None
+    }
+    /// Whether `d` can be deleted here: only a dictionary in Verso's own
+    /// folder. A downloaded pack's row links to Get dictionaries instead,
+    /// and another folder's dictionary can only be turned off.
+    pub(super) fn native(&self, d: &Dictionary) -> bool {
+        self.sources.get(d.source).is_some_and(|s| s.native)
+    }
+    pub(super) fn pack(&self, d: &Dictionary) -> bool {
+        self.sources.get(d.source).is_some_and(|s| s.downloads)
+    }
+    /// Asks before deleting this dictionary.
+    pub(super) fn confirm_dictionary_delete(
+        &mut self,
+        set: String,
+        dictionary: String,
+        name: String,
+        cx: &mut EventCx,
+    ) {
+        let message = cx.l10n.fmt("dicts-delete-dictionary-message", &[("name", name.into())]);
+        self.confirm = Some(ConfirmDelete::new(
+            cx.theme,
+            self.screen,
+            ConfirmTarget::Dictionary { set, dictionary },
+            &*cx.l10n.t("dicts-delete-dictionary-title"),
+            message,
+            cx.l10n,
+        ));
     }
     /// Turns a set's dictionary on (it becomes the last numbered one) or off.
     pub(super) fn toggle(&mut self, index: usize, cx: &mut EventCx) {
@@ -101,7 +128,7 @@ impl Dictionaries {
         }
         choices
     }
-    pub(super) fn row(&mut self, index: usize, cx: &mut EventCx) {
+    pub(super) fn row(&mut self, index: usize, cx: &mut EventCx) -> Action {
         match self.view.clone() {
             View::Sets => match self.sets_rows().get(index) {
                 Some(SetsRow::Set(i)) => self.open(View::Set(self.sets[*i].id.clone()), cx.theme),
@@ -110,10 +137,10 @@ impl Dictionaries {
                 Some(SetsRow::Heading(_)) | None => {}
             },
             View::WordForms => {
-                let Some(forms) = self.word_forms.get(index) else { return };
+                let Some(forms) = self.word_forms.get(index) else { return Action::None };
                 if let Some(module) = self.offered(forms) {
                     self.install = Some(ModuleSheet::new(cx.theme, self.screen, module.clone(), false, cx.l10n));
-                    return;
+                    return Action::None;
                 }
                 let text = word_forms_details(forms, cx.l10n);
                 let name = crate::screens::format::language_name(&forms.language, cx.l10n).into_owned();
@@ -133,7 +160,7 @@ impl Dictionaries {
             }
             View::Languages(set) => {
                 let code = self.language_choices()[index].0.clone();
-                let Some(mut languages) = self.current_set().map(|s| s.languages.clone()) else { return };
+                let Some(mut languages) = self.current_set().map(|s| s.languages.clone()) else { return Action::None };
                 if languages.contains(&code) {
                     languages.retain(|l| l != &code);
                 } else {
@@ -159,9 +186,9 @@ impl Dictionaries {
                                 text,
                             ));
                         }
-                        return;
+                        return Action::None;
                     }
-                    None => return,
+                    None => return Action::None,
                 };
                 let edit = match index {
                     0 => {
@@ -184,20 +211,37 @@ impl Dictionaries {
                         }
                         self.details =
                             Some(Details::from_text(cx.theme, self.screen, &cx.l10n.t("dicts-details-title"), text));
-                        return;
+                        return Action::None;
                     }
                     1 => Edit::Disabled { set, dictionary, disabled: !d.disabled },
                     2 => {
-                        self.request = self.worker.retry(&set, &dictionary);
+                        self.track(self.worker.retry(&set, &dictionary));
                         self.pending = true;
                         self.layout(cx.theme);
-                        return;
+                        return Action::None;
                     }
-                    _ => return,
+                    3 => {
+                        if self.pack(d) {
+                            self.returning = true;
+                            let store = self.store.clone();
+                            return Action::Push(Box::new(GetDictionaries::new(
+                                cx.theme,
+                                self.screen,
+                                store,
+                                self.waker.clone(),
+                            )));
+                        }
+                        if self.native(d) {
+                            self.confirm_dictionary_delete(set, dictionary, d.name.clone(), cx);
+                        }
+                        return Action::None;
+                    }
+                    _ => return Action::None,
                 };
                 self.edit(edit);
                 self.layout(cx.theme);
             }
         }
+        Action::None
     }
 }

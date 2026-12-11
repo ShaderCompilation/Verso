@@ -53,6 +53,12 @@ enum View {
     /// The lookup card's placement.
     Card,
 }
+/// What the dictionary screen's confirmation sheet acts on.
+#[derive(Clone)]
+enum ConfirmTarget {
+    Set(String),
+    Dictionary { set: String, dictionary: String },
+}
 /// One row in `View::Sets`.
 #[derive(Clone, Copy)]
 enum SetsRow {
@@ -124,6 +130,8 @@ pub struct Dictionaries {
     /// Asks before installing `offer`.
     install: Option<ModuleSheet>,
     request: u64,
+    delete_request: Option<u64>,
+    deleting: Option<String>,
     pending: bool,
     returning: bool,
     list: List,
@@ -135,8 +143,8 @@ pub struct Dictionaries {
     note: Rect,
     details: Option<Details>,
     editor: Option<Editor>,
-    /// Asks before deleting this set.
-    confirm: Option<ConfirmDelete<String>>,
+    /// Asks before deleting a set or a dictionary.
+    confirm: Option<ConfirmDelete<ConfirmTarget>>,
 }
 
 #[cfg(test)]

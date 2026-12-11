@@ -48,10 +48,17 @@ impl Screen for Dictionaries {
         }
         self.pager.draw(cx);
         let card = matches!(self.view, View::Card);
+        let dictionary_note = match self.dictionary() {
+            Some(Item::Found(d)) if self.pack(d) => Some("dicts-note-dictionary-pack"),
+            Some(Item::Found(d)) if !self.native(d) => Some("dicts-note-dictionary-other"),
+            _ => None,
+        };
         let note_key = if card {
             "dicts-note-card"
         } else if self.pending {
             "dicts-note-checking"
+        } else if let Some(key) = dictionary_note {
+            key
         } else if !self.warnings.is_empty() {
             "dicts-note-warnings"
         } else if matches!(self.view, View::WordForms) {
@@ -115,13 +122,19 @@ impl Screen for Dictionaries {
         }
         if let Some(confirm) = &mut self.confirm {
             match confirm.on_gesture(&g) {
-                Some(true) => {
-                    let set = self.confirm.take().map(|c| c.target).unwrap_or_default();
-                    self.edit(Edit::Delete { set });
-                    self.view = View::Sets;
-                    self.list.page = 0;
-                    self.layout(cx.theme);
-                }
+                Some(true) => match self.confirm.take().map(|c| c.target) {
+                    Some(ConfirmTarget::Set(set)) => {
+                        self.edit(Edit::Delete { set });
+                        self.view = View::Sets;
+                        self.list.page = 0;
+                        self.layout(cx.theme);
+                    }
+                    Some(ConfirmTarget::Dictionary { set, dictionary }) => {
+                        self.delete_dictionary(set, dictionary);
+                        self.layout(cx.theme);
+                    }
+                    None => {}
+                },
                 Some(false) => self.confirm = None,
                 None => {}
             }
@@ -190,7 +203,7 @@ impl Screen for Dictionaries {
             self.list.page = self.pager.page;
         }
         match self.list.on_gesture(&g) {
-            Some(ListEvent::Tapped(i)) => self.row(i, cx),
+            Some(ListEvent::Tapped(i)) => return self.row(i, cx),
             Some(ListEvent::Lead(i)) => self.toggle(i, cx),
             Some(ListEvent::Up(i)) => self.shift(i, true, cx),
             Some(ListEvent::Down(i)) => self.shift(i, false, cx),
@@ -225,6 +238,15 @@ impl Screen for Dictionaries {
         if let Some(reply) = self.worker.receive()
             && reply.id == self.request
         {
+            // The delete's reply, or a newer request's reply that superseded
+            // it, ends the deleting state. A successful delete then leaves
+            // the dictionary's page for its set's list.
+            let deleting = self.deleting.take();
+            let was_delete = self.delete_request == Some(reply.id) && deleting.is_some();
+            if was_delete {
+                self.delete_request = None;
+            }
+            let deleted = was_delete && reply.change_error.is_none();
             self.pending = false;
             self.sets = reply.sets;
             self.unprepared = reply.unprepared;
@@ -250,6 +272,10 @@ impl Screen for Dictionaries {
             }
             if let Some(error) = reply.save_error {
                 cx.toast(cx.l10n.fmt("dicts-save-prefs-error", &[("error", error.text(cx.l10n).into())]), None);
+            }
+            if deleted && let View::Dictionary(set, _) = &self.view {
+                self.view = View::Set(set.clone());
+                self.list.page = 0;
             }
             self.settle_view(cx);
             self.layout(cx.theme);

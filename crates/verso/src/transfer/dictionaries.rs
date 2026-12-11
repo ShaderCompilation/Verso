@@ -473,6 +473,7 @@ impl Dictionaries {
                 403,
                 "Only dictionaries in Verso's folder can be deleted here. Use the Files tab for other folders.",
             ),
+            Err(DeleteError::Unreadable) => err(500, "Couldn't read the installed dictionaries."),
             Err(DeleteError::Failed(error)) => err(500, &error),
         }
     }
