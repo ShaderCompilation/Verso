@@ -427,6 +427,7 @@ screenshot-saved = Screenshot saved: { $name }
 screenshot-no-space = Not enough space for a screenshot
 screenshot-frozen = Can’t save while Verso restarts
 toast-save-auto-rotate-failed = Couldn't save auto-rotate
+toast-save-auto-brightness-failed = Couldn't save auto brightness
 toast-save-dark-mode-failed = Couldn't save dark mode
 toast-save-page-animation-failed = Couldn't save page turn animation
 toast-save-page-buttons-failed = Couldn't save the page buttons

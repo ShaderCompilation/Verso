@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use crate::geom::Rect;
 use crate::gfx::{Canvas, HAlign, IconRenderer, TextRenderer};
+use crate::platform::ambient::{Follower, Reading, Start};
 use crate::platform::{
     Battery, DarkRefresh, DeviceInfo, Frontlight, KeyAction, KeyFrom, LightRange, Orientation, RefreshMode,
     SleepRefusal, StartupLight, TextInput, TurnDirection, Update,
@@ -100,6 +101,19 @@ pub struct App {
     light_changed: bool,
     /// The light sliders' top step on this model.
     light_range: LightRange,
+    /// Auto brightness is on (`Settings::auto_brightness`, off by default):
+    /// the platform follows the sensor and this follower turns readings
+    /// into levels. A brightness drag turns it off.
+    auto_brightness: bool,
+    /// Auto brightness switched on or off, for the platform.
+    auto_brightness_request: Option<bool>,
+    /// Turns lux readings into levels while auto brightness is on.
+    follower: Follower,
+    /// Summary log window: readings since the last `ambient:` summary.
+    ambient_seen: u32,
+    ambient_lux_min: u32,
+    ambient_lux_max: u32,
+    ambient_last_summary: Option<Instant>,
     pub battery: Option<Battery>,
     usb_prompt: Option<Box<dyn Screen>>,
     usb_connected: bool,
@@ -185,6 +199,13 @@ impl App {
             light_request: None,
             light_changed: false,
             light_range: LightRange::default(),
+            auto_brightness: false,
+            auto_brightness_request: None,
+            follower: Follower::default(),
+            ambient_seen: 0,
+            ambient_lux_min: 0,
+            ambient_lux_max: 0,
+            ambient_last_summary: None,
             battery: None,
             usb_prompt: None,
             usb_connected: false,
@@ -1088,6 +1109,107 @@ impl App {
         self.auto_rotate_request.take()
     }
 
+    /// Auto brightness switched on or off, for the platform (`main.rs`).
+    pub fn auto_brightness_request(&mut self) -> Option<bool> {
+        self.auto_brightness_request.take()
+    }
+
+    /// Auto brightness at startup (the platform was told already, before the
+    /// sensor probe lands; the backend gates on it).
+    pub fn set_auto_brightness(&mut self, on: bool) {
+        self.auto_brightness = on;
+        if on {
+            self.follower.reset(Start::On);
+        }
+    }
+
+    /// Whether auto brightness is on.
+    #[cfg(test)]
+    pub fn auto_brightness(&self) -> bool {
+        self.auto_brightness
+    }
+
+    /// Turns auto brightness off after a brightness drag: the setting is
+    /// saved and the platform told. (Warmth-only drags never reach here:
+    /// they carry the current brightness.)
+    fn switch_auto_brightness_off(&mut self) {
+        if !self.auto_brightness {
+            return;
+        }
+        self.auto_brightness = false;
+        self.auto_brightness_request = Some(false);
+        if let Some(services) = &self.services
+            && let Err(e) = services.store.update_settings(|s| s.auto_brightness = false)
+        {
+            log::error!("saving auto brightness: {e:#}");
+            self.toast = Some(Toast::new(self.l10n.t("toast-save-auto-brightness-failed"), None, Instant::now()));
+            self.needs_redraw = true;
+        }
+    }
+
+    /// One ambient light reading: while auto brightness is on and the Kindle
+    /// is awake, the follower turns it into a level. A new level sets
+    /// `app.frontlight` (warmth kept), asks for it, and moves an open
+    /// drawer's Light slider. Asleep, off, or without a frontlight reading it
+    /// does nothing (a queued reading after sleep is dropped here, and the
+    /// light writer was reset at sleep).
+    pub fn on_ambient(&mut self, lux: u32) {
+        let Some(light) = self.frontlight else { return };
+        if self.asleep || !self.auto_brightness {
+            return;
+        }
+        let now = Instant::now();
+        self.ambient_seen += 1;
+        if self.ambient_seen == 1 {
+            self.ambient_lux_min = lux;
+            self.ambient_lux_max = lux;
+        } else {
+            self.ambient_lux_min = self.ambient_lux_min.min(lux);
+            self.ambient_lux_max = self.ambient_lux_max.max(lux);
+        }
+        let previous = light.brightness;
+        let reply = self.follower.reading(lux, light.brightness, self.light_range, now);
+        if let Reading::Change(next) = reply {
+            let next_light = Frontlight { brightness: next, warmth: light.warmth };
+            self.frontlight = Some(next_light);
+            self.light_request = Some(next_light);
+            self.light_changed = true;
+            let bucket = self.follower.bucket().map_or("?", |b| b.name());
+            log::info!("ambient: lux={lux} bucket={bucket} level={previous}→{next}");
+            if let Some(drawer) = &mut self.drawer
+                && let Some(row) = drawer.set_light_level(next)
+            {
+                // Only the slider row refreshes, with Ui: the slider's gray
+                // track needs it, and a Fast refresh would leave debt.
+                self.forced.push(Update { rect: row, mode: RefreshMode::Ui });
+                self.needs_redraw = true;
+            }
+        }
+        self.ambient_summary(now);
+    }
+
+    /// Once a minute while auto brightness is on, one `ambient:` summary line
+    /// (`ambient: 12 readings, lux 40–75, bucket dim, level 8`), so a
+    /// tester's report shows the samples without a write every 5 s.
+    fn ambient_summary(&mut self, now: Instant) {
+        if !self.auto_brightness || self.ambient_seen == 0 {
+            return;
+        }
+        if self.ambient_last_summary.is_some_and(|last| now.duration_since(last) < Duration::from_secs(60)) {
+            return;
+        }
+        let bucket = self.follower.bucket().map_or("?", |b| b.name());
+        let level = self.frontlight.map_or(0, |l| l.brightness);
+        log::info!(
+            "ambient: {} readings, lux {}–{}, bucket {bucket}, level {level}",
+            self.ambient_seen,
+            self.ambient_lux_min,
+            self.ambient_lux_max
+        );
+        self.ambient_seen = 0;
+        self.ambient_last_summary = Some(now);
+    }
+
     /// True once after the Sleep tile: the platform should put the device
     /// to sleep (`Platform::request_sleep`).
     pub fn take_sleep_request(&mut self) -> bool {
@@ -1285,6 +1407,9 @@ impl App {
     }
 
     pub fn on_wake(&mut self) {
+        // Auto brightness starts again: the first real reading applies at
+        // once, and a stale 0 just after waking is skipped by the follower.
+        self.follower.reset(Start::Wake);
         self.asleep = false;
         let now = Instant::now();
         for s in &mut self.stack {

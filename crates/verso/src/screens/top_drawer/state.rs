@@ -155,6 +155,18 @@ impl TopDrawer {
         &self.layout
     }
 
+    /// The Light slider's value, for tests.
+    #[cfg(test)]
+    pub fn light_value(&self) -> Option<f32> {
+        self.light.as_ref().map(|s| s.value)
+    }
+
+    /// Whether the Light slider is being dragged, for tests.
+    #[cfg(test)]
+    pub fn light_dragging(&self) -> bool {
+        self.light.as_ref().is_some_and(Slider::is_dragging)
+    }
+
     #[cfg(test)]
     pub fn back_rect(&self) -> Option<Rect> {
         self.back.as_ref().map(IconButton::rect)
@@ -225,6 +237,22 @@ impl TopDrawer {
                 s.place(row_parts(t, row, wide).slider, t);
             }
         }
+    }
+
+    /// The ambient reading moved the level: the Light slider (and its value)
+    /// follow. The row it moved in comes back so the app can refresh only
+    /// that area with `Ui`; a slider being dragged is left alone (`None`).
+    pub fn set_light_level(&mut self, brightness: u8) -> Option<Rect> {
+        if self.light.as_ref().is_none_or(Slider::is_dragging) {
+            return None;
+        }
+        let slider = self.light.as_mut()?;
+        let value = (brightness as f32).min(self.range.brightness as f32);
+        if slider.value == value {
+            return None;
+        }
+        slider.value = value;
+        self.layout.sliders.first().copied()
     }
 
     /// Adds the light controls if the drawer opened before the startup

@@ -197,11 +197,17 @@ impl App {
                 self.with_screen(|screen, cx| screen.on_top_drawer_book(TopDrawerBookAction::Search, cx));
             }
             // The slider reports its value again on release: only a change
-            // reaches powerd.
+            // reaches powerd. A brightness the user chose turns auto
+            // brightness off; warmth-only drags carry the current brightness
+            // (the slider follows auto), so they leave it on.
             DrawerEvent::Light(light) if self.frontlight != Some(light) => {
+                let brightness_moved = self.frontlight.is_none_or(|now| now.brightness != light.brightness);
                 self.frontlight = Some(light);
                 self.light_request = Some(light);
                 self.light_changed = true;
+                if brightness_moved {
+                    self.switch_auto_brightness_off();
+                }
             }
             DrawerEvent::Light(_) => {}
             DrawerEvent::Wifi(on) => {

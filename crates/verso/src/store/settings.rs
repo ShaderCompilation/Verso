@@ -124,6 +124,11 @@ pub struct Settings {
     /// the light is first changed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub light: Option<KeptLight>,
+    /// Follow the ambient light sensor (`Platform::set_auto_brightness`),
+    /// on Kindles that have one; the Top Drawer's Auto button in the Light
+    /// row switches it. Off by default; older files read as off, and an
+    /// older Verso drops the key. A Light slider drag turns it off.
+    pub auto_brightness: bool,
     /// Translation service: Google Translate (default) or DeepL.
     pub translate_provider: TranslateProvider,
     /// Optional DeepL API key (Free keys end with `:fx`). Omitted/redacted from
@@ -288,6 +293,7 @@ impl Default for Settings {
             dictionary_at_bottom: true,
             translate_language: None,
             light: None,
+            auto_brightness: false,
             translate_provider: TranslateProvider::default(),
             deepl_api_key: None,
             progress_sync: Default::default(),

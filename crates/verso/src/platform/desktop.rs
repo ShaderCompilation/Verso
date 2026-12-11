@@ -15,7 +15,9 @@
 //!   on the frame, on presets that have it · R turns the
 //!   simulated device a quarter turn clockwise, on presets with a motion
 //!   sensor: with auto-rotate on, the turn goes through the Kindle's code
-//!   mapping and dwell (`motion::Follower`).
+//!   mapping and dwell (`motion::Follower`) · L cycles the simulated room
+//!   through dark, dim, neutral, bright and dazzling (sample lux 3, 50,
+//!   150, 1000, 40000), on presets with a light sensor (sim_device.rs).
 //! - A color preset (`colorsoft`) keeps an RGBA panel and saves RGB
 //!   screenshots; the others keep 8-bit gray.
 //! - Like the real panel, `Fast` refreshes show only black and white.
@@ -85,11 +87,13 @@ impl Desktop {
         }
         sim.sensor = device.accelerometer;
         sim.frame_tap = device.frame_tap;
+        sim.ambient = super::sim_device::AmbientReader::new(device.light_sensor);
         log::info!(
-            "simulator keys: Q/Esc quit · S sleep/wake · V refresh visualisation · P window screenshot · K in-app screenshot · PgDn/PgUp page buttons{}{}{}",
+            "simulator keys: Q/Esc quit · S sleep/wake · V refresh visualisation · P window screenshot · K in-app screenshot · PgDn/PgUp page buttons{}{}{}{}",
             if device.color { " · C Kaleido 3 preview" } else { "" },
             if device.accelerometer { " · R turn the device" } else { "" },
             if device.frame_tap { " · T double-tap the frame" } else { "" },
+            if device.light_sensor { " · L cycle the room light" } else { "" },
         );
         Ok(Self { info, native: (width, height), event_loop, sim, device })
     }
@@ -117,6 +121,12 @@ impl Platform for Desktop {
     }
     fn frontlight(&mut self) -> Option<Frontlight> {
         self.sim.light
+    }
+    fn initial_frontlight(&mut self) -> Option<super::StartupLight> {
+        Some(super::StartupLight { light: self.sim.light, sensor: self.device.light_sensor })
+    }
+    fn set_auto_brightness(&mut self, on: bool) {
+        self.sim.ambient.set_on(on);
     }
     fn set_frontlight(&mut self, light: Frontlight) -> Result<()> {
         self.sim.light = self.device.accept_light(light);
@@ -168,11 +178,13 @@ impl Platform for Desktop {
 
     fn prepare_sleep(&mut self) -> Result<()> {
         self.sim.sync_motion();
+        self.sim.ambient.set_asleep(true);
         Ok(())
     }
 
     fn resume(&mut self) -> Result<()> {
         self.sim.sync_motion();
+        self.sim.ambient.set_asleep(false);
         Ok(())
     }
 
@@ -218,12 +230,15 @@ impl Platform for Desktop {
                     return Ok(Some(Event::Turned(turn)));
                 }
             }
+            if let Some(lux) = self.sim.ambient.take() {
+                return Ok(Some(Event::Ambient(lux)));
+            }
             if pumped && deadline.is_some_and(|d| now >= d) {
                 return Ok(None);
             }
             pumped = true;
             let dwell = self.sim.follower.as_ref().and_then(Follower::due);
-            let wake = [deadline, self.sim.flash_until, dwell].into_iter().flatten().min();
+            let wake = [deadline, self.sim.flash_until, dwell, self.sim.ambient.due()].into_iter().flatten().min();
             let wait = wake.map(|w| w.saturating_duration_since(now));
             if let PumpStatus::Exit(_) = self.event_loop.pump_app_events(wait, &mut self.sim) {
                 return Ok(Some(Event::Quit));
@@ -294,6 +309,9 @@ struct Sim {
     /// Following the sensor, like the Kindle's `verso-motion` thread: while
     /// auto-rotate is on and awake.
     follower: Option<Follower>,
+    /// The simulated ambient reader (sim_device.rs): while auto brightness
+    /// is on and awake, the room lux every 5 s.
+    ambient: super::sim_device::AmbientReader,
     /// `None`: the device has no frontlight.
     light: Option<Frontlight>,
     title: String,
@@ -325,6 +343,7 @@ impl Sim {
             held: Orientation::Portrait,
             auto_rotate: false,
             follower: None,
+            ambient: super::sim_device::AmbientReader::default(),
             light: None,
             title: "Verso simulator".into(),
             dirty: true,
@@ -530,8 +549,16 @@ impl Sim {
             Key::Named(NamedKey::Escape) | Key::Character("q" | "Q") => self.events.push_back(Event::Quit),
             Key::Character("s" | "S") => {
                 self.asleep = !self.asleep;
+                self.ambient.set_asleep(self.asleep);
                 self.events.push_back(if self.asleep { Event::Sleep } else { Event::Wake });
                 self.dirty = true;
+            }
+            Key::Character("l" | "L") if self.ambient.sensor => {
+                let (lux, name) = self.ambient.cycle_room();
+                log::info!("simulated room: {name} ({lux} lux)");
+                if self.ambient.on && !self.asleep {
+                    self.events.push_back(Event::Ambient(lux));
+                }
             }
             Key::Character("p" | "P") => {
                 let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../screenshots");

@@ -9,7 +9,6 @@ use anyhow::Result;
 use crate::geom::{Point, Rect};
 use crate::gfx::{Canvas, ColorMode};
 
-#[cfg(any(feature = "kindle", test))]
 #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
 pub mod ambient;
 pub mod awake;
@@ -581,7 +580,6 @@ pub trait Platform {
     }
     /// Follows the ambient light sensor while on and awake, sending
     /// `Event::Ambient` readings. Only with a sensor (probed at startup).
-    #[allow(dead_code)] // the setting lands next phase
     fn set_auto_brightness(&mut self, _on: bool) {}
 
     fn info(&self) -> &DeviceInfo;
