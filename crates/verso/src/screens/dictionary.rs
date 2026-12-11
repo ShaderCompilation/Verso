@@ -158,7 +158,7 @@ pub struct Lookup {
     catalog: Vec<Dictionary>,
     sources: Vec<Source>,
     /// Search diagnostics, shown as an incomplete notice only on a miss.
-    warnings: Vec<String>,
+    warnings: Vec<crate::dictionary::worker::Warning>,
     selected: Option<String>,
     state: State,
     /// A reply consumed during drawing still needs its save failure shown by

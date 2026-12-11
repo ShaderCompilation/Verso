@@ -112,8 +112,8 @@ pub struct Reply {
     pub dictionaries: Vec<Dictionary>,
     /// The native source first, then external folders in configured order.
     pub sources: Vec<Source>,
-    /// Source and configuration problems, readable as they are.
-    pub warnings: Vec<String>,
+    /// Source and configuration problems; the screen words them.
+    pub warnings: Vec<Warning>,
     pub selected: Option<String>,
     pub sets: Vec<Set>,
     pub active_set: String,
@@ -213,19 +213,51 @@ pub struct Worker {
     looked_up: AtomicBool,
 }
 
+/// A source or configuration problem. The worker keeps these across
+/// replies, so it hands over what went wrong and the screen words it in
+/// the language it draws in: a language switch never shows the old one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Warning {
+    /// The dictionary folder settings couldn't be read.
+    FolderSettings(String),
+    /// A folder the user added isn't there.
+    FolderAbsent(PathBuf),
+    /// A folder holds more dictionaries than Verso reads.
+    FolderLimit(PathBuf),
+    /// New dictionaries couldn't be added to the sets.
+    SetsNotAdded(String),
+    /// The preference file couldn't be read.
+    PrefsUnreadable(String),
+    /// Error detail shown as it is (an unreadable folder, a dictionary's
+    /// read error).
+    Plain(String),
+}
+impl Warning {
+    pub fn text(&self, l10n: L10n) -> String {
+        let folder = |path: &Path| path.display().to_string();
+        match self {
+            Self::FolderSettings(e) => l10n.fmt("dicts-warn-folder-settings", &[("error", e.as_str().into())]),
+            Self::FolderAbsent(path) => l10n.fmt("dicts-warn-folder-absent", &[("folder", folder(path).into())]),
+            Self::FolderLimit(path) => l10n.fmt("dicts-warn-folder-limit", &[("folder", folder(path).into())]),
+            Self::SetsNotAdded(e) => l10n.fmt("dicts-warn-sets-not-added", &[("error", e.as_str().into())]),
+            Self::PrefsUnreadable(e) => l10n.fmt("dicts-warn-prefs-unreadable", &[("error", e.as_str().into())]),
+            Self::Plain(text) => text.clone(),
+        }
+    }
+}
+
 /// Source and configuration problems worth showing. An absent native or
 /// default folder is an ordinary empty installation; an absent folder the
 /// user added is reported.
-pub fn warnings(sources: &[Source], config_error: Option<&str>, l10n: L10n) -> Vec<String> {
+pub fn warnings(sources: &[Source], config_error: Option<&str>) -> Vec<Warning> {
     let defaults = default_dictionary_folders();
-    let config = config_error.map(|e| l10n.fmt("dicts-warn-folder-settings", &[("error", e.into())]));
-    let folder = |s: &Source| s.root.display().to_string();
+    let config = config_error.map(|e| Warning::FolderSettings(e.to_owned()));
     let sources = sources.iter().filter_map(|s| match &s.status {
         SourceStatus::Available => None,
         SourceStatus::Absent if s.native || s.downloads || defaults.contains(&s.root) => None,
-        SourceStatus::Absent => Some(l10n.fmt("dicts-warn-folder-absent", &[("folder", folder(s).into())])),
-        SourceStatus::Unreadable(e) => Some(e.clone()),
-        SourceStatus::LimitReached => Some(l10n.fmt("dicts-warn-folder-limit", &[("folder", folder(s).into())])),
+        SourceStatus::Absent => Some(Warning::FolderAbsent(s.root.clone())),
+        SourceStatus::Unreadable(e) => Some(Warning::Plain(e.clone())),
+        SourceStatus::LimitReached => Some(Warning::FolderLimit(s.root.clone())),
     });
     config.into_iter().chain(sources).collect()
 }
@@ -240,7 +272,7 @@ struct Inner {
     /// The last discovered catalog. When stale it is only used to apply
     /// preference changes, never published.
     catalog: Catalog,
-    warnings: Vec<String>,
+    warnings: Vec<Warning>,
     fresh: bool,
     /// Indexes opened since the last discovery, kept across lookups: a file
     /// handle each, so a search no longer reopens and revalidates every
@@ -374,7 +406,7 @@ impl Inner {
                     }
                 }
                 self.failed_queries.retain(|id, _| catalog.dictionaries.iter().any(|d| d.id == *id));
-                self.warnings = warnings(&catalog.sources, folders.error.as_deref(), self.store.l10n());
+                self.warnings = warnings(&catalog.sources, folders.error.as_deref());
                 self.catalog = catalog;
                 let mut candidate = self.preferences.clone();
                 if candidate.discover(&self.catalog.dictionaries) {
@@ -385,9 +417,7 @@ impl Inner {
                                 self.save();
                             }
                         }
-                        Err(e) => self.warnings.push(
-                            self.store.l10n().fmt("dicts-warn-sets-not-added", &[("error", format!("{e:#}").into())]),
-                        ),
+                        Err(e) => self.warnings.push(Warning::SetsNotAdded(format!("{e:#}"))),
                     }
                 }
                 self.fresh = true;
@@ -873,11 +903,7 @@ impl Inner {
                 .warnings
                 .iter()
                 .cloned()
-                .chain(
-                    self.prefs_error
-                        .as_ref()
-                        .map(|e| self.store.l10n().fmt("dicts-warn-prefs-unreadable", &[("error", e.as_str().into())])),
-                )
+                .chain(self.prefs_error.clone().map(Warning::PrefsUnreadable))
                 .collect(),
             selected,
             sets: self.preferences.sets.clone(),

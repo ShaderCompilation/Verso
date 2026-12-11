@@ -250,7 +250,12 @@ impl Lookup {
             self.catalog = reply.dictionaries;
             self.sources = reply.sources;
             self.warnings = reply.warnings;
-            self.warnings.extend(self.catalog.iter().filter(|d| !d.disabled).filter_map(|d| d.error.clone()));
+            self.warnings.extend(
+                self.catalog
+                    .iter()
+                    .filter(|d| !d.disabled)
+                    .filter_map(|d| d.error.clone().map(crate::dictionary::worker::Warning::Plain)),
+            );
             self.active_set = reply.active_set;
             self.set_known = true;
             // A final count must never replace a dictionary selected since the

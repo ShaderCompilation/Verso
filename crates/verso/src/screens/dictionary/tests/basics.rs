@@ -54,7 +54,7 @@ fn styled_lookup_orders_content_and_pages_identically_in_both_orientations() -> 
             ],
             base_forms: Some(BaseForms { query: "leaves".into(), count: 2, parts: false }),
         };
-        lookup.warnings = vec!["/gone is not available.".into()];
+        lookup.warnings = vec![crate::dictionary::worker::Warning::Plain("/gone is not available.".into())];
         let input = content(&lookup.state, false, false, &lookup.warnings, false, &t, L10n::default());
         let StyledBlock::Paragraph(p) = &input[3] else { panic!("definition paragraph") };
         assert_eq!(p.indent, (4 * t.dictionary_indent) as f32);

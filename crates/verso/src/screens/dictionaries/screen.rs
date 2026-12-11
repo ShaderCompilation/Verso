@@ -155,7 +155,7 @@ impl Screen for Dictionaries {
                 cx.theme,
                 self.screen,
                 &cx.l10n.t("dicts-problems-title"),
-                self.warnings.join("\n\n"),
+                self.warnings.iter().map(|w| w.text(cx.l10n)).collect::<Vec<_>>().join("\n\n"),
             ));
             return Action::None;
         }

@@ -115,7 +115,7 @@ pub struct Dictionaries {
     dictionaries: Vec<Item>,
     unprepared: Vec<String>,
     sources: Vec<Source>,
-    warnings: Vec<String>,
+    warnings: Vec<crate::dictionary::worker::Warning>,
     /// Word-form languages, shown in `View::WordForms`.
     word_forms: Vec<WordFormsStatus>,
     /// The Russian word-forms pack, when it isn't installed, a set covers

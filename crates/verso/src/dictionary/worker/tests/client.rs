@@ -143,7 +143,11 @@ fn unreadable_preferences_use_empty_default_and_failed_saves_retry_at_barrier() 
     let reply = f.lookup("word");
     assert_eq!(reply.active_set, DEFAULT);
     assert!(!reply.dictionaries[0].disabled);
-    assert!(reply.warnings.iter().any(|w| w.contains("preferences couldn't be read")), "{:?}", reply.warnings);
+    assert!(
+        reply.warnings.iter().any(|w| w.text(L10n::english()).contains("preferences couldn't be read")),
+        "{:?}",
+        reply.warnings
+    );
     // Discovery never replaces a damaged file; a repaired one is picked up.
     assert_eq!(fs::read(&path).unwrap(), b"{broken");
     let repaired = vec![crate::dictionary::Preference { id: "b.ifo".into(), disabled: false }];
@@ -261,7 +265,7 @@ fn discovery_respects_the_preference_read_limit_without_partial_updates() {
     install(&f.join("dictionaries/a.ifo"), "A", "word");
     install(&f.join("dictionaries/b.ifo"), "B", "word");
     let reply = f.reply(f.worker.catalog(true)).0;
-    assert!(reply.warnings.iter().any(|w| w.contains("1 MiB")));
+    assert!(reply.warnings.iter().any(|w| w.text(L10n::english()).contains("1 MiB")));
     assert_eq!(reply.sets, preferences.sets);
     assert_eq!(reply.dictionaries.len(), 2, "the catalog remains available");
     f.worker.flush().unwrap();
