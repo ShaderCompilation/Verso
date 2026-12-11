@@ -41,6 +41,9 @@ fn sleep_backgrounds(l10n: L10n) -> [(SleepBackground, Cow<'static, str>); 3] {
         (SleepBackground::Black, l10n.t("sleep-bg-black")),
     ]
 }
+fn sleep_cover_backgrounds(l10n: L10n) -> [(SleepBackground, Cow<'static, str>); 2] {
+    [(SleepBackground::White, l10n.t("sleep-bg-white")), (SleepBackground::Black, l10n.t("sleep-bg-black"))]
+}
 
 /// Display's Sleep screen row: what Show is set to.
 pub(super) fn sleep_summary(s: &Settings, l10n: L10n) -> Cow<'static, str> {
@@ -96,9 +99,10 @@ pub(super) fn options_summary(s: &Settings, l10n: L10n) -> String {
 
 /// What the sleep screen shows: Show, with a note on the book cover or on
 /// the pictures ready and skipped and where to put them, and whether the
-/// cover fills the screen; then the Pictures page, with how the pictures
-/// themselves are shown. (Order, Fit and Background were here once; with
-/// the Picture row they no longer fit a 6" screen.)
+/// cover fills the screen and what colour shows around it; then the
+/// Pictures page, with how the pictures themselves are shown. (Order, Fit
+/// and Background were here once; with the Picture row they no longer fit
+/// a 6" screen.)
 pub(super) struct SleepPage {
     env: Env,
     /// The library worker's latest pass, for the note's counts.
@@ -130,6 +134,8 @@ impl Page for SleepPage {
         let note = if cover { cover_note.clone() } else { pictures.clone() };
         let shows = sleep_shows(l10n);
         let show_selected = choice_index(&shows, s.sleep_show);
+        let cover_backgrounds = sleep_cover_backgrounds(l10n);
+        let cover_background_selected = choice_index(&cover_backgrounds, s.sleep_cover_background);
         vec![
             Section::new(vec![
                 Row::choice("show", l10n.t("sleep-show"), names(shows), Some(show_selected))
@@ -140,6 +146,14 @@ impl Page for SleepPage {
                 Row::switch("cover_fill", l10n.t("sleep-cover-fill"), s.sleep_cover_fit == SleepFit::Fill)
                     .search(l10n.t("sleep-cover-fill-search"))
                     .keywords(l10n.keywords("sleep-kw-cover-fill")),
+                Row::choice(
+                    "cover_background",
+                    l10n.t("sleep-cover-background"),
+                    names(cover_backgrounds),
+                    Some(cover_background_selected),
+                )
+                .search(l10n.t("sleep-cover-background-search"))
+                .keywords(l10n.keywords("sleep-kw-cover-background")),
             ]),
             Section::new(vec![
                 Row::link("pictures", PageId::SleepOptions.title(l10n))
@@ -156,15 +170,17 @@ impl Page for SleepPage {
             return Action::Push(PageId::SleepOptions.open(cx.theme, cx.screen, &self.env));
         }
         let shows = [SleepShow::BookCover, SleepShow::Pictures, SleepShow::CoverWhileReading];
+        let cover_backgrounds = [SleepBackground::White, SleepBackground::Black];
         let change = |s: &mut Settings| match (id, event) {
             ("cover_fill", RowEvent::Switch(on)) => s.sleep_cover_fit = if on { SleepFit::Fill } else { SleepFit::Fit },
+            ("cover_background", RowEvent::Choose(i)) => s.sleep_cover_background = cover_backgrounds[i],
             ("show", RowEvent::Choose(i)) => s.sleep_show = shows[i],
             _ => {}
         };
         if super::save(self.store(), cx, "settings-what-sleep-screen", change)
             && let Some(worker) = self.store().running_library_worker()
         {
-            if id == "cover_fill" {
+            if id == "cover_fill" || id == "cover_background" {
                 worker.prepare_last_sleep_cover();
             } else {
                 worker.prepare_sleep_pictures();
@@ -576,6 +592,45 @@ mod tests {
             .unwrap();
         draw(&mut page, &t, screen);
         assert!(picture_row(&page.page).1);
+    }
+
+    /// Cover background is White/Black only, always enabled like cover
+    /// fill: choosing one saves it and asks for the last-read cover to be
+    /// prepared again, never a picture pass.
+    #[test]
+    fn cover_background_saves_and_asks_for_a_cover_prepare() {
+        use crate::library::worker::Worker;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let worker = Worker::stub();
+        store.install_library_worker(&worker);
+        let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+        let mut page = SettingsPage::new(&t, screen, store.clone(), SleepPage::new(env(&store)));
+        draw(&mut page, &t, screen);
+        let background = page.control("cover_background");
+        // Always enabled, like cover fill: Book cover (checked here) and
+        // Pictures alike, so it can be tapped either way.
+        let sections = page.page.sections();
+        let row = sections.iter().flat_map(|s| &s.rows).find(|r| r.id == "cover_background").expect("Cover background");
+        assert!(row.enabled);
+        let white = background.columns(2, 0)[0];
+        tap(&mut page, &t, screen, white);
+        assert_eq!(store.settings().sleep_cover_background, SleepBackground::White);
+        assert!(worker.sleep_cover_pending(), "prepares the last-read cover again");
+        assert!(!worker.sleep_pictures_pending(), "no picture pass");
+
+        // Pictures shows the row enabled too.
+        store.update_settings(|s| s.sleep_show = SleepShow::Pictures).unwrap();
+        draw(&mut page, &t, screen);
+        let sections = page.page.sections();
+        let row = sections.iter().flat_map(|s| &s.rows).find(|r| r.id == "cover_background").expect("Cover background");
+        assert!(row.enabled);
+        let black = page.control("cover_background").columns(2, 0)[1];
+        tap(&mut page, &t, screen, black);
+        assert_eq!(store.settings().sleep_cover_background, SleepBackground::Black);
+        assert!(worker.sleep_cover_pending(), "still prepares the cover");
+        assert!(!worker.sleep_pictures_pending(), "still no picture pass");
     }
 
     /// Choosing Selected keeps any saved name.

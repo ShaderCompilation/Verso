@@ -1185,6 +1185,8 @@ sleep-show = Show
 sleep-show-search = Sleep screen shows
 sleep-cover-fill = Fill the screen with the cover
 sleep-cover-fill-search = Sleep cover fills the screen
+sleep-cover-background = Cover background
+sleep-cover-background-search = Sleep cover background
 sleep-order = Order
 sleep-order-search = Sleep picture order
 sleep-picture = Picture
@@ -1211,6 +1213,7 @@ sleep-pictures-note-skipped =
     }, { $skipped } skipped. { $folder }
 sleep-kw-show = screensaver, wallpaper, cover, pictures
 sleep-kw-cover-fill = screensaver, crop, zoom, scale, bars, fit
+sleep-kw-cover-background = screensaver, white, black, bars
 sleep-kw-order = screensaver, shuffle, random, single, fixed, one
 sleep-kw-fit = screensaver, crop, scale
 sleep-kw-background = screensaver, transparent, overlay, white, black

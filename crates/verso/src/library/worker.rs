@@ -442,6 +442,16 @@ impl Worker {
     pub fn set_sleep_pictures(&self, pictures: sleep::Pictures) {
         self.state().sleep_pictures = Arc::new(pictures);
     }
+    /// Whether a sleep-cover prepare is pending, as [`Self::prepare_last_sleep_cover`] leaves it.
+    #[cfg(test)]
+    pub fn sleep_cover_pending(&self) -> bool {
+        self.state().sleep_cover_request.is_some()
+    }
+    /// Whether a sleep-picture pass is pending, as [`Self::prepare_sleep_pictures`] leaves it.
+    #[cfg(test)]
+    pub fn sleep_pictures_pending(&self) -> bool {
+        self.state().sleep_requested
+    }
     /// The finished Home warm-up, if any.
     pub fn take_warm(&self) -> Option<WarmResult> {
         self.state().warm_result.take()

@@ -483,6 +483,13 @@ impl Store {
         let inner = self.library_worker.lock_unpoisoned().upgrade()?;
         Some(crate::library::worker::Worker::from_inner(inner))
     }
+    /// Test-only: make this worker the shared one, as a running
+    /// [`Self::library_worker`] would leave it, so screens that look the
+    /// worker up find this one.
+    #[cfg(test)]
+    pub fn install_library_worker(&self, worker: &crate::library::worker::Worker) {
+        *self.library_worker.lock_unpoisoned() = worker.weak();
+    }
     /// The defaults while `settings.json` can't be read (see `read_settings`);
     /// they aren't cached, so the next call reads it again.
     pub fn settings(&self) -> Settings {
