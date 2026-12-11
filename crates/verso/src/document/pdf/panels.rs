@@ -11,8 +11,8 @@
 //! little; inked slivers merge into their nearest neighbour, and more
 //! than [`MAX_PANELS`] merge down, within bands else within a column,
 //! never dropping art. A page that cuts into more than [`MAX_PIECES`] pieces,
-//! ends with one box, or whose boxes hold under half the page's ink, has
-//! no panels.
+//! ends with one box, whose boxes hold under half the page's ink, or
+//! whose median box is sparse and thin (text, not panels), has no panels.
 //!
 //! The order comes from the cuts: bands top to bottom, panels left to
 //! right within a band, a spread's left page first (right to left and the
@@ -45,11 +45,16 @@ const PANEL_PAD: f32 = 0.01;
 const SPREAD_CENTRE: f32 = 0.15;
 /// The boxes must hold at least this share of the page's ink.
 const MIN_COVERAGE: f64 = 0.5;
+/// A page whose median box holds under this share of its pixels ink and
+/// whose median box is thinner than this share of the page is text
+/// (a contents page cut into letter strips), not panels.
+const TEXT_DENSITY: f32 = 0.28;
+const TEXT_THIN: f32 = 0.12;
 
 /// The panels of a `w` × `h` gray page: boxes as fractions of the page, in
 /// reading order (right to left within a band when `rtl`). Empty when the
-/// page has no panels: one splash, borderless art, or too little ink for
-/// the boxes to hold.
+/// page has no panels: one splash, borderless art, text, or too little ink
+/// for the boxes to hold.
 pub(super) fn panels(px: &[u8], w: usize, h: usize, rtl: bool) -> Vec<CropBox> {
     if w == 0 || h == 0 || px.len() < w * h {
         return Vec::new();
@@ -109,6 +114,9 @@ pub(super) fn panels(px: &[u8], w: usize, h: usize, rtl: bool) -> Vec<CropBox> {
     }
     let covered: usize = boxes.iter().map(|b| ink_in(&ink, w, h, *b)).sum();
     if (covered as f64 / total as f64) < MIN_COVERAGE {
+        return Vec::new();
+    }
+    if text_like(&ink, w, h, &boxes) {
         return Vec::new();
     }
     // Reading order comes from the cut tree: bands top to bottom, panels
@@ -180,6 +188,25 @@ enum Axis {
 /// empty: under [`SPECK`] of it, so specks don't hold a gutter open.
 fn empty(ink: usize, len: usize) -> bool {
     (ink as f32) < (len as f32 * SPECK).max(1.0)
+}
+
+/// Whether the boxes read as text (a contents page in letter strips):
+/// the median box holds under [`TEXT_DENSITY`] of its pixels ink and
+/// the median box is thinner than [`TEXT_THIN`] of the page. Both must
+/// hold, so a page of thin but dense panels (a strip) still reads.
+fn text_like(ink: &[bool], w: usize, h: usize, boxes: &[CropBox]) -> bool {
+    let mut density: Vec<f32> = boxes
+        .iter()
+        .map(|b| {
+            let area = ((b.right - b.left) * w as f32).max(1.0) * ((b.bottom - b.top) * h as f32).max(1.0);
+            ink_in(ink, w, h, *b) as f32 / area
+        })
+        .collect();
+    let mut thin: Vec<f32> = boxes.iter().map(|b| b.width().min(b.height())).collect();
+    density.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    thin.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let n = boxes.len();
+    density[n / 2] < TEXT_DENSITY && thin[n / 2] < TEXT_THIN
 }
 
 /// The first and last ink-bearing lines of `[lo, hi)` along `axis`
@@ -643,6 +670,38 @@ mod tests {
             if !(100..110).contains(&y) && !(300..310).contains(&y) {
                 px[y * w + edge] = 0;
                 edge = if edge == 0 { w - 1 } else { 0 };
+            }
+        }
+        assert!(panels(&px, w, h, false).is_empty(), "{:?}", panels(&px, w, h, false));
+    }
+
+    #[test]
+    fn a_text_page_has_no_panels() {
+        // A contents page: lines of words with page numbers. It cuts
+        // into letter strips, but the strips hold little ink and are
+        // thin, so the page has no panels and falls back whole.
+        let (w, h) = (300usize, 450usize);
+        let mut px = vec![255u8; w * h];
+        let mut seed = 13u32;
+        for line in 0..12usize {
+            let y0 = 30 + line * 34;
+            // words as short letter-like dashes with gaps between them
+            let mut x = 30usize;
+            while x < 250 {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let letter_w = 4 + (seed % 7) as usize;
+                for y in y0..y0 + 12 {
+                    for xx in x..(x + letter_w).min(w - 8) {
+                        px[y * w + xx] = 0;
+                    }
+                }
+                x += letter_w + 2 + (seed % 5) as usize;
+            }
+            // a page number at the right edge
+            for y in y0..y0 + 12 {
+                for x in 262..274 {
+                    px[y * w + x] = 0;
+                }
             }
         }
         assert!(panels(&px, w, h, false).is_empty(), "{:?}", panels(&px, w, h, false));
