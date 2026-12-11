@@ -554,7 +554,7 @@ impl Inner {
     /// dictionaries are in the downloads folder, not native, and refuse.
     fn delete_dictionary(&mut self, id: &str, alive: &impl Fn() -> bool) -> Result<String, DeleteError> {
         if !self.discover(alive) {
-            return Err(DeleteError::Failed("Couldn't read the installed dictionaries.".into()));
+            return Err(DeleteError::Unreadable);
         }
         let Some(dict) = self.catalog.dictionaries.iter().find(|d| d.id == id).cloned() else {
             return Err(DeleteError::NotFound);
@@ -1245,7 +1245,7 @@ impl Service {
         let (tx, rx) = mpsc::channel();
         self.revision.fetch_add(1, Ordering::Relaxed);
         self.send(Command::Delete { request: None, set: String::new(), dictionary: id.into(), done: Some(tx) });
-        rx.recv().map_err(|_| DeleteError::Failed("The dictionary service stopped.".into()))?
+        rx.recv().map_err(|_| DeleteError::Unreadable)?
     }
     /// Triggers a catalog rescan on the worker thread without tying it to a
     /// short-lived client mailbox.
@@ -1262,14 +1262,14 @@ impl Service {
 /// again, not hidden leftovers.
 fn delete_dictionary_files(dict: &Dictionary, dict_root: &Path, cache: &Path) -> anyhow::Result<()> {
     let Some(base) = super::basename(&dict.path) else {
-        anyhow::bail!("Couldn't determine dictionary files to remove.");
+        anyhow::bail!("no dictionary files to remove for {}", dict.path.display());
     };
     for ext in COMPANION_EXTS.iter().filter(|ext| !matches!(**ext, "ifo" | "ifo.gz")) {
         let path = super::sibling(&base, ext);
         if let Err(e) = std::fs::remove_file(&path)
             && e.kind() != std::io::ErrorKind::NotFound
         {
-            anyhow::bail!("Couldn't delete dictionary file: {e}");
+            anyhow::bail!("{}: {e}", path.display());
         }
     }
     for ext in ["ifo", "ifo.gz"] {
@@ -1277,7 +1277,7 @@ fn delete_dictionary_files(dict: &Dictionary, dict_root: &Path, cache: &Path) ->
         if let Err(e) = std::fs::remove_file(&path)
             && e.kind() != std::io::ErrorKind::NotFound
         {
-            anyhow::bail!("Couldn't delete dictionary file: {e}");
+            anyhow::bail!("{}: {e}", path.display());
         }
     }
     super::remove_cache(&dict.path, cache);
@@ -1320,7 +1320,9 @@ pub enum DeleteError {
     NotFound,
     /// Only a dictionary in Verso's own folder can be deleted.
     NotNative,
-    /// Deleting its files failed.
+    /// The installed dictionaries couldn't be read to find it.
+    Unreadable,
+    /// Deleting its files failed; the detail is technical text.
     Failed(String),
 }
 impl DeleteError {
@@ -1328,7 +1330,10 @@ impl DeleteError {
         match self {
             Self::NotFound => l10n.t("dicts-err-delete-missing").into_owned(),
             Self::NotNative => l10n.t("dicts-err-delete-not-native").into_owned(),
-            Self::Failed(error) => error.clone(),
+            Self::Unreadable => {
+                l10n.fmt("dicts-err-delete-failed", &[("error", l10n.t("dicts-err-delete-read-detail").into())])
+            }
+            Self::Failed(error) => l10n.fmt("dicts-err-delete-failed", &[("error", error.as_str().into())]),
         }
     }
 }
@@ -1337,6 +1342,7 @@ impl std::fmt::Display for DeleteError {
         match self {
             Self::NotFound => write!(f, "Dictionary not found."),
             Self::NotNative => write!(f, "Only dictionaries in Verso's folder can be deleted."),
+            Self::Unreadable => write!(f, "Couldn't read the installed dictionaries."),
             Self::Failed(error) => write!(f, "{error}"),
         }
     }
@@ -1433,7 +1439,6 @@ impl Worker {
     }
     /// Deletes a dictionary in Verso's own folder; the catalog reply (with
     /// any failure as `change_error`) follows like `retry`'s.
-    #[cfg_attr(not(test), allow(dead_code))] // the Kindle screen's Delete (Phase 7)
     pub fn delete(&self, set: &str, dictionary: &str) -> u64 {
         self.service.revision.fetch_add(1, Ordering::Relaxed);
         let request = self.request();

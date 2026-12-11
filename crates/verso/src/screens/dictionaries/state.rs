@@ -25,6 +25,8 @@ impl Dictionaries {
             offer: None,
             install: None,
             request,
+            delete_request: None,
+            deleting: None,
             pending: true,
             returning: false,
             list: List::new(vec![]),
@@ -84,11 +86,31 @@ impl Dictionaries {
         self.list.page = 0;
     }
     pub(super) fn catalog(&mut self, rescan: bool) {
-        self.request = self.worker.catalog_in(self.set_id(), rescan);
+        let request = self.worker.catalog_in(self.set_id(), rescan);
+        self.track(request);
         self.pending = true;
     }
     pub(super) fn edit(&mut self, edit: Edit) {
-        self.request = self.worker.edit(edit);
+        let request = self.worker.edit(edit);
+        self.track(request);
+        self.pending = true;
+    }
+    /// Records the newest request. A reply to an older one is dropped by the
+    /// worker mailbox, so a delete it superseded must stop showing deleting.
+    pub(super) fn track(&mut self, request: u64) {
+        if self.delete_request.is_some_and(|delete| delete != request) {
+            self.deleting = None;
+        }
+        self.request = request;
+    }
+    /// Starts deleting the dictionary named in `view`; the row shows it until
+    /// the delete reply, or a newer reply, arrives.
+    pub(super) fn delete_dictionary(&mut self, set: String, dictionary: String) {
+        let request = self.worker.delete(&set, &dictionary);
+        self.delete_request = Some(request);
+        self.deleting = Some(dictionary);
+        self.track(request);
+        self.delete_request = Some(request);
         self.pending = true;
     }
     /// Applies an on/off or order change here first, so the list answers
@@ -109,7 +131,7 @@ impl Dictionaries {
         }
         let set = self.set_id().to_owned();
         self.order_items(&set);
-        self.request = self.worker.edit(edit);
+        self.track(self.worker.edit(edit));
     }
     /// Sorts the rows by their saved place in `set`.
     pub(super) fn order_items(&mut self, set: &str) {

@@ -231,7 +231,7 @@ fn management_edits_sets_languages_order_and_flags_and_returns_from_folders() {
     row(&mut s, 1, &t);
     wait(&mut s, &t);
     assert!(!s.dictionary().unwrap().disabled());
-    assert_eq!(s.list.rows.len(), 3);
+    assert_eq!(s.list.rows.len(), 4);
     assert!(!s.list.rows[2].enabled, "Retry needs a read error");
     s.back(&t);
     wait(&mut s, &t);
@@ -294,6 +294,118 @@ fn management_edits_sets_languages_order_and_flags_and_returns_from_folders() {
     drop(s);
     let _ = fs::remove_dir_all(root);
 }
+#[test]
+fn deleting_a_native_dictionary_shows_deleting_then_returns_to_the_list_without_it() {
+    let (root, store) = temp_store("management-delete");
+    install(&store, &["a", "b"]);
+    let t = Theme::for_dpi(300);
+    let mut s = Dictionaries::new(&t, Rect::new(0, 0, 1272, 1696), store.clone(), Waker::new(|| {}), Some(DEFAULT));
+    wait(&mut s, &t);
+    row(&mut s, 0, &t);
+    assert!(matches!(&s.view, View::Dictionary(_, d) if d == "a.ifo"));
+    assert_eq!(s.list.rows[3].label, "Delete…");
+    // Cancel keeps the dictionary and asks nothing of the worker.
+    row(&mut s, 3, &t);
+    assert!(s.confirm.is_some());
+    let cancel = s.confirm.as_ref().unwrap().cancel.rect().center();
+    tap(&mut s, cancel, &t);
+    assert!(s.confirm.is_none() && !s.pending);
+    assert!(store.dictionary_dir().join("a.ifo").is_file());
+    // Confirming shows "Deleting…" until the worker's reply arrives.
+    row(&mut s, 3, &t);
+    let confirm = s.confirm.as_ref().unwrap().delete.rect().center();
+    tap(&mut s, confirm, &t);
+    assert!(matches!(&s.view, View::Dictionary(_, d) if d == "a.ifo"), "stays on the page while deleting");
+    assert_eq!(s.list.rows[3].label, "Deleting…");
+    assert!(s.deleting.as_deref() == Some("a.ifo"));
+    wait(&mut s, &t);
+    assert!(matches!(&s.view, View::Set(id) if id == DEFAULT), "back to the set's list");
+    assert_eq!(s.dictionaries.iter().map(|d| d.id()).collect::<Vec<_>>(), ["b.ifo"]);
+    assert!(!store.dictionary_dir().join("a.ifo").exists());
+    assert!(s.deleting.is_none() && s.delete_request.is_none());
+    drop(s);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn deleting_another_folders_dictionary_is_not_offered() {
+    let (root, store) = temp_store("management-delete-external");
+    install(&store, &["a"]);
+    let outside = root.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(
+        outside.join("e.ifo"),
+        "StarDict's dict ifo file\nversion=2.4.2\nbookname=e\nwordcount=1\nidxfilesize=14\nsametypesequence=m\n",
+    )
+    .unwrap();
+    fs::write(outside.join("e.idx"), b"Hello\0\0\0\0\0\0\0\0\x07").unwrap();
+    fs::write(outside.join("e.dict"), b"meaning").unwrap();
+    store.save_dictionary_folders(std::slice::from_ref(&outside)).unwrap();
+    let t = Theme::for_dpi(300);
+    let mut s = Dictionaries::new(&t, Rect::new(0, 0, 1272, 1696), store.clone(), Waker::new(|| {}), Some(DEFAULT));
+    wait(&mut s, &t);
+    let index = s.dictionaries.iter().position(|d| d.id().ends_with("e.ifo")).unwrap();
+    row(&mut s, index, &t);
+    assert_eq!(s.list.rows.len(), 4);
+    assert!(!s.list.rows[3].label.contains("Delete"), "{:?}", s.list.rows[3].label);
+    assert!(s.list.rows[3].inert, "another folder's dictionary can only be turned off");
+    row(&mut s, 3, &t);
+    assert!(s.confirm.is_none() && !s.pending, "the note asks for nothing");
+    assert!(outside.join("e.ifo").is_file());
+    drop(s);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_newer_request_clears_a_superseded_delete() {
+    let (root, store) = temp_store("management-delete-superseded");
+    install(&store, &["a"]);
+    let t = Theme::for_dpi(300);
+    let mut s = Dictionaries::new(&t, Rect::new(0, 0, 1272, 1696), store.clone(), Waker::new(|| {}), Some(DEFAULT));
+    wait(&mut s, &t);
+    row(&mut s, 0, &t);
+    row(&mut s, 3, &t);
+    let confirm = s.confirm.as_ref().unwrap().delete.rect().center();
+    tap(&mut s, confirm, &t);
+    assert_eq!(s.list.rows[3].label, "Deleting…");
+    // A newer request of this screen's own supersedes the delete, whose
+    // reply the worker then drops: sending it clears the deleting state, so
+    // the page returns when that newer reply arrives instead of hanging.
+    s.catalog(false);
+    assert!(s.deleting.is_none(), "sending a newer request clears deleting");
+    assert!(s.delete_request.is_some(), "the delete's id is still tracked until a reply lands");
+    s.layout(&t);
+    assert_eq!(s.list.rows[3].label, "Delete…", "the row no longer says deleting");
+    wait(&mut s, &t);
+    assert!(s.deleting.is_none());
+    drop(s);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_failed_delete_stays_on_the_page_and_clears_deleting() {
+    let (root, store) = temp_store("management-delete-failed");
+    install(&store, &["a"]);
+    // A directory where the .idx belongs can't be removed as a file, so the
+    // delete fails part way and the dictionary stays listed.
+    fs::remove_file(store.dictionary_dir().join("a.idx")).unwrap();
+    fs::create_dir(store.dictionary_dir().join("a.idx")).unwrap();
+    let t = Theme::for_dpi(300);
+    let mut s = Dictionaries::new(&t, Rect::new(0, 0, 1272, 1696), store.clone(), Waker::new(|| {}), Some(DEFAULT));
+    wait(&mut s, &t);
+    row(&mut s, 0, &t);
+    row(&mut s, 3, &t);
+    let confirm = s.confirm.as_ref().unwrap().delete.rect().center();
+    tap(&mut s, confirm, &t);
+    wait(&mut s, &t);
+    assert!(matches!(&s.view, View::Dictionary(_, d) if d == "a.ifo"), "a failure stays on the page");
+    assert!(s.deleting.is_none() && s.delete_request.is_none());
+    assert_eq!(s.list.rows[3].label, "Delete…");
+    assert!(store.dictionary_dir().join("a.ifo").is_file(), "still listed, so it can be deleted again");
+    drop(s);
+    let _ = fs::remove_dir_all(root);
+}
+
 #[test]
 fn moving_across_a_page_edge_follows_the_dictionary() {
     let (root, store) = temp_store("management-pages");
@@ -381,7 +493,7 @@ fn opens_at_a_set_and_leaves_views_that_disappear() {
     row(&mut s, 0, &t);
     assert!(s.dictionary().is_some());
     s.sets[0].dictionaries.clear();
-    row(&mut s, 3, &t);
+    row(&mut s, 9, &t);
     assert!(!s.pending, "no edit is sent");
     // A dictionary removed by a rescan returns to its set.
     fs::remove_file(store.dictionary_dir().join("a.ifo")).unwrap();
