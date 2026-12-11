@@ -1159,13 +1159,37 @@ screen**:
   with bars on two sides. Turn it on to enlarge the cover until it fills the
   screen. Covers seldom have the screen's shape, so a little of the cover's top
   and bottom, or of its sides, is cut off.
+- **Pictures:** opens a page with the picture settings, **Order**, **Picture**,
+  **Fit** and **Background**. The **Pictures** row shows the current choices in
+  one line.
+
+On the **Pictures** page:
+
 - **Order:** *Shuffle* (default), which shows every picture once before any
-  repeats, or *In order*, by file name.
+  repeats, *In order*, by file name, or *Selected*, which always shows the one
+  picture named by the **Picture** row.
+- **Picture:** the file name of the picture *Selected* shows, or *None* until
+  one is picked. It is enabled only when **Show** is not *Book cover* and
+  **Order** is *Selected*. Tapping it opens a list of the pictures that are
+  ready, with a check mark on the chosen one. Tapping a name saves it and
+  returns to the **Pictures** page. Tapping the checked name returns without
+  changing anything.
 - **Fit:** *Fill* (default), which crops a picture to fill the screen, or
   *Fit*, which shows the whole picture.
 - **Background:** what shows through the transparent parts of a PNG, and in the
   bars around a fitted picture: *Transparent* (default, leaving the screen you
   were on visible behind it in light or dark mode), *White* or *Black*.
+
+**Fit** and **Background** apply to the selected picture exactly as to the
+others. Choosing *Selected* does not open the picture list by itself. The
+**Picture** row is the way in.
+
+If the chosen file is deleted, renamed or damaged, the book cover shows
+instead, and the **Picture** row keeps naming the missing file, so you can see
+what to fix. Nothing silently falls back to another picture. A file deleted
+after the last library pass still shows from the prepared cache until the next
+pass runs, the same lag every order has. Switching back to *Shuffle* or
+*In order* resumes where those orders left off.
 
 The page shows how many pictures are ready and how many were skipped. A
 picture is skipped when it is damaged, in another format, more than 8,192
