@@ -185,6 +185,85 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     let (_, p) = full(until(&is_page));
     assert_eq!(p.generation, 8);
 
+    // Command::Hide omits one highlight from painted pages without shifting
+    // numbers, survives a resolution, and paints again when cleared.
+    let mut picked = Vec::new();
+    for y in (120..700).step_by(40) {
+        worker.send(Command::Select {
+            request: thread::SelectionRequest { generation: 8, id: y as u64, page: 0 },
+            query: SelectionQuery::Word(crate::geom::Point::new(120, y)),
+        });
+        let found = until(&|r| matches!(r, Reply::Selection { .. })).into_iter().find_map(|r| match r {
+            Reply::Selection { result: Ok(Some(s)), .. } => Some(s),
+            _ => None,
+        });
+        if let Some(s) = found
+            && picked.iter().all(|prev: &Selection| prev.range != s.range && prev.rects != s.rects)
+        {
+            picked.push(s);
+            if picked.len() == 2 {
+                break;
+            }
+        }
+    }
+    assert_eq!(picked.len(), 2, "two distinct words on page 0");
+    let highlight = |id: &str, s: &Selection| crate::annotations::Annotation {
+        version: 1,
+        kind: crate::annotations::Kind::Highlight,
+        style: Default::default(),
+        color: Default::default(),
+        id: id.into(),
+        book: "book".into(),
+        fingerprint: "fp".into(),
+        range: s.range.clone(),
+        quotation: s.text.clone(),
+        created: String::new(),
+        chapter: String::new(),
+        note: None,
+        provenance: None,
+    };
+    let (h0, h1) = (highlight("h0", &picked[0]), highlight("h1", &picked[1]));
+    let resolve = |revision, records: Vec<crate::annotations::Annotation>| {
+        worker.send(Command::Resolve { generation: 8, revision, records, fingerprint: "fp".into(), preview: false });
+        until(&|r| matches!(r, Reply::Resolved { .. }));
+    };
+    let page0 = || {
+        worker.send(Command::Page { generation: 8, number: 0, part: 0, dark: false, prefetch: false });
+        match until(&is_page).as_slice() {
+            [Reply::Page(p)] => p.clone(),
+            other => panic!("{} replies, not one page", other.len()),
+        }
+    };
+    let numbers = |p: &thread::Page| p.annotations.iter().map(|(n, _)| *n).collect::<Vec<_>>();
+    let rects = |p: &thread::Page| p.painted.iter().map(|m| m.rect).collect::<Vec<_>>();
+
+    resolve(1, vec![h0.clone(), h1.clone()]);
+    let both = page0();
+    assert_eq!(both.annotation_revision, 1);
+    assert_eq!(numbers(&both), vec![0, 1]);
+    assert_eq!(rects(&both).len(), picked[0].rects.len() + picked[1].rects.len());
+
+    worker.send(Command::Hide { id: Some("h0".into()), revision: 2 });
+    let hidden = page0();
+    assert_eq!(hidden.annotation_revision, 2);
+    assert_eq!(numbers(&hidden), vec![0, 1], "other highlight keeps its number");
+    assert_eq!(rects(&hidden), picked[1].rects, "only the unhidden highlight is painted");
+
+    // A full resolution finishing while hidden keeps the hide.
+    let mut h1_underlined = h1.clone();
+    h1_underlined.style = crate::annotations::Style::Underline;
+    let bookmark = crate::annotations::Annotation { kind: crate::annotations::Kind::Bookmark, ..h1.clone() };
+    resolve(3, vec![h0.clone(), h1_underlined, bookmark]);
+    let after_resolve = page0();
+    assert_eq!(after_resolve.annotation_revision, 3);
+    assert_eq!(numbers(&after_resolve), vec![0, 1]);
+    assert_eq!(rects(&after_resolve), picked[1].rects, "hide survives a resolution");
+
+    worker.send(Command::Hide { id: None, revision: 4 });
+    let shown_again = page0();
+    assert_eq!(shown_again.annotation_revision, 4);
+    assert_eq!(rects(&shown_again).len(), picked[0].rects.len() + picked[1].rects.len());
+
     // A PDF relayout in another view keeps its contents.
     let pdf = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/text.pdf");
     open(9, &pdf, &base, Position::default());

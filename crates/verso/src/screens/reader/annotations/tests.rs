@@ -635,6 +635,65 @@ fn restyling_a_highlight_swaps_its_record_quietly_and_resolves_again() {
     assert!(sent.is_empty() && !state.pending);
 }
 #[test]
+fn editing_a_highlight_range_keeps_metadata_and_skips_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::store::Store::at(dir.path().to_path_buf());
+    let mut book = crate::library::selection_tests::book(1);
+    book.fingerprint = "book-fp".into();
+    let mut state = ready(&["first", "second"]);
+    state.service = Some(worker::Worker::new(store, book, crate::platform::Waker::new(|| {}), None));
+    let before = Annotation {
+        style: Style::Underline,
+        color: Color::Blue,
+        note: Some("keep me".into()),
+        created: "2026-11-15 10:00:00 UTC".into(),
+        ..state.collection.records[1].clone()
+    };
+    state.collection.records[1] = before.clone();
+
+    let mut sent = vec![];
+    let unchanged = before.range.clone();
+    assert_eq!(
+        state.set_range_with(1, unchanged, "ignored".into(), "Ch 2".into(), 1, &mut |c| sent.push(c)),
+        Ok(false)
+    );
+    assert!(sent.is_empty() && !state.pending);
+    assert_eq!(state.collection.records[1].id, before.id);
+
+    let grown = crate::document::TextRange {
+        start: crate::document::Position("/a".into()),
+        end: crate::document::Position("/c".into()),
+    };
+    assert_eq!(
+        state.set_range_with(1, grown.clone(), "Longer quote".into(), "Chapter 2".into(), 1, &mut |c| sent.push(c)),
+        Ok(true)
+    );
+    let edited = &state.collection.records[1];
+    assert_ne!(edited.id, before.id, "record files are immutable");
+    assert_eq!(edited.range, grown);
+    assert_eq!(edited.quotation, "Longer quote");
+    assert_eq!(edited.chapter, "Chapter 2");
+    assert_eq!(edited.fingerprint, "book-fp");
+    assert_eq!(edited.note, before.note);
+    assert_eq!((edited.style, edited.color), (before.style, before.color));
+    assert_eq!(edited.created, before.created);
+    assert_eq!(
+        edited.provenance.as_ref().map(|p| (&p.source, &p.entry)),
+        before.provenance.as_ref().map(|p| (&p.source, &p.entry))
+    );
+    assert_eq!(state.collection.manifest.records, ["first", edited.id.as_str()]);
+    assert!(state.pending && !state.quiet);
+    assert!(matches!(sent.pop(), Some(Command::Resolve { preview: false, .. })));
+    assert_eq!(
+        state.set_range_with(0, grown.clone(), "q".into(), "c".into(), 1, &mut |c| sent.push(c)),
+        Err(not_ready(L10n::default()))
+    );
+    state.pending = false;
+    state.collection.records[0].kind = Kind::Bookmark;
+    assert!(state.set_range_with(0, grown, "q".into(), "c".into(), 1, &mut |c| sent.push(c)).is_err());
+    assert!(sent.is_empty() && !state.pending);
+}
+#[test]
 fn the_details_sheet_picks_a_style_and_on_colour_screens_a_colour_but_not_for_bookmarks() {
     use crate::gfx::{Canvas, ColorMode, IconRenderer, TextRenderer};
     let state = with_bookmarks();

@@ -400,6 +400,77 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
     assert!(!r.annotations.paint_pending);
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
 }
+#[test]
+fn hiding_a_highlight_updates_revision_and_evicts_only_its_pages() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("reader-hide");
+    let book = crate::library::selection_tests::book(1);
+    r.annotations.service =
+        Some(crate::annotations::worker::Worker::new(r.store.clone(), book, r.worker.waker(), None));
+    r.annotations.ready = true;
+    r.annotations.revision = 1;
+    r.annotations.painted = 1;
+    let mark = |id: &str| crate::annotations::Annotation {
+        version: 1,
+        kind: crate::annotations::Kind::Highlight,
+        style: Default::default(),
+        color: Default::default(),
+        id: id.into(),
+        book: "book".into(),
+        fingerprint: String::new(),
+        range: crate::document::TextRange { start: Position::default(), end: Position::default() },
+        quotation: "words".into(),
+        created: String::new(),
+        chapter: String::new(),
+        note: None,
+        provenance: None,
+    };
+    r.annotations.collection.add(mark("h0"));
+    r.annotations.collection.add(mark("h1"));
+    let generation = r.cache.generation;
+    let page_with = |number, rev, highlight| {
+        let mut p = (*test_page(generation, number)).clone();
+        p.annotation_revision = rev;
+        p.annotations = vec![(highlight, vec![Rect::new(0, 0, 10, 10)])];
+        Arc::new(p)
+    };
+    let p0 = page_with(0, 1, 0);
+    let p1 = page_with(1, 1, 1);
+    let p2 = page_with(2, 1, 0);
+    r.cache.insert(p0.clone(), (0, 0));
+    r.cache.insert(p1, (0, 0));
+    r.cache.insert(p2, (0, 0));
+    r.shown = Some(p0);
+    r.target = 0;
+    r.pages = 4;
+    let _ = commands.try_iter().count();
+
+    r.hide_annotation(Some("h0".into()), true);
+    assert_eq!((r.annotations.revision, r.annotations.painted), (2, 2));
+    assert!(r.cache.get(0, 0).is_none() && r.cache.get(2, 0).is_none(), "pages holding h0 are evicted");
+    assert!(r.cache.get(1, 0).is_some(), "pages holding only another highlight stay cached");
+    let sent: Vec<_> = commands.try_iter().collect();
+    assert!(matches!(sent.first(), Some(Command::Hide { id: Some(id), revision: 2 }) if id == "h0"));
+    assert!(sent.iter().any(|c| matches!(c, Command::Page { number: 0, prefetch: false, .. })));
+
+    let repainted = page_with(0, 2, 0);
+    let mut needs_redraw = false;
+    test_cx(&theme, |cx| {
+        r.receive(Reply::Page(repainted), cx);
+        needs_redraw = *cx.needs_redraw;
+    });
+    assert_eq!(r.shown.as_ref().map(|p| p.annotation_revision), Some(2), "reply under new revision is accepted");
+    assert!(r.cache.get(0, 0).is_some());
+    assert!(needs_redraw && !r.annotations.paint_pending);
+
+    r.hide_annotation(None, true);
+    assert_eq!((r.annotations.revision, r.annotations.painted), (3, 3));
+    assert!(r.cache.get(0, 0).is_none() && r.cache.get(1, 0).is_some());
+    let sent: Vec<_> = commands.try_iter().collect();
+    assert!(matches!(sent.first(), Some(Command::Hide { id: None, revision: 3 })));
+    assert!(sent.iter().any(|c| matches!(c, Command::Page { number: 0, prefetch: false, .. })));
+    let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
+}
 
 #[test]
 fn non_visual_reader_ticks_do_not_redraw_but_stepper_repeat_does() {

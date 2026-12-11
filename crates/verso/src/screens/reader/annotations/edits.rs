@@ -74,6 +74,47 @@ impl State {
         self.resolve_with(generation, send);
         Ok(true)
     }
+    /// Gives highlight `index` a new range, quotation and chapter, stamped with
+    /// the open book's fingerprint, and starts saving and resolving. The edit
+    /// is a new record in the same place, keeping note, style, colour,
+    /// creation date and provenance. Ok(false): unchanged range.
+    #[allow(dead_code)] // Called by Adjust in Phase 2.
+    pub fn set_range(
+        &mut self,
+        index: usize,
+        range: crate::document::TextRange,
+        quotation: String,
+        chapter: String,
+        generation: u64,
+        worker: &Worker,
+    ) -> Result<bool, Cow<'static, str>> {
+        self.set_range_with(index, range, quotation, chapter, generation, &mut |c| worker.send(c))
+    }
+    pub(super) fn set_range_with(
+        &mut self,
+        index: usize,
+        range: crate::document::TextRange,
+        quotation: String,
+        chapter: String,
+        generation: u64,
+        send: &mut dyn FnMut(Command),
+    ) -> Result<bool, Cow<'static, str>> {
+        if !self.can_save() {
+            return Err(not_ready(self.l10n));
+        }
+        let Some(old) = self.collection.records.get(index).filter(|a| a.kind == Kind::Highlight) else {
+            return Err(self.l10n.t("notes-highlight-missing"));
+        };
+        if old.range == range {
+            return Ok(false);
+        }
+        let fingerprint = self.fingerprint();
+        let (id, new) = (old.id.clone(), old.with_range(range, quotation, chapter, &fingerprint));
+        self.collection.replace(&id, new);
+        self.save();
+        self.resolve_with(generation, send);
+        Ok(true)
+    }
     /// Removes saved entry `index` and starts saving. A page bookmark leaves
     /// the resolution as it is (nothing painted changes, so no page is
     /// rendered again); a highlight, or any entry while a resolution runs,

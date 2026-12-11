@@ -50,6 +50,8 @@ pub(super) struct State {
     /// The `Page::annotation_revision` of pages painted with the current
     /// records, from the last resolution (`Reply::Resolved::painted`).
     pub painted: u64,
+    /// Highlight id currently hidden from painted pages (while adjusting).
+    pub hidden: Option<String>,
     pub resolved: Vec<Resolved>,
     /// Indices the last applied resolution removed (lost bulk-imported
     /// bookmarks), numbered before the removal; the reader takes them to

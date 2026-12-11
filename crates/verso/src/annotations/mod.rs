@@ -275,6 +275,13 @@ impl Annotation {
         let id = digest(format!("{}:{nanos}:{style:?}:{color:?}", self.id).as_bytes());
         Self { id, style, color, ..self.clone() }
     }
+    /// The same highlight with a different range, quotation, chapter and book
+    /// fingerprint: a new record, like `with_note`.
+    pub fn with_range(&self, range: TextRange, quotation: String, chapter: String, fingerprint: &str) -> Self {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let id = digest(format!("{}:{nanos}:{}:{}", self.id, range.start.0, range.end.0).as_bytes());
+        Self { id, range, quotation, chapter, fingerprint: fingerprint.to_owned(), ..self.clone() }
+    }
 }
 
 fn valid_id(id: &str) -> bool {

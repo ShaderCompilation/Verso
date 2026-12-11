@@ -60,6 +60,7 @@ pub(super) fn render(
     pool: &Arc<PixelPool>,
     revision: u64,
     annotations: &Painted,
+    hidden: Option<&str>,
     dark: bool,
 ) -> Result<Arc<Page>> {
     let started = std::time::Instant::now();
@@ -110,11 +111,14 @@ pub(super) fn render(
                     }
                 };
                 geometry.push((number, rects));
-                styles.push((a.style, a.color));
+                let show = hidden != Some(a.id.as_str());
+                styles.push(show.then_some((a.style, a.color)));
                 lines.push(text);
             }
             let marks = geometry.iter().zip(&styles).zip(&lines).flat_map(|(((_, rects), &key), text)| {
-                rects.iter().enumerate().map(move |(i, &r)| (key, r, text.get(i).copied().flatten()))
+                key.into_iter().flat_map(move |key| {
+                    rects.iter().enumerate().map(move |(i, &r)| (key, r, text.get(i).copied().flatten()))
+                })
             });
             let painted = Paint::prepare(marks, &pixels, (w, h), color, dark);
             log::debug!(

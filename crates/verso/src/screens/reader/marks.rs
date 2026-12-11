@@ -22,6 +22,43 @@ impl Reader {
         )));
         cx.redraw();
     }
+    /// Hides one highlight from painted pages (while adjusting its range) or
+    /// clears the hide when `id` is None. Takes a fresh revision when no check
+    /// runs, sets `painted`, sends `Command::Hide`, and evicts only cached
+    /// pages holding the affected highlight; when `repaint` is true and the
+    /// shown page is among them, requests it again.
+    #[allow(dead_code)] // Called by Adjust in Phase 2.
+    pub(super) fn hide_annotation(&mut self, id: Option<String>, repaint: bool) {
+        if self.annotations.hidden == id {
+            return;
+        }
+        let old = std::mem::replace(&mut self.annotations.hidden, id.clone());
+        let numbers = [
+            old.as_deref().and_then(|id| self.annotations.highlight_number(id)),
+            id.as_deref().and_then(|id| self.annotations.highlight_number(id)),
+        ];
+        let revision = if self.annotations.resolving {
+            self.annotations.painted
+        } else {
+            self.annotations.revision += 1;
+            self.annotations.painted = self.annotations.revision;
+            self.annotations.revision
+        };
+        self.worker.send(Command::Hide { id, revision });
+        let stale = |p: &Page| {
+            p.annotation_revision != revision && p.annotations.iter().any(|(n, _)| numbers.contains(&Some(*n)))
+        };
+        self.cache.evict(stale);
+        if repaint {
+            let shown = self.shown.as_ref().is_some_and(|p| {
+                p.generation == self.cache.generation && self.is_target(p) && p.dark == self.dark && !stale(p)
+            });
+            if !shown && self.cache.get(self.target, self.target_part).is_none() {
+                self.annotations.paint_pending = true;
+                self.request_target();
+            }
+        }
+    }
     /// A new record for the current selection (not yet added or saved).
     pub(super) fn draft(&self, mark: crate::annotations::Mark) -> Option<crate::annotations::Annotation> {
         let s = self.selection.selected.clone()?;

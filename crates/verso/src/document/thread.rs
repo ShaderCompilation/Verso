@@ -113,6 +113,13 @@ pub enum Command {
         fingerprint: String,
         preview: bool,
     },
+    /// Hides one highlight record from painted pages (while adjusting its
+    /// range), or clears the hide when `id` is None; pages rendered afterwards
+    /// carry `revision`.
+    Hide {
+        id: Option<String>,
+        revision: u64,
+    },
     /// A page's opening words for a new page bookmark; replies with `Reply::Opening`.
     Opening(OpeningRequest),
     Select {
@@ -395,6 +402,7 @@ impl Worker {
                     resolution: None,
                     annotations: Painted::default(),
                     annotation_revision: 0,
+                    hidden_annotation: None,
                     checked_fingerprint: String::new(),
                     search: None,
                     contents: Vec::new(),
@@ -527,6 +535,9 @@ struct EngineLoop {
     /// are DOM positions, valid in any layout.
     annotations: Painted,
     annotation_revision: u64,
+    /// A highlight id left out of painted pages while its range is being
+    /// adjusted; kept beside `annotations` so resolutions don't forget it.
+    hidden_annotation: Option<String>,
     checked_fingerprint: String,
     search: Option<SearchTask>,
     /// The open book's contents: a PDF's page numbers don't change with its
@@ -764,6 +775,10 @@ impl EngineLoop {
             Command::Resolve { generation, revision, records, fingerprint, preview } => {
                 self.resolve(generation, revision, records, fingerprint, preview);
             }
+            Command::Hide { id, revision } => {
+                self.hidden_annotation = id;
+                self.annotation_revision = revision;
+            }
             Command::Search { request, query } => {
                 self.search = None;
                 if request.generation == self.generation
@@ -880,6 +895,7 @@ impl EngineLoop {
                         p,
                         self.annotation_revision,
                         &self.annotations,
+                        self.hidden_annotation.as_deref(),
                         dark,
                     ) {
                         Ok(page) => self.out.send(Reply::Page(page)),
@@ -905,6 +921,7 @@ impl EngineLoop {
                         p,
                         self.annotation_revision,
                         &self.annotations,
+                        self.hidden_annotation.as_deref(),
                         dark,
                     )?;
                     self.out.send(Reply::Jumped { jump, page });
@@ -935,6 +952,7 @@ impl EngineLoop {
             release_freed_memory();
         }
         self.open_book = None;
+        self.hidden_annotation = None;
     }
     fn resolve(&mut self, g: u64, revision: u64, mut records: Vec<Annotation>, fingerprint: String, preview: bool) {
         if g != self.generation {
@@ -1081,6 +1099,7 @@ impl EngineLoop {
                     p,
                     self.annotation_revision,
                     &self.annotations,
+                    self.hidden_annotation.as_deref(),
                     dark,
                 )?;
                 self.out.send(Reply::Preview(preview));
@@ -1177,6 +1196,7 @@ impl EngineLoop {
             p,
             self.annotation_revision,
             &self.annotations,
+            self.hidden_annotation.as_deref(),
             dark,
         )?;
         self.out.send(Reply::Page(page));
@@ -1238,6 +1258,7 @@ fn schedule(
                 Command::Close
                     | Command::Layout { .. }
                     | Command::Contrast(_)
+                    | Command::Hide { .. }
                     | Command::Position { .. }
                     | Command::Panel(_)
             )
