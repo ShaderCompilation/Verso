@@ -7,7 +7,7 @@
 //! dictionaries that missed — compound parts. The first definition found is
 //! published at once; the rest follow without replacing it.
 use super::{
-    Catalog, ContextWindow, Dictionary, Entry, Hits, Source, SourceStatus,
+    COMPANION_EXTS, Catalog, ContextWindow, Dictionary, Entry, Hits, Source, SourceStatus,
     downloads::{self, Folder},
     forms::{self, WordForms, WordFormsStatus},
     sets::{DEFAULT, Edit, Preferences, Selection, Set},
@@ -169,6 +169,15 @@ enum Command {
     Remove {
         id: String,
         done: mpsc::Sender<Result<(), String>>,
+    },
+    /// Deletes one native dictionary's files. `done` answers a caller that
+    /// waits (the web app); a screen requests it like `Retry` and gets the
+    /// catalog by mailbox, so either or both may be set.
+    Delete {
+        request: Option<Request>,
+        set: String,
+        dictionary: String,
+        done: Option<mpsc::Sender<Result<(), DeleteError>>>,
     },
     Rescan,
     Flush(mpsc::Sender<Result<(), String>>),
@@ -538,6 +547,33 @@ impl Inner {
         self.fresh = false;
         self.discover(alive);
         result
+    }
+    /// Deletes one dictionary in Verso's own folder: closes its files, drops
+    /// its index cache, forgets it in every set, and rescans, so nothing
+    /// keeps a handle on the deleted files (which matters on FUSE). A pack's
+    /// dictionaries are in the downloads folder, not native, and refuse.
+    fn delete_dictionary(&mut self, id: &str, alive: &impl Fn() -> bool) -> Result<(), DeleteError> {
+        if !self.discover(alive) {
+            return Err(DeleteError::Failed("Couldn't read the installed dictionaries.".into()));
+        }
+        let Some(dict) = self.catalog.dictionaries.iter().find(|d| d.id == id).cloned() else {
+            return Err(DeleteError::NotFound);
+        };
+        if !self.catalog.sources.get(dict.source).is_some_and(|s| s.native) {
+            return Err(DeleteError::NotNative);
+        }
+        self.close(id);
+        // Rescan even after a failure: files may already have moved.
+        let result = delete_dictionary_files(&dict, &self.store.dictionary_dir(), &self.store.dictionary_cache())
+            .map_err(|e| DeleteError::Failed(e.to_string()));
+        if result.is_ok() && self.prefs_error.is_none() {
+            // Forget only fails for an unknown set, and it names Default.
+            let _ = self.preferences.edit(Edit::Forget { set: DEFAULT.into(), dictionary: id.to_owned() });
+            self.save();
+        }
+        self.fresh = false;
+        self.discover(alive);
+        result.inspect_err(|e| log::warn!("dictionary {}: deleting {}: {}", id, dict.path.display(), e))
     }
     fn apply_set(&mut self, set: &str) {
         let set = self.preferences.set(set);
@@ -1100,6 +1136,23 @@ impl Service {
                             let result = inner.remove_pack(&id, &alive);
                             let _ = done.send(result.map_err(|e| format!("{e:#}")));
                         }
+                        Command::Delete { request, set, dictionary, done } => {
+                            let result = inner.delete_dictionary(&dictionary, &alive);
+                            if let Some(request) = &request {
+                                // The deletion itself completed above; only the
+                                // screen's own newer request cancels the reply.
+                                let current = || is_current(request);
+                                if current() {
+                                    let mut reply = inner.catalog_reply(request.id);
+                                    reply.change_error = result.as_ref().err().map(|e| e.text(inner.store.l10n()));
+                                    inner.apply_set(&set);
+                                    publish(request, reply, &current);
+                                }
+                            }
+                            if let Some(done) = done {
+                                let _ = done.send(result);
+                            }
+                        }
                         Command::Flush(done) => {
                             let _ = done.send(inner.retry_save());
                         }
@@ -1183,6 +1236,14 @@ impl Service {
         self.send(Command::Remove { id: id.into(), done: tx });
         rx.recv()?.map_err(anyhow::Error::msg)
     }
+    /// Deletes one native dictionary on the worker thread and waits until
+    /// it's gone and forgotten in every set. Searches running now are cancelled.
+    pub(crate) fn delete(&self, id: &str) -> Result<(), DeleteError> {
+        let (tx, rx) = mpsc::channel();
+        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.send(Command::Delete { request: None, set: String::new(), dictionary: id.into(), done: Some(tx) });
+        rx.recv().map_err(|_| DeleteError::Failed("The dictionary service stopped.".into()))?
+    }
     /// Triggers a catalog rescan on the worker thread without tying it to a
     /// short-lived client mailbox.
     pub(crate) fn rescan(&self) {
@@ -1190,6 +1251,84 @@ impl Service {
         self.send(Command::Rescan);
     }
 }
+/// Removes a native dictionary's companion files and its index cache. When
+/// no other dictionary shares its folder, its `res/` goes too and empty
+/// folders are pruned up to the dictionaries root.
+fn delete_dictionary_files(dict: &Dictionary, dict_root: &Path, cache: &Path) -> anyhow::Result<()> {
+    let Some(base) = super::basename(&dict.path) else {
+        anyhow::bail!("Couldn't determine dictionary files to remove.");
+    };
+    for ext in COMPANION_EXTS {
+        let path = super::sibling(&base, ext);
+        if let Err(e) = std::fs::remove_file(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            anyhow::bail!("Couldn't delete dictionary file: {e}");
+        }
+    }
+    super::remove_cache(&dict.path, cache);
+    if let Some(parent) = dict.path.parent()
+        && parent != dict_root
+        && parent.starts_with(dict_root)
+        && !folder_has_other_dictionary(parent)
+    {
+        let res_dir = parent.join("res");
+        if res_dir.is_dir() {
+            let _ = std::fs::remove_dir_all(&res_dir);
+        }
+        prune_empty_dirs(parent, dict_root);
+    }
+    Ok(())
+}
+
+/// True also when the folder can't be listed, so a shared `res/` stays.
+fn folder_has_other_dictionary(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return true };
+    entries.flatten().any(|e| e.path().is_file() && super::basename(&e.path()).is_some())
+}
+
+fn prune_empty_dirs(start: &Path, stop_at: &Path) {
+    let mut current = start;
+    while current != stop_at && current.starts_with(stop_at) {
+        if std::fs::remove_dir(current).is_err() {
+            break;
+        }
+        let Some(parent) = current.parent() else { break };
+        current = parent;
+    }
+}
+
+/// Why a native dictionary wasn't deleted, kept typed so the web app can
+/// answer 404/403/500 and a screen can show the failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeleteError {
+    /// No dictionary has this id.
+    NotFound,
+    /// Only a dictionary in Verso's own folder can be deleted.
+    NotNative,
+    /// Deleting its files failed.
+    Failed(String),
+}
+impl DeleteError {
+    pub fn text(&self, l10n: L10n) -> String {
+        match self {
+            Self::NotFound => l10n.t("dicts-err-delete-missing").into_owned(),
+            Self::NotNative => l10n.t("dicts-err-delete-not-native").into_owned(),
+            Self::Failed(error) => error.clone(),
+        }
+    }
+}
+impl std::fmt::Display for DeleteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound => write!(f, "Dictionary not found."),
+            Self::NotNative => write!(f, "Only dictionaries in Verso's folder can be deleted."),
+            Self::Failed(error) => write!(f, "{error}"),
+        }
+    }
+}
+impl std::error::Error for DeleteError {}
+
 fn publish(request: &Request, reply: Reply, current: &dyn Fn() -> bool) {
     if current() {
         *request.mailbox.result.lock().unwrap() = Some(reply);
@@ -1276,6 +1415,21 @@ impl Worker {
         let request = self.request();
         let id = request.id;
         self.service.send(Command::Retry { request, set: set.into(), dictionary: dictionary.into() });
+        id
+    }
+    /// Deletes a dictionary in Verso's own folder; the catalog reply (with
+    /// any failure as `change_error`) follows like `retry`'s.
+    #[cfg_attr(not(test), allow(dead_code))] // the Kindle screen's Delete (Phase 7)
+    pub fn delete(&self, set: &str, dictionary: &str) -> u64 {
+        self.service.revision.fetch_add(1, Ordering::Relaxed);
+        let request = self.request();
+        let id = request.id;
+        self.service.send(Command::Delete {
+            request: Some(request),
+            set: set.into(),
+            dictionary: dictionary.into(),
+            done: None,
+        });
         id
     }
     pub fn revision(&self) -> u64 {

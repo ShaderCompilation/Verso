@@ -584,6 +584,28 @@ fn delete_closes_files_removes_cache_and_only_touches_verso_folder() {
             .unwrap_or(0)
     };
     assert_eq!(indexes(), 1);
+    // Put the dictionary in a second set too (off there), so the delete below
+    // has to forget it everywhere, not just in Default.
+    use crate::dictionary::sets::{DEFAULT, Edit};
+    let wait = |id: u64| {
+        let started = Instant::now();
+        loop {
+            if let Some(reply) = worker.receive()
+                && reply.id == id
+            {
+                return reply;
+            }
+            assert!(started.elapsed() < Duration::from_secs(10), "worker edit timed out");
+        }
+    };
+    let bits = wait(worker.edit(Edit::Create { id: "bits".into(), name: "Bits".into() }));
+    assert!(bits.change_error.is_none() && bits.save_error.is_none(), "{:?} {:?}", bits.change_error, bits.save_error);
+    let reply = wait(worker.catalog_in("bits", false));
+    assert!(
+        reply.sets.iter().any(|s| s.id == "bits" && s.dictionaries.iter().any(|p| p.id == "Gone/g.ifo" && p.disabled)),
+        "{:?}",
+        reply.sets
+    );
 
     // An external folder's dictionary is listed but can't be deleted here.
     let external = env.dir.path().join("koreader-dict");
@@ -609,6 +631,12 @@ fn delete_closes_files_removes_cache_and_only_touches_verso_folder() {
     assert_eq!(indexes(), 0, "its cache file went with it");
     assert!(env.changed.load(Ordering::SeqCst));
     assert!(env.activity.events.lock().unwrap().iter().any(|a| *a == Activity::Deleted { name: "Gone".into() }));
+    // The worker forgot it in every set, and the saved preferences agree.
+    let reply = wait(worker.catalog_in(DEFAULT, false));
+    assert!(reply.dictionaries.iter().all(|d| d.id != "Gone/g.ifo"), "{:?}", reply.dictionaries);
+    assert!(reply.sets.iter().all(|s| s.dictionaries.iter().all(|p| p.id != "Gone/g.ifo")), "{:?}", reply.sets);
+    let saved = fs::read_to_string(env.store.dictionary_preferences()).unwrap();
+    assert!(!saved.contains("Gone/g.ifo"), "{saved}");
 }
 
 #[test]
