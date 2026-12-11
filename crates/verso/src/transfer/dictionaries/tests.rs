@@ -596,6 +596,7 @@ fn delete_closes_files_removes_cache_and_only_touches_verso_folder() {
                 return reply;
             }
             assert!(started.elapsed() < Duration::from_secs(10), "worker edit timed out");
+            std::thread::sleep(Duration::from_millis(2));
         }
     };
     let bits = wait(worker.edit(Edit::Create { id: "bits".into(), name: "Bits".into() }));

@@ -177,7 +177,7 @@ enum Command {
         request: Option<Request>,
         set: String,
         dictionary: String,
-        done: Option<mpsc::Sender<Result<(), DeleteError>>>,
+        done: Option<mpsc::Sender<Result<String, DeleteError>>>,
     },
     Rescan,
     Flush(mpsc::Sender<Result<(), String>>),
@@ -552,7 +552,7 @@ impl Inner {
     /// its index cache, forgets it in every set, and rescans, so nothing
     /// keeps a handle on the deleted files (which matters on FUSE). A pack's
     /// dictionaries are in the downloads folder, not native, and refuse.
-    fn delete_dictionary(&mut self, id: &str, alive: &impl Fn() -> bool) -> Result<(), DeleteError> {
+    fn delete_dictionary(&mut self, id: &str, alive: &impl Fn() -> bool) -> Result<String, DeleteError> {
         if !self.discover(alive) {
             return Err(DeleteError::Failed("Couldn't read the installed dictionaries.".into()));
         }
@@ -573,7 +573,9 @@ impl Inner {
         }
         self.fresh = false;
         self.discover(alive);
-        result.inspect_err(|e| log::warn!("dictionary {}: deleting {}: {}", id, dict.path.display(), e))
+        result
+            .inspect_err(|e| log::warn!("dictionary {}: deleting {}: {}", id, dict.path.display(), e))
+            .map(|()| dict.name.clone())
     }
     fn apply_set(&mut self, set: &str) {
         let set = self.preferences.set(set);
@@ -1237,8 +1239,9 @@ impl Service {
         rx.recv()?.map_err(anyhow::Error::msg)
     }
     /// Deletes one native dictionary on the worker thread and waits until
-    /// it's gone and forgotten in every set. Searches running now are cancelled.
-    pub(crate) fn delete(&self, id: &str) -> Result<(), DeleteError> {
+    /// it's gone and forgotten in every set, answering with its name.
+    /// Searches running now are cancelled.
+    pub(crate) fn delete(&self, id: &str) -> Result<String, DeleteError> {
         let (tx, rx) = mpsc::channel();
         self.revision.fetch_add(1, Ordering::Relaxed);
         self.send(Command::Delete { request: None, set: String::new(), dictionary: id.into(), done: Some(tx) });
@@ -1253,12 +1256,23 @@ impl Service {
 }
 /// Removes a native dictionary's companion files and its index cache. When
 /// no other dictionary shares its folder, its `res/` goes too and empty
-/// folders are pruned up to the dictionaries root.
+/// folders are pruned up to the dictionaries root. The `.ifo` (or `.ifo.gz`)
+/// goes last: it is what discovery lists the dictionary by, so a removal
+/// that fails part way leaves a listed dictionary that can be deleted
+/// again, not hidden leftovers.
 fn delete_dictionary_files(dict: &Dictionary, dict_root: &Path, cache: &Path) -> anyhow::Result<()> {
     let Some(base) = super::basename(&dict.path) else {
         anyhow::bail!("Couldn't determine dictionary files to remove.");
     };
-    for ext in COMPANION_EXTS {
+    for ext in COMPANION_EXTS.iter().filter(|ext| !matches!(**ext, "ifo" | "ifo.gz")) {
+        let path = super::sibling(&base, ext);
+        if let Err(e) = std::fs::remove_file(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            anyhow::bail!("Couldn't delete dictionary file: {e}");
+        }
+    }
+    for ext in ["ifo", "ifo.gz"] {
         let path = super::sibling(&base, ext);
         if let Err(e) = std::fs::remove_file(&path)
             && e.kind() != std::io::ErrorKind::NotFound
