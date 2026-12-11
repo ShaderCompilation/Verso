@@ -113,6 +113,9 @@ impl ContextWindow {
     const MAX_WORDS: usize = 4;
     /// How many units before the selected one a match may start.
     const BEFORE: usize = 2;
+    /// How many units before the selected one a split from an eight-unit
+    /// word may start, one short of the reached-back window.
+    const SPLIT_BEFORE: usize = 7;
     /// The text of units `first..end`, with what lies between them.
     fn text(&self, units: std::ops::Range<usize>) -> Option<&str> {
         let first = self.units.get(units.start)?;
@@ -133,7 +136,9 @@ impl ContextWindow {
     /// covering the selected unit that starts at most two units before it:
     /// longest first, and of equal ones the one starting at it first, then
     /// the nearest. Other spaced languages try phrases starting at the
-    /// selected word, longest first (*in spite of*, then *in spite*).
+    /// selected word, longest first (*in spite of*, then *in spite*). An
+    /// all-Han window's split word (`split_span`) is tried before these.
+    /// `BEFORE` (2) is unchanged by the split's wider reach.
     fn spans(&self, syllables: bool) -> Vec<(std::ops::Range<usize>, &str)> {
         let (anchor, count) = (self.anchor, self.units.len());
         let mut spans = Vec::new();
@@ -156,6 +161,123 @@ impl ContextWindow {
             .filter_map(|span| Some((span.clone(), self.text(span)?)))
             .filter(|(_, text)| verso_dict::query_fits(text))
             .collect()
+    }
+    /// Whether the window is unspaced and every unit is one Han character:
+    /// the only case the split below runs in. Kana makes it Japanese, whose
+    /// inflected runs match across particles under today's rule.
+    fn han_only(&self) -> bool {
+        use unicode_script::Script;
+        use unicode_script::UnicodeScript;
+        !self.units.is_empty()
+            && self.anchor < self.units.len()
+            && !self.spaced()
+            && self.units.iter().all(|u| {
+                let Some(text) = self.text.get(u.clone()) else { return false };
+                text.chars().count() == 1 && text.chars().all(|c| c.script() == Script::Han)
+            })
+    }
+    /// Calls `is_word` for `span`'s text and records the answer in `memo`,
+    /// unless it is already there. Spans that fail `query_fits` are false
+    /// without a probe: `Index::find` would fail on them and mark the
+    /// dictionary as failed.
+    fn probe_span(
+        &self,
+        span: std::ops::Range<usize>,
+        memo: &mut std::collections::HashMap<std::ops::Range<usize>, bool>,
+        is_word: &mut impl FnMut(&str) -> anyhow::Result<bool>,
+    ) -> anyhow::Result<bool> {
+        if let Some(&known) = memo.get(&span) {
+            return Ok(known);
+        }
+        let known = match self.text(span.clone()) {
+            Some(text) if verso_dict::query_fits(text) => is_word(text)?,
+            _ => false,
+        };
+        memo.insert(span, known);
+        Ok(known)
+    }
+    /// The word covering the anchor in a maximum-matching split of this
+    /// window, or `None` when it is not all Han, no word covers the anchor,
+    /// or the split leaves it on a single unit. Pure apart from `is_word`:
+    /// the longest word (2..=`MAX_CLUSTERS` units) starting at each position
+    /// forward and ending at each backward, compared locally around the
+    /// anchor (see the plan's design). Single units are always valid pieces
+    /// and never probed.
+    fn split_span(
+        &self,
+        memo: &mut std::collections::HashMap<std::ops::Range<usize>, bool>,
+        is_word: &mut impl FnMut(&str) -> anyhow::Result<bool>,
+    ) -> anyhow::Result<Option<std::ops::Range<usize>>> {
+        if !self.han_only() {
+            return Ok(None);
+        }
+        let (anchor, count) = (self.anchor, self.units.len());
+        // Gate: probe the spans covering the anchor that start at most
+        // SPLIT_BEFORE before it. None being a word, a dictionary without
+        // the word costs no more probes.
+        let start_gate = anchor.saturating_sub(Self::SPLIT_BEFORE);
+        let mut gate = false;
+        for start in start_gate..=anchor {
+            for end in (anchor + 1)..=count.min(start + Self::MAX_CLUSTERS) {
+                if self.probe_span(start..end, memo, is_word)? {
+                    gate = true;
+                }
+            }
+        }
+        if !gate {
+            return Ok(None);
+        }
+        // Forward maximum matching: longest word starting at each position.
+        let mut forward: Vec<std::ops::Range<usize>> = Vec::new();
+        let mut at = 0;
+        while at < count {
+            let mut next = at + 1;
+            for end in ((at + 2)..=count.min(at + Self::MAX_CLUSTERS)).rev() {
+                if self.probe_span(at..end, memo, is_word)? {
+                    next = end;
+                    break;
+                }
+            }
+            forward.push(at..next);
+            at = next;
+        }
+        // Backward maximum matching: longest word ending at each position.
+        let mut backward: Vec<std::ops::Range<usize>> = Vec::new();
+        let mut at = count;
+        while at > 0 {
+            let mut next = at - 1;
+            for start in (at.saturating_sub(Self::MAX_CLUSTERS)..at - 1).rev() {
+                if self.probe_span(start..at, memo, is_word)? {
+                    next = start;
+                    break;
+                }
+            }
+            backward.push(next..at);
+            at = next;
+        }
+        backward.reverse();
+        // Compare locally: cut both splits at their shared boundaries and
+        // look only at the stretch containing the anchor.
+        let shared: std::collections::HashSet<usize> = {
+            let fwd: std::collections::HashSet<usize> = forward.iter().map(|p| p.start).chain([count]).collect();
+            backward.iter().map(|p| p.start).chain([count]).filter(|b| fwd.contains(b)).collect()
+        };
+        let stretch_start = shared.iter().copied().filter(|&b| b <= anchor).max().unwrap_or(0);
+        let stretch_end = shared.iter().copied().filter(|&b| b > anchor).min().unwrap_or(count);
+        let in_stretch = |pieces: &[std::ops::Range<usize>]| -> Vec<std::ops::Range<usize>> {
+            pieces.iter().filter(|p| p.start >= stretch_start && p.end <= stretch_end).cloned().collect()
+        };
+        let fwd = in_stretch(&forward);
+        let bwd = in_stretch(&backward);
+        let chosen = if fwd == bwd {
+            &fwd
+        } else {
+            let score = |pieces: &[std::ops::Range<usize>]| {
+                (pieces.len(), pieces.iter().filter(|p| p.end - p.start == 1).count())
+            };
+            if score(&bwd) <= score(&fwd) { &bwd } else { &fwd }
+        };
+        Ok(chosen.iter().find(|p| p.start <= anchor && anchor < p.end).filter(|p| p.end - p.start > 1).cloned())
     }
 }
 
@@ -195,18 +317,52 @@ impl Probe {
         records.retain(|(_, offset, size)| seen.insert((*offset, *size)));
         Ok(Hits { records, forms: None, parts: false })
     }
-    /// The first of `spans` (`ContextWindow::spans`) this dictionary has: its
-    /// index in `spans` and its hits.
+    /// The first span this dictionary has, trying an all-Han window's split
+    /// word first (its hits come from the split's probes, so there is no new
+    /// probe for it), then `spans` (`ContextWindow::spans`), answered from the
+    /// same `memo` where the split already probed them. Each probe checks
+    /// `current()` once. Returns the matched units and its hits.
     fn find_span(
         &mut self,
+        context: Option<&ContextWindow>,
         spans: &[(std::ops::Range<usize>, &str)],
+        memo: &mut std::collections::HashMap<std::ops::Range<usize>, bool>,
         current: &impl Fn() -> bool,
-    ) -> Result<Option<(usize, Hits)>> {
-        for (i, (_, text)) in spans.iter().enumerate() {
+    ) -> Result<Option<(std::ops::Range<usize>, Hits)>> {
+        if let Some(context) = context {
+            let mut is_word = |text: &str| -> Result<bool> {
+                ensure!(current(), "Lookup cancelled");
+                Ok(!self.find(text, current)?.records.is_empty())
+            };
+            if let Some(span) = context.split_span(memo, &mut is_word)?
+                && let Some(text) = context.text(span.clone())
+            {
+                ensure!(current(), "Lookup cancelled");
+                let hits = self.find(text, current)?;
+                if !hits.records.is_empty() {
+                    memo.insert(span.clone(), true);
+                    return Ok(Some((span, hits)));
+                }
+            }
+        }
+        for (span, text) in spans {
+            if let Some(&known) = memo.get(span) {
+                if !known {
+                    continue;
+                }
+                ensure!(current(), "Lookup cancelled");
+                let hits = self.find(text, current)?;
+                if !hits.records.is_empty() {
+                    return Ok(Some((span.clone(), hits)));
+                }
+                continue;
+            }
             ensure!(current(), "Lookup cancelled");
             let hits = self.find(text, current)?;
-            if !hits.records.is_empty() {
-                return Ok(Some((i, hits)));
+            let known = !hits.records.is_empty();
+            memo.insert(span.clone(), known);
+            if known {
+                return Ok(Some((span.clone(), hits)));
             }
         }
         Ok(None)

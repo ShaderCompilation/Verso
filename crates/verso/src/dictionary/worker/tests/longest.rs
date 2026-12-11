@@ -1,4 +1,5 @@
-//! Longest match around a long-pressed word: spans covering the word in
+//! Longest match around a long-pressed word: an all-Han window's split word
+//! first (bidirectional maximum matching), then spans covering the word in
 //! unspaced scripts and Vietnamese, phrases from it in other languages, the
 //! word alone as the fallback, and lookups without context.
 
@@ -44,7 +45,7 @@ fn unspaced_scripts_and_vietnamese_match_the_longest_span_covering_the_tapped_un
         &[
             ("中", "middle"),
             ("中国人", "Chinese person"),
-            ("是中", "a shorter span"),
+            ("是中", "a crossing span"),
             ("人民", "people"),
             ("ดื่ม", "drink"),
             ("น้ำ", "water"),
@@ -55,14 +56,20 @@ fn unspaced_scripts_and_vietnamese_match_the_longest_span_covering_the_tapped_un
     );
     install_entries(&f.join("dictionaries/b.ifo"), "B", &[("中国", "China"), ("国人", "compatriot")], &[]);
     let chinese = ["他", "是", "中", "国", "人", "民"];
-    // The longest span wins, and the tapped second character of a word finds it.
-    for anchor in [2, 3] {
-        let reply = lookup_window(&f, window(&chinese, "", anchor), "zh");
-        assert_eq!(definition(&reply).0, vec!["中国人"], "{anchor}");
-        // Each dictionary its own span: of equal ones, the one starting at the tap.
-        let second = if anchor == 2 { ("中国", Some(2..4)) } else { ("国人", Some(3..5)) };
-        assert_eq!(matched(&reply), vec![("中国人", Some(2..5)), second], "{anchor}");
-    }
+    // The split now decides in the all-Han window, not the longest span.
+    // In A both directions split 他|是中|国|人民, so 中 gives 是中, crossing
+    // the old longest 中国人's start. At 国 the split's piece is single, so
+    // the fallback spans find 中国人.
+    let reply = lookup_window(&f, window(&chinese, "", 2), "zh");
+    assert_eq!(definition(&reply).0, vec!["是中"]);
+    // B's forward split is 他|是|中国|人|民, backward 他|是|中|国人|民; the
+    // stretch 2..5 ties on pieces and singles, so backward wins. At 中 its
+    // piece is single, so the fallback spans give 中国 (starting at the tap);
+    // at 国 the piece is 国人.
+    assert_eq!(matched(&reply), vec![("是中", Some(1..3)), ("中国", Some(2..4))]);
+    let reply = lookup_window(&f, window(&chinese, "", 3), "zh");
+    assert_eq!(definition(&reply).0, vec!["中国人"]);
+    assert_eq!(matched(&reply), vec![("中国人", Some(2..5)), ("国人", Some(3..5))]);
     // Thai clusters keep their marks, so a word's text is whole.
     let thai = ["ดื่", "ม", "น้ำ", "เ", "ย็", "น"];
     let reply = lookup_window(&f, window(&thai, "", 1), "th");
@@ -82,6 +89,38 @@ fn unspaced_scripts_and_vietnamese_match_the_longest_span_covering_the_tapped_un
     let selection = Selection { book_set: Some("mixed".into()), language: "vi".into() };
     let reply = lookup_window_in(&f, window(&vietnamese, " ", 2), selection);
     assert_eq!(matched(&reply), vec![("sinh viên", Some(1..3))]);
+}
+
+#[test]
+fn han_split_word_beats_a_longer_crossing_entry_and_a_lone_character_falls_back() {
+    let f = Fixture::new();
+    install_entries(
+        &f.join("dictionaries/a.ifo"),
+        "A",
+        &[
+            ("研究", "research"),
+            ("研究生", "graduate student"),
+            ("生命", "life"),
+            ("起源", "origin"),
+            ("命的", "crossing"),
+        ],
+        &[],
+    );
+    // 研究 / 生命, not 研究生 (the plan's example): in 研究生命 alone,
+    // forward is 研究生|命 and backward 研究|生命; they share only the
+    // window's ends, so the stretch is the whole window, tied on pieces
+    // with one single each, so backward wins. The longer crossing entry
+    // 研究生 never wins.
+    let text = ["研", "究", "生", "命"];
+    for (anchor, word, units) in [(0, "研究", 0..2), (1, "研究", 0..2), (2, "生命", 2..4), (3, "生命", 2..4)] {
+        let reply = lookup_window(&f, window(&text, "", anchor), "zh");
+        assert_eq!(matched(&reply), vec![(word, Some(units))], "{anchor}");
+    }
+    // 的 in ...生命的起源 is left single by the split, so the fallback
+    // spans find the crossing 命的 starting one unit back.
+    let text = ["在", "研", "究", "生", "命", "的", "起", "源"];
+    let reply = lookup_window(&f, window(&text, "", 5), "zh");
+    assert_eq!(matched(&reply), vec![("命的", Some(4..6))]);
 }
 
 #[test]

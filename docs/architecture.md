@@ -341,8 +341,11 @@ pictures are in `sleep/`; prepared copies and the last shown are in
 - A long-press word tap carries a context window from crengine: one grapheme
   cluster selected for unspaced scripts (up to 7 clusters back, 7 forward),
   the tapped word for spaced ones (2 words back, 3 forward, 96-byte cap);
-  `<rt>` furigana is never selected or collected. The worker probes spans
-  covering the tapped unit (unspaced scripts, and Vietnamese when it leads the form
+  `<rt>` furigana is never selected or collected. In an all-Han window each
+  dictionary first splits the window by bidirectional maximum matching on
+  its headwords (gate on the spans covering the tap, local comparison
+  around it) and tries that word; today's spans follow from the same memo:
+  covering spans (unspaced scripts, and Vietnamese when it leads the form
   languages or is the book's language) or forward phrases (other spaced
   languages); longest wins, ties prefer the tap. No hit falls back to the
   tapped word: exact, then base forms. Each match records its unit range and

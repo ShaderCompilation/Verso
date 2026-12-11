@@ -944,3 +944,132 @@ fn combined_output_is_capped_on_utf8_boundaries_with_an_omission_notice() -> Res
 fn strings(words: &[&str]) -> Vec<String> {
     words.iter().map(|w| (*w).to_owned()).collect()
 }
+
+/// A Han window of `units` (one character each) with `anchor` selected.
+fn han_window(units: &[&str], anchor: usize) -> ContextWindow {
+    let mut window = ContextWindow { anchor, ..Default::default() };
+    for unit in units {
+        let start = window.text.len();
+        window.text.push_str(unit);
+        window.units.push(start..window.text.len());
+    }
+    window
+}
+
+/// Runs the split with `words` as the dictionary, counting probes and
+/// asserting each probed text is asked for at most once (the memo's job).
+fn split_of(window: &ContextWindow, words: &[&str]) -> (Option<std::ops::Range<usize>>, Vec<String>) {
+    use std::cell::RefCell;
+    let probed: RefCell<Vec<String>> = RefCell::new(Vec::new());
+    let mut memo = std::collections::HashMap::new();
+    let mut is_word = |text: &str| -> anyhow::Result<bool> {
+        probed.borrow_mut().push(text.to_owned());
+        Ok(words.contains(&text))
+    };
+    let span = window.split_span(&mut memo, &mut is_word).unwrap();
+    let probed = probed.into_inner();
+    let mut seen = std::collections::HashSet::new();
+    for text in &probed {
+        assert!(seen.insert(text.as_str()), "probed twice: {text}");
+    }
+    (span, probed)
+}
+
+#[test]
+fn split_fewer_singles_decides_and_a_full_tie_takes_backward() {
+    // 研究生命: forward 研究生|命, backward 研究|生命. The stretch is the
+    // whole window; both have 2 pieces and 1 single, so backward wins.
+    let window = han_window(&["研", "究", "生", "命"], 0);
+    assert_eq!(split_of(&window, &["研究", "研究生", "生命"]).0, Some(0..2));
+    assert_eq!(split_of(&han_window(&["研", "究", "生", "命"], 3), &["研究", "研究生", "生命"]).0, Some(2..4));
+}
+
+#[test]
+fn split_full_tie_takes_backward_in_the_plans_combining_example() {
+    // 结合成分子: forward 结合|成分|子, backward 结|合成|分子; tied on
+    // pieces and singles, so backward wins: 成 gives 合成, 子 gives 分子.
+    let words = ["结合", "合成", "成分", "分子"];
+    let text = ["结", "合", "成", "分", "子"];
+    assert_eq!(split_of(&han_window(&text, 2), &words).0, Some(1..3), "成");
+    assert_eq!(split_of(&han_window(&text, 4), &words).0, Some(3..5), "子");
+    assert_eq!(split_of(&han_window(&text, 0), &words).0, None, "结 is single backward");
+}
+
+#[test]
+fn split_fewer_pieces_decides() {
+    // Forward 在|研究生|命|的|起源 (5 pieces) vs backward 在|研究生|命的|起源?
+    // With 命的 present backward is 在|研究生|命的|起源 (4 pieces); the
+    // whole-window stretch prefers fewer pieces, so 命 gives 命的.
+    let words = ["研究", "研究生", "生命", "起源", "命的"];
+    let text = ["在", "研", "究", "生", "命", "的", "起", "源"];
+    assert_eq!(split_of(&han_window(&text, 4), &words).0, Some(4..6));
+}
+
+#[test]
+fn split_local_comparison_ignores_distant_text() {
+    // 研究生命 followed by 起源: forward overall 在|研究生|命|起源 (4
+    // pieces) is shorter than backward 在|研究|生命|起源 (4 pieces, tied
+    // overall on pieces and singles: forward 2 singles 在/命, backward 1
+    // single 在). Globally backward would win anyway; the local stretch
+    // 1..5 around 生 is 研究生|命 (1 single) against 研究|生命 (0 singles),
+    // so 生 gives 生命, while 研究生 (forward's choice) never wins there.
+    let words = ["研究", "研究生", "生命", "起源"];
+    let text = ["在", "研", "究", "生", "命", "起", "源"];
+    assert_eq!(split_of(&han_window(&text, 3), &words).0, Some(3..5), "生 gives 生命");
+    assert_eq!(split_of(&han_window(&text, 1), &words).0, Some(1..3), "研 gives 研究");
+    assert_eq!(split_of(&han_window(&text, 4), &words).0, Some(3..5), "命 gives 生命");
+}
+
+#[test]
+fn split_gate_stops_after_the_covering_spans_when_none_is_a_word() {
+    // A dictionary without any covering word: only the gate's covering
+    // spans (starting at most 7 before the anchor) are probed.
+    let text = ["他", "在", "研", "究", "生", "命", "的", "起", "源"];
+    let window = han_window(&text, 4);
+    let (span, probed) = split_of(&window, &["无关"]);
+    assert_eq!(span, None);
+    // Covering spans: starts 0..=4 (anchor 4, SPLIT_BEFORE 7 reaches 0),
+    // ending after the anchor, at most 8 units long, inside the window.
+    let mut expected = Vec::new();
+    for start in 0..=4 {
+        for end in 5..=9.min(start + 8) {
+            expected.push(text[start..end].concat());
+        }
+    }
+    assert_eq!(probed.len(), expected.len(), "{probed:?}");
+    assert!(probed.iter().all(|p| expected.contains(p)), "{probed:?}");
+}
+
+#[test]
+fn split_press_left_on_a_single_unit_returns_none() {
+    // No word covers 结 backward and forward's 结|合... leaves it single
+    // only in the backward-chosen stretch; here the split piece at the
+    // anchor is one unit, so none.
+    let words = ["研究"];
+    assert_eq!(split_of(&han_window(&["研", "究", "生"], 2), &words).0, None);
+    // Anchors at the first and last unit.
+    assert_eq!(split_of(&han_window(&["研", "究", "生", "命"], 0), &["研究", "研究生", "生命"]).0, Some(0..2));
+    assert_eq!(split_of(&han_window(&["研", "究", "生", "命"], 3), &["研究", "研究生", "生命"]).0, Some(2..4));
+}
+
+#[test]
+fn split_window_with_kana_returns_none_without_probing() {
+    let window = han_window(&["研", "究", "は", "し"], 0);
+    let (span, probed) = split_of(&window, &["研究", "はし"]);
+    assert_eq!(span, None);
+    assert!(probed.is_empty(), "{probed:?}");
+}
+
+#[test]
+fn split_overlong_span_is_skipped_not_probed() {
+    // A cluster with many marks makes any span containing it fail
+    // query_fits; such spans are skipped without a probe, so the memo
+    // holds false for them and is_word never sees them.
+    let marked = format!("研{}", "\u{301}".repeat(3000));
+    let units = [marked.as_str(), "究", "生", "命"];
+    let window = han_window(&units, 1);
+    let (span, probed) = split_of(&window, &["研究生", "生命"]);
+    assert!(!verso_dict::query_fits(&units.concat()));
+    assert!(probed.iter().all(|p| verso_dict::query_fits(p)), "{probed:?}");
+    assert_eq!(span, None, "every covering span contains the marked unit and is skipped");
+}
