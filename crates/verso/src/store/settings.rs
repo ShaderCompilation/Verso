@@ -181,6 +181,12 @@ pub struct Settings {
     /// and streaks; 0 is off, at most `MAX_DAILY_GOAL_MINS`. Set in Reading Stats
     /// in 15 minute steps; a value off that grid is kept.
     pub daily_reading_goal_mins: u32,
+    /// Whether the daily goal counts minutes or pages (`daily_reading_goal_mins`
+    /// or `daily_reading_goal_pages`); the other kind's value is kept.
+    pub daily_goal_kind: GoalKind,
+    /// Pages a day the reader means to read when the goal counts pages;
+    /// 0 is off, at most `MAX_DAILY_GOAL_PAGES`.
+    pub daily_reading_goal_pages: u32,
     /// Group a day's sessions by book in Reading Stats' Calendar tab.
     pub stats_group_by_book: bool,
     /// Ask before exiting (about a running SSH server when there is one);
@@ -297,6 +303,8 @@ impl Default for Settings {
             sleep_cover_background: SleepBackground::Black,
             drawer_tiles: DRAWER_TILES.to_vec(),
             daily_reading_goal_mins: 0,
+            daily_goal_kind: GoalKind::default(),
+            daily_reading_goal_pages: 0,
             stats_group_by_book: false,
             confirm_exit: false,
             stop_kindle_store: true,
@@ -350,6 +358,7 @@ impl Settings {
             self.text_files_min_kb = TextFiles::DEFAULT_MIN_KB;
         }
         self.daily_reading_goal_mins = self.daily_reading_goal_mins.min(MAX_DAILY_GOAL_MINS);
+        self.daily_reading_goal_pages = self.daily_reading_goal_pages.min(MAX_DAILY_GOAL_PAGES);
         // Covers bake their bars, so Transparent has no meaning for them;
         // today's black is the graceful reading of a hand-edited file.
         if self.sleep_cover_background == SleepBackground::Transparent {
@@ -361,6 +370,17 @@ impl Settings {
 /// The longest daily reading goal, in minutes: 8 hours. A longer saved one
 /// reads as this.
 pub const MAX_DAILY_GOAL_MINS: u32 = 8 * 60;
+/// The longest daily reading goal, in pages. A longer saved one reads as this.
+pub const MAX_DAILY_GOAL_PAGES: u32 = 1000;
+
+/// Whether the daily reading goal counts time or pages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalKind {
+    #[default]
+    Time,
+    Pages,
+}
 pub const DEFAULT_PAGE_FLASH: u32 = 0;
 /// The Top Drawer's tiles on a new install.
 pub const DRAWER_TILES: [Tile; 7] =
@@ -1262,6 +1282,20 @@ mod tests {
             Ok(s.daily_reading_goal_mins)
         };
         assert_eq!([goal(45)?, goal(20)?, goal(480)?, goal(500)?], [45, 20, 480, 480]);
+        // The goal counts time by default, with no page goal; the page goal
+        // round-trips and stays within 1000.
+        let restored: Settings = serde_json::from_str("{}")?;
+        assert_eq!((restored.daily_goal_kind, restored.daily_reading_goal_pages), (GoalKind::Time, 0));
+        let mut pages =
+            Settings { daily_goal_kind: GoalKind::Pages, daily_reading_goal_pages: 50, ..Settings::default() };
+        let json = serde_json::to_string(&pages)?;
+        assert!(json.contains(r#""daily_goal_kind":"pages""#), "{json}");
+        let restored: Settings = serde_json::from_str(&json)?;
+        assert_eq!((restored.daily_goal_kind, restored.daily_reading_goal_pages), (GoalKind::Pages, 50));
+        pages.daily_reading_goal_pages = 1500;
+        let mut clamped: Settings = serde_json::from_str(&serde_json::to_string(&pages)?)?;
+        clamped.normalize();
+        assert_eq!(clamped.daily_reading_goal_pages, MAX_DAILY_GOAL_PAGES);
         Ok(())
     }
     #[test]

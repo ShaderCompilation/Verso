@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use super::cover_draw::draw_cover_fit;
 use super::*;
 use crate::i18n::L10n;
+use crate::stats::aggregate::{Goal, Measure};
 
 pub(super) const HOME_RECENT_LABELS_MM: f32 = 8.0;
 /// The no-books line above its buttons, which it is centred over.
@@ -30,6 +31,8 @@ pub(super) struct HomeView {
     pub stats_card_press: Press,
     /// Its subtitle, from `stats/summary.json`; see `reload_stats_card`.
     pub stats_subtitle: String,
+    /// A shorter form of the stats subtitle, for a card too narrow for the first.
+    pub stats_subtitle_short: String,
     /// Where Home's message goes, and the two ways to get books under it.
     pub prompt: Rect,
     pub transfer: Button,
@@ -65,6 +68,7 @@ impl HomeView {
             stats_card: Rect::default(),
             stats_card_press: Press::default(),
             stats_subtitle: String::new(),
+            stats_subtitle_short: String::new(),
             prompt: Rect::default(),
             transfer: Button::new(l10n.t("home-send-books"), ButtonKind::Primary).with_icon(Icon::Transfer),
             folders: Button::new(l10n.t("home-choose-folders"), ButtonKind::Secondary).with_icon(Icon::Folder),
@@ -136,7 +140,10 @@ impl Books {
     pub(super) fn reload_stats_card(&mut self) {
         if self.reader.is_none() && self.home_reading_stats {
             let summary = crate::stats::store::read_summary(&self.store.root());
-            self.home_view.stats_subtitle = stats_subtitle(summary.as_ref(), crate::stats::Day::today(), self.l10n);
+            let goal = Goal::from_settings(&self.store.settings());
+            let (subtitle, short) = stats_subtitles(summary.as_ref(), crate::stats::Day::today(), goal, self.l10n);
+            self.home_view.stats_subtitle = subtitle;
+            self.home_view.stats_subtitle_short = short;
         }
     }
     pub(super) fn home_status(&self) -> (Option<HomeMessage>, String) {
@@ -504,7 +511,7 @@ impl Books {
         let lib_title = l10n.t("home-card-library");
         draw_home_card(cx, self.home_view.library_card, Icon::Folder, (&lib_title, &lib_title), library, pressed);
         if self.home_reading_stats {
-            let stats = (self.home_view.stats_subtitle.as_str(), self.home_view.stats_subtitle.clone());
+            let stats = (self.home_view.stats_subtitle.as_str(), self.home_view.stats_subtitle_short.clone());
             let pressed = self.home_view.stats_card_press.is_down();
             draw_home_card(
                 cx,
@@ -674,23 +681,115 @@ pub(super) fn draw_home_card(
 
 /// The Reading stats card's subtitle as of `today`: today's time, else this
 /// week's. A summary from an earlier day or week counts for nothing there.
+#[cfg(test)]
 pub(super) fn stats_subtitle(
     summary: Option<&crate::stats::store::StatsSummary>,
     today: Option<crate::stats::Day>,
     l10n: L10n,
 ) -> String {
-    use crate::screens::stats::short_duration;
+    stats_subtitles(summary, today, Goal::default(), l10n).0
+}
+
+/// The Reading stats card's subtitle and its short form as of `today`: with a
+/// goal, today against it in the goal's measure (met, or under), else this
+/// week's amount in that measure; with no goal, today's time, else this
+/// week's. A summary from an earlier day or week counts for nothing there.
+/// A page goal with a summary that has no page counts yet (one from before
+/// pages were kept) shows the no-goal texts.
+pub(super) fn stats_subtitles(
+    summary: Option<&crate::stats::store::StatsSummary>,
+    today: Option<crate::stats::Day>,
+    goal: Goal,
+    l10n: L10n,
+) -> (String, String) {
+    use crate::screens::stats::{short_duration, short_pages};
     use crate::stats::Day;
-    let Some(summary) = summary else { return l10n.t("home-stats-none-yet").into_owned() };
+    let Some(summary) = summary else {
+        let text = l10n.t("home-stats-none-yet").into_owned();
+        return (text.clone(), text);
+    };
     let on = |date: &str, day: Option<Day>| day.is_some() && Day::parse(date) == day;
-    if on(&summary.date, today) && summary.today_secs > 0 {
-        let dur = short_duration(summary.today_secs, l10n);
-        l10n.fmt("home-stats-today", &[("duration", dur.into())])
-    } else if on(&summary.week_start, today.map(Day::monday)) && summary.week_secs > 0 {
-        let dur = short_duration(summary.week_secs, l10n);
-        l10n.fmt("home-stats-week", &[("duration", dur.into())])
-    } else {
-        l10n.t("home-stats-none-week").into_owned()
+    let read_today = on(&summary.date, today) && summary.today_secs > 0;
+    let read_week = on(&summary.week_start, today.map(Day::monday)) && summary.week_secs > 0;
+    let by_pages = goal.measure == Measure::Pages
+        && goal.target > 0
+        && (summary.today_pages.is_some() || summary.week_pages.is_some());
+    if goal.target == 0 || !by_pages && goal.measure == Measure::Pages {
+        let text = if read_today {
+            l10n.fmt("home-stats-today", &[("duration", short_duration(summary.today_secs, l10n).into())])
+        } else if read_week {
+            l10n.fmt("home-stats-week", &[("duration", short_duration(summary.week_secs, l10n).into())])
+        } else {
+            l10n.t("home-stats-none-week").into_owned()
+        };
+        return (text.clone(), text);
+    }
+    if read_today {
+        return goal_texts(summary, goal, l10n);
+    }
+    if read_week {
+        if by_pages {
+            // "1,000 pages this week" is too wide for a 6" Kindle upright:
+            // the short form counts in compact pages, "1,000p this week".
+            let pages = summary.week_pages.unwrap_or(0);
+            let week = |amount: String| l10n.fmt("home-stats-pages-week", &[("amount", amount.into())]);
+            let compact = l10n.fmt("stats-compact-pages", &[("pages", short_pages(pages, l10n).into())]);
+            return (week(pages_text(pages, l10n)), week(compact));
+        }
+        let text = l10n.fmt("home-stats-week", &[("duration", short_duration(summary.week_secs, l10n).into())]);
+        return (text.clone(), text);
+    }
+    let text = l10n.t("home-stats-none-week").into_owned();
+    (text.clone(), text)
+}
+
+fn pages_text(n: u64, l10n: L10n) -> String {
+    use crate::screens::stats::grouped;
+    l10n.fmt("stats-pages", &[("count", n.into()), ("formatted", grouped(n, l10n).into())])
+}
+
+fn goal_texts(summary: &crate::stats::store::StatsSummary, goal: Goal, l10n: L10n) -> (String, String) {
+    use crate::screens::stats::{grouped, short_duration, short_mins};
+    let met = |amount: String| {
+        (
+            l10n.fmt("home-stats-goal-met", &[("amount", amount.into())]),
+            l10n.t("home-stats-goal-met-short").into_owned(),
+        )
+    };
+    let today = crate::stats::Totals {
+        secs: summary.today_secs,
+        pages: summary.today_pages.unwrap_or(0),
+        ..Default::default()
+    };
+    match goal.measure {
+        Measure::Time => {
+            let done_mins = crate::stats::aggregate::mins(summary.today_secs);
+            if goal.met(&today) {
+                return met(short_duration(summary.today_secs, l10n));
+            }
+            let done = short_mins(done_mins, l10n);
+            let goal_dur = short_mins(goal.target, l10n);
+            let build = |id: &str| l10n.fmt(id, &[("done", done.clone().into()), ("goal", goal_dur.clone().into())]);
+            (build("home-stats-goal-min"), build("home-stats-goal-min-short"))
+        }
+        Measure::Pages => {
+            let done_pages = summary.today_pages.unwrap_or(0);
+            if goal.met(&today) {
+                return met(pages_text(done_pages, l10n));
+            }
+            let build = |id: &str| {
+                l10n.fmt(
+                    id,
+                    &[
+                        // The noun follows the goal: "1 / 50 pages today".
+                        ("count", goal.target.into()),
+                        ("done", grouped(done_pages, l10n).into()),
+                        ("goal", grouped(goal.target, l10n).into()),
+                    ],
+                )
+            };
+            (build("home-stats-goal-pages-today"), build("home-stats-goal-pages-short"))
+        }
     }
 }
 

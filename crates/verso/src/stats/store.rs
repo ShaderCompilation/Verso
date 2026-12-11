@@ -93,16 +93,19 @@ pub struct Books {
     pub books: BTreeMap<String, BookRecord>,
 }
 
-/// Home's reading time, as of `date`.
+/// Home's reading, as of `date`. The page counts are `None` in a file from
+/// before they were kept, so Home falls back to time until the next write.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StatsSummary {
     pub version: u32,
     pub date: String,
     pub today_secs: u64,
+    pub today_pages: Option<u64>,
     /// The Monday of `date`'s week.
     pub week_start: String,
     pub week_secs: u64,
+    pub week_pages: Option<u64>,
 }
 
 /// Serializes read-modify-write of the statistics files across threads.
@@ -487,7 +490,9 @@ impl Recorder {
         let mut summary = StatsSummary {
             version: VERSION,
             date: today.to_string(),
+            today_pages: Some(0),
             week_start: monday.to_string(),
+            week_pages: Some(0),
             ..Default::default()
         };
         let mut years = vec![monday.year(), today.year()];
@@ -503,8 +508,10 @@ impl Recorder {
                 let Some(day) = Day::parse(&session.date) else { continue };
                 if (monday..=today).contains(&day) {
                     summary.week_secs += session.secs;
+                    *summary.week_pages.as_mut().unwrap() += session.pages;
                     if day == today {
                         summary.today_secs += session.secs;
+                        *summary.today_pages.as_mut().unwrap() += session.pages;
                     }
                 }
             }
@@ -596,6 +603,14 @@ mod tests {
         first.write_derived().unwrap();
         let summary = read_summary(root).unwrap();
         assert_eq!((summary.today_secs, summary.week_secs), (160, 160));
+        // Pages are summed with the time (secs / 30 in the test sittings).
+        assert_eq!((summary.today_pages, summary.week_pages), (Some(5), Some(5)));
+        // A summary from before pages were kept reads as pages unknown.
+        let old_path = super::dir(root).join("summary.json");
+        let old = r#"{"version":1,"date":"2026-11-25","today_secs":160,"week_start":"2026-11-23","week_secs":160}"#;
+        std::fs::write(&old_path, old).unwrap();
+        let old = read_summary(root).unwrap();
+        assert_eq!((old.today_pages, old.week_pages), (None, None));
     }
 
     #[test]
@@ -666,6 +681,7 @@ mod tests {
         let summary = read_summary(root).unwrap();
         assert_eq!((summary.date.as_str(), summary.week_start.as_str()), ("2026-11-25", "2026-11-23"));
         assert_eq!((summary.today_secs, summary.week_secs), (40, 1039));
+        assert_eq!((summary.today_pages, summary.week_pages), (Some(1), Some(34)));
         // A sitting across New Year goes to both years' files. When the
         // second can't be written, the retry doesn't count the first twice.
         let new_year = [sitting(2, "2026-12-31", 86_300, 86_400, 100), sitting(3, "2027-01-01", 0, 50, 50)];

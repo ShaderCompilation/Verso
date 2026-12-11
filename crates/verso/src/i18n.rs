@@ -471,22 +471,39 @@ mod tests {
                         j += 1;
                     }
                     if bytes.get(j) == Some(&b'(') {
+                        // Every literal in the first argument is a key: the
+                        // `if`/`match` forms pick between literals before the
+                        // call (`l10n.t(if … { "a" } else { "b" })`).
+                        let mut depth = 1i32;
                         j += 1;
-                        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-                            j += 1;
-                        }
-                        if bytes.get(j) == Some(&b'"') {
-                            j += 1;
-                            let start = j;
-                            while j < bytes.len() && bytes[j] != b'"' && bytes[j] != b'\\' && bytes[j] != b'\n' {
-                                j += 1;
+                        while j < bytes.len() && depth > 0 {
+                            match bytes[j] {
+                                b'"' => {
+                                    let start = j + 1;
+                                    let mut k = start;
+                                    while k < bytes.len() && bytes[k] != b'"' && bytes[k] != b'\\' && bytes[k] != b'\n'
+                                    {
+                                        k += 1;
+                                    }
+                                    if bytes.get(k) == Some(&b'"') && k > start {
+                                        out.insert(src[start..k].to_owned());
+                                    }
+                                    j = k + 1;
+                                }
+                                b'(' => {
+                                    depth += 1;
+                                    j += 1;
+                                }
+                                b')' => {
+                                    depth -= 1;
+                                    j += 1;
+                                }
+                                b',' if depth == 1 => break,
+                                _ => j += 1,
                             }
-                            if bytes.get(j) == Some(&b'"') && j > start {
-                                out.insert(src[start..j].to_owned());
-                                i = j + 1;
-                                continue;
-                            }
                         }
+                        i = j;
+                        continue;
                     }
                 }
             }

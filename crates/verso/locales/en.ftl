@@ -1818,9 +1818,15 @@ stats-books-finished-count =
 stats-calendar-landscape-note = { $duration } · { $days }d
 stats-calendar-tap-hint = Tap a day for sessions
 stats-cell-hours-min = { $hours }h{ $minutes }
+stats-chart-daily = Daily reading
 stats-chart-days-read = { $days } read
 stats-chart-days-read-goal = { $days } read · { $goal } goal
+stats-chart-monthly = Monthly reading
+stats-chart-weekly = Weekly reading
+stats-chart-yearly = Yearly reading
+stats-chart-pages-goal = { $days } read · { $goal } pages goal
 stats-compact-min = { $minutes }m
+stats-compact-pages = { $pages }p
 stats-daily-goal-heading = Daily reading goal
 stats-daily-goal-label = Daily goal
 stats-day-empty = No reading recorded on this day.
@@ -1839,8 +1845,30 @@ stats-filter-finished = Finished
 stats-finished-date = Finished: { $date }
 stats-finished-on = Finished { $date }
 stats-first-read = First read: { $date }
+stats-goal-kind-pages = Pages
+stats-goal-kind-time = Time
 stats-goal-left = { $duration } left
 stats-goal-met = Goal met
+stats-goal-pages-label =
+    { $count ->
+        [one] { $formatted } page
+       *[other] { $formatted } pages
+    }
+stats-goal-pages-left =
+    { $count ->
+        [one] { $formatted } page left
+       *[other] { $formatted } pages left
+    }
+stats-goal-pages-pill =
+    { $count ->
+        [one] Goal: { $goal } page
+       *[other] Goal: { $goal } pages
+    }
+stats-goal-pages-today-progress =
+    { $count ->
+        [one] Today: { $done } / { $goal } page
+       *[other] Today: { $done } / { $goal } pages
+    }
 stats-goal-pill = Goal: { $goal }
 stats-goal-today-progress = Today: { $done } / { $goal }
 stats-group-by-book = Group by book
@@ -1881,6 +1909,7 @@ stats-sessions-count =
 stats-set-goal = Set goal
 stats-short-hours = { $hours }h
 stats-short-hours-min = { $hours }h { $minutes }m
+stats-short-kpages = { $thousands }k
 stats-span-all-time = All-time
 stats-span-month = Month
 stats-span-week = Week
@@ -2387,8 +2416,23 @@ home-open-library-prompt = Open a book from Library to start reading
 home-recent-heading = Recent books
 home-send-books = Send books over Wi-Fi
 home-start-reading = Start reading
+home-stats-goal-met = Goal met · { $amount } today
+home-stats-goal-met-short = Goal met today
+home-stats-goal-min = { $done } / { $goal } today
+home-stats-goal-min-short = { $done }/{ $goal }
+home-stats-goal-pages-short =
+    { $count ->
+        [one] { $done }/{ $goal } page
+       *[other] { $done }/{ $goal } pages
+    }
+home-stats-goal-pages-today =
+    { $count ->
+        [one] { $done } / { $goal } page today
+       *[other] { $done } / { $goal } pages today
+    }
 home-stats-none-week = None this week
 home-stats-none-yet = No reading yet
+home-stats-pages-week = { $amount } this week
 home-stats-today = { $duration } today
 home-stats-week = { $duration } this week
 home-title = Home

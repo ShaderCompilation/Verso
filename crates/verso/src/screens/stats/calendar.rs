@@ -12,12 +12,12 @@
 use std::borrow::Cow;
 
 use super::overview::{Sizes, period_label};
-use super::{compact, days, duration, line_h, long_date, pages, session_h, short_duration};
+use super::{compact, days, duration, line_h, long_date, pages, session_h, short_duration, short_pages};
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, TextStyle, Weight};
 use crate::i18n::L10n;
 use crate::stats::Day;
-use crate::stats::aggregate::{History, Period, shade};
+use crate::stats::aggregate::{Goal, History, Measure, Period, shade};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
@@ -199,7 +199,8 @@ impl Calendar {
     /// The day the landscape panel shows: the one tapped, else today in
     /// this month, else its last day read, else its first.
     pub(super) fn shown(&self, history: &History) -> Day {
-        let read = || history.calendar(self.month).days.iter().rev().find(|(_, secs)| *secs > 0).map(|&(d, _)| d);
+        let read =
+            || history.calendar(self.month).days.iter().rev().find(|(_, totals)| totals.secs > 0).map(|&(d, _)| d);
         let today = Some(history.today()).filter(|&d| self.month.contains(d));
         self.selected.or(today).or_else(read).unwrap_or(self.month.first)
     }
@@ -322,7 +323,7 @@ impl Calendar {
         None
     }
 
-    pub fn draw(&mut self, cx: &mut DrawCx, history: &History, goal: u32) {
+    pub fn draw(&mut self, cx: &mut DrawCx, history: &History, goal: Goal) {
         let t = cx.theme;
         let l10n = cx.l10n;
         self.sync(t, history);
@@ -349,10 +350,13 @@ impl Calendar {
         }
         let picked = if self.landscape { Some(self.shown(history)) } else { self.selected };
         let styles = CellStyles::new(t, self.landscape, self.compact);
-        for (&(day, secs), cell) in calendar.days.iter().zip(&cells[calendar.lead..]) {
+        let pages_goal = goal.measure == Measure::Pages && goal.target > 0;
+        for (&(day, totals), cell) in calendar.days.iter().zip(&cells[calendar.lead..]) {
             let state = CellState {
-                secs,
-                shade: shade(secs, goal),
+                secs: totals.secs,
+                pages: totals.pages,
+                pages_goal,
+                shade: shade(&totals, goal),
                 today: day == history.today(),
                 future: day > history.today(),
             };
@@ -488,11 +492,13 @@ impl CellStyles {
 }
 
 #[derive(Clone, Copy)]
-struct CellState {
-    secs: u64,
-    shade: u8,
-    today: bool,
-    future: bool,
+pub(super) struct CellState {
+    pub(super) secs: u64,
+    pub(super) pages: u64,
+    pub(super) pages_goal: bool,
+    pub(super) shade: u8,
+    pub(super) today: bool,
+    pub(super) future: bool,
 }
 
 /// One day: shaded by `shade`, its number over its time read (`35m`,
@@ -521,22 +527,29 @@ fn draw_cell(cx: &mut DrawCx, r: Rect, day: Day, s: CellState, picked: bool, z: 
         _ => z.day.gray(fg),
     };
     let (day_h, mins_h, gap) = (line_h(z.day), line_h(z.mins), t.mm(0.45));
-    let block = if s.secs > 0 { day_h + gap + mins_h } else { day_h };
+    let shows_value = s.secs > 0;
+    let block = if shows_value { day_h + gap + mins_h } else { day_h };
     let y = r.y + (r.h - block) / 2;
     cx.line(&number, style, Rect::new(r.x, y, r.w, day_h), HAlign::Center);
-    if s.secs > 0 {
-        cx.line(
-            &cell_time(s.secs, cx.l10n),
-            z.mins.gray(fg),
-            Rect::new(r.x, y + day_h + gap, r.w, mins_h),
-            HAlign::Center,
-        );
+    if shows_value {
+        let value = cell_value(&s, cx.l10n);
+        cx.line(&value, z.mins.gray(fg), Rect::new(r.x, y + day_h + gap, r.w, mins_h), HAlign::Center);
     }
     if s.today {
         let d = t.mm(1.1).max(2);
         let inset = t.mm(0.65);
         let dot = Rect::new(r.right() - inset - d, r.y + inset, d, d);
         cx.canvas.fill_rounded_rect(dot, d as f32 / 2.0, fg);
+    }
+}
+
+/// A read day's value: short pages under a page goal (`25p`, `0p`), else
+/// its time.
+pub(super) fn cell_value(s: &CellState, l10n: L10n) -> String {
+    if s.pages_goal {
+        l10n.fmt("stats-compact-pages", &[("pages", short_pages(s.pages, l10n).into())])
+    } else {
+        cell_time(s.secs, l10n)
     }
 }
 
@@ -701,6 +714,19 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui:
     let cell_text = line_h(z.day) + t.mm(0.45) + line_h(z.mins);
     let widest = text.width(&cell_time(10 * 3600 + 59 * 60, l10n), z.mins).max(text.width("30", z.day)).ceil() as i32;
     parts.push(Parts::new("Reading stats calendar day", panel, []).title(cells[0], widest).body(cells[0], cell_text));
+    // Under a page goal the cell shows short pages instead: the widest a
+    // day can carry, in the same cell.
+    let pages_widest = text
+        .width(&l10n.fmt("stats-compact-pages", &[("pages", super::short_pages(9_999, l10n).into())]), z.mins)
+        .max(
+            text.width(&l10n.fmt("stats-compact-pages", &[("pages", super::short_pages(10_000, l10n).into())]), z.mins),
+        )
+        .ceil() as i32;
+    parts.push(
+        Parts::new("Reading stats calendar day pages", panel, [])
+            .title(cells[0], pages_widest)
+            .body(cells[0], cell_text),
+    );
     let weekday = (0..7)
         .map(|i| {
             let name = if c.landscape && c.compact { weekday_initial(i, l10n) } else { weekday_short(i, l10n) };

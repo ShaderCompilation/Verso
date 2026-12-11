@@ -42,7 +42,7 @@ def seed_history(state, book_id):
     deleted, and one book was finished before statistics."""
     today = datetime.date.today()
     years, ids = {}, {}
-    week = today_secs = week_secs = 0
+    week = today_secs = week_secs = today_pages = week_pages = 0
     for back in range(500, -1, -1):
         day = today - datetime.timedelta(days=back)
         if back % 7 == 4 or (back * 7) % 11 == 3:
@@ -64,8 +64,10 @@ def seed_history(state, book_id):
             mins += 25
         if day >= today - datetime.timedelta(days=today.weekday()):
             week_secs += mins * 60
+            week_pages += mins * 2 // 3
         if back == 0:
             today_secs = mins * 60
+            today_pages = mins * 2 // 3
     for year, sessions in years.items():
         sim.write_json(state / 'stats' / f'{year}.json', {'version': 1, 'sessions': sessions})
     finished = (today - datetime.timedelta(days=40)).isoformat()
@@ -78,7 +80,9 @@ def seed_history(state, book_id):
     sim.write_json(state / 'books' / 'before.json', {'finished': True})
     monday = today - datetime.timedelta(days=today.weekday())
     sim.write_json(state / 'stats' / 'summary.json', {'version': 1, 'date': today.isoformat(), 'today_secs': today_secs,
-                                                     'week_start': monday.isoformat(), 'week_secs': week_secs})
+                                                     'today_pages': today_pages,
+                                                     'week_start': monday.isoformat(), 'week_secs': week_secs,
+                                                     'week_pages': week_pages})
     settings = sim.read_json(state / 'settings.json')
     sim.write_json(state / 'settings.json', sim.with_language({**settings, 'daily_reading_goal_mins': 30}))
 
@@ -137,20 +141,27 @@ def day_center(s, year, month, day):
 
 
 def goal_points(s):
-    """The Overview's Goal button, and the picker's + side once it opens."""
+    """The Overview's Goal button, the picker's Pages segment, and the
+    picker's + side once it opens. The picker is header, switch, stepper."""
     _, _, y, _, compact = body(s)
     pick = (lambda small, large: s.mm(small if compact else large))
     gap, seg_h = pick(1.6, 2.4), pick(7.2, 7.8)
-    kpi_cell = 2 * pick(1.5, 2.1) + line_h(s, 9.8 if compact else 11.0) + s.mm(0.45) + line_h(s, 6.5)
-    y += seg_h + gap + pick(7.6, 8.8) + gap + 2 * kpi_cell + gap + line_h(s, 7.5) + s.mm(1.5)
+    kpi_cell = 2 * pick(1.2, 2.1) + line_h(s, 9.8 if compact else 11.0) + s.mm(0.45) + line_h(s, 6.5)
+    y += seg_h + gap + pick(7.6, 8.8) + gap + 2 * kpi_cell + gap + line_h(s, 7.5) + s.mm(0.5 if compact else 1.5)
     width = s.w - 2 * s.mm(5)
     if s.w > s.h:
-        width = width * (53 if compact else 47) // 100
+        width = width * (55 if compact else 47) // 100
     right = s.mm(5) + width
-    picker_h = s.mm(6.8) + s.mm(1.1) + seg_h
-    button = (right - pick(20.0, 21.0) // 2, y + picker_h // 2)
-    more = (right - s.mm(16) // 2, y + s.mm(6.8) + s.mm(1.1) + seg_h // 2)
-    return button, more
+    inner = s.mm(0.8 if compact else 1.1)
+    picker_h = s.mm(6.8) + 2 * (inner + seg_h)
+    # Closed, the Goal pill is centred in the goal area; open, Done sits in
+    # the header row.
+    button = (right - pick(25.8, 26.5) // 2, y + picker_h // 2)
+    done = (right - s.mm(14) // 2, y + s.mm(6.8) // 2)
+    kinds_y = y + s.mm(6.8) + inner + seg_h // 2
+    pages = (s.mm(5) + width * 3 // 4, kinds_y)
+    more = (right - s.mm(16) // 2, y + s.mm(6.8) + 2 * (inner + seg_h) - seg_h // 2)
+    return button, pages, more, done
 
 
 def book_row_center(s, index):
@@ -178,13 +189,45 @@ def overview(books):
         seed_history(state, sim.read_json(state / 'library.json')['books'][0]['id'])
         stats = sim.tap(sim.stats_card_center(s.size, s.dpi))
         sim.run(OUT / f'home-{name}.png', [], state, books, size=(s.size, s.dpi))
+        # Home with a page goal (portrait only, as planned).
+        if orientation == 'portrait':
+            settings = sim.read_json(state / 'settings.json')
+            sim.write_json(
+                state / 'settings.json',
+                sim.with_language({**settings, 'daily_goal_kind': 'pages', 'daily_reading_goal_pages': 50}),
+            )
+            sim.run(OUT / f'home-pages-goal-{name}.png', [], state, books, size=(s.size, s.dpi))
+            sim.write_json(
+                state / 'settings.json',
+                sim.with_language({**settings, 'daily_reading_goal_mins': 30}),
+            )
         sim.run(OUT / f'overview-week-{name}.png', stats, state, books, size=(s.size, s.dpi))
         # The goal picker, stepped from 30 min to 1 h 15 min.
-        button, more = goal_points(s)
+        button, pages, more, done = goal_points(s)
         sim.run(OUT / f'overview-goal-{name}.png', [*stats, *sim.tap(button), *sim.tap(more) * 3], state, books,
                 size=(s.size, s.dpi))
+        # The picker on Pages, and Overview carrying a page goal.
+        sim.run(OUT / f'overview-goal-pages-{name}.png', [*stats, *sim.tap(button), *sim.tap(pages), *sim.tap(more) * 2],
+                state, books, size=(s.size, s.dpi))
+        sim.run(OUT / f'overview-pages-goal-{name}.png', [*stats, *sim.tap(button), *sim.tap(pages), *sim.tap(more) * 2,
+                *sim.tap(done)], state, books, size=(s.size, s.dpi))
         sim.run(OUT / f'overview-year-{name}.png', [*stats, *sim.tap(span_center(s, 2))], state, books,
                 size=(s.size, s.dpi))
+        # Overview's Year and November 2026 under a page goal (portrait).
+        if orientation == 'portrait':
+            settings = sim.read_json(state / 'settings.json')
+            sim.write_json(state / 'settings.json',
+                           sim.with_language({**settings, 'daily_goal_kind': 'pages',
+                                              'daily_reading_goal_pages': 50}))
+            sim.run(OUT / f'overview-year-pages-goal-{name}.png',
+                    [*stats, *sim.tap(span_center(s, 2))], state, books, size=(s.size, s.dpi))
+            today = datetime.date.today()
+            back = (today.year - 2026) * 12 + today.month - 11
+            calendar_pages = [*stats, *sim.tap(tab_center(s, 1)), *months_back(s, back)]
+            sim.run(OUT / f'calendar-pages-goal-{name}.png', calendar_pages, state, books,
+                    size=(s.size, s.dpi))
+            sim.write_json(state / 'settings.json',
+                           sim.with_language({**settings, 'daily_reading_goal_mins': 30}))
         # November 2026: six rows.
         today = datetime.date.today()
         back = (today.year - 2026) * 12 + today.month - 11
