@@ -536,6 +536,13 @@ fn a_tap_past_the_last_page_opens_the_sheet_with_undo_next_and_home() {
     assert!(matches!(r.take_leave(), Leave::Home));
     assert!(r.store.book("book").finished, "saved on close");
     drop(r);
+
+    // The user guide has no end sheet: forward on its last page does nothing.
+    let (mut r, _commands) = end_reader(name, 1, 0, BookState::default());
+    r.id = crate::guide::ID.into();
+    tap_side(&mut r, &theme, true, 0);
+    assert!(matches!(r.overlay, Overlay::None) && !r.finished);
+    drop(r);
     remove_store(name);
 }
 

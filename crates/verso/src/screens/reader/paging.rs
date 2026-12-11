@@ -19,7 +19,7 @@ pub(super) enum PageStatus {
 
 impl Reader {
     /// A page turn: one part or page back, or forward, or past the last
-    /// page, which opens the end-of-book sheet.
+    /// page, which opens the end-of-book sheet (but not in the user guide).
     pub(super) fn step(&mut self, step: isize, cx: &mut EventCx) {
         if let LayoutState::Finalizing { pending_step } = &mut self.layout {
             // Pages are known once the layout lands; "Laying out…" shows until then.
@@ -29,7 +29,10 @@ impl Reader {
             return;
         }
         if step > 0 && self.at_end() {
-            self.open_end(cx);
+            // The user guide is never finished, so it has no end sheet (`crate::guide`).
+            if !crate::guide::is(&self.id) {
+                self.open_end(cx);
+            }
         } else if let Some((page, part)) = self.neighbour(step > 0) {
             self.go_to_part(page, part, true, cx);
         }
