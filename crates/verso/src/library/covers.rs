@@ -401,6 +401,10 @@ fn resample<const C: usize>(src: &[u8], src_stride: usize, sw: u32, sh: u32, dw:
 pub(super) fn resample_rgba(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
     resample::<4>(src, sw as usize * 4, sw, sh, dw, dh)
 }
+/// `resample` for gray+alpha pixels interleaved, for the same reason.
+pub(super) fn resample_gray_alpha(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
+    resample::<2>(src, sw as usize * 2, sw, sh, dw, dh)
+}
 /// The small thumbnail: half of each side, each pixel the rounded mean of
 /// the 2 × 2 it covers.
 fn shrink(full: &CoverImage) -> CoverImage {

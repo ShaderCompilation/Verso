@@ -576,10 +576,10 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
     for (name, gray) in [("a.png", 7), ("b.png", 9)] {
         let path = cache.join(name);
         image::GrayImage::from_pixel(600, 800, image::Luma([gray])).save(&path)?;
-        ready.push(Ready { name: name.into(), path });
+        ready.push(Ready { name: name.into(), thumb: PathBuf::new(), path });
     }
     std::fs::write(cache.join("bad.png"), "not a png")?;
-    let bad = Ready { name: "bad.png".into(), path: cache.join("bad.png") };
+    let bad = Ready { name: "bad.png".into(), path: cache.join("bad.png"), thumb: PathBuf::new() };
     let shown = |books: &mut Books| match books.sleep_art(600, 800) {
         Some(SleepArt::Picture(sleep::Picture { image: covers::CoverImage::Gray(img), alpha: None }, _)) => {
             match img.as_raw()[..] {
@@ -635,7 +635,7 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
     // Present the InOrder table's last pick first, as a real sleep would,
     // so its pending name isn't written from under Selected.
     books.after_sleep_present();
-    let bad_b = Ready { name: "b.png".into(), path: bad.path.clone() };
+    let bad_b = Ready { name: "b.png".into(), path: bad.path.clone(), thumb: bad.thumb.clone() };
     for (setting, expected) in table {
         show_selected(&mut books, setting, &ready);
         books.reader = None;

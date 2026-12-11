@@ -505,7 +505,10 @@ mod tests {
 
     fn ready(names: &[&str]) -> Arc<sleep::Pictures> {
         Arc::new(sleep::Pictures {
-            ready: names.iter().map(|name| sleep::Ready { name: (*name).to_owned(), path: PathBuf::new() }).collect(),
+            ready: names
+                .iter()
+                .map(|name| sleep::Ready { name: (*name).to_owned(), path: PathBuf::new(), thumb: PathBuf::new() })
+                .collect(),
             skipped: 0,
         })
     }
@@ -818,7 +821,7 @@ mod tests {
             let many: Vec<String> = (0..40).map(|i| format!("picture-{i}.png")).collect();
             let names: Vec<&str> = many.iter().map(String::as_str).collect();
             let mut pictures = (*ready(&names)).clone();
-            pictures.ready.insert(0, sleep::Ready { name: long.into(), path: PathBuf::new() });
+            pictures.ready.insert(0, sleep::Ready { name: long.into(), path: PathBuf::new(), thumb: PathBuf::new() });
             picker.pictures = Arc::new(pictures);
             picker.reload(&t);
             draw(&mut picker, &t, screen);
