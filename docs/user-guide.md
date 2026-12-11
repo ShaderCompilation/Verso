@@ -1159,6 +1159,11 @@ screen**:
   with bars on two sides. Turn it on to enlarge the cover until it fills the
   screen. Covers seldom have the screen's shape, so a little of the cover's top
   and bottom, or of its sides, is cut off.
+- **Cover background:** the colour of the bars around a cover that doesn't
+  fill the screen, and of any transparent part of a cover: *White* or *Black*
+  (default). It applies whenever a cover shows, so it stays enabled with
+  **Show** set to *Pictures*. Right after a change, the next sleep may still
+  show the other colour while the new one is prepared.
 - **Pictures:** opens a page with the picture settings, **Order**, **Picture**,
   **Fit** and **Background**. The **Pictures** row shows the current choices in
   one line.
@@ -1170,10 +1175,14 @@ On the **Pictures** page:
   picture named by the **Picture** row.
 - **Picture:** the file name of the picture *Selected* shows, or *None* until
   one is picked. It is enabled only when **Show** is not *Book cover* and
-  **Order** is *Selected*. Tapping it opens a list of the pictures that are
-  ready, with a check mark on the chosen one. Tapping a name saves it and
-  returns to the **Pictures** page. Tapping the checked name returns without
-  changing anything.
+  **Order** is *Selected*. Tapping it opens a grid of the pictures that are
+  ready, each shown small with its file name under it, and a check mark on the
+  chosen one. The bars and transparent parts show in the **Background** you
+  chose, as they will at sleep. Tap the pager at the bottom to turn pages.
+  Tapping a picture saves it and returns to the **Pictures** page. Tapping the
+  checked picture returns without changing anything. A picture added a moment
+  ago can show as an empty frame until its small version is ready. Its name
+  is still there, and you can pick it.
 - **Fit:** *Fill* (default), which crops a picture to fill the screen, or
   *Fit*, which shows the whole picture.
 - **Background:** what shows through the transparent parts of a PNG, and in the
@@ -1181,7 +1190,7 @@ On the **Pictures** page:
   were on visible behind it in light or dark mode), *White* or *Black*.
 
 **Fit** and **Background** apply to the selected picture exactly as to the
-others. Choosing *Selected* does not open the picture list by itself. The
+others. Choosing *Selected* does not open the picture grid by itself. The
 **Picture** row is the way in.
 
 If the chosen file is deleted, renamed or damaged, the book cover shows
