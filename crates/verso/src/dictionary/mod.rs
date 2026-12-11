@@ -321,20 +321,28 @@ impl Probe {
     /// word first (the split knows it is a word; one more probe fetches its
     /// hits), then `spans` (`ContextWindow::spans`), answered from the
     /// same `memo` where the split already probed them. Each probe checks
-    /// `current()` once. Returns the matched units and its hits.
+    /// `current()` once. Returns the matched units and its hits. `split`
+    /// reports the split's own time and the probes it made (the `is_word`
+    /// closure's calls into `Index::find`), for the caller's debug line.
     fn find_span(
         &mut self,
         context: Option<&ContextWindow>,
         spans: &[(std::ops::Range<usize>, &str)],
         memo: &mut std::collections::HashMap<std::ops::Range<usize>, bool>,
         current: &impl Fn() -> bool,
+        split: &mut (std::time::Duration, usize),
     ) -> Result<Option<(std::ops::Range<usize>, Hits)>> {
         if let Some(context) = context {
+            let mut probes = 0;
             let mut is_word = |text: &str| -> Result<bool> {
                 ensure!(current(), "Lookup cancelled");
+                probes += 1;
                 Ok(!self.find(text, current)?.records.is_empty())
             };
-            if let Some(span) = context.split_span(memo, &mut is_word)?
+            let splitting = std::time::Instant::now();
+            let span = context.split_span(memo, &mut is_word)?;
+            *split = (splitting.elapsed(), probes);
+            if let Some(span) = span
                 && let Some(text) = context.text(span.clone())
             {
                 ensure!(current(), "Lookup cancelled");

@@ -498,6 +498,12 @@ fn cancellation_at_any_point_marks_no_errors() {
     let f = Fixture::new();
     install(&f.join("dictionaries/a.ifo"), "A", "other");
     install(&f.join("dictionaries/b.ifo"), "B", "thunder");
+    install_entries(
+        &f.join("dictionaries/c.ifo"),
+        "C",
+        &[("研究", "research"), ("研究生", "graduate student"), ("生命", "life")],
+        &[],
+    );
     let mut inner = inner(&f);
     // Cancel at the nth check, through index building, exact and forms, the
     // dictionary switches and every base-form candidate, until one completes.
@@ -518,6 +524,33 @@ fn cancellation_at_any_point_marks_no_errors() {
         }
         if let State::Definition { base_forms, .. } = state {
             assert!(base_forms.is_some(), "cancelled at check {n}");
+        }
+        assert!(inner.catalog.dictionaries.iter().all(|d| d.error.is_none()), "cancelled at check {n}");
+    }
+    // The same sweep through an all-Han window's split (dictionary C), which
+    // probes many spans per dictionary: cancelling during the split must
+    // likewise mark no dictionary failed.
+    let text: Vec<std::ops::Range<usize>> = (0..4).map(|i| i * "研".len()..(i + 1) * "研".len()).collect();
+    let context = ContextWindow { text: "研究生命".into(), units: text, anchor: 2 };
+    let query = context.text[context.units[context.anchor].clone()].to_owned();
+    for n in 0.. {
+        assert!(n < 5000, "the split lookup never completed");
+        let checks = Cell::new(0);
+        let current = || {
+            checks.set(checks.get() + 1);
+            checks.get() <= n
+        };
+        let mailbox = Arc::new(Mailbox {
+            result: Mutex::new(None),
+            ready: Condvar::new(),
+            session: Mutex::new(None),
+            latest: AtomicU64::new(0),
+            waker: Waker::new(|| {}),
+        });
+        let request = Request { id: 0, mailbox: mailbox.clone(), revision: 0 };
+        inner.lookup_session(&request, &query, "zh", Some(&context), &current);
+        if checks.get() <= n {
+            break;
         }
         assert!(inner.catalog.dictionaries.iter().all(|d| d.error.is_none()), "cancelled at check {n}");
     }

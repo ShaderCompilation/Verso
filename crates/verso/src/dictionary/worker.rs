@@ -2,12 +2,12 @@
 //! Discovery is lazy; edits and durable writes share the lookup command queue.
 //!
 //! A lookup probes, per dictionary in order, an all-Han window's split word
-//! first (bidirectional maximum matching, then today's spans from the same
-//! memo), then the context spans (longest covering or forward phrase,
-//! architecture.md §5 "Lookup"), then the tapped word alone: exact, base
-//! forms, and — as a second pass over the dictionaries that missed —
-//! compound parts. The first definition found is published at once; the
-//! rest follow without replacing it.
+//! first (bidirectional maximum matching), then the context spans (longest
+//! covering or forward phrase; architecture.md §5 "Lookup"), answered from
+//! the same memo, then the tapped word alone: exact, base forms, and — as a
+//! second pass over the dictionaries that missed — compound parts. The
+//! first definition found is published at once; the rest follow without
+//! replacing it.
 //!
 //! Deleting a native dictionary (`Command::Delete`, for the web app and the
 //! Kindle screen) also runs here: rescan to close its handles, remove the
@@ -599,9 +599,9 @@ impl Inner {
     ///
     /// With a `context` whose selected unit is the query, each dictionary
     /// first tries the longer spans around it: in an all-Han window its split
-    /// word (`ContextWindow::split_span`) before `ContextWindow::spans`,
-    /// longest first, answered from one memo per dictionary; then the query
-    /// alone with base forms and parts.
+    /// word (`ContextWindow::split_span`), then `ContextWindow::spans`,
+    /// longest first, both answered from one memo per dictionary; then the
+    /// query alone with base forms and parts.
     fn lookup_session(
         &mut self,
         request: &Request,
@@ -705,10 +705,10 @@ impl Inner {
                             return Ok((hits?, None));
                         }
                         let mut memo: std::collections::HashMap<std::ops::Range<usize>, bool> = Default::default();
-                        let splitting = Instant::now();
-                        let span_match = probe.find_span(context, &spans, &mut memo, &progress)?;
+                        let mut split = (std::time::Duration::ZERO, 0);
+                        let span_match = probe.find_span(context, &spans, &mut memo, &progress, &mut split)?;
                         if context.is_some_and(|c| c.han_only()) {
-                            log::debug!("dictionary split checked: {:?}, {} probes", splitting.elapsed(), memo.len());
+                            log::debug!("dictionary split checked: {:?}, {} probes", split.0, split.1);
                         }
                         if let Some((span, hits)) = span_match {
                             return Ok((hits, Some(span)));
