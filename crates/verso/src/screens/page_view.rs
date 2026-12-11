@@ -1,5 +1,5 @@
 //! The Page view sheet for PDFs: view, crop and contrast, in place of the
-//! text sheet. A comic's sheet also offers Panels and its reading
+//! text sheet. A comic's sheet also offers Grid, Panels and its reading
 //! direction. The page stays visible above it.
 use std::borrow::Cow;
 use std::time::Instant;
@@ -19,7 +19,15 @@ pub enum PageViewEvent {
     Changed,
 }
 
-const VIEWS: [View; 3] = [View::Page, View::Width, View::Columns];
+/// The views a sheet offers, in segment order; a comic's adds Grid, and
+/// its Panels segment comes after them.
+fn views_for(comic: bool) -> &'static [View] {
+    if comic {
+        &[View::Page, View::Width, View::Columns, View::Grid]
+    } else {
+        &[View::Page, View::Width, View::Columns]
+    }
+}
 
 fn rows(l10n: L10n) -> [Cow<'static, str>; 3] {
     [l10n.t("page-view-view"), l10n.t("page-view-crop"), l10n.t("page-view-contrast")]
@@ -30,6 +38,7 @@ fn direction_row(l10n: L10n) -> Cow<'static, str> {
 fn views(l10n: L10n, comic: bool) -> Vec<Cow<'static, str>> {
     let mut labels = vec![l10n.t("page-view-page"), l10n.t("page-view-width"), l10n.t("page-view-columns")];
     if comic {
+        labels.push(l10n.t("page-view-grid"));
         labels.push(l10n.t("page-view-panels"));
     }
     labels
@@ -42,6 +51,8 @@ pub struct PageViewSheet {
     /// A comic sheet's fourth row: the Right to left switch.
     direction_row: Option<Rect>,
     view: Segmented,
+    /// The views the segments before Panels stand for.
+    views: &'static [View],
     crop: Toggle,
     contrast: Stepper,
     direction: Option<Toggle>,
@@ -52,7 +63,7 @@ impl PageViewSheet {
     pub const HEIGHT_MM: f32 = 13.0 + 3.0 * ROW_MM + 6.0;
     pub const COMIC_HEIGHT_MM: f32 = 13.0 + 4.0 * ROW_MM + 6.0;
 
-    /// `comic`: the sheet also offers Panels, the fourth segment, and the
+    /// `comic`: the sheet also offers Grid and Panels, the last segments, and the
     /// Right to left switch. The toggle is on when the book reads right to
     /// left (the saved override, else ComicInfo's direction).
     pub fn new(t: &Theme, screen: Rect, pdf: &PdfView, comic: bool, comic_rtl: bool, l10n: L10n) -> Self {
@@ -69,8 +80,9 @@ impl PageViewSheet {
         let label_refs: Vec<&str> = labels.iter().map(|l| l.as_ref()).collect();
         // Panels is its own segment for comics; the underlying view is the
         // one it returns to.
+        let views = views_for(comic);
         let selected =
-            if comic && pdf.panels { VIEWS.len() } else { VIEWS.iter().position(|&v| v == pdf.view).unwrap_or(0) };
+            if comic && pdf.panels { views.len() } else { views.iter().position(|&v| v == pdf.view).unwrap_or(0) };
         let mut view = Segmented::texts(&label_refs, selected);
         view.place(control(rows[0]));
         let mut crop = Toggle::new(pdf.crop);
@@ -84,7 +96,7 @@ impl PageViewSheet {
             toggle.place(screen.w - t.margin, r.center().y, t);
             toggle
         });
-        let mut s = Self { sheet, rows, direction_row, view, crop, contrast, direction };
+        let mut s = Self { sheet, rows, direction_row, view, views, crop, contrast, direction };
         s.sync(pdf);
         s
     }
@@ -127,10 +139,10 @@ impl PageViewSheet {
         }
         let before = pdf.clone();
         if let Some(i) = self.view.on_gesture(g) {
-            // The Panels segment (past the three views) turns Panels on and
-            // keeps the underlying view; another segment clears it.
-            if i < VIEWS.len() {
-                pdf.view = VIEWS[i];
+            // The Panels segment (past the views) turns Panels on and keeps
+            // the underlying view; another segment clears it.
+            if let Some(&view) = self.views.get(i) {
+                pdf.view = view;
                 pdf.panels = false;
             } else {
                 pdf.panels = true;
@@ -163,7 +175,7 @@ impl PageViewSheet {
 }
 
 /// The sheet's rows, for `screens/fit_tests.rs`: a PDF's three segments and
-/// a comic's four (Panels selected, Right to left on from ComicInfo).
+/// a comic's five (Panels selected, Right to left on from ComicInfo).
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
     let plain = PageViewSheet::new(t, screen, &PdfView::default(), false, false, l10n);
@@ -221,14 +233,19 @@ mod tests {
         // Width underneath, Panels off: the Width segment is selected.
         let mut pdf = PdfView { view: View::Width, ..PdfView::default() };
         let mut s = PageViewSheet::new(&t, Rect::new(0, 0, 600, 800), &pdf, true, false, L10n::default());
-        assert_eq!(s.view.segments().count(), 4);
+        assert_eq!(s.view.segments().count(), 5);
         assert_eq!(s.view.selected, 1);
-        // Panels on: the underlying view stays, and the fourth segment is
+        // Panels on: the underlying view stays, and the last segment is
         // the selected one.
-        let panels = s.view.segments().nth(3).unwrap().center();
+        let panels = s.view.segments().nth(4).unwrap().center();
         assert!(matches!(tap(&mut s, &mut pdf, panels), Some(PageViewEvent::Changed)));
         assert_eq!((pdf.panels, pdf.view), (true, View::Width));
-        assert_eq!(s.view.selected, 3);
+        assert_eq!(s.view.selected, 4);
+        // Grid, a comic's fourth view, clears Panels like any view.
+        let grid = s.view.segments().nth(3).unwrap().center();
+        assert!(matches!(tap(&mut s, &mut pdf, grid), Some(PageViewEvent::Changed)));
+        assert_eq!((pdf.panels, pdf.view), (false, View::Grid));
+        tap(&mut s, &mut pdf, panels);
         // Another segment clears Panels and sets the view.
         let page = s.view.segments().next().unwrap().center();
         assert!(matches!(tap(&mut s, &mut pdf, page), Some(PageViewEvent::Changed)));
@@ -236,7 +253,7 @@ mod tests {
         // Reopening with Panels on selects the Panels segment.
         let pdf = PdfView { view: View::Columns, panels: true, ..PdfView::default() };
         let s = PageViewSheet::new(&t, Rect::new(0, 0, 600, 800), &pdf, true, false, L10n::default());
-        assert_eq!(s.view.selected, 3);
+        assert_eq!(s.view.selected, 4);
     }
 
     #[test]

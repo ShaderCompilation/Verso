@@ -33,6 +33,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
             offset: None,
             images: false,
             panels: false,
+            grid: false,
             part_at: None,
             annotation_revision: 0,
             contrast: 0,

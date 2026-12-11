@@ -79,6 +79,10 @@ impl Reader {
     pub(super) fn panels_on(&self) -> bool {
         self.kind() == BookKind::Comic && self.pdf.as_ref().is_some_and(|v| v.panels)
     }
+    /// Whether pages show as Grid quarters: Grid view with Panels off.
+    pub(super) fn grid_on(&self) -> bool {
+        !self.panels_on() && self.pdf.as_ref().is_some_and(|v| v.view == pdf::View::Grid)
+    }
     /// A PDF's Page view sheet, in place of the text sheet. A comic's sheet
     /// also offers Panels and the Right to left switch (on from ComicInfo
     /// unless the saved view overrides it).
@@ -103,11 +107,20 @@ impl Reader {
     pub(super) fn pdf_changed(&mut self, view: PdfView) {
         let contrast_only =
             self.pdf.as_ref().is_some_and(|old| *old == PdfView { contrast: old.contrast, ..view.clone() });
-        // Switching Panels or direction re-anchors to the page's first
-        // part: a Width part 2 must not land on panel 2. (A page drawn in
-        // the other mode that lands after this is caught in `display`.)
-        if self.pdf.as_ref().is_some_and(|old| old.panels != view.panels || old.direction != view.direction) {
+        // Switching Panels, Grid or direction re-anchors to the page's
+        // first part: a Width part 2 must not land on panel 2 or the third
+        // quarter. (A page drawn in the other mode that lands after this is
+        // caught in `display`.)
+        let grid = |v: &PdfView| v.view == pdf::View::Grid;
+        if self
+            .pdf
+            .as_ref()
+            .is_some_and(|old| old.panels != view.panels || old.direction != view.direction || grid(old) != grid(&view))
+        {
             self.anchor = pdf::position(self.target, 0);
+        }
+        if view.view != pdf::View::Grid {
+            self.grid_return = None;
         }
         self.saved_pdf = Some(view.clone());
         self.persistence.save_pdf_view(view.clone());

@@ -59,6 +59,7 @@ fn test_page(generation: u64, number: usize) -> Arc<Page> {
         offset: None,
         images: false,
         panels: false,
+        grid: false,
         part_at: None,
         annotation_revision: 0,
         contrast: 0,

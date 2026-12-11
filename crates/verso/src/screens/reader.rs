@@ -189,6 +189,9 @@ pub struct Reader {
     next_panel: u64,
     /// The current touch was a comic long-press: its lift is spent.
     panel_touch: bool,
+    /// A long-press on a comic page without panels switched to Grid from
+    /// this view; the next long-press outside Panels goes back to it.
+    grid_return: Option<crate::document::pdf::View>,
     /// Temporary mid-page reading mark (margin dot), auto-cleared on page turn.
     reading_mark: reading_mark::ReadingMarkState,
     /// The bookmark mark changed over the bare page: the next draw updates
@@ -514,6 +517,7 @@ impl Reader {
             panel_pending: None,
             next_panel: 0,
             panel_touch: false,
+            grid_return: None,
             reading_mark: reading_mark::ReadingMarkState::default(),
             offer: offer::Check::default(),
             sync: server_sync::State::default(),

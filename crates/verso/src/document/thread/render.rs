@@ -139,6 +139,7 @@ pub(super) fn render(
         offset: info.offset,
         images: info.has_images,
         panels: info.panels,
+        grid: info.grid,
         part_at,
         annotation_revision: revision,
         contrast,

@@ -123,8 +123,8 @@ pub enum Command {
     Link(LinkRequest),
     /// Decodes an image for the viewer; replies with `Reply::Image`.
     Image(ImageRequest),
-    /// Which detected panel of a comic page a long-press landed on;
-    /// replies with `Reply::Panel`.
+    /// Where a long-press on a comic page zooms (its panel, else its Grid
+    /// quarter); replies with `Reply::Panel`.
     Panel(PanelRequest),
     /// The page holding `position`; replies with `Reply::Located`.
     Locate {
@@ -238,11 +238,11 @@ pub enum Reply {
         request: ImageRequest,
         result: Result<ViewerImage, String>,
     },
-    /// The panel under a long-press (`panel`: its index on the page, or
-    /// None when the page has no panels).
+    /// Where a long-press zooms: the panel under it, the Grid quarter on a
+    /// page without panels, or None when it was off the page.
     Panel {
         request: PanelRequest,
-        panel: Option<usize>,
+        zoom: Option<pdf::Zoom>,
     },
     Opening {
         request: OpeningRequest,
@@ -805,8 +805,8 @@ impl EngineLoop {
                 if request.generation == self.generation
                     && let Some(Book::Pdf(d)) = &mut self.doc
                 {
-                    let panel = d.panel_at_screen(request.page, request.part, request.at);
-                    self.out.send(Reply::Panel { request, panel });
+                    let zoom = d.zoom_at_screen(request.page, request.part, request.at);
+                    self.out.send(Reply::Panel { request, zoom });
                 }
             }
             Command::Locate { request, position } => {

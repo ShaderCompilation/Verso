@@ -21,7 +21,8 @@ PAGE_VIEW = S.tap(782, 1584)
 def sheet_point(row, segment=None, segments=3, comic=False):
     """Row `row` of the Page view sheet (View, Crop margins, Contrast, and
     Right to left last for a comic); for the View row, `segment` is
-    0..segments-1 (Page, Width, Columns, and Panels last for a comic).
+    0..segments-1 (Page, Width, Columns, and Grid and Panels last for a
+    comic).
     Sizes from `screens/page_view.rs`."""
     height = S.mm(13.0 + (4 if comic else 3) * 11.5 + 6.0)
     y = S.h - height + S.mm(13.0) + row * S.mm(11.5) + S.mm(11.5) // 2
@@ -80,9 +81,21 @@ SCENES = {
     'comic-menu': ('comic.cbz', {}, MENU),
     # Panels: a fixture page's first panel, then one stepped in (the second
     # of the 3x3 grid) and the sheet with Panels selected.
-    'comic-panels': ('panels.cbz', {}, view(3, 4, comic=True)),
-    'comic-panel-zoom': ('panels.cbz', {}, [*view(3, 4, comic=True), *NEXT]),
-    'comic-panels-sheet': ('panels.cbz', {}, [*view(3, 4, comic=True), *MENU, *PAGE_VIEW]),
+    'comic-panels': ('panels.cbz', {}, view(4, 5, comic=True)),
+    'comic-panel-zoom': ('panels.cbz', {}, [*view(4, 5, comic=True), *NEXT]),
+    'comic-panels-sheet': ('panels.cbz', {}, [*view(4, 5, comic=True), *MENU, *PAGE_VIEW]),
+    # Grid: page 2's first quarter, the next one across, and the sheet.
+    'comic-grid': ('comic.cbz', {}, [*NEXT, *view(3, 5, comic=True)]),
+    'comic-grid-step': ('comic.cbz', {}, [*NEXT, *view(3, 5, comic=True), *NEXT]),
+    'comic-grid-sheet': ('comic.cbz', {}, [*NEXT, *view(3, 5, comic=True), *MENU, *PAGE_VIEW]),
+    # A long-press on the splash page (no panels) zooms into the pressed
+    # quarter, bottom right, and a second one goes back to Page.
+    'comic-grid-long-press': ('panels.cbz', {}, [*NEXT, *NEXT, *NEXT, *S.long_press(S.w * 0.8, S.h * 0.8)]),
+    'comic-grid-long-press-back': (
+        'panels.cbz',
+        {},
+        [*NEXT, *NEXT, *NEXT, *S.long_press(S.w * 0.8, S.h * 0.8), *S.long_press(S.w / 2, S.h / 2)],
+    ),
     # The comic sheet's Right to left switch turned on.
     'comic-rtl-sheet': ('panels.cbz', {}, [*MENU, *PAGE_VIEW, *sheet_point(3, comic=True)]),
 }

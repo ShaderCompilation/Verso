@@ -11,7 +11,9 @@
 //! - **Views and parts:** `Page` fits the cropped page in the viewport;
 //!   `Width` fits its width and slices it into screen-high parts that
 //!   overlap a little, the last one aligned to the bottom; `Columns` does
-//!   that for the left half, then the right. With `panels` on (comics
+//!   that for the left half, then the right; `Grid` shows the page in
+//!   four overlapping quarters, row by row ([`grid_cells`]), a fixed zoom
+//!   for comics where panel detection fails. With `panels` on (comics
 //!   only), each part is one detected panel ([`panels`]), zoomed into the
 //!   viewport and capped at [`MAX_PANEL_ZOOM`] times the whole-page scale;
 //!   a page without panels is one `Page` part. See [`page_parts`].
@@ -85,6 +87,9 @@ const KEEP_WHOLE: f32 = 0.97;
 /// How much consecutive parts of a page overlap, as a share of the viewport
 /// height: about two lines.
 const OVERLAP: f32 = 0.03;
+/// How much Grid quarters overlap, as a share of the cropped page, so art
+/// or a balloon on a seam shows whole in one of them.
+pub const GRID_OVERLAP: f32 = 0.08;
 /// Search stops after this many hits, like crengine's.
 const SEARCH_MAX_HITS: usize = 500;
 /// Quads read per page per search; more hits on one page are dropped.
@@ -107,10 +112,21 @@ pub enum View {
     Width,
     /// Two columns, each fit to the width: the left one, then the right.
     Columns,
+    /// The page in quarters that overlap by [`GRID_OVERLAP`], each fit
+    /// inside the viewport, read row by row (comics only in the sheet).
+    Grid,
     /// A value written by a newer build: reads as [`View::Page`], so an old
     /// build keeps the book's place instead of moving its file aside.
     #[serde(other)]
     Unknown,
+}
+
+/// Where a long-press on a comic zooms: a detected panel, or on a page
+/// without panels the Grid quarter under it (indexes in reading order).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zoom {
+    Panel(usize),
+    Quarter(usize),
 }
 
 /// A box on a page, as fractions of its width and height.
@@ -285,6 +301,16 @@ pub fn page_parts(
             vec![Part { scale, src, at: Point::new((vw - w) / 2, (vh - h) / 2) }]
         }
         View::Width => slices(x0, y0, bw, bh, (vw, vh)),
+        View::Grid => grid_cells(b, rtl)
+            .iter()
+            .map(|c| {
+                let (cx0, cy0, cw, ch) = (c.left * pw, c.top * ph, (c.right - c.left) * pw, (c.bottom - c.top) * ph);
+                let scale = (vw as f32 / cw).min(vh as f32 / ch);
+                let (w, h) = (round(cw * scale).clamp(1, vw), round(ch * scale).clamp(1, vh));
+                let src = Rect::new(round(cx0 * scale), round(cy0 * scale), w, h);
+                Part { scale, src, at: Point::new((vw - w) / 2, (vh - h) / 2) }
+            })
+            .collect(),
         View::Columns => {
             let halves = if rtl {
                 [(x0 + bw / 2.0, bw / 2.0), (x0, bw / 2.0)]
@@ -298,6 +324,30 @@ pub fn page_parts(
             parts
         }
     }
+}
+
+/// The Grid quarters of the cropped page `b`, in reading order: the top
+/// row, then the bottom one, each left to right (right to left when
+/// `rtl`). Each is a little over half the box each way, so neighbours
+/// overlap by [`GRID_OVERLAP`].
+pub fn grid_cells(b: CropBox, rtl: bool) -> [CropBox; 4] {
+    let (w, h) = ((b.right - b.left) * (1.0 + GRID_OVERLAP) / 2.0, (b.bottom - b.top) * (1.0 + GRID_OVERLAP) / 2.0);
+    let cell = |col: usize, row: usize| {
+        let left = if col == 0 { b.left } else { b.right - w };
+        let top = if row == 0 { b.top } else { b.bottom - h };
+        CropBox { left, top, right: left + w, bottom: top + h }
+    };
+    let cols = if rtl { [1, 0] } else { [0, 1] };
+    [cell(cols[0], 0), cell(cols[1], 0), cell(cols[0], 1), cell(cols[1], 1)]
+}
+
+/// The index of the Grid quarter of the cropped page `b` holding `point`
+/// (fractions of the page): the one whose half of the box it is in, so a
+/// point in an overlap goes to the nearer quarter.
+fn grid_cell_at(b: CropBox, (x, y): (f32, f32), rtl: bool) -> usize {
+    let right = x >= (b.left + b.right) / 2.0;
+    let bottom = y >= (b.top + b.bottom) / 2.0;
+    usize::from(right != rtl) + 2 * usize::from(bottom)
 }
 
 /// Upper bound on vertical slices for one page (or column), so a malformed
@@ -1026,7 +1076,9 @@ impl PdfDocument {
     /// as the page's first. Switching Panels or direction resets to the
     /// page's first part, so a Width part 2 never lands on panel 2.
     pub fn set_view(&mut self, mut view: PdfView) {
-        let panels_changed = view.panels != self.view.panels || view.direction != self.view.direction;
+        let grid = |v: &PdfView| v.view == View::Grid;
+        let panels_changed =
+            view.panels != self.view.panels || view.direction != self.view.direction || grid(&view) != grid(&self.view);
         if view.boxes.is_none_or(|c| c.pages != self.pages) {
             view.boxes = self.view.boxes;
         }
@@ -1126,10 +1178,15 @@ impl PdfDocument {
     /// as off, and Page, Width and Columns never detect.
     pub fn parts(&mut self, page: usize) -> Result<Vec<Part>> {
         let size = self.size(page)?;
-        let crop = if self.view.crop { self.view.boxes.and_then(|c| c.for_page(page)) } else { None };
+        let crop = self.crop(page);
         let rtl = self.rtl();
         let panels = if self.view.panels && self.comic { self.panels(page, rtl) } else { Vec::new() };
         Ok(page_parts(size, crop, self.view.view, &panels, rtl, (self.viewport.w, self.viewport.h)))
+    }
+
+    /// Page `page`'s crop box when Crop margins is on.
+    fn crop(&self, page: usize) -> Option<CropBox> {
+        if self.view.crop { self.view.boxes.and_then(|c| c.for_page(page)) } else { None }
     }
 
     /// Moves to part `part` of page `page` (both clamped);
@@ -1196,12 +1253,13 @@ impl PdfDocument {
         Some((self.viewport.x + part.at.x, self.viewport.y + part.at.y, part.src, part.scale))
     }
 
-    /// The index of the panel a long-press at screen point `at` landed on,
-    /// on part `part` of page `page` as shown: mapped back through the
-    /// viewport offset and the part's `at`, `src` and scale (the inverse
-    /// of `hit_rects`). The nearest panel when the point is in a gutter;
-    /// None when the page has no panels, or the press is off the page.
-    pub fn panel_at_screen(&mut self, page: usize, part: usize, at: Point) -> Option<usize> {
+    /// Where a long-press at screen point `at` zooms, on part `part` of
+    /// page `page` as shown: mapped back through the viewport offset and
+    /// the part's `at`, `src` and scale (the inverse of `hit_rects`). The
+    /// panel under it (the nearest when the point is in a gutter), else,
+    /// on a page without panels, the Grid quarter under it. None when the
+    /// press is off the page.
+    pub fn zoom_at_screen(&mut self, page: usize, part: usize, at: Point) -> Option<Zoom> {
         let parts = self.parts(page).ok()?;
         let part = parts.get(part).or_else(|| parts.first())?;
         let drawn = Rect::new(self.viewport.x + part.at.x, self.viewport.y + part.at.y, part.src.w, part.src.h);
@@ -1214,7 +1272,12 @@ impl PdfDocument {
             (part.src.y as f32 + (at.y - drawn.y) as f32) / part.scale / ph,
         );
         let rtl = self.rtl();
-        self.panel_at(page, point, rtl)
+        if let Some(panel) = self.panel_at(page, point, rtl) {
+            return Some(Zoom::Panel(panel));
+        }
+        let whole = CropBox { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 };
+        let b = self.crop(page).filter(|b| b.valid()).unwrap_or(whole);
+        Some(Zoom::Quarter(grid_cell_at(b, point, rtl)))
     }
 
     /// `dark`: a comic's part is drawn pre-flipped, so the screen shows it
@@ -1371,6 +1434,7 @@ impl Document for PdfDocument {
             offset: None,
             has_images: self.images.get(&self.page).copied().unwrap_or(false),
             panels: self.view.panels && self.comic,
+            grid: self.view.view == View::Grid && !(self.view.panels && self.comic),
             links: Vec::new(),
             images: Vec::new(),
         })
@@ -1654,6 +1718,40 @@ mod tests {
         let scale: f32 = 1072.0 / (0.4 * 612.0);
         assert!(right.iter().all(|p| p.src.x == (306.0 * scale).round() as i32), "right half first");
         assert!(left.iter().all(|p| p.src.x == (61.2 * scale).round() as i32), "then the left half");
+
+        // Grid: four quarters of the cropped page, row by row, each fit
+        // inside and centred, about twice Page view's zoom.
+        let cells = grid_cells(b, false);
+        let grid = page_parts(LETTER, Some(b), View::Grid, &[], false, portrait);
+        assert_eq!(grid.len(), 4);
+        for (part, c) in grid.iter().zip(&cells) {
+            assert!(part.src.w <= 1072 && part.src.h <= 1300, "{part:?}");
+            assert_eq!(part.at, Point::new((1072 - part.src.w) / 2, (1300 - part.src.h) / 2), "{part:?} centred");
+            assert_eq!(part.src.x, (c.left * LETTER.0 * part.scale).round() as i32);
+            assert_eq!(part.src.y, (c.top * LETTER.1 * part.scale).round() as i32);
+            assert!(part.scale > 1.8 * page.scale, "{part:?} zooms in");
+        }
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
+        let [tl, tr, bl, br] = cells;
+        assert!(near(tl.left, b.left) && near(tl.top, b.top) && near(tr.right, b.right) && near(tr.top, b.top));
+        assert!(
+            near(bl.left, b.left) && near(bl.bottom, b.bottom) && near(br.right, b.right) && near(br.bottom, b.bottom)
+        );
+        // Neighbours overlap by GRID_OVERLAP of the box, across and down.
+        assert!(near(tl.right - tr.left, GRID_OVERLAP * (b.right - b.left)));
+        assert!(near(tl.bottom - bl.top, GRID_OVERLAP * (b.bottom - b.top)));
+        // Right to left: the right quarter of each row first.
+        assert_eq!(grid_cells(b, true), [tr, tl, br, bl]);
+        // A point maps to the quarter whose half of the box it is in, also
+        // inside an overlap.
+        for rtl in [false, true] {
+            for (i, c) in grid_cells(b, rtl).iter().enumerate() {
+                let centre = ((c.left + c.right) / 2.0, (c.top + c.bottom) / 2.0);
+                assert_eq!(grid_cell_at(b, centre, rtl), i, "quarter {i}, rtl {rtl}");
+            }
+        }
+        let mid = (b.left + b.right) / 2.0;
+        assert_eq!(grid_cell_at(b, (mid - 0.01, b.top), false), 0, "left of the middle, in the overlap");
     }
 
     #[test]
@@ -1750,12 +1848,12 @@ mod tests {
         };
         for (i, b) in boxes.iter().enumerate() {
             let (fx, fy) = centre(b);
-            assert_eq!(d.panel_at_screen(0, 0, on(fx, fy)), Some(i), "screen panel {i}");
+            assert_eq!(d.zoom_at_screen(0, 0, on(fx, fy)), Some(Zoom::Panel(i)), "screen panel {i}");
         }
         // A gutter point on screen still picks the nearest panel.
-        assert_eq!(d.panel_at_screen(0, 0, on(gutter, gy)), Some(1));
+        assert_eq!(d.zoom_at_screen(0, 0, on(gutter, gy)), Some(Zoom::Panel(1)));
         // Off the drawn part (in the bars' margin) is none.
-        assert_eq!(d.panel_at_screen(0, 0, Point::new(0, 0)), None);
+        assert_eq!(d.zoom_at_screen(0, 0, Point::new(0, 0)), None);
         // Width parts map through their own slice too.
         d.set_view(PdfView { view: View::Width, ..d.view().clone() });
         let parts = d.parts(0).unwrap();
@@ -1767,7 +1865,15 @@ mod tests {
             drawn.x + (fx * d.size(0).unwrap().0 * part.scale - part.src.x as f32) as i32,
             drawn.y + (fy * d.size(0).unwrap().1 * part.scale - part.src.y as f32) as i32,
         );
-        assert_eq!(d.panel_at_screen(0, last, p), Some(8), "the last Width part");
+        assert_eq!(d.zoom_at_screen(0, last, p), Some(Zoom::Panel(8)), "the last Width part");
+        // The splash page has no panels: a press zooms to the Grid quarter
+        // under it instead.
+        let part = d.parts(3).unwrap()[0];
+        let drawn = Rect::new(d.viewport.x + part.at.x, d.viewport.y + part.at.y, part.src.w, part.src.h);
+        let top_right = Point::new(drawn.right() - drawn.w / 5, drawn.y + drawn.h / 5);
+        let bottom_left = Point::new(drawn.x + drawn.w / 5, drawn.bottom() - drawn.h / 5);
+        assert_eq!(d.zoom_at_screen(3, 0, top_right), Some(Zoom::Quarter(1)));
+        assert_eq!(d.zoom_at_screen(3, 0, bottom_left), Some(Zoom::Quarter(2)));
     }
 
     #[test]

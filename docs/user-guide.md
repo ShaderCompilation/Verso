@@ -385,7 +385,7 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   or jumping to another page keeps it, so you can come back to it. It clears
   on its own when you turn a page. You can turn this off in **Settings →
   Reading → Tap zones**. Comics have no reading mark: there, a long-press
-  zooms into a panel (see **Page view**).
+  zooms into a panel, or into a quarter of the page (see **Page view**).
 - **Confirm before exiting** (**Settings → Advanced**, off by default): when on,
   Exit asks before leaving, and offers to stop the SSH server if it is running.
   When off, SSH keeps running after you exit.
@@ -603,8 +603,11 @@ books reopen instantly.
   - **View:** *Page* fits the whole page on the screen. *Width* fills the
     screen's width and steps down the page in screen-high parts that overlap a
     little. *Columns* steps down the left half of the page, then the right
-    half. *Panels*, for comics only, is described below. A comic opens in
-    *Page* until you choose another view.
+    half. *Grid*, for comics only, shows each page in four quarters, two
+    across and two down, read row by row. The quarters overlap a little, so
+    art on a seam shows whole in one of them. *Grid* doesn't depend on
+    finding panels, so it works on any page. *Panels*, for comics only, is
+    described below. A comic opens in *Page* until you choose another view.
   - **Panels** shows the panels of each comic page one at a time,
     zoomed to fit the screen, in reading order. Turning the page steps to the
     next panel, and after the last panel to the first panel of the next page.
@@ -615,10 +618,13 @@ books reopen instantly.
     new page does, as comic page turns always have.
   - **Long-press a panel** in any view to zoom straight into it: the comic
     switches to *Panels* at that panel. Long-press again to go back to the view
-    you had before. When a page has no panels, a message says so and nothing
-    changes.
+    you had before. When Verso finds no panels on the page, the long-press
+    zooms into the quarter you pressed instead, in *Grid*. Long-press again to
+    go back. In *Grid* itself, a page without panels shows a message and
+    nothing changes.
   - **Right to left**, for comics: reads the comic as manga. Panels go right
-    to left, *Columns* shows the right half first, and page turns, swipes and
+    to left, *Columns* shows the right half first, *Grid* shows the right
+    quarter of each row first, and page turns, swipes and
     the progress line work as in right-to-left books. It starts on when the
     comic's `ComicInfo.xml` says `<Manga>YesAndRightToLeft</Manga>`, and off
     otherwise. **Flip page turns for RTL books** in **Settings → Reading →
@@ -1278,6 +1284,7 @@ read through the text file before sharing it publicly.
   can be joined into one larger step, or the page shows whole. A landscape
   page with a gutter down its middle is read as two facing pages, left page
   first (right page first in right-to-left comics). PDFs don't have *Panels*.
+  When panels come out wrong, *Grid* zooms the same way on every page.
 - **Comic panels and saved places:** KOReader progress, progress sync,
   bookmarks and **Go to page** keep only the page, so they open on its first
   panel. Reading stats count pages, not panels.

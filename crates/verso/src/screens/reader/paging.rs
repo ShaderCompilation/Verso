@@ -318,6 +318,14 @@ impl Reader {
             self.panel_touch = true;
             return true;
         }
+        if let Some(back) = self.grid_return.take() {
+            let mut view = self.pdf.clone().unwrap_or_default();
+            view.view = back;
+            self.pdf_changed(view);
+            self.anchor = pdf::position(self.target, 0);
+            self.panel_touch = true;
+            return true;
+        }
         let Some(page) = self.shown.as_ref().filter(|page| page.generation == self.cache.generation) else {
             return false;
         };
@@ -338,10 +346,12 @@ impl Reader {
         self.worker.send(Command::Panel(request));
         true
     }
-    /// The long-press's panel reply: switch Panels on at that panel, while
-    /// the page and part asked about are still shown with nothing over
-    /// them. A page without panels (None) toasts and changes nothing.
-    pub(super) fn panel_arrived(&mut self, request: PanelRequest, panel: Option<usize>, cx: &mut EventCx) {
+    /// The long-press's reply, while the page and part asked about are
+    /// still shown with nothing over them: a panel switches Panels on at
+    /// it; a quarter (a page without panels) switches to Grid at it,
+    /// remembering the view to go back to. Already in Grid, or off the
+    /// page, it toasts and changes nothing.
+    pub(super) fn panel_arrived(&mut self, request: PanelRequest, zoom: Option<pdf::Zoom>, cx: &mut EventCx) {
         if self.panel_pending.take_if(|pending| *pending == request).is_none() {
             return;
         }
@@ -352,8 +362,9 @@ impl Reader {
         if !shown || !matches!(self.overlay, Overlay::None) || self.selection.active() {
             return;
         }
-        match panel {
-            Some(part) => {
+        let view = self.pdf.clone().unwrap_or_default();
+        match zoom {
+            Some(pdf::Zoom::Panel(part)) => {
                 let mut view = self.pdf.clone().unwrap_or_default();
                 view.panels = true;
                 self.pdf_changed(view);
@@ -363,7 +374,15 @@ impl Reader {
                 // page drawn in the other mode from moving it back.)
                 self.anchor = pdf::position(request.page, part);
             }
-            None => cx.toast(cx.l10n.t("reader-no-panels-found"), None),
+            Some(pdf::Zoom::Quarter(part)) if view.view != pdf::View::Grid => {
+                let back = view.view;
+                self.pdf_changed(pdf::PdfView { view: pdf::View::Grid, ..view });
+                self.grid_return = Some(back);
+                // As for a panel: the layout goes to the pressed quarter,
+                // and `display` keeps a stale page from moving it back.
+                self.anchor = pdf::position(request.page, part);
+            }
+            _ => cx.toast(cx.l10n.t("reader-no-panels-found"), None),
         }
     }
     /// The held picture opens full screen, while its page is still shown

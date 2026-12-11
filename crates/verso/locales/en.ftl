@@ -522,6 +522,7 @@ page-view-contrast = Contrast
 page-view-page = Page
 page-view-width = Width
 page-view-columns = Columns
+page-view-grid = Grid
 page-view-panels = Panels
 page-view-direction = Right to left
 

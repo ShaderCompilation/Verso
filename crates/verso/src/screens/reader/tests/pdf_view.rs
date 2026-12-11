@@ -255,7 +255,7 @@ fn switching_panels_reanchors_to_the_pages_first_part() {
     r.book_path = Some("comic.cbz".into());
     r.page_view(&theme);
     let Overlay::PageView(sheet) = &r.overlay else { panic!("the Page view sheet opens") };
-    let segment = sheet.segment_center(3);
+    let segment = sheet.segment_center(4);
     tap_at(&mut r, &theme, segment);
     r.layout.debounce(Instant::now() - std::time::Duration::from_secs(1));
     test_cx(&theme, |cx| {
@@ -276,6 +276,13 @@ fn switching_panels_reanchors_to_the_pages_first_part() {
     test_cx(&theme, |cx| r.display(page(1, 2, 3, false), cx));
     assert_eq!(r.anchor, pdf::position(2, 0));
     // Panels off again: part 0 once more.
+    r.pdf_changed(width.clone());
+    assert_eq!(r.anchor, pdf::position(2, 0));
+    // Width to Grid and back re-anchors too: a Width part is no quarter.
+    r.anchor = pdf::position(2, 2);
+    r.pdf_changed(PdfView { view: pdf::View::Grid, ..width.clone() });
+    assert_eq!(r.anchor, pdf::position(2, 0));
+    r.anchor = pdf::position(2, 2);
     r.pdf_changed(width.clone());
     assert_eq!(r.anchor, pdf::position(2, 0));
     remove_store("pdf-panels-anchor");
@@ -332,7 +339,7 @@ fn a_long_press_zooms_into_the_pressed_panel_and_back_out() {
     assert_eq!(r.shown.as_ref().map(|p| (p.number, p.part)), Some((2, 0)), "the lift didn't turn");
     // The reply switches Panels on at the pressed panel.
     let request = *request;
-    test_cx(&theme, |cx| r.receive(Reply::Panel { request, panel: Some(2) }, cx));
+    test_cx(&theme, |cx| r.receive(Reply::Panel { request, zoom: Some(pdf::Zoom::Panel(2)) }, cx));
     assert!(r.pdf.as_ref().is_some_and(|v| v.panels), "Panels on");
     assert_eq!(r.anchor, pdf::position(2, 2), "at the pressed panel");
     r.layout.debounce(Instant::now() - std::time::Duration::from_secs(1));
@@ -366,7 +373,7 @@ fn a_long_press_zooms_into_the_pressed_panel_and_back_out() {
         r.receive(
             Reply::Panel {
                 request: PanelRequest { generation: 1, page: 2, part: 0, at: press, id: 99 },
-                panel: Some(3),
+                zoom: Some(pdf::Zoom::Panel(3)),
             },
             cx,
         )
@@ -390,11 +397,50 @@ fn a_long_press_zooms_into_the_pressed_panel_and_back_out() {
         l10n: L10n::default(),
     };
     r.receive(
-        Reply::Panel { request: PanelRequest { generation: 1, page: 2, part: 1, at: press, id: 100 }, panel: None },
+        Reply::Panel { request: PanelRequest { generation: 1, page: 2, part: 1, at: press, id: 100 }, zoom: None },
         &mut cx,
     );
-    assert!(toast.is_some(), "no panels toasts");
+    assert!(toast.is_some(), "off the page toasts");
     assert!(!r.pdf.as_ref().is_some_and(|v| v.panels), "Panels stays off");
+    // A page without panels zooms to the pressed Grid quarter instead, and
+    // the next long-press goes back to the view it came from, at part 0.
+    // The reply's toast, if any.
+    let toasted = |r: &mut Reader, request: PanelRequest, zoom| {
+        let mut toast = None;
+        let mut cx = EventCx {
+            theme: &theme,
+            screen: r.screen,
+            now: Instant::now(),
+            toast: &mut toast,
+            forced: &mut vec![],
+            needs_redraw: &mut false,
+            swipe: &mut None,
+            battery: None,
+            dark: false,
+            l10n: L10n::default(),
+        };
+        r.panel_pending = Some(request);
+        r.receive(Reply::Panel { request, zoom }, &mut cx);
+        toast.is_some()
+    };
+    let request = PanelRequest { generation: 1, page: 2, part: 1, at: press, id: 102 };
+    assert!(!toasted(&mut r, request, Some(pdf::Zoom::Quarter(3))), "no toast");
+    assert_eq!(r.pdf.as_ref().map(|v| (v.view, v.panels)), Some((pdf::View::Grid, false)), "Grid");
+    assert_eq!(r.anchor, pdf::position(2, 3), "at the pressed quarter");
+    // Already in Grid, a page without panels toasts and stays.
+    r.layout = LayoutState::Idle { trying: false };
+    let request = PanelRequest { id: 103, ..request };
+    assert!(toasted(&mut r, request, Some(pdf::Zoom::Quarter(0))), "no panels in Grid toasts");
+    assert_eq!(r.anchor, pdf::position(2, 3));
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(press), cx);
+        r.on_gesture(Gesture::LongPress(press), cx);
+        let _ = r.on_gesture(Gesture::End(press), cx);
+    });
+    assert_eq!(r.pdf.as_ref().map(|v| v.view), Some(pdf::View::Page), "back to Page");
+    assert_eq!(r.anchor, pdf::position(2, 0), "back at the first part");
+    assert!(r.grid_return.is_none());
+    r.layout = LayoutState::Idle { trying: false };
     // A panel query whose generation moved on (a relayout started) gets no
     // reply: the relayout drops it, so `busy()` doesn't wait on it forever.
     r.panel_pending = Some(PanelRequest { generation: 1, page: 2, part: 1, at: press, id: 101 });

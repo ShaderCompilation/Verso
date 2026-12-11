@@ -99,7 +99,7 @@ impl Reader {
             }
             Reply::Link { request, result } => self.link_arrived(request, result, cx),
             Reply::Image { request, result } => self.image_arrived(request, result, cx),
-            Reply::Panel { request, panel } => self.panel_arrived(request, panel, cx),
+            Reply::Panel { request, zoom } => self.panel_arrived(request, zoom, cx),
             Reply::Located { request, found } if self.pill_lookup(request) => self.pill_located(request, found, cx),
             Reply::Located { request, found } => self.offer_located(request, found, cx),
             Reply::Opening { request, result } => {
@@ -449,9 +449,10 @@ impl Reader {
             // Width part 2 never lands on panel 2: a page drawn in the other
             // mode landing after the switch (no layout for the new mode
             // running yet, so `pdf_changed`'s anchor stands) must not move
-            // the anchor back to its own part. The pressed-panel anchor a
-            // long-press sets on the same page stands too.
-            let panels_switched = !layout_changed && self.panels_on() != self.shown.as_ref().is_some_and(|p| p.panels);
+            // the anchor back to its own part. The pressed panel or Grid
+            // quarter a long-press anchors to on the same page stands too.
+            let shown = self.shown.as_ref().map_or((false, false), |p| (p.panels, p.grid));
+            let panels_switched = !layout_changed && (self.panels_on(), self.grid_on()) != shown;
             if panels_switched {
                 let anchor_page = pdf::parse_position(&self.anchor).map(|(page, _)| page);
                 if anchor_page != Some(page.number) {

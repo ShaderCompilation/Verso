@@ -206,6 +206,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
             offset: None,
             images: false,
             panels: false,
+            grid: false,
             part_at: None,
             annotation_revision: 0,
             contrast: 0,
