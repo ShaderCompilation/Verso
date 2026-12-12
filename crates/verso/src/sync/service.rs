@@ -12,7 +12,9 @@
 //! - Pending positions go out with the open book first, then newest first.
 //!   A `PUT` the server rejects with 404 or 422 (a book BookOrbit doesn't
 //!   have) drops only that book; the rest still go, nothing backs off, and
-//!   only `Preset::Other` reports it when every book was rejected.
+//!   only `Preset::Other` reports it when every book was rejected. A
+//!   book whose record can't be read is skipped the same way but stays
+//!   pending; *Sync now* reports it only when no book went through.
 //! - A login's first *Sync now* that reaches the server backfills: it queues
 //!   every opened syncable book from `library.json` and `books/<id>.json`
 //!   (`Hooks::opened_books`, read once) that isn't pending or pushed yet,
@@ -928,8 +930,8 @@ impl Worker {
 
     /// Sends every pending position (open book first, then newest `local.at`
     /// first, tie-broken by `id`), each after reading the server's record.
-    /// Stops at the first error (except per-book `PUT` 404/422 rejections),
-    /// keeping the rest pending.
+    /// Stops at the first error, keeping the rest pending, except a book's
+    /// `PUT` 404/422 (dropped) or unreadable record (kept): those skip it.
     fn flush(&mut self, config: &Config, open: Option<&Book>) -> Result<(), SyncError> {
         let open_id = open.map(|b| b.id.as_str());
         let mut ids: Vec<String> = self.state.pending.keys().cloned().collect();
@@ -948,6 +950,7 @@ impl Worker {
         let mut unsaved = 0usize;
         let mut succeeded = 0usize;
         let mut last_rejected: Option<SyncError> = None;
+        let mut unreadable: Option<SyncError> = None;
         // Read once, only when a book needs naming again.
         let mut paths: Option<HashMap<String, PathBuf>> = None;
         for id in ids {
@@ -995,6 +998,12 @@ impl Worker {
                         unsaved = 0;
                     }
                 }
+                // One book's record says nothing about the others, nor
+                // about the network: no back-off.
+                Err(e @ SyncError::Unreadable) => {
+                    log::info!("sync: book {id}: {}; keeping it for later", loggable(&e));
+                    unreadable = Some(e);
+                }
                 Err(e) => {
                     if unsaved > 0 {
                         self.save();
@@ -1008,18 +1017,19 @@ impl Worker {
             self.save();
         }
         if succeeded == 0
-            && let Some(err) = last_rejected
+            && let Some(err) =
+                unreadable.or_else(|| last_rejected.clone().filter(|_| config.preset != Preset::BookOrbit))
         {
-            if config.preset == Preset::BookOrbit {
-                self.outcome(config, Ok(()));
-                return Ok(());
-            }
             lock(&self.shared).status = Status {
                 last: Some((unix_now(), Err(err.clone()))),
                 last_login: Some(config.login()),
                 stopped: self.stopped.clone(),
             };
             return Err(err);
+        }
+        if succeeded == 0 && last_rejected.is_some() {
+            // BookOrbit rejects books it doesn't have: not a failure.
+            self.outcome(config, Ok(()));
         }
         Ok(())
     }

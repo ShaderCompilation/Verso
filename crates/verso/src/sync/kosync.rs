@@ -122,7 +122,7 @@ impl Server for Kosync {
         if !matches!(answer.status, 200 | 202) {
             return Err(status_error(&answer));
         }
-        let timestamp = serde_json::from_slice::<Value>(&answer.body).ok().and_then(|v| v.get("timestamp")?.as_u64());
+        let timestamp = serde_json::from_slice::<Value>(&answer.body).ok().and_then(|v| timestamp(v.get("timestamp")?));
         match timestamp {
             Some(timestamp) => Ok(timestamp),
             // Not every server answers with the record's time: read it back.
@@ -180,7 +180,7 @@ fn remote(body: &[u8]) -> Result<Option<Remote>, SyncError> {
     if position.is_none() && percent.is_none() {
         return Ok(None);
     }
-    let timestamp = record.get("timestamp").and_then(Value::as_u64).ok_or(SyncError::Unreadable)?;
+    let timestamp = record.get("timestamp").and_then(timestamp).ok_or(SyncError::Unreadable)?;
     Ok(Some(Remote {
         position,
         percent,
@@ -189,6 +189,20 @@ fn remote(body: &[u8]) -> Result<Option<Remote>, SyncError> {
         timestamp,
         ..Default::default()
     }))
+}
+
+/// A record's `timestamp` in whole seconds. A negative one is 0, never newer
+/// than anything: Kavita gives a book nobody has read .NET's `DateTime.MinValue`
+/// (-62135596800).
+fn timestamp(value: &Value) -> Option<u64> {
+    if let Some(t) = value.as_u64() {
+        return Some(t);
+    }
+    if value.as_i64().is_some() {
+        return Some(0);
+    }
+    // Whole seconds of a fractional time; saturating, so negative is 0.
+    value.as_f64().filter(|t| t.is_finite()).map(|t| t as u64)
 }
 
 /// KOReader's `metadata` (filename, title, authors) plus CrossPoint's

@@ -70,6 +70,8 @@ fn a_pull_reads_the_record_or_nothing() {
         ),
         "/syncs/progress/kind" => json(200, r#"{"percentage":"0.5","device":"web","device_id":"W","timestamp":9}"#),
         "/syncs/progress/empty" => json(200, "{}"),
+        // Kavita's record for a book nobody has read.
+        "/syncs/progress/unread" => json(200, r#"{"percentage":0,"device_id":"K","timestamp":-62135596800}"#),
         _ => Reply::Status(404),
     });
     let k = kosync(&server);
@@ -94,6 +96,8 @@ fn a_pull_reads_the_record_or_nothing() {
     };
     assert_eq!(pull("kind"), Ok(Some(kind)));
     assert_eq!(pull("empty"), Ok(None));
+    let unread = pull("unread").unwrap().unwrap();
+    assert_eq!((unread.percent, unread.timestamp), (Some(0.0), 0), "a negative time is 0");
     assert_eq!(pull("missing"), Ok(None));
     let headers = server.request(0);
     assert_eq!((headers.header("x-auth-user"), headers.header("x-auth-key")), (Some("reader"), Some("5f4dcc3b")));

@@ -1010,7 +1010,9 @@ default) or **Manual**:
 
 Below them are the **Server** page, the **Sync options** page and **Sync now**.
 **Sync now** sends your place in the open book, sends any other positions that
-haven't been sent yet, and checks the open book. The line under it shows the last result. Turning sync Off keeps your
+haven't been sent yet, and checks the open book. If the server's record for one
+book can't be read, that book is skipped and tried again next time, and the
+others are still sent. The line under it shows the last result. Turning sync Off keeps your
 choices for when you turn it on again.
 
 On the **Server** page:

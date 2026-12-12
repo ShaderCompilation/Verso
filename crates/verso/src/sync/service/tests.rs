@@ -10,6 +10,8 @@ pub(crate) struct Fake {
     requests: Mutex<Vec<String>>,
     /// Answers every request while set.
     error: Mutex<Option<SyncError>>,
+    /// Per-key error returned by `GET` (checked after `error`).
+    pull_errors: Mutex<std::collections::HashMap<String, SyncError>>,
     /// Per-key error returned by `PUT` (checked after `error`).
     push_errors: Mutex<std::collections::HashMap<String, SyncError>>,
     clock: Mutex<u64>,
@@ -42,6 +44,9 @@ impl Server for Handle {
     }
     fn pull(&self, key: &Key) -> Result<Option<Remote>, SyncError> {
         self.0.answer(format!("GET {}", key.0))?;
+        if let Some(err) = lock(&self.0.pull_errors).get(&key.0).cloned() {
+            return Err(err);
+        }
         Ok(lock(&self.0.records).get(&key.0).cloned())
     }
     fn push(&self, key: &Key, local: &Local, details: Option<&Details>) -> Result<u64, SyncError> {
@@ -1167,4 +1172,34 @@ fn put_404_and_422_drop_book_without_backoff_and_surface_only_for_other_when_all
         assert_eq!(t.sync_now(), want, "preset={preset:?}");
         assert!(t.state().pending.is_empty(), "dropped from pending for {preset:?}");
     }
+}
+
+/// A book whose record can't be read is skipped and kept pending while the
+/// rest go, without back-off; Sync now reports it only when nothing went.
+#[test]
+fn an_unreadable_record_skips_only_its_book() {
+    let t = setup(Some(Direction::Automatic));
+    let b_path = t.file("b.epub");
+    let c_path = t.file("c.epub");
+    *lock(&t.opened) = Some(vec![
+        opened("a", t.book.path.clone(), "/body/p[1]", 30),
+        opened("b", b_path, "/body/p[2]", 20),
+        opened("c", c_path, "/body/p[3]", 10),
+    ]);
+    lock(&t.fake.pull_errors).insert("b.epub".into(), SyncError::Unreadable);
+    assert_eq!(t.sync_now(), Ok(()));
+    let state = t.state();
+    assert!(state.pushed.contains_key("a") && state.pushed.contains_key("c"));
+    assert_eq!(state.pending.keys().collect::<Vec<_>>(), ["b"], "kept for later");
+
+    // No back-off: an automatic push goes out at once, and b is tried again.
+    let before = t.fake.requests().len();
+    t.push("/body/p[4]");
+    assert_eq!(t.fake.requests()[before..], ["GET a.epub", "PUT a.epub /body/p[4]", "GET b.epub"]);
+
+    // Nothing else to send: Sync now reports it.
+    assert_eq!(t.sync_now(), Err(SyncError::Unreadable));
+    lock(&t.fake.pull_errors).clear();
+    assert_eq!(t.sync_now(), Ok(()));
+    assert!(t.state().pending.is_empty());
 }
