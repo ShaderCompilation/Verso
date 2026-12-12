@@ -244,8 +244,24 @@ struct Text {
     space: bool,
 }
 impl Text {
+    /// Bytes as `String::from_utf8_lossy` reads them, without the copy: one
+    /// text event can be a whole document.
+    fn push_bytes(&mut self, bytes: &[u8]) {
+        for chunk in bytes.utf8_chunks() {
+            self.push(chunk.valid());
+            if !chunk.invalid().is_empty() {
+                self.push("\u{FFFD}");
+            }
+            if self.full() {
+                return;
+            }
+        }
+    }
     fn push(&mut self, s: &str) {
         for c in s.chars() {
+            if self.full() {
+                return;
+            }
             if c.is_whitespace() {
                 self.space = true;
             } else {
@@ -317,8 +333,8 @@ fn document_text<R: Read + Seek>(
                     text.space = true;
                 }
             }
-            Event::Text(e) if collecting => text.push(&String::from_utf8_lossy(&e)),
-            Event::CData(e) if collecting => text.push(&String::from_utf8_lossy(&e)),
+            Event::Text(e) if collecting => text.push_bytes(&e),
+            Event::CData(e) if collecting => text.push_bytes(&e),
             Event::GeneralRef(e) if collecting => {
                 let resolved = if e.is_char_ref() {
                     e.resolve_char_ref().ok().flatten().map(String::from)
@@ -451,6 +467,16 @@ pub(crate) mod tests {
         let html = r#"<?xml version="1.0"?><!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Titel</title><style>p { color: red }</style></head><body><script>var englisch = "hello";</script><h1>Erstes&#160;Kapitel</h1><p>Der <b>Hund</b> und&nbsp;die <i>Katze</i>&amp;&#x00E9;&unknown;<br/>schliefen.</p><style>.x{}</style><p>Ende</p></body></html>"#;
         fixture(&path, &opf(&[("a", "a.xhtml", true)]), &[("OPS/a.xhtml", html.as_bytes())]).unwrap();
         assert_eq!(sample(&path).unwrap(), "Erstes Kapitel Der Hund und die Katze&é schliefen. Ende");
+    }
+
+    #[test]
+    fn text_is_decoded_like_lossy_utf8_and_stops_at_the_sample_size() {
+        let mut text = Text::default();
+        text.push_bytes(b"caf\xC3\xA9  \xFF\xFEx");
+        assert_eq!(text.out, "café \u{FFFD}\u{FFFD}x");
+        let mut text = Text::default();
+        text.push_bytes(&[0xFF; 100_000]);
+        assert!(text.full() && text.out.len() < SAMPLE_LIMIT + 4, "{}", text.out.len());
     }
 
     #[test]

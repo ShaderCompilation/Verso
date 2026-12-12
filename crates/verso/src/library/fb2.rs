@@ -28,6 +28,15 @@ pub const XML_LIMIT: u64 = 256 * 1024 * 1024;
 /// Deeper nesting than any real book has; a guard against hostile files.
 const DEPTH_LIMIT: usize = 256;
 const BUFFER: usize = 64 * 1024;
+/// The most XML read without a `<`, so no event quick-xml holds whole (a
+/// paragraph, a tag) is bigger. Binaries are read raw, outside it.
+const EVENT_LIMIT: u64 = 8 * 1024 * 1024;
+/// The most text kept of one field: a title, a name part, a genre.
+const FIELD_LIMIT: usize = 4 * 1024;
+/// The most annotation text kept, far more than any real synopsis.
+const SYNOPSIS_LIMIT: usize = 64 * 1024;
+/// The most authors kept.
+const CREATOR_LIMIT: usize = 100;
 
 /// Runs `read` on the book's XML: the file itself, or the first `.fb2`
 /// entry of a zipped one (a file starting with a ZIP header), at most
@@ -142,10 +151,11 @@ struct Walk {
     field: Option<(Field, usize, String)>,
     author: Option<Author>,
     /// The annotation's depth while inside it, its paragraphs and the one
-    /// being read.
+    /// being read, and the text kept of it so far.
     annotation: Option<usize>,
     paragraphs: Vec<String>,
     paragraph: String,
+    annotation_len: usize,
     series: Option<(String, String)>,
     publish_series: Option<(String, String)>,
     cover_id: String,
@@ -240,7 +250,9 @@ impl Walk {
         }
         if depth == 3 && name == "author" {
             let creator = self.author.take().and_then(Author::creator);
-            self.metadata.creators.extend(creator);
+            if self.metadata.creators.len() < CREATOR_LIMIT {
+                self.metadata.creators.extend(creator);
+            }
         }
         if let Some(annotation) = self.annotation {
             if depth > annotation && BLOCKS.contains(&name) || depth == annotation {
@@ -270,9 +282,11 @@ impl Walk {
         if let Some(binary) = &mut self.binary {
             binary.extend(text.bytes().filter(|b| !b.is_ascii_whitespace()));
         } else if let Some((_, _, field)) = &mut self.field {
-            field.push_str(text);
+            push_limited(field, text, FIELD_LIMIT);
         } else if self.annotation.is_some() {
-            self.paragraph.push_str(text);
+            let before = self.paragraph.len();
+            push_limited(&mut self.paragraph, text, before + SYNOPSIS_LIMIT.saturating_sub(self.annotation_len));
+            self.annotation_len += self.paragraph.len() - before;
         } else if self.body.is_some() {
             for c in text.chars() {
                 let space = c.is_ascii_whitespace();
@@ -320,6 +334,69 @@ struct Found {
     cover: Option<Vec<u8>>,
 }
 
+/// Appends `text` while `s` is under `limit` bytes, cut at a character.
+fn push_limited(s: &mut String, text: &str, limit: usize) {
+    if s.len() < limit {
+        s.push_str(&text[..text.floor_char_boundary(limit - s.len())]);
+    }
+}
+
+/// The XML, failing once [`EVENT_LIMIT`] bytes pass without a `<`: every
+/// event starts or ends at one, so this bounds what quick-xml buffers for
+/// one. `raw` lifts the bound while a binary's base64 is read or skipped.
+struct Bounded<R> {
+    inner: R,
+    /// Bytes consumed since the last `<`.
+    run: u64,
+    raw: bool,
+}
+impl<R: BufRead> Read for Bounded<R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let buf = self.fill_buf()?;
+        let n = buf.len().min(out.len());
+        out[..n].copy_from_slice(&buf[..n]);
+        self.consume(n);
+        Ok(n)
+    }
+}
+impl<R: BufRead> BufRead for Bounded<R> {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        if self.run > EVENT_LIMIT {
+            return Err(std::io::Error::other(format!("FB2 text runs over {EVENT_LIMIT} bytes without markup")));
+        }
+        self.inner.fill_buf()
+    }
+    fn consume(&mut self, n: usize) {
+        if self.raw {
+            self.run = 0;
+        } else if let Ok(buf) = self.inner.fill_buf() {
+            // The same bytes fill_buf just returned: a BufRead refills only
+            // once they are consumed.
+            match buf[..n.min(buf.len())].iter().rposition(|&b| b == b'<') {
+                Some(i) => self.run = (n - i - 1) as u64,
+                None => self.run += n as u64,
+            }
+        }
+        self.inner.consume(n);
+    }
+}
+
+/// Consumes text up to the next tag without keeping it.
+fn skip_text(xml: &mut impl BufRead) -> Result<()> {
+    loop {
+        let chunk = xml.fill_buf()?;
+        if chunk.is_empty() {
+            return Ok(());
+        }
+        let end = chunk.iter().position(|&b| b == b'<');
+        let read = end.unwrap_or(chunk.len());
+        xml.consume(read);
+        if end.is_some() {
+            return Ok(());
+        }
+    }
+}
+
 fn local(name: &[u8]) -> &str {
     std::str::from_utf8(name.rsplit(|&b| b == b':').next().unwrap_or_default()).unwrap_or_default()
 }
@@ -348,7 +425,7 @@ fn binary_text(xml: &mut impl BufRead, limit: u64) -> Result<Vec<u8>> {
 }
 
 fn walk(xml: &mut dyn BufRead, pass: Pass) -> Result<Found> {
-    let mut reader = Reader::from_reader(xml);
+    let mut reader = Reader::from_reader(Bounded { inner: xml, run: 0, raw: false });
     let sample_limit = if let Pass::Sample(limit) = pass { limit } else { 0 };
     let mut walk = Walk { sample_limit, ..Walk::default() };
     let (mut buf, mut skip) = (Vec::new(), Vec::new());
@@ -384,13 +461,26 @@ fn walk(xml: &mut dyn BufRead, pass: Pass) -> Result<Found> {
                     match pass {
                         // Read raw, so a huge block is refused before it is held.
                         Pass::Cover(wanted, limit) if id == wanted => {
-                            walk.binary = Some(binary_text(&mut reader.stream(), limit)?)
+                            reader.get_mut().raw = true;
+                            let data = binary_text(&mut reader.stream(), limit);
+                            reader.get_mut().raw = false;
+                            walk.binary = Some(data?);
                         }
                         Pass::Synopsis | Pass::Sample(_) => break,
                         _ => {
                             walk.cover_found |= !walk.cover_id.is_empty() && id == walk.cover_id;
-                            // Skipped whole: base64 is no text.
-                            reader.read_to_end_into(e.to_end().name(), &mut skip)?;
+                            // Skipped unread: base64 is no text, and an
+                            // illustration can be bigger than any event.
+                            reader.get_mut().raw = true;
+                            let skipped = skip_text(&mut reader.stream());
+                            reader.get_mut().raw = false;
+                            let skipped =
+                                skipped.and_then(|()| Ok(reader.read_to_end_into(e.to_end().name(), &mut skip)?));
+                            match skipped {
+                                Ok(_) => {}
+                                Err(_) if walk.description_done && matches!(pass, Pass::Metadata) => break,
+                                Err(e) => return Err(e),
+                            }
                             skip.clear();
                             buf.clear();
                             continue;
@@ -543,6 +633,43 @@ mod tests {
         assert_eq!(cover(&path, "c", 3)?, [0, 0, 0]);
         // A cover over the limit is refused, so the title card shows.
         assert!(cover(&path, "c", 2).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn hostile_sizes_are_bounded() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let authors = "<author><nickname>a</nickname></author>".repeat(CREATOR_LIMIT + 50);
+        let title = "x".repeat(FIELD_LIMIT * 2);
+        let annotation = format!("<p>{}</p>", "y".repeat(1000)).repeat(100);
+        let path = book(
+            dir.path(),
+            &format!(
+                r##"{authors}<book-title>{title}</book-title><annotation>{annotation}</annotation><coverpage><image l:href="#c"/></coverpage>"##
+            ),
+            "<body><p>Ab</p></body>",
+        )?;
+        let m = read(&path)?;
+        assert_eq!((m.creators.len(), m.title.len()), (CREATOR_LIMIT, FIELD_LIMIT));
+        let synopsis = synopsis(&path)?.unwrap();
+        assert!((SYNOPSIS_LIMIT..SYNOPSIS_LIMIT + 1024).contains(&synopsis.len()), "{}", synopsis.len());
+        // An illustration over the event bound is skipped raw, so the cover
+        // after it is found and read.
+        // The bound fails at the next read past it: one buffer later.
+        let big = "A".repeat(EVENT_LIMIT as usize + 2 * BUFFER);
+        let binaries = format!(r#"<binary id="big">{big}</binary><binary id="c">AAAA</binary>"#);
+        let path = book(
+            dir.path(),
+            r##"<book-title>T</book-title><coverpage><image l:href="#c"/></coverpage>"##,
+            &format!("<body><p>Ab</p></body>{binaries}"),
+        )?;
+        let m = read(&path)?;
+        assert_eq!((m.title.as_str(), m.length, m.cover.as_deref()), ("T", 2, Some("c")));
+        assert_eq!(cover(&path, "c", 3)?, [0, 0, 0]);
+        // A paragraph over it ends the read: the description stands.
+        let path = book(dir.path(), "<book-title>T</book-title>", &format!("<body><p>{big}</p></body>"))?;
+        assert_eq!(read(&path)?.title, "T");
+        assert!(sample(&path, 1024).is_err());
         Ok(())
     }
 

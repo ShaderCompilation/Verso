@@ -8,7 +8,7 @@
 use super::{Metadata, squash};
 use anyhow::{Context, Result, ensure};
 use quick_xml::{Reader, events::Event};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Seek};
 use std::path::Path;
 use zip::ZipArchive;
@@ -17,6 +17,8 @@ pub const XML_LIMIT: u64 = 2 * 1024 * 1024;
 /// The most elements one package or cover XML may have.
 const XML_NODES: usize = 20_000;
 pub const IMAGE_LIMIT: u64 = 12 * 1024 * 1024;
+/// The most cover pages parsed for the image they show; real books have one.
+const COVER_PAGES: usize = 4;
 
 pub fn entry<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str, limit: u64) -> Result<Vec<u8>> {
     let file = zip.by_name(name).with_context(|| format!("missing EPUB entry {name}"))?;
@@ -290,14 +292,22 @@ pub fn read_metadata(path: &Path) -> Result<Metadata> {
             candidates.push((item.attr("href"), true));
         }
     }
+    let (mut tried, mut pages) = (HashSet::new(), 0);
     for (href, page) in candidates {
         let Ok(mut cover) = resolve(&package_path, href) else { continue };
+        if !tried.insert(cover.clone()) {
+            continue;
+        }
         if page {
             // Some EPUB 2 guides link directly to the image.
             let is_image = cover.rsplit('.').next().is_some_and(|ext| {
                 ["jpg", "jpeg", "png", "webp", "gif", "svg"].iter().any(|x| ext.eq_ignore_ascii_case(x))
             });
             if !is_image {
+                if pages == COVER_PAGES {
+                    break;
+                }
+                pages += 1;
                 let Some(image) = cover_page(&mut zip, &cover) else { continue };
                 cover = image;
             }
@@ -760,6 +770,28 @@ pub(crate) mod tests {
             &[("OPS/cover.xhtml", br#"<!DOCTYPE html PUBLIC 'example' 'https://example.invalid/test.dtd'><html><body><img src="../cover.png"/></body></html>"#), ("cover.png", b"png")],
         )?;
         assert_eq!(read(&path)?.cover.as_deref(), Some("cover.png"));
+        // A page is parsed once however often it's listed, and only the
+        // first few pages are.
+        let page =
+            |img: bool| format!("<html><body>{}</body></html>", if img { r#"<img src="../cover.png"/>"# } else { "" });
+        let (blank, cover) = (page(false), page(true));
+        for (refs, found) in [("aaabc", true), ("abcd", false)] {
+            let guide: String =
+                refs.chars().map(|c| format!(r#"<reference type="cover" href="{c}.xhtml"/>"#)).collect();
+            fixture(
+                &path,
+                &format!(r#"<package><guide>{guide}<reference type="cover" href="z.xhtml"/></guide></package>"#),
+                &[
+                    ("OPS/a.xhtml", blank.as_bytes()),
+                    ("OPS/b.xhtml", blank.as_bytes()),
+                    ("OPS/c.xhtml", blank.as_bytes()),
+                    ("OPS/d.xhtml", blank.as_bytes()),
+                    ("OPS/z.xhtml", cover.as_bytes()),
+                    ("cover.png", b"png"),
+                ],
+            )?;
+            assert_eq!(read(&path)?.cover.is_some(), found, "{refs}");
+        }
         fixture(&path, "<package/>", &[])?;
         assert_eq!(read(&path)?.title, path.file_stem().unwrap().to_string_lossy());
         fixture(&path, "<package>", &[])?;
