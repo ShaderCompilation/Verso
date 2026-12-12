@@ -1,12 +1,57 @@
 # Contributing to Verso
 
-Thanks for your interest in Verso. This guide covers building the simulator and
-Kindle binaries, running checks, our testing and verification approach and
-commit conventions.
+Thanks for your interest in Verso. This guide covers what makes a good pull
+request, building the simulator and Kindle binaries, running checks, our
+testing and verification approach and commit conventions.
 
 Before making architectural changes, read [docs/architecture.md](docs/architecture.md)
 and [docs/kindle-notes.md](docs/kindle-notes.md). For user-facing behaviour, see
 [docs/user-guide.md](docs/user-guide.md).
+
+---
+
+## Pull requests
+
+Good pull requests are easy to review: they say why the change is needed, show
+it working, and say how it was tested. The pull request template asks for
+exactly that, so please fill it in.
+
+- **Discuss big changes first.** For a new screen, setting, gesture or saved
+  file format, open an issue before you start, so we can agree on the approach
+  before you spend time on it. Small fixes can go straight to a pull request.
+- **Keep it to one feature or fix.** Smaller pull requests get reviewed sooner.
+- **Show it.** A short video or a few screenshots help a lot for anything you
+  can see or touch. The simulator's `P` key saves a screenshot.
+- **Test it yourself.** Anything involving touch, screen refresh or the Kindle
+  system (sleep, Wi-Fi, USB, the launcher) needs a test on a real Kindle. For
+  other changes the simulator is enough. Either way, say what you tried. If you
+  don't have the right device, say so and someone else can test it.
+- **Keep existing users working.** Books, settings, reading state and
+  annotations must survive an update. If you change a saved format, migrate it
+  or fall back cleanly when the old data doesn't parse.
+- **Maintainers may add commits.** Leave "Allow edits by maintainers" on. Small
+  fixes and polish are sometimes quicker to add on top than to ask for another
+  round.
+
+A pull request that skips the template, wasn't tested, or that its author can't
+explain may be closed without a full review.
+
+### Using AI
+
+AI tools are welcome. The repo includes [AGENTS.md](AGENTS.md), which most
+coding agents read on their own, and it keeps them to the project's rules.
+
+You are still the author. Understand every change, run it yourself, and be
+ready to answer review questions in your own words. Write the pull request
+description yourself: a few specific sentences beat a long generated summary.
+The template asks how much AI you used. That doesn't count against you. It just
+tells the reviewer where to look more closely.
+
+### Translations
+
+New interface text goes in `crates/verso/locales/en.ftl`. You are welcome to
+add or update other languages you speak; please don't machine-translate them.
+See [TRANSLATING.md](TRANSLATING.md).
 
 ---
 
@@ -43,7 +88,7 @@ package manager) and make sure `zig` is on `PATH`.
 | `cargo test` | Run workspace unit and integration tests. |
 | `cargo test -p verso <filter>` | Run targeted tests while iterating. |
 | `cargo kindle-build` | Static release build for Kindles (`verso`, `verso-mdns`, `verso-titlebar`). |
-| `cargo clippy --all-targets` | Lint the desktop build (also check `--no-default-features --features kindle` for Kindle code). |
+| `cargo clippy --all-targets -- -D warnings` | Lint the desktop build (also check `--no-default-features --features kindle` for Kindle code). |
 | `cargo fmt --check` | Check formatting against `rustfmt.toml`. |
 | `scripts/test-launcher.sh` | Power-loss and rollback test suite for `verso.sh` using fake Kindle commands. |
 | `scripts/build-wordforms.sh` | Build `target/wordforms/ru.vwf` from OpenCorpora and run its quality check. |
@@ -104,9 +149,11 @@ ssh kindle sh -s < scripts/collect-diagnostics.sh > kindle-diagnostics.txt
   - Cross-module design and invariants → `docs/architecture.md` (~400 lines).
   - Module internals → that module's `//!` doc comment.
   - Non-obvious "don't change this" reasons → a comment right at the code.
-  - User-visible behaviour → `docs/user-guide.md` (~400 lines).
-  - Kindle hardware/firmware facts → `docs/kindle-notes.md` (~200 lines).
-  - Don't grow a doc past its budget without trimming or merging older detail.
+  - User-visible behaviour → `docs/user-guide.md` (no length limit; write
+    for readers, in plain full sentences).
+  - Kindle hardware/firmware facts → `docs/kindle-notes.md` (~400 lines).
+  - Don't grow `architecture.md` or `kindle-notes.md` past its budget
+    without trimming or merging older detail.
 - **Licenses:** Verso is `AGPL-3.0-or-later` ([LICENSE](LICENSE)). Any new
   vendored code, font, icon or dataset must be license-compatible and recorded
   in [NOTICE.md](NOTICE.md).
@@ -121,7 +168,7 @@ Keep verification focused and fast:
   adding a test, check what regression it catches that no existing test covers;
   prefer extending an existing table or scenario over duplicating setup.
 - **Targeted tests while working** (`cargo test -p verso <module>`), then the
-  full suite (`cargo test`), `cargo clippy` and `cargo fmt --check` once before
+  full suite (`cargo test`), `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` once before
   committing. Documentation-only changes need no builds or code checks.
 - **Simulator captures** only for new or changed UI, in one orientation unless
   portrait and landscape layouts differ. The `scripts/capture-*.py` scripts
