@@ -41,6 +41,7 @@ pub(super) fn bar_data<'a>(
         pages,
         progress: page.map_or(0, |p| bars.progress(p)),
         offset,
+        label_anchor: bars.anchor_offset(),
         text: bars.text.as_deref(),
         hidden: Some(&bars.hidden),
         ticks: bars.ticks.as_deref(),

@@ -473,6 +473,8 @@ impl Reader {
             // The latest layout asked for, in full.
             self.layout.landed(true);
             self.bars.pages_stale = false;
+        } else {
+            self.bars.label_anchor = None;
         }
         // A page turn rather than a jump (links, Contents, Back), however
         // many pages a quick run of turns skipped.
@@ -669,6 +671,20 @@ impl Reader {
     /// Sends the layout for the current settings at the anchor; the caller
     /// sets `layout`.
     pub(super) fn send_layout(&mut self, preview: bool) {
+        // A new page top may fall on the other side of a generated page
+        // boundary. Pin only the label, leaving progress and timing alone.
+        if self.bars.label_anchor.is_none()
+            && self.pdf.is_none()
+            && self.page_map.is_empty()
+            && let Some(page) = &self.shown
+        {
+            let offset = if page.number + 1 == self.pages {
+                self.bars.text.as_ref().map(|t| t.length).or(page.offset)
+            } else {
+                page.offset
+            };
+            self.bars.label_anchor = Some((page.position.clone(), offset));
+        }
         if !preview {
             self.language.pending_shaping_relayout = false;
         }

@@ -16,11 +16,13 @@ impl Reader {
         }
         stable_pages(&self.bars, self.bars.stable_screen, self.settings.page_chars(), self.pdf.is_some())
     }
-    /// The shown page's text offset: its own when counted, else the reopened
-    /// page's from the text map's `opened` override (its cached page has none).
+    /// Offset for generated labels, pinned across relayouts until navigation.
     pub(super) fn shown_offset(&self) -> Option<u64> {
         let page = self.shown.as_deref()?;
-        page.offset.or_else(|| self.bars.text.as_deref().and_then(|t| t.opened.get(&page.position.0).copied()))
+        self.bars
+            .anchor_offset()
+            .or(page.offset)
+            .or_else(|| self.bars.text.as_deref().and_then(|t| t.opened.get(&page.position.0).copied()))
     }
     /// This open's picture-book decision from the just-arrived text map and
     /// the page count then standing. A relayout before the map with no pages

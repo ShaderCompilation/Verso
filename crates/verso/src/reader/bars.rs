@@ -24,6 +24,8 @@ pub struct BarData<'a> {
     pub progress: u32,
     /// Characters of text before this page, when known.
     pub offset: Option<u64>,
+    /// The original reading position during and after a reflow, until navigation.
+    pub label_anchor: Option<u64>,
     /// Chapter starts in the text; None until the book thread sends them.
     pub text: Option<&'a TextMap>,
     /// Active hidden ranges for main-text progress, ticks and time left,
@@ -168,7 +170,7 @@ impl BarData<'_> {
                     // total, as elsewhere; not in a preview, whose page and
                     // count are the old layout's.
                     GeneratedPages::Generated(stable) => ItemText::short(stable.position_label(
-                        self.offset?,
+                        self.label_anchor.or(self.offset)?,
                         !self.pages_stale && self.pages > 0 && self.page + 1 >= self.pages,
                     )),
                     // The text map is outstanding: blank until it arrives,

@@ -266,6 +266,10 @@ fn step_size(r: &mut Reader, theme: &Theme, commands: &std::sync::mpsc::Receiver
 fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = text_sheet_reader("text-previews", &theme);
+    Arc::make_mut(r.shown.as_mut().unwrap()).offset = Some(7_250);
+    test_cx(&theme, |cx| {
+        r.receive(Reply::TextMap { generation: 1, map: Arc::new(TextMap { length: 40_000, ..Default::default() }) }, cx)
+    });
     let ui = |r: &Reader| vec![crate::platform::Update { rect: r.screen, mode: RefreshMode::Ui }];
     for generation in [2, 3] {
         let layout = step_size(&mut r, &theme, &commands);
@@ -275,7 +279,7 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
             "each step previews at the pinned anchor"
         );
         // The preview lands earlier in the book than the anchor's page.
-        let preview = Page { progress: 1234, ..(*test_page(generation, 3)).clone() };
+        let preview = Page { progress: 1234, offset: Some(6_900), ..(*test_page(generation, 3)).clone() };
         let (forced, _) = refreshes(&theme, |cx| r.receive(Reply::Preview(Arc::new(preview)), cx));
         assert_eq!(forced, ui(&r));
         assert_eq!(r.shown.as_ref().unwrap().number, 3);
@@ -295,6 +299,8 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
             crate::i18n::L10n::english(),
         );
         assert_eq!((bars.page, bars.progress), (5, 1234));
+        assert_eq!(bars.offset, Some(6_900));
+        assert_eq!(bars.text(crate::page_layout::BarItem::BookPage).unwrap().tail, "5 / 23");
         assert!(commands.try_recv().is_err(), "nothing is read ahead from a preview");
     }
     // A latch set over a preview (a TextMap with hidden ranges) waits for
@@ -334,7 +340,9 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
     };
     let (forced, _) = refreshes(&theme, |cx| {
         r.receive(opened, cx);
-        r.receive(Reply::Page(test_page(4, 4)), cx);
+        let mut page = test_page(4, 4);
+        Arc::make_mut(&mut page).offset = Some(6_900);
+        r.receive(Reply::Page(page), cx);
     });
     assert_eq!(forced, ui(&r));
     assert!(!r.layout_notice() && !r.bars.pages_stale);
@@ -345,6 +353,12 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
     tap_sheet(&mut r, &theme, |s| s.close_rect());
     assert!(matches!(r.overlay, Overlay::None));
     assert!(commands.try_iter().all(|c| !matches!(c, Command::Layout { .. })));
+    assert_eq!(r.shown_offset(), Some(7_250), "the full layout keeps the label");
+    let mut next = test_page(4, 5);
+    Arc::make_mut(&mut next).offset = Some(9_100);
+    r.target = 5;
+    test_cx(&theme, |cx| r.display(next, cx));
+    assert_eq!(r.shown_offset(), Some(9_100), "navigation releases the label");
     remove_store("text-previews");
 }
 

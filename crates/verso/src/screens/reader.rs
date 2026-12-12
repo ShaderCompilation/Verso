@@ -254,6 +254,9 @@ struct BarState {
     text: Option<Arc<TextMap>>,
     /// Picture-book keep-screen-pages decision made when this open's text map arrived; None until then. Later page counts don't re-evaluate it.
     stable_screen: Option<bool>,
+    /// The place whose generated number survives reflow until navigation.
+    /// A reopened page may still be waiting for its offset in the text map.
+    label_anchor: Option<(Position, Option<u64>)>,
     /// Active hidden character ranges for main progress, ticks and time left,
     /// and hidden pages for main page numbers.
     hidden: reader::hidden::Hidden,
@@ -287,6 +290,11 @@ struct BarState {
     pages_stale: bool,
 }
 impl BarState {
+    fn anchor_offset(&self) -> Option<u64> {
+        let (position, offset) = self.label_anchor.as_ref()?;
+        offset.or_else(|| self.text.as_ref()?.opened.get(&position.0).copied())
+    }
+
     /// Main progress for `page` in basis points (`0..=10_000`), or its raw
     /// progress while no hidden ranges apply.
     pub(super) fn progress(&self, page: &Page) -> u32 {
