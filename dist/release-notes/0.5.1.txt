@@ -1,0 +1,10 @@
+Verso 0.5.1 is a small update with fixes for the sleep picture picker,
+the language list and dictionary lookups.
+
+## Fixed
+- The sleep picture picker and the Language list now turn pages with the
+  page-turn buttons and with swipes, like the other paged screens.
+- A long message on the dictionary card, such as Search incomplete with no
+  dictionaries, no longer draws over the card's header or Manage button.
+- Problem reports now say why a dictionary lookup was incomplete, without
+  including the word you looked up.
