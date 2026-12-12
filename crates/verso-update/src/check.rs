@@ -20,6 +20,8 @@ pub const CHECK_EVERY: u64 = 6 * 60 * 60;
 pub const RETRY_AFTER: u64 = 60 * 60;
 
 /// The last check, as saved in `state.json`. Times are Unix seconds.
+/// Older builds read this file after going back, and one that doesn't parse
+/// is replaced by the default: add fields, never change an existing one's type.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
