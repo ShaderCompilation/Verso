@@ -210,6 +210,10 @@ impl List {
         self.page = self.paging().clamp(self.page);
     }
 
+    pub fn rect(&self) -> Rect {
+        self.rect
+    }
+
     pub fn paging(&self) -> Paging {
         Paging::new(self.rows.len(), (self.rect.h / self.row_h).max(1) as usize)
     }

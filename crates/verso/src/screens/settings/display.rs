@@ -248,6 +248,15 @@ impl Screen for LanguageScreen {
         }
     }
 
+    /// Page buttons page the list, as the pager's arrows do.
+    fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
+        if let Some(p) = self.pager.on_key(key) {
+            self.list.page = p;
+            cx.redraw();
+        }
+        Action::None
+    }
+
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         if self.top.on_gesture(&g) {
             return Action::Pop;
@@ -264,6 +273,16 @@ impl Screen for LanguageScreen {
         let event = self.list.on_gesture(&g);
         if event.is_some() || self.list.visual_state() != before {
             cx.redraw();
+        }
+        // A swipe on the list turns its page, after the list has let the
+        // touch go so no row stays pressed.
+        if let Gesture::Swipe { dir, from, .. } = g
+            && self.list.rect().contains(from)
+            && let Some(p) = self.pager.on_swipe(dir)
+        {
+            self.list.page = p;
+            cx.redraw();
+            return Action::None;
         }
         if let Some(ListEvent::Tapped(i)) = event
             && let Some(&loc) = i18n::locales().get(i)

@@ -433,6 +433,14 @@ impl SleepPictureScreen {
         self.thumbs.get(&key).and_then(Option::as_ref)
     }
 
+    /// Shows the grid's page `p`, whose thumbnails load on the next draw.
+    fn show_page(&mut self, p: usize, cx: &mut EventCx) {
+        self.grid.page = p;
+        self.pager.set(p, self.grid.paging().pages());
+        self.thumbs.clear();
+        cx.redraw();
+    }
+
     /// One cell: the picture area filled with the sleep background, the
     /// thumbnail over it, its name centred under it. A missing or
     /// unloadable thumb leaves the outline and the name. The saved
@@ -518,7 +526,11 @@ impl Screen for SleepPictureScreen {
         }
     }
 
-    fn on_key(&mut self, _key: crate::platform::KeyAction, _cx: &mut EventCx) -> Action {
+    /// Page buttons page the grid, as the pager's arrows do.
+    fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
+        if let Some(p) = self.pager.on_key(key) {
+            self.show_page(p, cx);
+        }
         Action::None
     }
 
@@ -529,16 +541,22 @@ impl Screen for SleepPictureScreen {
         if self.grid.paging().pages() > 1
             && let Some(PagerEvent::Changed(p)) = self.pager.on_gesture(&g)
         {
-            self.grid.page = p;
-            self.pager.set(p, self.grid.paging().pages());
-            self.thumbs.clear();
-            cx.redraw();
+            self.show_page(p, cx);
             return Action::None;
         }
         let before = self.grid.pressed();
         let event = self.grid.on_gesture(&g);
         if event.is_some() || self.grid.pressed() != before {
             cx.redraw();
+        }
+        // A swipe on the grid turns its page, after the grid has let the
+        // touch go so no cell stays pressed.
+        if let Gesture::Swipe { dir, from, .. } = g
+            && self.grid.rect().contains(from)
+            && let Some(p) = self.pager.on_swipe(dir)
+        {
+            self.show_page(p, cx);
+            return Action::None;
         }
         if let Some(GridEvent::Tapped(i)) = event {
             let name = self.pictures.ready[i].name.clone();
@@ -1018,8 +1036,8 @@ mod tests {
         assert_eq!(PageId::SleepPicture.summary(&store), "cat.png", "…and still shown as a hint");
     }
 
-    /// The pager turns the grid's page — and clears the thumbnails, so
-    /// the new page's are loaded afresh — and stops at the ends.
+    /// The pager, the page buttons and a swipe on the grid turn its page —
+    /// and clear the thumbnails, so the new page's are loaded afresh.
     #[test]
     fn the_pager_turns_the_grid_page() {
         use crate::geom::Point;
@@ -1047,6 +1065,20 @@ mod tests {
         assert!(picker.thumbs.is_empty(), "a page turn clears the cache");
         draw(&mut picker, &t, screen);
         assert!(picker.thumbs.iter().all(|(k, _)| many.contains(&k.name)), "only the new page's thumbs");
+        // A page button turns it too, as does a swipe on the grid.
+        with_cx(&t, screen, &mut redraw, |cx| {
+            picker.on_key(crate::platform::KeyAction::PagePrev, cx);
+        });
+        assert_eq!((picker.grid.page, picker.pager.page), (0, 0));
+        assert!(picker.thumbs.is_empty(), "a page button clears the cache");
+        let from = picker.grid.rect().center();
+        let to = Point::new(from.x - t.mm(20.0), from.y);
+        let swipe = Gesture::Swipe { dir: crate::ui::gesture::Direction::Left, from, to };
+        with_cx(&t, screen, &mut redraw, |cx| {
+            picker.on_gesture(Gesture::Down(from), cx);
+            picker.on_gesture(swipe, cx);
+        });
+        assert_eq!((picker.grid.page, picker.pager.page, picker.grid.pressed()), (1, 1, None));
     }
 
     /// A cell whose thumb fails to load (the tests' thumbs are empty
