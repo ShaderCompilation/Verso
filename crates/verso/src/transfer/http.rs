@@ -344,7 +344,16 @@ impl Conn {
                 }
             }
             self.compact();
+            // `fill` checks the deadline only when the socket goes quiet, so a
+            // peer that never stops sending (blank lines, or a head a byte at
+            // a time) would otherwise outlast both.
             let deadline = head_deadline.unwrap_or(idle_deadline);
+            if Instant::now() >= deadline {
+                return Err(match head_deadline {
+                    Some(_) => HeadError::Status(408, "The request took too long."),
+                    None => HeadError::Closed,
+                });
+            }
             match self.fill(deadline) {
                 Ok(0) if head_deadline.is_some() => return Err(HeadError::Status(400, "The request was cut short.")),
                 Ok(0) => return Err(HeadError::Closed),

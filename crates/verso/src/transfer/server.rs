@@ -724,6 +724,17 @@ mod tests {
     }
 
     #[test]
+    fn a_client_that_sends_only_blank_lines_is_given_up() {
+        let (server, _handler, _dir) =
+            server(Timeouts { keep_alive: Duration::from_millis(300), ..Timeouts::default() });
+        let mut c = connect(&server);
+        let started = Instant::now();
+        // Blank lines may lead a request, but never stop the idle time.
+        while c.write_all(&b"\r\n".repeat(512)).is_ok() && started.elapsed() < Duration::from_secs(5) {}
+        assert!(started.elapsed() < Duration::from_secs(3), "held for {:?}", started.elapsed());
+    }
+
+    #[test]
     fn a_client_that_reads_too_slowly_is_given_up() {
         // A high rate, so what the loopback socket buffers hold earns little time.
         let timeouts = Timeouts { stall: Duration::from_millis(500), min_rate: 10e6, ..Timeouts::default() };
