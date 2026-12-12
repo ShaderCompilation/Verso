@@ -1,0 +1,64 @@
+Verso 0.5.0 continues the open beta with a Russian interface, comic panels
+and more ways to keep your place.
+
+## New
+- Switch to Russian in Settings → Display → Interface → Language.
+  The Wi-Fi transfer page follows your choice too.
+- Long-press the margin beside a line to mark where you stopped. The dot
+  stays when you close the book and clears when you turn the page.
+- Tap a highlight, choose Adjust and drag the handles to change the text
+  it covers. Your note and style stay with it.
+- In comics, open Page view and choose Panels to read one panel at a
+  time or Grid to read the page in quarters. Long-press to zoom in and
+  again to go back. Turn on Right to left for manga.
+- Books without a page list now get stable page numbers that stay the
+  same when you change fonts. Set their size in Settings → Reading →
+  Pages → Characters per page. With Page numbers set to Book pages,
+  Contents, the Reader Menu, search results and notes use them too.
+- Set a daily goal in pages or time. Streaks, the chart and the calendar
+  follow your choice.
+- The Top Drawer fits 12 tiles. Add Screenshot from More tiles to take
+  a screenshot after three seconds. View and download screenshots and
+  preview highlights over Wi-Fi.
+- Tap Light or Warmth in the Top Drawer to switch it off and back on.
+  On Kindles with a light sensor, tap Auto to follow the room lighting.
+- Voyage page buttons work while Verso is running. On supported Kindles,
+  turn on Double-tap to turn pages in Settings → Reading to go forward
+  by tapping the back or side twice.
+- Progress sync can match books by file name and has a CrossPoint preset.
+  Send book details shares the title, author, language and file name with
+  each position. It defaults to on for CrossPoint and off for custom servers.
+- Pick one sleep picture from a grid of thumbnails or choose a white or
+  black background for book covers.
+- In Series, books without a series appear in Standalones. In alphabetical
+  lists, tap a letter on the Go to page slider to jump to it.
+- Adjust paragraph spacing on the Format tab for Spaced and Both.
+  Settings → Display → Full refresh now has separate intervals for book
+  pages and for menus and the library.
+- Open the User guide in Settings → Help. You can also search Settings
+  in English in either interface language.
+- Delete dictionaries you added to Verso from Manage dictionaries.
+- The close button on a highlight's or bookmark's details in Notes now
+  takes you straight back to your page.
+- On a trusted network, you can turn off Require code in Settings →
+  Wi-Fi & transfer. Anyone on that network can then use Wi-Fi transfer
+  while it is running.
+- Settings → Advanced → Background prelayout lets you prepare books
+  automatically, only while charging or never.
+- Verso frees memory by stopping some Amazon services until you exit.
+  To keep the Kindle Store helper running, turn off Stop the Kindle Store
+  in Settings → Advanced.
+
+## Fixed
+- Chinese dictionary lookups use the surrounding sentence to find word
+  boundaries. Small caps, list bullets and missing symbols display better.
+- Very large books reopen faster. FB2 titles and inline styles now show,
+  and plain FB2 and TXT uploads can be up to 256 MB.
+- Verso finds KOReader history saved under an alternate Kindle storage path.
+- Progress sync retries after wake while Wi-Fi reconnects, handles unread
+  books on Kavita and warns if a server did not keep your position.
+- Progress sync set up for CrossPoint under Other now uses the CrossPoint
+  preset and sends book details, so CrossPoint no longer hides those books.
+- Amazon Ember and more Kindle font variants appear in the font list.
+- A temporary error reading a book's saved position no longer risks
+  replacing it with the start of the book.
