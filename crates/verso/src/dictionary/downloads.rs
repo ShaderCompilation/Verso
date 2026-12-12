@@ -192,7 +192,21 @@ impl Installed {
             Err(e) => return Ok(Recorded::Damaged(e.into())),
         };
         anyhow::ensure!(format == INSTALLED_FORMAT, "format {format}, from a newer Verso");
-        Ok(serde_json::from_slice(&bytes).map_or_else(|e| Recorded::Damaged(e.into()), Recorded::Found))
+        Ok(match serde_json::from_slice::<Self>(&bytes) {
+            Ok(mut installed) => {
+                // Verso only records catalog ids; anything else was edited
+                // by hand and would name a folder outside the pack's own.
+                installed.packs.retain(|p| {
+                    let safe = verso_update::is_pack_id(&p.id);
+                    if !safe {
+                        log::warn!("{}: dropping the record with id {:?}", path.display(), p.id);
+                    }
+                    safe
+                });
+                Recorded::Found(installed)
+            }
+            Err(e) => Recorded::Damaged(e.into()),
+        })
     }
 
     pub fn pack(&self, id: &str) -> Option<&Pack> {
@@ -328,6 +342,8 @@ pub fn swap_in(folder: &Folder, pack: &Pack, staged: &Path, cache: &Path) -> any
 /// IDs its dictionaries had. Called by the dictionary worker with every
 /// file closed.
 pub fn remove(folder: &Folder, id: &str, cache: &Path) -> anyhow::Result<Vec<String>> {
+    // An id like `..` would aim the deletion outside the downloads folder.
+    anyhow::ensure!(verso_update::is_pack_id(id), "{id:?} isn't a pack id");
     let target = folder.pack(id);
     anyhow::ensure!(target.is_dir(), "{id} isn't installed");
     let real = fs::canonicalize(&target)?;

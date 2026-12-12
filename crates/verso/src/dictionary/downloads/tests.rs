@@ -361,6 +361,24 @@ fn records_are_never_rewritten_from_a_failed_read() {
 }
 
 #[test]
+fn an_unsafe_recorded_id_is_dropped_and_never_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = Folder::new(dir.path().join("verso/dictionaries"));
+    let cache = dir.path().join("cache");
+    let (a, _) = pack("a", "en", "1111111111111111", "word", "text");
+    fs::create_dir_all(folder.pack("a")).unwrap();
+    let mut bad = a.clone();
+    bad.id = "..".into();
+    Installed { packs: vec![a, bad], ..Installed::default() }.write(&folder).unwrap();
+    let ids: Vec<_> = Installed::read(&folder).packs.into_iter().map(|p| p.id).collect();
+    assert_eq!(ids, ["a"]);
+    for id in ["..", "../.."] {
+        assert!(remove(&folder, id, &cache).is_err());
+    }
+    assert!(folder.pack("a").is_dir(), "nothing was deleted");
+}
+
+#[test]
 fn removing_during_a_lookup_is_safe() {
     let b = Bench::new();
     let p = pack("en-test", "en", "1111111111111111", "word", "text");

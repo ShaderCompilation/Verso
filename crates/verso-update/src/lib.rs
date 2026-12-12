@@ -15,6 +15,7 @@ mod version;
 
 pub use catalog::{
     CATALOG_FORMAT, Catalog, Languages, MAX_CATALOG_BYTES, MAX_PACK_DOWNLOAD, MAX_PACK_UNPACKED, MAX_PACKS, Pack,
+    is_pack_id,
 };
 pub use manifest::{
     Archive, Component, FORMAT, FileEntry, INSTALLED_PATH, Installed, InstalledComponent, MAX_MANIFEST_BYTES,

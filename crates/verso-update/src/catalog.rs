@@ -101,7 +101,7 @@ impl Catalog {
         }
         let mut ids = HashSet::new();
         for p in &self.packs {
-            if !is_id(&p.id) || p.id.ends_with('-') {
+            if !is_pack_id(&p.id) {
                 return bad(format!("bad pack id {:?}", p.id));
             }
             if !ids.insert(p.id.as_str()) {
@@ -151,6 +151,12 @@ impl Catalog {
         }
         Ok(())
     }
+}
+
+/// Whether `id` can be a catalog pack's id. Installed packs live in a
+/// folder of that name, so an id must stay a single safe path component.
+pub fn is_pack_id(id: &str) -> bool {
+    is_id(id) && !id.ends_with('-')
 }
 
 /// A lowercase language code with optional subtags: `en`, `grc`, `zh-hant`.
