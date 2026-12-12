@@ -698,6 +698,8 @@ impl Document for CreDocument {
                 |field| read_string(|buf, len| unsafe { sys::verso_cre_search_hit(self.raw, i, field, buf, len) });
             let page =
                 unsafe { sys::verso_cre_search_hit(self.raw, i, sys::VERSO_CRE_HIT_PAGE, std::ptr::null_mut(), 0) };
+            let offset =
+                unsafe { sys::verso_cre_search_hit(self.raw, i, sys::VERSO_CRE_HIT_OFFSET, std::ptr::null_mut(), 0) };
             hits.push(SearchHit {
                 range: TextRange {
                     start: Position(string(sys::VERSO_CRE_HIT_START)?),
@@ -708,6 +710,7 @@ impl Document for CreDocument {
                 matched: string(sys::VERSO_CRE_HIT_MATCH)?,
                 after: string(sys::VERSO_CRE_HIT_AFTER)?,
                 boxes: Vec::new(),
+                offset: u64::try_from(offset).ok(),
             });
         }
         let mut searched: c_int = 0;

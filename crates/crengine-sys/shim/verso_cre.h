@@ -145,9 +145,12 @@ enum {
     VERSO_CRE_HIT_MATCH = 3,
     VERSO_CRE_HIT_AFTER = 4,
     VERSO_CRE_HIT_PAGE = 5,
+    VERSO_CRE_HIT_OFFSET = 6,
 };
 /* Hit fields: 0=start, 1=exclusive end, 2=text before, 3=match, 4=text after
- * (UTF-8, returns full length), 5=page number (returned directly). */
+ * (UTF-8, returns full length), 5=page number and 6=text offset, both
+ * returned directly; the offset is -1 until the text offsets are collected
+ * (search never collects them itself). */
 int verso_cre_search_hit(VersoCreDoc *doc, int index, int field, char *buf, int len);
 
 /* Where crengine's error messages go, instead of stderr. Call before

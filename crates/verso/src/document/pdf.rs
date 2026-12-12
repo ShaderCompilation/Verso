@@ -1360,6 +1360,7 @@ impl PdfDocument {
                     matched,
                     after,
                     boxes,
+                    offset: None,
                 }
             })
             .collect())

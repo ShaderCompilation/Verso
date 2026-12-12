@@ -76,6 +76,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
         matched: "Ada".into(),
         after: " watched.".into(),
         boxes: vec![],
+        offset: None,
     };
     let batch =
         SearchBatch { hits: vec![hit(3), hit(7)], searched_pages: 10, pages: 10, status: SearchStatus::Finished };
@@ -298,6 +299,7 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
         matched: "3".into(),
         after: String::new(),
         boxes: boxes.clone(),
+        offset: None,
     };
     r.search.hits = vec![hit];
     r.on_search(SearchEvent::Open(0), &mut cx);

@@ -413,6 +413,10 @@ pub struct SearchHit {
     /// A PDF hit's rectangles on its page, in points (`[x0, y0, x1, y1]`,
     /// one per line it spans). Empty for books.
     pub boxes: Vec<[f32; 4]>,
+    /// Characters of text before the match, for generated page labels.
+    /// None until the book's text offsets have been collected, and for
+    /// PDFs.
+    pub offset: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

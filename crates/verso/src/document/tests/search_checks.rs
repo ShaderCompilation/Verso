@@ -56,6 +56,31 @@ pub(super) fn search_checks(engine: &CreEngine, layout: &Layout) {
     let shown = doc.select(lovelace[0].page, &SelectionQuery::Range(lovelace[0].range.clone())).unwrap().unwrap();
     assert_eq!(shown.text, "Lovelace");
     assert!(doc.search_start("   ").is_err());
+    // A search before the text offsets are collected gives hits no offset
+    // and doesn't collect them: a saved page still opens uncounted.
+    {
+        let mut fresh = engine.open(&path, layout, None).unwrap();
+        fresh.go_to_page(1);
+        let saved = fresh.position().unwrap();
+        fresh.remember_progress(saved.clone(), 4321);
+        let (hits, _) = search_all(&mut fresh, "ada", std::time::Duration::from_secs(1));
+        assert!(hits.iter().all(|h| h.offset.is_none()), "no labels before the offsets are collected");
+        fresh.go_to_position(&saved).unwrap();
+        let info = fresh.page_info().unwrap();
+        assert_eq!(info.position, saved);
+        assert!(info.offset.is_none(), "the search didn't start the offset walk");
+        // Once collected, hits carry the offset of their start, by the same
+        // numbers the text map gives, in reading order.
+        let (starts, length) = fresh.text_offsets(&[]).unwrap();
+        assert!(starts.is_empty() && length > 0);
+        let (hits, _) = search_all(&mut fresh, "ada", std::time::Duration::from_secs(1));
+        let positions: Vec<_> = hits.iter().map(|h| h.range.start.clone()).collect();
+        let (offsets, _) = fresh.text_offsets(&positions).unwrap();
+        assert_eq!(hits.iter().map(|h| h.offset).collect::<Vec<_>>(), offsets, "hit offsets match the text map");
+        assert!(hits.windows(2).all(|w| w[0].offset <= w[1].offset), "offsets in reading order");
+        let first = hits[0].offset.unwrap();
+        assert!(first > 0 && first < length);
+    }
     // A relayout invalidates a running search; the same query then finds
     // the same ranges at new page numbers.
     doc.search_start("ada").unwrap();

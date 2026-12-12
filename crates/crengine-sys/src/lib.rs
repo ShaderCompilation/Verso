@@ -24,6 +24,7 @@ pub const VERSO_CRE_HIT_BEFORE: c_int = 2;
 pub const VERSO_CRE_HIT_MATCH: c_int = 3;
 pub const VERSO_CRE_HIT_AFTER: c_int = 4;
 pub const VERSO_CRE_HIT_PAGE: c_int = 5;
+pub const VERSO_CRE_HIT_OFFSET: c_int = 6;
 
 // `verso_cre_toc_entry` fields.
 pub const VERSO_CRE_TOC_NAME: c_int = 0;

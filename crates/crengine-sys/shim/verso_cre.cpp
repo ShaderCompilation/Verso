@@ -68,7 +68,7 @@ struct VersoCreDoc {
     ldomXPointerEx checked_start, checked_end;
     lString8 checked_text;
     // Book search: a cursor that advances block by block, and the last batch.
-    struct Hit { lString32 start, end, before, match, after; int page; };
+    struct Hit { lString32 start, end, before, match, after; int page; long long offset = -1; };
     lString32 search_pattern;
     ldomXPointerEx search_cursor, search_end;
     int search_page = 0, search_found = 0, search_status = 1;
@@ -357,6 +357,19 @@ static void collect_offsets(VersoCreDoc *doc) {
     std::sort(doc->offsets.begin(), doc->offsets.end());
     doc->offsets.shrink_to_fit();
     doc->offsets_collected = true;
+}
+
+// The offset of an already-located text pointer, or -1 when the offsets
+// aren't collected yet: unlike text_offset this never starts the walk, so
+// search callers can't pay for one. The pointer is text (checked by the
+// caller), so its node index is in the table when it's collected.
+static long long offset_at(VersoCreDoc *doc, const ldomXPointerEx &p) {
+    if (!doc->offsets_collected || p.isNull() || !doc->text_length) return -1;
+    int index = p.getNode()->getDataIndex();
+    auto it = std::lower_bound(doc->offsets.begin(), doc->offsets.end(), index,
+                               [](const std::pair<int, uint32_t> &e, int i) { return e.first < i; });
+    if (it == doc->offsets.end() || it->first != index) return -1;
+    return (long long)std::min<uint64_t>((uint64_t)it->second + std::max(0, p.getOffset()), doc->text_length);
 }
 
 static bool selection_skipped(ldomNode *n);
@@ -1289,6 +1302,7 @@ int verso_cre_search_step(VersoCreDoc *doc, int max_ms) {
                 hit.before = removeSoftHyphens(block_text_before(a, SNIPPET_BEFORE));
                 hit.after = removeSoftHyphens(block_text_after(b, SNIPPET_AFTER));
                 hit.page = v->getBookmarkPage(a);
+                hit.offset = offset_at(doc, a);
                 doc->search_hits.push_back(hit);
                 doc->search_found++;
             }
@@ -1322,6 +1336,7 @@ int verso_cre_search_hit(VersoCreDoc *doc, int index, int field, char *buf, int 
             case VERSO_CRE_HIT_MATCH: return copy_utf8(hit.match, buf, len);
             case VERSO_CRE_HIT_AFTER: return copy_utf8(hit.after, buf, len);
             case VERSO_CRE_HIT_PAGE: return hit.page;
+            case VERSO_CRE_HIT_OFFSET: return (int)hit.offset;
         }
         return -1;
     })
