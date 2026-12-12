@@ -302,6 +302,8 @@ impl Reader {
                     self.target_shown();
                     self.turn_pending = false;
                     self.pending_turn = false;
+                    // A repaint of the target ends here too: it never displays.
+                    self.annotations.paint_pending = false;
                     // Over a page still shown, the toast is enough: reading goes on.
                     if self.shown.is_none() {
                         self.error = Some(message.clone());
@@ -318,8 +320,10 @@ impl Reader {
                 let dropped = self.offer.abandon();
                 self.offer_dropped(dropped);
                 self.error = Some(message.clone());
-                // A failed layout drops the resolution it would have started.
+                // A failed layout drops the resolution it would have started,
+                // and the repaint it would have shown.
                 self.annotations.resolving = false;
+                self.annotations.paint_pending = false;
                 self.opening_notice_at = None;
                 self.opening_dots.stop();
                 self.layout = LayoutState::Idle { trying: self.layout.trying() };

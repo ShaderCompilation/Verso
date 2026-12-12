@@ -9,7 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 impl Reader {
     pub(super) fn save(&mut self) {
-        if !self.save_pending {
+        // A preview is no place to save: the latch waits for the full layout.
+        if !self.save_pending || self.bars.pages_stale {
             return;
         }
         let Some(page) = &self.shown else {

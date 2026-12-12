@@ -296,6 +296,11 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
         assert_eq!((bars.page, bars.progress), (5, 1234));
         assert!(commands.try_recv().is_err(), "nothing is read ahead from a preview");
     }
+    // A latch set over a preview (a TextMap with hidden ranges) waits for
+    // the full layout: the preview's page number is no place to save.
+    r.save_pending = true;
+    r.after_present();
+    assert!(r.save_pending, "nothing saved from a preview");
     // A preview of an older layout is dropped.
     refreshes(&theme, |cx| r.receive(Reply::Preview(test_page(2, 9)), cx));
     assert_eq!(r.shown.as_ref().unwrap().number, 3);
@@ -333,6 +338,8 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
     assert_eq!(forced, ui(&r));
     assert!(!r.layout_notice() && !r.bars.pages_stale);
     assert_eq!(r.anchor, Position("page-5".into()));
+    r.after_present();
+    assert!(!r.save_pending, "the full layout's page saves");
     // That layout is final: closing sends nothing.
     tap_sheet(&mut r, &theme, |s| s.close_rect());
     assert!(matches!(r.overlay, Overlay::None));

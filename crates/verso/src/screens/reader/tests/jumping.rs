@@ -619,7 +619,7 @@ fn a_text_map_sent_under_a_later_layout_generation_is_kept() {
 }
 
 #[test]
-fn showing_a_cached_page_ends_a_pending_repaint() {
+fn showing_or_failing_the_target_page_ends_a_pending_repaint() {
     let (mut r, _commands) = test_reader("paint-pending");
     r.pages = 20;
     r.layout = LayoutState::Idle { trying: false };
@@ -627,6 +627,17 @@ fn showing_a_cached_page_ends_a_pending_repaint() {
     r.annotations.paint_pending = true;
     test_cx(&Theme::for_dpi(150), |cx| r.display(test_page(1, 6), cx));
     assert!(!r.annotations.paint_pending);
+    // A failed render of the target never displays, and nothing else would
+    // clear it: busy() would hold a headless run.
+    let generation = r.cache.generation;
+    for failed in [
+        Reply::PageFailed { generation, number: 6, part: 0, message: "boom".into() },
+        Reply::Error { generation, message: "boom".into() },
+    ] {
+        r.annotations.paint_pending = true;
+        test_cx(&Theme::for_dpi(150), |cx| r.receive(failed, cx));
+        assert!(!r.annotations.paint_pending);
+    }
     remove_store("paint-pending");
 }
 

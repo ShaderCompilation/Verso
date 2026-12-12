@@ -415,6 +415,16 @@ fn jumps_never_mark_the_book_and_a_forward_turn_onto_the_last_page_does() {
     opened.after_present();
     not_marked(&mut opened, "the position restored on open");
 
+    // The end sheet's mark waits for the sheet: a sleep before it showed
+    // drops both, so the bare page after waking marks nothing.
+    place(&mut r, 4);
+    tap_unpresented(&mut r, &theme, true, 4);
+    assert!(matches!(r.overlay, Overlay::End(_)));
+    r.on_sleep();
+    r.after_present();
+    assert!(!r.finished && !saved_state(&mut r).finished, "an unseen end sheet doesn't mark");
+    place(&mut r, 3);
+    r.save_pending = true;
     // Like its position, the mark waits for the page to reach the screen:
     // a sleep before then saves neither, the frame after waking both.
     r.after_present();
