@@ -3,19 +3,14 @@
 
 use super::*;
 
-/// The Kindle's own fonts (`/usr/java/lib/fonts`) the menus list, by the
-/// family names crengine reports. An allowlist: newer firmware adds display
-/// and novelty fonts ("Ankle Biter", "Salty Dish") nobody reads a book in, and
-/// the folder also holds interface, symbol and fallback fonts (Amazon Ember,
-/// Helvetica Neue LT … Kindle, Kindle Symbol, Code2000, the bold file of
-/// STBShusong registering as its own family), so an unknown one stays out.
+/// Kindle reading families and script-specific fonts. The same directory
+/// also contains interface, symbol and novelty fonts, so unknown families
+/// stay out of the menus.
 pub(super) const KINDLE_FONTS: &[(&str, Listed)] = &[
-    ("Amazon Ember Bold", Listed::Always),
+    ("Amazon Ember", Listed::Always),
     ("Baskerville", Listed::Always),
     ("Bookerly", Listed::Always),
-    ("Bookerly Display", Listed::Always),
     ("Futura", Listed::Always),
-    ("Futura Medium", Listed::Always),
     ("OpenDyslexic", Listed::Always),
     ("PMN Caecilia LT", Listed::Always),
     ("Palatino", Listed::Always),
@@ -65,6 +60,44 @@ pub(super) fn listing_folders() -> Vec<(&'static Path, &'static [(&'static str, 
         .collect()
 }
 
+/// crengine can register variants as separate families. Accept only complete
+/// style words after a reading family, so a shared prefix cannot admit a
+/// different font. Script entries stay exact (notably STBShusong-Bold).
+fn reading_family(name: &str, family: &str) -> bool {
+    const STYLES: &[&str] = &[
+        "Display",
+        "Text",
+        "Italic",
+        "Oblique",
+        "Thin",
+        "ExtraLight",
+        "Light",
+        "Regular",
+        "Book",
+        "Medium",
+        "SemiBold",
+        "DemiBold",
+        "Bold",
+        "ExtraBold",
+        "Black",
+        "Heavy",
+        "Narrow",
+        "Condensed",
+        "Expanded",
+        "SemiCondensed",
+        "ExtraCondensed",
+        "UltraCondensed",
+        "SemiExpanded",
+        "ExtraExpanded",
+        "UltraExpanded",
+    ];
+    name == family
+        || name
+            .strip_prefix(family)
+            .and_then(|rest| rest.strip_prefix([' ', '-']))
+            .is_some_and(|style| style.split([' ', '-']).all(|word| STYLES.contains(&word)))
+}
+
 /// The fonts a menu lists, sorted by name, one row per family: every font
 /// outside the `folders` (bundled, other font packs, the user's own), the
 /// fonts in a folder its table lists for a book in `language` (empty: no
@@ -79,8 +112,9 @@ pub(super) fn menu_fonts(
     let script = script_for_language(language);
     let chinese = |traditional| script == Some(Script::Han) && is_traditional_chinese(language) == traditional;
     let listed = |table: &[(&str, Listed)], name: &str| {
-        table.iter().find(|(n, _)| *n == name).is_some_and(|&(_, listed)| match listed {
-            Listed::Always => true,
+        table.iter().any(|&(family, listed)| match listed {
+            Listed::Always => reading_family(name, family),
+            _ if name != family => false,
             Listed::Script(s) => script == Some(s),
             Listed::Simplified => chinese(false),
             Listed::Traditional => chinese(true),

@@ -335,6 +335,24 @@ fn more_fonts_ends_the_last_page() {
 }
 
 #[test]
+fn kindle_reading_families_include_only_recognized_variants() {
+    let dir = Path::new("/usr/java/lib/fonts");
+    let names = [
+        "Amazon Ember",
+        "Amazon Ember Bold",
+        "Amazon Ember Light",
+        "Bookerly Display",
+        "Futura Medium",
+        "Palatino Condensed Italic",
+        "Amazon Emberish",
+        "Bookerly Display Symbols",
+    ];
+    let fonts = names.map(|name| FontFace { name: name.into(), file: Some(dir.join("f.ttf")) });
+    let listed = menu_fonts(&fonts, &[(dir, KINDLE_FONTS)], "", "");
+    assert_eq!(listed.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), &names[..6]);
+}
+
+#[test]
 fn menus_list_known_kindle_fonts_by_book_script_and_the_chosen_font() {
     let folders =
         [(Path::new("/usr/java/lib/fonts"), KINDLE_FONTS), (Path::new("/mnt/us/verso/fonts/scripts"), SCRIPTS_FONTS)];
@@ -350,7 +368,7 @@ fn menus_list_known_kindle_fonts_by_book_script_and_the_chosen_font() {
         kindle("STSongTC"),
         kindle("TBMincho"),
         face("Literata", "/mnt/us/verso/fonts"),
-        face("Amazon Ember", "/mnt/us/fonts"),
+        face("Literata", "/mnt/us/fonts"),
         face("Charis", "/mnt/us/verso/fonts/serif"),
         face("Noto Serif Thai", "/mnt/us/verso/fonts/scripts"),
         face("Padauk", "/mnt/us/verso/fonts/scripts"),
