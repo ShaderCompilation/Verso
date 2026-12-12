@@ -304,6 +304,17 @@ impl Lookup {
         if self.take_reply(t, true) || self.request != request {
             self.place(t);
         }
+        // Lay out before drawing any control: content too long for the
+        // compact card grows it (`paginate`), and every control must stand
+        // where the grown card puts it. The taller card covers the compact
+        // one, so its panel is drawn again over the first.
+        if self.picker.is_none() && self.chooser.is_none() {
+            let before = self.sheet.rect();
+            self.paginate(cx);
+            if self.sheet.rect() != before {
+                self.sheet.draw(cx);
+            }
+        }
         let status = self.status();
         log::debug!("dictionary status draw: {status}, set {}", self.active_set);
         self.draw_header(cx);
@@ -347,7 +358,6 @@ impl Lookup {
         if self.manage_shown() {
             self.manage.draw(cx);
         }
-        self.paginate(cx);
         if let Some(pages) = &mut self.pages {
             let started = std::time::Instant::now();
             // Keep accents, italic overhangs and descenders in the controls' gap.

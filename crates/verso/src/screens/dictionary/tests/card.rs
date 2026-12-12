@@ -266,11 +266,15 @@ fn picker_and_typing_expand_temporarily_and_actions_are_direct() {
         let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
         let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
         lookup.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+        canvas.raw().to_vec()
     };
     assert!(!lookup.warnings.is_empty());
-    draw(&mut lookup);
+    let first = draw(&mut lookup);
     assert!(lookup.layout_error.is_none());
     assert!(lookup.expanded && lookup.grew);
+    // The frame that grew the card already draws every control in the grown
+    // card: nothing at the compact places under the text.
+    assert!(first == draw(&mut lookup), "the first frame of the grown card differs from the next");
     capture(&mut lookup, &t, screen, "no-result");
     // Collapsed again by hand, it stays compact and pages by swipe alone.
     let p = lookup.expand.rect().center();
