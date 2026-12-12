@@ -33,7 +33,7 @@ don't link paths inside it from public files.
 | `crates/fbink-sys`, `crates/hunspell-sys` | FBInk bindings; Hunspell with a safe stemming wrapper |
 | `crates/verso-update` | Release manifests, signatures, the `verso-release` packaging tool |
 | `crates/verso-dict` | The dictionary index format, prebuilt index adoption, and the pack builder (`vdict-build`) |
-| `crates/verso/locales` | Interface text: `en.ftl` and translations (Fluent); `README.md` for translators |
+| `crates/verso/locales` | Interface text: `en.ftl` and translations (Fluent); `TRANSLATING.md` at the top for translators |
 | `crates/verso-wordforms`, `crates/verso-mdns` | Word-form packs (`vwf-build`); the mDNS responder |
 | `third_party/` | Git submodules. Never edit; fix at build time instead |
 | `dist/` | Launcher (`verso.sh`), KUAL entry, release components, `dictionaries/packs.toml` (the dictionary packs) |

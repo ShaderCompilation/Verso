@@ -148,6 +148,7 @@ device presets and verification rules.
 - [Kindle notes](docs/kindle-notes.md) — hardware, FBInk, evdev input,
   launcher coexistence, `powerd`/`lipc`, battery/USB and networking facts.
 - [Contributing](CONTRIBUTING.md) — setup, commands, checks and commit style.
+- [Translating](TRANSLATING.md) — adding or updating an interface language.
 
 ## Status
 

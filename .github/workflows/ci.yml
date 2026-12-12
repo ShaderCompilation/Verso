@@ -8,6 +8,7 @@ on:
     paths-ignore: &docs-only
       - README.md
       - CONTRIBUTING.md
+      - TRANSLATING.md
       - SECURITY.md
       - AGENTS.md
       - CLAUDE.md

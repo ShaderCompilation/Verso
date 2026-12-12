@@ -1,6 +1,7 @@
 ### Verso UI Localization (English)
 ### To add a new language, copy this file to `crates/verso/locales/<code>.ftl`,
 ### set `locale-name` to its autonym, and translate the messages.
+### TRANSLATING.md at the top of the repository explains the details.
 
 ## Locale Metadata
 
