@@ -2922,6 +2922,8 @@ function renderSyncAddressHint() {
   const hint = $("sync-address-hint");
   if (syncData.preset === "koreader") {
     hint.textContent = tr("web-sync-koreader-hint");
+  } else if (syncData.preset === "crosspoint") {
+    hint.textContent = tr("web-sync-crosspoint-hint");
   } else if (isPlainHttp($("sync-address").value)) {
     hint.textContent = tr("web-sync-http-hint");
   } else {

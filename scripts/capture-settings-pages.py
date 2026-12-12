@@ -47,6 +47,8 @@ TWO_LAYOUTS = {'keyboard_layouts': ['en', 'ru']}
 # plain HTTP and a saved login.
 SYNC_HTTP = {'progress_sync': {'on': True, 'check': 'manual', 'send': 'automatic', 'preset': 'book_orbit',
                                'address': 'http://192.168.1.20:3000', 'username': 'reader', 'key': '5f4dcc3b5aa765d61d8327deb882cf99'}}
+# The same with CrossPoint Sync's built-in server.
+SYNC_CROSSPOINT = {'progress_sync': {**SYNC_HTTP['progress_sync'], 'preset': 'crosspoint', 'address': ''}}
 
 
 def result_center(device, index):
@@ -84,6 +86,8 @@ if __name__ == '__main__':
     capture('keyboard-layouts-two', 'keyboard-layouts', settings=TWO_LAYOUTS)
     capture('progress-sync-check-manual', 'progress-sync', settings=SYNC_HTTP)
     capture('sync-server-http', 'sync-server', settings=SYNC_HTTP)
+    capture('sync-server-crosspoint', 'sync-server', settings=SYNC_CROSSPOINT)
+    capture('sync-server-crosspoint-basic-167-landscape', 'sync-server', 'basic-167', 'landscape', SYNC_CROSSPOINT)
     capture('sync-options', 'sync-options', settings=SYNC_HTTP)
     capture('search-typing', 'search', steps=['--text', 'dark'])
     capture('search-typing-two-layouts', 'search', settings=TWO_LAYOUTS, steps=['--text', 'dark'])

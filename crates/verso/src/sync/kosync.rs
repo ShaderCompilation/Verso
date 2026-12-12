@@ -22,6 +22,8 @@ use std::time::Duration;
 pub const BOOKORBIT_PATH: &str = "/api/v1/koreader";
 /// KOReader's public sync server.
 pub const KOREADER_SERVER: &str = "https://sync.koreader.rocks";
+/// CrossPoint Sync's hosted server, kosync at its root.
+pub const CROSSPOINT_SERVER: &str = "https://sync.crosspointreader.com";
 /// The `device` our records carry.
 const DEVICE: &str = "Verso";
 /// What KOReader's client asks for.
@@ -37,6 +39,7 @@ pub fn base(config: &Config) -> String {
     match config.preset {
         Preset::BookOrbit => format!("{address}{BOOKORBIT_PATH}"),
         Preset::Koreader => KOREADER_SERVER.to_owned(),
+        Preset::CrossPoint => CROSSPOINT_SERVER.to_owned(),
         Preset::Other => address.to_owned(),
     }
 }

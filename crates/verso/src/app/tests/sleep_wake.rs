@@ -295,5 +295,5 @@ fn a_wake_without_a_book_sends_what_is_waiting() {
     app.set_services(Services { store, waker, net: net.clone(), wifi: net.keeper() });
     app.on_wake();
     sync.service.wait_idle();
-    assert_eq!(sync.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]"]);
+    assert_eq!(sync.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]", "GET a.epub"]);
 }

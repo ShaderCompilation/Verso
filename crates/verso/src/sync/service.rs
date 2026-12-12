@@ -5,10 +5,13 @@
 //! - A push is queued in `pending` first (the newest position per book), then
 //!   sent when a request may go out. Every send reads the server's record
 //!   first and drops the push when [`may_push`] says another device read
-//!   further since; the next open offers that position instead. A send
-//!   with the book's details to a key that had no record reads the record
-//!   back: a server may link the key to another copy's record and keep that
-//!   one, which is then remembered like a refusal (below) and not as ours.
+//!   further since; the next open offers that position instead. A send to
+//!   a key that had no record reads the record back. Finding none is
+//!   `NotKept` (the server answered but kept nothing, as under another
+//!   login): the book stays pending, like an unreadable record. With the
+//!   book's details, a server may link the key to another copy's record and
+//!   keep that one, which is then remembered like a refusal (below) and not
+//!   as ours.
 //! - Pending positions go out with the open book first, then newest first.
 //!   A `PUT` the server rejects with 404 or 422 (a book BookOrbit doesn't
 //!   have) drops only that book; the rest still go, nothing backs off, and
@@ -776,6 +779,7 @@ impl Worker {
                 let result = match (self.hooks.reach)(Trigger::SyncNow, None, config.wifi) {
                     Err(Offline) => Err(SyncError::Network("no Wi-Fi connection".into())),
                     Ok(_hold) => {
+                        log::info!("sync: sync now: {}", config.login().log_label());
                         self.backfill(&config);
                         self.flush(&config, open.as_ref().map(|(book, _)| book)).and_then(|()| match &open {
                             Some((book, generation)) => self.pull(&config, book, *generation).map(|_| ()),
@@ -788,7 +792,10 @@ impl Worker {
             Job::Check { id } => {
                 let result = match (self.hooks.reach)(Trigger::SyncNow, None, config.wifi) {
                     Err(Offline) => Err(SyncError::Network("no Wi-Fi connection".into())),
-                    Ok(_hold) => self.server(&config).check(),
+                    Ok(_hold) => {
+                        log::info!("sync: test connection: {}", config.login().log_label());
+                        self.server(&config).check()
+                    }
                 };
                 // The answer says whether this login works: a 401 stops
                 // automatic sync as any request's would, and a success lifts
@@ -1000,7 +1007,7 @@ impl Worker {
                 }
                 // One book's record says nothing about the others, nor
                 // about the network: no back-off.
-                Err(e @ SyncError::Unreadable) => {
+                Err(e @ (SyncError::Unreadable | SyncError::NotKept)) => {
                     log::info!("sync: book {id}: {}; keeping it for later", loggable(&e));
                     unreadable = Some(e);
                 }
@@ -1055,20 +1062,26 @@ impl Worker {
             _ => {
                 self.in_time()?;
                 let details = self.state.details.get(id).filter(|_| config.send_details).cloned();
-                // With details, a server that had no record under this key
-                // may link it to another copy's record (CrossPoint Sync, by
-                // file name) and keep that one if it's further on, still
-                // answering with a timestamp.
-                let may_link = details.is_some() && remote.as_ref().is_none_or(Remote::is_empty);
+                // A key with no record is read back after the push: a server
+                // may answer with a timestamp and keep nothing (a login or
+                // address other than the one the user looks at), and with
+                // details it may link the key to another copy's record
+                // (CrossPoint Sync, by file name) and keep that one if it's
+                // further on.
+                let first = remote.as_ref().is_none_or(Remote::is_empty);
                 match self.server(config).push(key, &local, details.as_ref()) {
                     Ok(timestamp) => {
-                        let kept = if may_link {
+                        let kept = if first {
                             self.in_time()?;
-                            self.server(config).pull(key)?.map(|r| r.read_under(config.matching, key))
+                            let kept = self.server(config).pull(key)?.map(|r| r.read_under(config.matching, key));
+                            if kept.as_ref().is_none_or(Remote::is_empty) {
+                                return Err(SyncError::NotKept);
+                            }
+                            kept
                         } else {
                             None
                         };
-                        match kept.filter(|r| !r.is_empty() && r.device_id != device_id) {
+                        match kept.filter(|r| details.is_some() && r.device_id != device_id) {
                             Some(kept) => {
                                 log::info!("sync: book {id} was linked to a copy read further; not sent");
                                 self.state.refuse(id, kept, &config.login().fingerprint());

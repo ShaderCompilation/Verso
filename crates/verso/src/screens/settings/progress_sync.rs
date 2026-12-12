@@ -39,16 +39,16 @@ const DIRECTIONS: [Direction; 2] = [Direction::Automatic, Direction::Manual];
 fn direction_names(l10n: L10n) -> [Cow<'static, str>; 2] {
     [l10n.t("sync-dir-auto"), l10n.t("sync-dir-manual")]
 }
-const PRESETS: [Preset; 3] = [Preset::BookOrbit, Preset::Koreader, Preset::Other];
-fn preset_names(l10n: L10n) -> [Cow<'static, str>; 3] {
-    ["BookOrbit".into(), "KOReader".into(), l10n.t("sync-preset-other")]
+const PRESETS: [Preset; 4] = [Preset::BookOrbit, Preset::Koreader, Preset::CrossPoint, Preset::Other];
+fn preset_names(l10n: L10n) -> [Cow<'static, str>; 4] {
+    ["BookOrbit".into(), "KOReader".into(), "CrossPoint".into(), l10n.t("sync-preset-other")]
 }
 
 fn index<T: PartialEq>(all: &[T], value: &T) -> usize {
     all.iter().position(|v| v == value).unwrap_or(0)
 }
 
-/// The server's name: "BookOrbit", "KOReader" or "Other".
+/// The server's name: "BookOrbit", "KOReader", "CrossPoint" or "Other".
 fn preset_name(sync: &Config, l10n: L10n) -> Cow<'static, str> {
     preset_names(l10n)[index(&PRESETS, &sync.preset)].clone()
 }

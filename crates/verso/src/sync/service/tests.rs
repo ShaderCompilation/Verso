@@ -22,6 +22,9 @@ pub(crate) struct Fake {
     /// A record a `PUT` with details links its key to, kept over ours (as
     /// CrossPoint Sync keeps a copy read further).
     linked: Mutex<Option<Remote>>,
+    /// Answers a `PUT` with a timestamp and keeps nothing (another
+    /// account's or server's record, as far as the reader can tell).
+    forget: Mutex<bool>,
 }
 impl Fake {
     pub(crate) fn requests(&self) -> Vec<String> {
@@ -68,6 +71,9 @@ impl Server for Handle {
             timestamp,
             ..Default::default()
         };
+        if *lock(&self.0.forget) {
+            return Ok(timestamp);
+        }
         let linked = lock(&self.0.linked).clone().filter(|_| details.is_some());
         lock(&self.0.records).insert(key.0.clone(), linked.unwrap_or(remote));
         Ok(timestamp)
@@ -207,7 +213,10 @@ fn book_details_go_with_a_push_only_when_switched_on() {
     t.push("/body/p[2]");
     assert_eq!(*lock(&t.fake.details), [None, Some(t.book.details.clone())]);
     assert!(t.state().details.is_empty(), "dropped once sent");
-    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]", "GET a.epub", "PUT a.epub /body/p[2]"]);
+    assert_eq!(
+        t.fake.requests(),
+        ["GET a.epub", "PUT a.epub /body/p[1]", "GET a.epub", "GET a.epub", "PUT a.epub /body/p[2]"]
+    );
 }
 
 /// A push with details to a key without a record reads it back: a server
@@ -252,7 +261,7 @@ fn an_unreadable_state_file_is_read_again_and_never_saved_over() {
     std::fs::remove_dir(&path).unwrap();
     std::fs::rename(t.data.join("saved"), &path).unwrap();
     t.push("/body/p[2]");
-    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[2]"]);
+    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[2]", "GET a.epub"]);
     assert_eq!(lock(&t.fake.records)["a.epub"].device_id, "KINDLE", "the saved device id");
 }
 
@@ -283,9 +292,9 @@ fn each_direction_works_by_itself_and_manual_waits_for_sync_now() {
     // The requests each moment makes: open, close, and the wake after a
     // sleep with Wi-Fi off.
     let rows = [
-        (A, A, &[get][..], &[get, put1][..], &[get, get, put2][..]),
+        (A, A, &[get][..], &[get, put1, get][..], &[get, get, put2][..]),
         (A, M, &[get], &[], &[get]),
-        (M, A, &[], &[get, put1], &[get, put2]),
+        (M, A, &[], &[get, put1, get], &[get, put2]),
         (M, M, &[], &[], &[]),
     ];
     for (check, send, open, close, wake) in rows {
@@ -346,7 +355,7 @@ fn a_wake_sends_what_is_pending_under_the_battery_rule() {
     lock(&t.config).wifi = WifiRule::Battery10;
     wake(Some(Battery { percent: 15, charging: false }));
     assert_eq!(radio.calls(), ["wifi true"]);
-    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]"], "sent once, without checking");
+    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]", "GET a.epub"], "sent once, without checking");
 }
 
 /// A record that stopped our send is offered when a pull doesn't reach the
@@ -517,7 +526,7 @@ fn a_401_stops_automatic_sync_until_the_login_changes() {
     assert!(!t.service.status().stopped_for(&lock(&t.config)), "Settings stops saying so at once");
     t.service.send(Job::Flush { trigger: Trigger::Joined, battery: None });
     t.service.wait_idle();
-    assert_eq!(t.fake.requests()[1..], ["GET a.epub", "PUT a.epub /body/p[2]"]);
+    assert_eq!(t.fake.requests()[1..], ["GET a.epub", "PUT a.epub /body/p[2]", "GET a.epub"]);
     assert_eq!(t.service.status().stopped, None);
 }
 
@@ -536,7 +545,7 @@ fn test_connection_sets_and_lifts_the_stop_and_the_back_off() {
     let accepted = t.service.ask(Asker::Settings, Ask::Check);
     t.service.send(Job::Flush { trigger: Trigger::Joined, battery: None });
     t.service.wait_idle();
-    assert_eq!(t.fake.requests()[1..], ["check", "check", "GET a.epub", "PUT a.epub /body/p[1]"]);
+    assert_eq!(t.fake.requests()[1..], ["check", "check", "GET a.epub", "PUT a.epub /body/p[1]", "GET a.epub"]);
     assert_eq!(t.service.status().stopped, None);
     assert_eq!(
         [t.service.answer(refused), t.service.answer(accepted)],
@@ -559,7 +568,11 @@ fn a_failed_wake_check_is_retried_while_the_book_is_open() {
     let before = t.fake.requests().len();
     t.service.end_backoff();
     t.service.wait_idle();
-    assert_eq!(t.fake.requests()[before..], ["GET a.epub", "GET a.epub", "PUT a.epub /body/p[1]"], "check, then send");
+    assert_eq!(
+        t.fake.requests()[before..],
+        ["GET a.epub", "GET a.epub", "PUT a.epub /body/p[1]", "GET a.epub"],
+        "check, then send"
+    );
     assert!(
         matches!(&t.service.take_replies()[..], [Reply::Pulled { generation: 1, .. }]),
         "the reader gets its check"
@@ -674,7 +687,7 @@ fn an_offline_read_is_pushed_on_the_next_join() {
     assert!(keeper.take_joined());
     t.service.send(Job::Flush { trigger: Trigger::Joined, battery: None });
     t.service.wait_idle();
-    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]"]);
+    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]", "GET a.epub"]);
     assert!(t.state().pending.is_empty());
 }
 
@@ -742,7 +755,7 @@ fn sleep_sends_within_its_bound_and_doesnt_back_off() {
     t.pull(Trigger::Wake);
     assert_eq!(
         t.fake.requests()[1..],
-        ["GET a.epub", "GET a.epub", "PUT a.epub /body/p[1]"],
+        ["GET a.epub", "GET a.epub", "PUT a.epub /body/p[1]", "GET a.epub"],
         "the wake pulls, then sends"
     );
     assert_eq!(lock(&t.fake.bounds).last(), Some(&None), "and its requests have the usual timeout");
@@ -826,7 +839,15 @@ fn sync_now_backfills_once_per_login_skips_unreadable_and_respects_may_push() {
     assert_eq!(t.sync_now(), Ok(()));
     assert_eq!(
         t.fake.requests()[before..],
-        ["GET b.epub", "PUT b.epub /body/p[pending]", "GET d.pdf", "GET c.epub", "PUT c.epub /body/p[3]",],
+        [
+            "GET b.epub",
+            "PUT b.epub /body/p[pending]",
+            "GET b.epub",
+            "GET d.pdf",
+            "GET c.epub",
+            "PUT c.epub /body/p[3]",
+            "GET c.epub",
+        ],
         "b kept its pending position, d was refused without overwriting, c was pushed, a/missing/dir were skipped"
     );
     let state = t.state();
@@ -872,7 +893,7 @@ fn offline_and_empty_library_sync_now_do_not_mark_backfilled() {
     *lock(&t.opened) = Some(vec![opened("b", b_path, "/body/p[1]", 10)]);
     assert_eq!(t.sync_now(), Ok(()));
     assert!(t.state().backfilled);
-    assert_eq!(t.fake.requests(), ["GET b.epub", "PUT b.epub /body/p[1]"]);
+    assert_eq!(t.fake.requests(), ["GET b.epub", "PUT b.epub /body/p[1]", "GET b.epub"]);
 
     // Non-empty library with zero opened syncable books sets `backfilled = true`.
     let t2 = setup(Some(Direction::Manual));
@@ -910,7 +931,7 @@ fn mid_backfill_error_persists_completed_books_and_resumes_cleanly() {
     assert_eq!(t.sync_now(), Ok(()));
     assert_eq!(
         t.fake.requests()[before_resume..],
-        ["GET b.epub", "PUT b.epub /body/p[2]", "GET c.epub", "PUT c.epub /body/p[3]"]
+        ["GET b.epub", "PUT b.epub /body/p[2]", "GET b.epub", "GET c.epub", "PUT c.epub /body/p[3]", "GET c.epub"]
     );
     assert!(t.state().pending.is_empty());
 }
@@ -943,7 +964,7 @@ fn switching_login_clears_state_and_backfills_again_while_incomplete_login_keeps
     assert_eq!(t.sync_now(), Ok(()));
     assert_eq!(
         t.fake.requests()[before_switch..],
-        ["GET a.epub", "PUT a.epub /body/p[1]", "GET b.epub", "PUT b.epub /body/p[2]"]
+        ["GET a.epub", "PUT a.epub /body/p[1]", "GET a.epub", "GET b.epub", "PUT b.epub /body/p[2]", "GET b.epub"]
     );
     let state = t.state();
     assert!(state.backfilled && state.pushed.contains_key("a") && state.pushed.contains_key("b"));
@@ -962,7 +983,14 @@ fn switching_login_clears_state_and_backfills_again_while_incomplete_login_keeps
     assert_eq!(t.sync_now(), Ok(()));
     assert_eq!(
         t.fake.requests()[before_matching..],
-        ["GET name:a.epub", "PUT name:a.epub /body/p[pending]", "GET name:b.epub", "PUT name:b.epub /body/p[2]"]
+        [
+            "GET name:a.epub",
+            "PUT name:a.epub /body/p[pending]",
+            "GET name:a.epub",
+            "GET name:b.epub",
+            "PUT name:b.epub /body/p[2]",
+            "GET name:b.epub"
+        ]
     );
 }
 
@@ -991,7 +1019,11 @@ fn a_pending_book_is_named_again_from_its_file_now() {
     queue("/body/p[1]");
     lock(&t.config).matching = Matching::Filename;
     flush();
-    assert_eq!(t.fake.requests(), ["GET name:a.epub", "PUT name:a.epub /body/p[1]"], "the other matching");
+    assert_eq!(
+        t.fake.requests(),
+        ["GET name:a.epub", "PUT name:a.epub /body/p[1]", "GET name:a.epub"],
+        "the other matching"
+    );
 
     queue("/body/p[2]");
     let renamed = t.data.join("renamed.epub");
@@ -999,7 +1031,10 @@ fn a_pending_book_is_named_again_from_its_file_now() {
     *lock(&t.opened) = Some(vec![opened("a", renamed, "/body/p[2]", 30)]);
     let before = t.fake.requests().len();
     flush();
-    assert_eq!(t.fake.requests()[before..], ["GET name:renamed.epub", "PUT name:renamed.epub /body/p[2]"]);
+    assert_eq!(
+        t.fake.requests()[before..],
+        ["GET name:renamed.epub", "PUT name:renamed.epub /body/p[2]", "GET name:renamed.epub"]
+    );
 
     // A book deleted since keeps the name it was read with.
     let renamed = t.data.join("renamed.epub");
@@ -1161,7 +1196,7 @@ fn put_404_and_422_drop_book_without_backoff_and_surface_only_for_other_when_all
     let before_auto = t.fake.requests().len();
     lock(&t.fake.push_errors).clear();
     t.push("/body/p[4]");
-    assert_eq!(t.fake.requests()[before_auto..], ["GET a.epub", "PUT a.epub /body/p[4]"]);
+    assert_eq!(t.fake.requests()[before_auto..], ["GET a.epub", "PUT a.epub /body/p[4]", "GET a.epub"]);
 
     // When every book in a flush gets 404/422: BookOrbit succeeds, Other surfaces the error.
     for (preset, want) in [(Preset::BookOrbit, Ok(())), (Preset::Other, Err(SyncError::Status(404)))] {
@@ -1202,4 +1237,19 @@ fn an_unreadable_record_skips_only_its_book() {
     lock(&t.fake.pull_errors).clear();
     assert_eq!(t.sync_now(), Ok(()));
     assert!(t.state().pending.is_empty());
+}
+
+/// A server that answers a first push with a timestamp but keeps no record
+/// isn't counted as synced: the book stays pending and Sync now reports it.
+#[test]
+fn a_first_push_the_server_doesnt_keep_is_reported_and_kept() {
+    let t = setup(Some(Direction::Manual));
+    t.push("/body/p[1]");
+    *lock(&t.fake.forget) = true;
+    assert_eq!(t.sync_now(), Err(SyncError::NotKept));
+    assert!(t.fake.requests().ends_with(&["GET a.epub".into(), "PUT a.epub /body/p[1]".into(), "GET a.epub".into()]));
+    assert!(t.state().pending.contains_key("a") && !t.state().pushed.contains_key("a"));
+    *lock(&t.fake.forget) = false;
+    assert_eq!(t.sync_now(), Ok(()));
+    assert!(t.state().pushed.contains_key("a"));
 }

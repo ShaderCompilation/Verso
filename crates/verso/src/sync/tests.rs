@@ -317,3 +317,29 @@ fn config_reads_field_by_field() -> anyhow::Result<()> {
     assert_ne!(Login { matching: Matching::Filename, ..login.clone() }.fingerprint(), login.fingerprint());
     Ok(())
 }
+
+/// The log's login label tells logins apart without naming the address or
+/// username, and reads the same address typed differently as one.
+#[test]
+fn login_log_label_hides_the_login_and_tells_logins_apart() -> anyhow::Result<()> {
+    let config = |address: &str, username: &str| Config {
+        preset: Preset::Other,
+        address: address.into(),
+        username: username.into(),
+        key: "k".into(),
+        ..Config::default()
+    };
+    let label = config("https://sync.example.org", "reader").login().log_label();
+    assert!(label.starts_with("Other server ") && !label.contains("example") && !label.contains("reader"), "{label}");
+    // The login part also covers the password and the address as typed.
+    let server = |label: &str| label.split(" login ").next().unwrap().to_owned();
+    assert_eq!(server(&label), server(&config("HTTPS://sync.example.org/", "reader").login().log_label()));
+    assert_ne!(label, config("https://sync.example.org", "reader2").login().log_label());
+    assert_ne!(label, config("https://other.example.org", "reader").login().log_label());
+    // The built-in CrossPoint server needs no address and reads back as itself.
+    let crosspoint = serde_json::from_str::<Config>(r#"{"preset":"crosspoint","username":"u","key":"k"}"#)?;
+    assert_eq!(crosspoint.preset, Preset::CrossPoint);
+    assert!(crosspoint.has_login());
+    assert_eq!(crate::sync::kosync::base(&crosspoint), crate::sync::kosync::CROSSPOINT_SERVER);
+    Ok(())
+}

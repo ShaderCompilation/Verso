@@ -112,7 +112,7 @@ fn sending_alone_sends_on_wake() {
     reader.sync_on_wake();
     present(&mut reader, 1);
     t.service.wait_idle();
-    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub page-1"]);
+    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub page-1", "GET a.epub"]);
 }
 
 /// With checking Manual, the record that stopped a send at close shows on
@@ -251,6 +251,6 @@ fn close_on_same_page_flushes_after_an_offline_reading_push() {
     reader.close().unwrap();
     t.service.wait_idle();
     assert_eq!(radio.calls(), ["wifi true"], "close holds Wi-Fi to flush");
-    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub page-1"]);
+    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub page-1", "GET a.epub"]);
     assert!(t.state().pending.is_empty());
 }

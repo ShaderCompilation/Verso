@@ -143,6 +143,9 @@ pub enum SyncError {
     Network(String),
     /// An answer that isn't what the protocol says.
     Unreadable,
+    /// The server accepted a book's first position, but reading it back
+    /// found no record: it didn't keep it.
+    NotKept,
     /// *Sync now* or *Test connection* with sync Off.
     Off,
     /// *Sync now* or *Test connection* without a complete server login.
@@ -159,6 +162,7 @@ impl std::fmt::Display for SyncError {
             Self::Status(code) => write!(f, "The server answered {code}"),
             Self::Network(e) => write!(f, "Couldn't reach the server: {e}"),
             Self::Unreadable => f.write_str("The server's answer couldn't be read"),
+            Self::NotKept => f.write_str("The server didn't keep the position"),
             Self::Off => f.write_str("Progress sync is off"),
             Self::NoLogin => f.write_str("Server login isn't set"),
             Self::Storage => f.write_str("Couldn't read the saved sync state"),
@@ -285,8 +289,17 @@ pub enum Preset {
     BookOrbit,
     /// KOReader's public server.
     Koreader,
+    /// CrossPoint Sync's hosted server.
+    #[serde(rename = "crosspoint")]
+    CrossPoint,
     /// Another kosync server, at the address as given.
     Other,
+}
+impl Preset {
+    /// The server's address is built in: the typed one isn't used.
+    pub fn fixed_address(self) -> bool {
+        matches!(self, Self::Koreader | Self::CrossPoint)
+    }
 }
 
 /// How books are named on the server, as KOReader's *Document matching
@@ -398,12 +411,10 @@ impl Config {
             matching: self.matching,
         }
     }
-    /// The address (KOReader's server has its own), username and password
+    /// The address (a built-in server has its own), username and password
     /// are all set, so a request can be tried.
     pub fn has_login(&self) -> bool {
-        (self.preset == Preset::Koreader || !self.address.is_empty())
-            && !self.username.is_empty()
-            && !self.key.is_empty()
+        (self.preset.fixed_address() || !self.address.is_empty()) && !self.username.is_empty() && !self.key.is_empty()
     }
 }
 /// The server, account and book naming of a [`Config`]: what a 401 stop,
@@ -434,6 +445,28 @@ impl Login {
             hash.update(format!("{:?}", self.matching).as_bytes());
         }
         hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// The login for the log, which never holds the address or username:
+    /// the preset, short hashes of the address (trimmed, lowercase, without a
+    /// trailing slash) and the username, and the start of the fingerprint,
+    /// which also changes with the password. Two log lines with the same
+    /// label talked to the same account.
+    pub fn log_label(&self) -> String {
+        use md5::{Digest, Md5};
+        let short = |s: &str| Md5::digest(s.as_bytes())[..3].iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let address = if self.preset.fixed_address() {
+            String::new()
+        } else {
+            self.address.trim().trim_end_matches('/').to_lowercase()
+        };
+        format!(
+            "{:?} server {} user {} login {}",
+            self.preset,
+            short(&address),
+            short(self.username.trim()),
+            &self.fingerprint()[..8]
+        )
     }
 }
 

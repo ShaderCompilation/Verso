@@ -174,13 +174,16 @@ impl Page for SyncServerPage {
         let sync = &s.progress_sync;
         let preset = index(&PRESETS, &sync.preset);
         let mut preset_row = Row::choice("preset", PageId::SyncServer.title(l10n), preset_names(l10n), Some(preset))
+            .proportional()
             .search(l10n.t("sync-server-search"))
             .keywords(l10n.keywords("sync-server-kw-preset"));
-        if sync.preset == Preset::Koreader {
-            preset_row = preset_row.note(l10n.t("sync-koreader-note"));
+        match sync.preset {
+            Preset::Koreader => preset_row = preset_row.note(l10n.t("sync-koreader-note")),
+            Preset::CrossPoint => preset_row = preset_row.note(l10n.t("sync-crosspoint-note")),
+            Preset::BookOrbit | Preset::Other => {}
         }
         let mut rows = vec![preset_row];
-        if sync.preset != Preset::Koreader {
+        if !sync.preset.fixed_address() {
             let value =
                 if sync.address.is_empty() { l10n.t("sync-not-set").into_owned() } else { sync.address.clone() };
             rows.push(

@@ -1012,17 +1012,22 @@ Below them are the **Server** page, the **Sync options** page and **Sync now**.
 **Sync now** sends your place in the open book, sends any other positions that
 haven't been sent yet, and checks the open book. If the server's record for one
 book can't be read, that book is skipped and tried again next time, and the
-others are still sent. The line under it shows the last result. Turning sync Off keeps your
+others are still sent. The same happens when the server accepts a book's first
+position but then has no record of it. This usually means the address or
+username isn't the account you look at elsewhere, and the line under **Sync
+now** says so. The line under it shows the last result. Turning sync Off keeps your
 choices for when you turn it on again.
 
 On the **Server** page:
 
 - **Server:** *BookOrbit* (add `/api/v1/koreader` to its address for you),
-  *KOReader* (the public server KOReader's own plugin uses), or *Other* for any
-  server that speaks the same protocol.
+  *KOReader* (the public server KOReader's own plugin uses), *CrossPoint*
+  (CrossPoint Sync's hosted server, sync.crosspointreader.com), or *Other* for
+  any server that speaks the same protocol. With *KOReader* or *CrossPoint*,
+  you don't type an address.
 - **Address, username and password:** create the account on the server itself
-  (in BookOrbit's settings, or in KOReader for the public server); Verso never
-  creates one. The password is saved only as a hash, never itself. **Test
+  (in BookOrbit's settings, in KOReader for the public server, or in the
+  CrossPoint Sync app or website); Verso never creates one. The password is saved only as a hash, never itself. **Test
   connection** checks the address and login without syncing. If the server
   says the login is wrong, automatic sync waits until you change it.
 - **Send book details** is off by default. When it's on, each position Verso
