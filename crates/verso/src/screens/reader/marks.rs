@@ -204,9 +204,16 @@ impl Reader {
             return;
         }
         let Some(a) = self.draft(picked.unwrap_or(self.store.settings().highlight)) else { return };
+        let new_offset = self.selection.selected.as_ref().and_then(|s| s.offset);
+        let new_start = a.range.start.0.clone();
         if let Err(message) = self.annotations.add(a) {
             cx.toast(message, None);
             return;
+        }
+        // The fresh check that follows carries no offset of its own; the
+        // selection's does, so the row labels at once.
+        if let Some(offset) = new_offset {
+            self.annotations.offsets.insert(new_start, offset);
         }
         if let Some(mark) = picked
             && let Err(e) = self.store.update_settings(|s| s.highlight = mark)
@@ -228,6 +235,11 @@ impl Reader {
             return;
         }
         let Some(a) = self.draft(self.store.settings().highlight) else { return };
+        // Seed the new entry's label offset now: opening the editor clears
+        // the selection it came from.
+        if let Some(offset) = self.selection.selected.as_ref().and_then(|s| s.offset) {
+            self.annotations.offsets.insert(a.range.start.0.clone(), offset);
+        }
         self.open_highlights(None, cx);
         if let Overlay::Highlights(view) = &mut self.overlay {
             view.edit_note(annotations::NoteTarget::New(Box::new(a)), &self.annotations, cx.theme);
