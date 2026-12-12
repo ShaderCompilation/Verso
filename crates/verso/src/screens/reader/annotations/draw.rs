@@ -139,6 +139,10 @@ impl View {
                         cx.l10n.t(if a.note.is_some() { "notes-edit-note" } else { "notes-add-note" }).into_owned();
                     self.edit_note.enabled = state.ready;
                     self.edit_note.draw(cx);
+                    if a.kind == Kind::Highlight {
+                        self.adjust.enabled = state.can_adjust(index) && !self.layout_busy;
+                        self.adjust.draw(cx);
+                    }
                     if a.note.is_some() {
                         self.delete_note.enabled = state.can_save();
                         self.delete_note.draw(cx);

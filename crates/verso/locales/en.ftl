@@ -2356,6 +2356,7 @@ notes-remove = Remove
 notes-add-note = Add note
 notes-edit-note = Edit note
 notes-delete-note = Delete note
+notes-adjust = Adjust
 notes-retry-saving = Retry saving
 notes-koreader-path-placeholder = KOReader metadata path
 notes-write-placeholder = Write a note
@@ -2401,6 +2402,7 @@ notes-import-one-way = One-way import. KOReader files stay untouched.
 extend-previous = Previous
 extend-next = Next
 extend-done = Done
+extend-save = Save
 extend-cancel = Cancel
 
 ## Home, Books, Library & Book Details (#31)

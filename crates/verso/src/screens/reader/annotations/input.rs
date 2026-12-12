@@ -139,6 +139,10 @@ impl View {
                     self.edit_note(NoteTarget::Existing(i), state, t);
                 }
                 let noted = state.collection.records.get(i).is_some_and(|a| a.note.is_some());
+                let highlight = state.collection.records.get(i).is_some_and(|a| a.kind == Kind::Highlight);
+                if highlight && state.can_adjust(i) && !self.layout_busy && self.adjust.on_gesture(g) {
+                    return Some(Event::Adjust(i));
+                }
                 if noted && self.delete_note.on_gesture(g) {
                     return Some(Event::DeleteNote(i));
                 }

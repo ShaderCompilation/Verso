@@ -38,6 +38,7 @@ impl View {
         here: Option<usize>,
         layouts: &[KeyboardLayout],
         color: bool,
+        layout_busy: bool,
         l10n: L10n,
     ) -> Self {
         let mut top = TopBar::new(l10n.t("notes-title"), true);
@@ -59,9 +60,14 @@ impl View {
         remove.place(right(y), t);
         let mut edit_note = Button::new(l10n.t("notes-add-note"), ButtonKind::Secondary);
         let mut delete_note = Button::new(l10n.t("notes-delete-note"), ButtonKind::Secondary);
+        let mut adjust = Button::new(l10n.t("notes-adjust"), ButtonKind::Secondary);
         let note_y = y - t.target - gap;
         edit_note.place(left(note_y), t);
         delete_note.place(right(note_y), t);
+        // Highlights get an Adjust row below the note row; a bookmark's
+        // details text runs down to it instead.
+        let sub_y = note_y - t.target - gap;
+        adjust.place(left(sub_y), t);
         let mut save_note = Button::new(l10n.t("action-save"), ButtonKind::Primary);
         let mut cancel_note = Button::new(l10n.t("action-cancel"), ButtonKind::Secondary);
         save_note.place(left(y), t);
@@ -74,11 +80,11 @@ impl View {
             screen.w - 2 * t.margin,
             y - import.rect().bottom() - t.mm(5.0),
         );
-        let detail_body = Rect { h: note_y - body.y - t.mm(2.0), ..body };
+        let detail_body = Rect { h: sub_y - body.y - t.mm(2.0), ..body };
         let row = |y| Rect::new(t.margin, y, body.w, t.target);
         let icons = Style::ALL.iter().map(|&s| Segment::Icon(style_icon(s))).collect();
         let mut styles = Segmented::new(icons, 0);
-        styles.place(row(note_y - t.target - gap));
+        styles.place(row(sub_y - t.target - gap));
         let swatches = || Color::ALL.iter().map(|c| Segment::Swatch(c.tint())).collect();
         let colors = color.then(|| {
             let mut colors = Segmented::new(swatches(), 0);
@@ -119,6 +125,8 @@ impl View {
             retry,
             edit_note,
             delete_note,
+            adjust,
+            layout_busy,
             save_note,
             cancel_note,
             field,

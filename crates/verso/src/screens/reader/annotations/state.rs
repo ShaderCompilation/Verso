@@ -72,6 +72,23 @@ impl State {
         }
         pages
     }
+    /// The page of the entry `index` for `can_jump`'s question: its resolved
+    /// page in this layout, when one is known.
+    pub(in crate::screens::reader) fn pages_of(&self, index: usize) -> Option<usize> {
+        self.resolved.iter().find(|e| e.index == index).and_then(|e| e.page)
+    }
+    /// When the saved highlight `index` can be adjusted in the reader: it
+    /// resolved to a page in this layout, and no check is running (taking a
+    /// revision for the hide would make its reply look stale).
+    pub fn can_adjust(&self, index: usize) -> bool {
+        !self.checking()
+            && self.collection.records.get(index).is_some_and(|a| a.kind == Kind::Highlight)
+            && self.pages_of(index).is_some()
+    }
+    /// The saved index of the record `id`, when it is still here.
+    pub(in crate::screens::reader) fn adjust_index(&self, id: &str) -> Option<usize> {
+        self.collection.records.iter().position(|a| a.id == id)
+    }
     /// Entry indices in reading order; unresolved entries (and all entries,
     /// until a resolution completes) follow in saved order.
     pub fn ordered(&self) -> Vec<usize> {

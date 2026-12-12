@@ -477,6 +477,9 @@ impl Reader {
         }
         self.shown = Some(page.clone());
         self.pill_shown(cx);
+        if self.adjust_pending {
+            self.seed_adjustment(cx.theme);
+        }
         if self.selection.extending
             && let Some(context) = self.selection_context()
         {

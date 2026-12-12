@@ -168,6 +168,10 @@ pub struct Reader {
     jump_destination: Option<Position>,
     pending_position: Option<Position>,
     annotations: annotations::State,
+    /// The saved highlight being adjusted in the reader, by record id (its
+    /// index can move); `adjust_pending` until its page is displayed.
+    adjusting: Option<String>,
+    adjust_pending: bool,
     extension: Option<annotations::ExtendBar>,
     bars: BarState,
     /// Where the reader was before the last jump (Contents, highlights,
@@ -507,6 +511,8 @@ impl Reader {
             jump_destination: None,
             pending_position: None,
             annotations: annotations::State::new(l10n),
+            adjusting: None,
+            adjust_pending: false,
             extension: None,
             bars: BarState { opened: generation, live_due: true, ..BarState::default() },
             back: None,
@@ -726,7 +732,7 @@ impl Reader {
             bar.set_folded(folded);
         }
         if let Some(bar) = &mut self.extension {
-            *bar = annotations::ExtendBar::new(t, self.screen, l10n);
+            *bar = annotations::ExtendBar::new(t, self.screen, l10n, self.adjusting.is_some());
         }
     }
     /// For the rebuild test in `books/tests`: shows the search bar, as a

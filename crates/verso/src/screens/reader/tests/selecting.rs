@@ -29,7 +29,7 @@ fn extension_bar_never_takes_a_selection_handle_or_a_drag_through_its_strip() {
         context: None,
     });
     r.selection.extend();
-    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen, L10n::default()));
+    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen, L10n::default(), false));
     let handle = Point::new(line.right(), line.bottom() + theme.mm(1.2));
     test_cx(&theme, |cx| {
         r.on_gesture(Gesture::Down(handle), cx);
@@ -529,7 +529,7 @@ fn extending_hides_search_controls_offers_passage_actions_on_done_and_restores_t
         context: None,
     });
     r.selection.extend();
-    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen, L10n::default()));
+    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen, L10n::default(), false));
     let mut canvas = Canvas::new(600, 800);
     let mut text = TextRenderer::new();
     let mut icons = IconRenderer::default();
@@ -556,7 +556,7 @@ fn extending_hides_search_controls_offers_passage_actions_on_done_and_restores_t
     assert_eq!(r.selection.selected.as_ref().map(|s| s.text.as_str()), Some("two words"));
     r.overlay = Overlay::None;
     r.selection.extend();
-    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen, L10n::default()));
+    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen, L10n::default(), false));
     // Cancel is the fourth extension button, at the right end of the strip.
     let p = crate::geom::Point::new(530, r.screen.h - theme.mm(10.0));
     test_cx(&theme, |cx| {
@@ -571,6 +571,261 @@ fn extending_hides_search_controls_offers_passage_actions_on_done_and_restores_t
     assert_ne!(restored, draw(&mut r), "the retained search bar is visible again");
 }
 
+fn adjust_fixture(name: &str) -> (Reader, std::sync::mpsc::Receiver<Command>) {
+    use crate::document::{TextRange, thread::Resolved};
+    let (mut r, commands) = test_reader(name);
+    let book = crate::library::selection_tests::book(1);
+    r.annotations.service =
+        Some(crate::annotations::worker::Worker::new(r.store.clone(), book, r.worker.waker(), None));
+    r.annotations.ready = true;
+    r.annotations.revision = 1;
+    r.annotations.painted = 1;
+    let mark = |id: &str, start: &str, end: &str, quote: &str| crate::annotations::Annotation {
+        version: 1,
+        kind: crate::annotations::Kind::Highlight,
+        style: Default::default(),
+        color: Default::default(),
+        id: id.into(),
+        book: "book".into(),
+        fingerprint: String::new(),
+        range: TextRange { start: Position(start.into()), end: Position(end.into()) },
+        quotation: quote.into(),
+        created: String::new(),
+        chapter: String::new(),
+        note: Some("keep me".into()),
+        provenance: None,
+    };
+    r.annotations.collection.add(mark("h0", "a", "b", "two words"));
+    r.annotations.collection.add(mark("h1", "c", "d", "more words"));
+    r.annotations.resolved =
+        vec![Resolved { index: 0, page: Some(2), last: 2 }, Resolved { index: 1, page: Some(5), last: 5 }];
+    r.pages = 10;
+    r.layout = LayoutState::Idle { trying: false };
+    r.toc = vec![];
+    (r, commands)
+}
+fn seed_selection(r: &mut Reader, range: crate::document::TextRange, text: &str, page: usize) {
+    use crate::document::Selection;
+    r.selection.selected = Some(Selection {
+        range,
+        text: text.into(),
+        rects: vec![Rect::new(100, 100, 200, 30)],
+        start_page: page,
+        start_visible: true,
+        end_visible: true,
+        start_rtl: false,
+        end_rtl: false,
+        context: None,
+    });
+    r.selection.extending = true;
+    r.extension = Some(annotations::ExtendBar::new(&Theme::for_dpi(150), r.screen, L10n::default(), true));
+}
+fn bar_button(theme: &Theme, screen: Rect, index: usize) -> crate::geom::Point {
+    let gap = theme.mm(2.0);
+    let w = (screen.w - 2 * theme.margin - 3 * gap) / 4;
+    crate::geom::Point::new(theme.margin + index as i32 * (w + gap) + w / 2, screen.h - theme.mm(10.0))
+}
+fn tap_bar(r: &mut Reader, theme: &Theme, index: usize) {
+    let p = bar_button(theme, r.screen, index);
+    test_cx(theme, |cx| {
+        r.on_gesture(Gesture::Down(p), cx);
+        r.on_gesture(Gesture::Tap(p), cx);
+    });
+}
+#[test]
+fn adjusting_from_the_details_selects_the_saved_range_and_hides_the_paint() {
+    use crate::document::Position as Pos;
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = adjust_fixture("adjust-start");
+    r.shown = Some(test_page(1, 2));
+    r.target = 2;
+    let _ = commands.try_iter().count();
+    // From the tap-opened details (page 2 shown): no jump, selection seeded.
+    test_cx(&theme, |cx| r.annotation_event(annotations::Event::Adjust(0), cx));
+    assert!(matches!(r.overlay, Overlay::None));
+    assert_eq!(r.adjusting.as_deref(), Some("h0"));
+    assert!(!r.adjust_pending);
+    assert!(r.selection.extending && r.extension.is_some());
+    let s = r.selection.selected.as_ref().expect("seeded");
+    assert_eq!((s.range.start.clone(), s.range.end.clone()), (Pos("a".into()), Pos("b".into())));
+    assert_eq!(s.text, "two words");
+    assert_eq!(s.start_page, 2);
+    assert_eq!(r.annotations.hidden.as_deref(), Some("h0"), "the old shading is hidden");
+    let sent: Vec<_> = commands.try_iter().collect();
+    assert!(matches!(sent.first(), Some(Command::Hide { id: Some(id), revision: Some(2) }) if id == "h0"));
+    assert!(sent.iter().any(|c| matches!(c, Command::Select { query: SelectionQuery::Geometry(_), .. })));
+    assert!(!sent.iter().any(|c| matches!(c, Command::Position { .. })), "no jump when the page is shown");
+    assert_eq!(r.back, None);
+    remove_store("adjust-start");
+}
+#[test]
+fn adjusting_from_notes_hides_before_it_jumps() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = adjust_fixture("adjust-jump");
+    r.shown = Some(test_page(1, 0));
+    r.target = 0;
+    let _ = commands.try_iter().count();
+    test_cx(&theme, |cx| r.annotation_event(annotations::Event::Adjust(0), cx));
+    assert!(matches!(r.overlay, Overlay::None));
+    assert!(r.adjust_pending && r.adjusting.as_deref() == Some("h0"));
+    assert_eq!(r.annotations.hidden.as_deref(), Some("h0"));
+    let sent: Vec<_> = commands.try_iter().collect();
+    let hide = sent.iter().position(|c| matches!(c, Command::Hide { .. }));
+    let jump = sent.iter().position(|c| matches!(c, Command::Position { .. }));
+    assert!(hide.is_some() && jump.is_some() && hide < jump, "the hide rides ahead of the jump");
+    // The jump's page arrives under the new revision and seeds the selection.
+    let jump_id = sent.iter().find_map(|c| match c {
+        Command::Position { jump, .. } => Some(*jump),
+        _ => None,
+    });
+    assert!(jump_id.is_some());
+    let mut page = (*test_page(1, 2)).clone();
+    page.annotation_revision = 2;
+    test_cx(&theme, |cx| r.receive(Reply::Jumped { jump: jump_id.unwrap(), page: Arc::new(page) }, cx));
+    assert!(!r.adjust_pending, "seeded when its page displayed");
+    assert!(r.selection.extending && r.extension.is_some());
+    assert_eq!(r.selection.selected.as_ref().map(|s| s.range.start.clone()), Some(Position("a".into())));
+    assert_eq!(r.back.as_ref().map(|o| o.page), Some(0), "the way back is kept, as Jump does");
+    remove_store("adjust-jump");
+}
+#[test]
+fn saving_an_adjust_replaces_the_record_by_id_and_clears_the_hide() {
+    use crate::document::{Position as Pos, TextRange};
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = adjust_fixture("adjust-save");
+    r.shown = Some(test_page(1, 2));
+    r.target = 2;
+    test_cx(&theme, |cx| r.annotation_event(annotations::Event::Adjust(0), cx));
+    let _ = commands.try_iter().count();
+    // Dragging the end handle grows the range; Save keeps the note.
+    seed_selection(&mut r, TextRange { start: Pos("a".into()), end: Pos("b2".into()) }, "two words more", 2);
+    tap_bar(&mut r, &theme, 2);
+    assert!(r.adjusting.is_none() && r.extension.is_none() && !r.selection.extending);
+    assert_eq!(r.annotations.hidden, None, "the hide is cleared");
+    let saved = &r.annotations.collection.records[0];
+    assert_ne!(saved.id, "h0", "a new record file");
+    assert_eq!(saved.range.end, Pos("b2".into()));
+    assert_eq!(saved.quotation, "two words more");
+    assert_eq!(saved.note.as_deref(), Some("keep me"), "the note survives");
+    assert_eq!(r.annotations.collection.records[1].id, "h1", "the other record is untouched");
+    let sent: Vec<_> = commands.try_iter().collect();
+    assert!(sent.iter().any(|c| matches!(c, Command::Hide { id: None, .. })), "hide cleared");
+    assert!(sent.iter().any(|c| matches!(c, Command::Resolve { .. })), "a fresh resolution paints it");
+    remove_store("adjust-save");
+}
+#[test]
+fn saving_while_a_save_is_in_flight_toasts_and_keeps_the_edit() {
+    use crate::document::{Position as Pos, TextRange};
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = adjust_fixture("adjust-busy");
+    r.shown = Some(test_page(1, 2));
+    r.target = 2;
+    test_cx(&theme, |cx| r.annotation_event(annotations::Event::Adjust(0), cx));
+    let _ = commands.try_iter().count();
+    r.annotations.pending = true;
+    seed_selection(&mut r, TextRange { start: Pos("a".into()), end: Pos("b2".into()) }, "two words more", 2);
+    // Drive the bar through a cx that records the toast.
+    let mut seen = None;
+    let p = bar_button(&theme, r.screen, 2);
+    {
+        let mut forced = vec![];
+        let mut redraw = false;
+        let mut cx = EventCx {
+            theme: &theme,
+            screen: r.screen,
+            now: Instant::now(),
+            toast: &mut seen,
+            forced: &mut forced,
+            needs_redraw: &mut redraw,
+            swipe: &mut None,
+            battery: None,
+            dark: false,
+            l10n: L10n::default(),
+        };
+        r.on_gesture(Gesture::Down(p), &mut cx);
+        r.on_gesture(Gesture::Tap(p), &mut cx);
+    }
+    assert!(seen.is_some(), "Save while busy toasts");
+    assert!(r.adjusting.is_some() && r.extension.is_some(), "the edit stays open");
+    assert_eq!(r.annotations.collection.records[0].id, "h0", "nothing saved");
+    assert_eq!(r.annotations.hidden.as_deref(), Some("h0"));
+    let _ = commands.try_iter().count();
+    remove_store("adjust-busy");
+}
+#[test]
+fn cancelling_an_adjust_saves_nothing_and_shows_the_paint() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = adjust_fixture("adjust-cancel");
+    r.shown = Some(test_page(1, 2));
+    r.target = 2;
+    test_cx(&theme, |cx| r.annotation_event(annotations::Event::Adjust(0), cx));
+    let _ = commands.try_iter().count();
+    tap_bar(&mut r, &theme, 3);
+    assert!(r.adjusting.is_none() && r.extension.is_none() && !r.selection.extending);
+    assert!(r.selection.selected.is_none());
+    assert_eq!(r.annotations.hidden, None, "the paint shows again");
+    assert_eq!(r.annotations.collection.records[0].id, "h0", "saved range unchanged");
+    let sent: Vec<_> = commands.try_iter().collect();
+    assert!(sent.iter().any(|c| matches!(c, Command::Hide { id: None, .. })));
+    assert!(!sent.iter().any(|c| matches!(c, Command::Resolve { .. })));
+    // Sleep ends an edit the same way.
+    test_cx(&theme, |cx| r.annotation_event(annotations::Event::Adjust(0), cx));
+    let _ = commands.try_iter().count();
+    r.on_sleep();
+    assert!(r.adjusting.is_none() && r.annotations.hidden.is_none());
+    assert_eq!(r.annotations.collection.records[0].id, "h0");
+    remove_store("adjust-cancel");
+}
+#[test]
+fn saving_after_the_record_was_removed_toasts_and_saves_nothing() {
+    use crate::document::{Position as Pos, TextRange};
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = adjust_fixture("adjust-gone");
+    r.shown = Some(test_page(1, 2));
+    r.target = 2;
+    test_cx(&theme, |cx| r.annotation_event(annotations::Event::Adjust(0), cx));
+    let _ = commands.try_iter().count();
+    r.annotations.collection.remove("h0");
+    seed_selection(&mut r, TextRange { start: Pos("a".into()), end: Pos("b2".into()) }, "two words more", 2);
+    let mut seen = None;
+    let p = bar_button(&theme, r.screen, 2);
+    {
+        let mut forced = vec![];
+        let mut redraw = false;
+        let mut cx = EventCx {
+            theme: &theme,
+            screen: r.screen,
+            now: Instant::now(),
+            toast: &mut seen,
+            forced: &mut forced,
+            needs_redraw: &mut redraw,
+            swipe: &mut None,
+            battery: None,
+            dark: false,
+            l10n: L10n::default(),
+        };
+        r.on_gesture(Gesture::Down(p), &mut cx);
+        r.on_gesture(Gesture::Tap(p), &mut cx);
+    }
+    assert_eq!(seen.as_ref().map(|t| t.text.as_str()), Some("This highlight is no longer here."));
+    assert!(r.adjusting.is_none() && r.extension.is_none(), "the edit ends");
+    assert_eq!(r.annotations.hidden, None);
+    assert!(commands.try_iter().all(|c| !matches!(c, Command::Resolve { .. })), "nothing saved");
+    remove_store("adjust-gone");
+}
+#[test]
+fn a_language_change_keeps_save_on_the_extend_bar() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, _commands) = adjust_fixture("adjust-lang");
+    r.shown = Some(test_page(1, 2));
+    r.target = 2;
+    test_cx(&theme, |cx| r.annotation_event(annotations::Event::Adjust(0), cx));
+    assert!(r.extension.is_some());
+    r.interface_changed(&theme);
+    let bar = r.extension.as_ref().expect("the bar survives");
+    assert_eq!(bar.label(2), "Save", "still Save after a language change");
+    remove_store("adjust-lang");
+}
 #[test]
 fn a_retained_reader_rediscovers_after_dictionary_folders_change() -> anyhow::Result<()> {
     let root = std::env::temp_dir().join(format!("verso-reader-dictionary-folders-{}", std::process::id()));

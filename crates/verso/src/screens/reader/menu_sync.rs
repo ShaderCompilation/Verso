@@ -226,6 +226,7 @@ impl Reader {
         }
         self.extension = None;
         self.selection.clear();
+        self.end_adjustment(true);
         self.highlight = None;
         self.highlight_pending = None;
         self.highlight_found = None;

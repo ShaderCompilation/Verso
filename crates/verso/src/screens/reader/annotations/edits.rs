@@ -78,7 +78,6 @@ impl State {
     /// the open book's fingerprint, and starts saving and resolving. The edit
     /// is a new record in the same place, keeping note, style, colour,
     /// creation date and provenance. Ok(false): unchanged range.
-    #[allow(dead_code)] // Called by Adjust in Phase 2.
     pub fn set_range(
         &mut self,
         index: usize,

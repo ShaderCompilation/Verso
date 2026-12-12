@@ -78,7 +78,29 @@ def main():
     notes(passage, resume)
     styles()
     style_picker()
+    adjust(state, listing)
     print(OUT)
+
+
+def adjust(state, listing):
+    """Adjusting a saved highlight: the details with Adjust, and the page
+    while adjusting (the selection with handles and the Save bar), portrait
+    on the pw6. On a copy of `state`: Adjust hides the paint and jumps."""
+    screen = sim.Screen(*sim.DEVICES['pw6'])
+    books = sim.books(OUT / 'adjust-books', 'selection.epub')
+    here = OUT / 'adjust-state'
+    shutil.rmtree(here, ignore_errors=True)
+    shutil.copytree(state, here)
+    settings = sim.read_json(here / 'settings.json')
+    settings['orientation'] = 'portrait'  # the saved state was left landscape
+    sim.write_json(here / 'settings.json', sim.with_language(settings))
+    # The details, from the Notes list, with Adjust under the note row.
+    details = [*listing, *screen.notes_row(0)]
+    sim.run(OUT / 'adjust-details.png', details, here, books, device='pw6', quiet=False)
+    # Adjust: the highlight becomes a selection with handles on its start
+    # page, the old shading gone, and Save/Cancel along the bottom.
+    sim.run(OUT / 'adjusting.png', [*details, *screen.detail_adjust()], here, books,
+            device='pw6', quiet=False)
 
 
 def notes(passage, resume):

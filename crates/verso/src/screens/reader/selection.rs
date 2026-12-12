@@ -119,6 +119,23 @@ impl SelectionState {
         self.fitting = self.pending.map(|p| (p.id, previous));
         true
     }
+    /// Seeds a selection with a saved highlight's range and quotation, on
+    /// `start_page`: the start of an Adjust, before its rectangles arrive.
+    pub fn seed(&mut self, range: TextRange, text: String, start_page: usize) {
+        self.clear();
+        self.selected = Some(Selection {
+            range: range.clone(),
+            text,
+            rects: vec![],
+            start_page,
+            start_visible: false,
+            end_visible: false,
+            start_rtl: false,
+            end_rtl: false,
+            context: None,
+        });
+        self.anchor = Some(range);
+    }
     pub fn extend(&mut self) {
         self.extending = true;
         self.released = false;

@@ -16,15 +16,23 @@ impl Reader {
                             0 => self.go(self.target.saturating_sub(1), cx),
                             1 => self.go(self.target + 1, cx),
                             2 => {
-                                // Back to a plain passage selection, with the
-                                // usual actions; their Extend returns here.
-                                self.selection.extending = false;
-                                self.extension = None;
-                                self.open_passage_actions(cx);
+                                if self.adjusting.is_some() {
+                                    self.save_adjustment(cx);
+                                } else {
+                                    // Back to a plain passage selection, with the
+                                    // usual actions; their Extend returns here.
+                                    self.selection.extending = false;
+                                    self.extension = None;
+                                    self.open_passage_actions(cx);
+                                }
                             }
                             _ => {
-                                self.selection.clear();
-                                self.extension = None;
+                                if self.adjusting.is_some() {
+                                    self.end_adjustment(true);
+                                } else {
+                                    self.selection.clear();
+                                    self.extension = None;
+                                }
                             }
                         }
                     }
@@ -301,7 +309,7 @@ impl Reader {
                         LookupEvent::Search(query) => self.open_search(Some(&query), cx),
                         LookupEvent::Extend => {
                             self.selection.extend();
-                            self.extension = Some(annotations::ExtendBar::new(cx.theme, self.screen, cx.l10n));
+                            self.extension = Some(annotations::ExtendBar::new(cx.theme, self.screen, cx.l10n, false));
                             self.overlay = Overlay::None;
                         }
                         LookupEvent::Install(module) => {
@@ -342,7 +350,7 @@ impl Reader {
                     Some(SelectionAction::Note) => self.note_selection(cx),
                     Some(SelectionAction::Extend) => {
                         self.selection.extend();
-                        self.extension = Some(annotations::ExtendBar::new(cx.theme, self.screen, cx.l10n));
+                        self.extension = Some(annotations::ExtendBar::new(cx.theme, self.screen, cx.l10n, false));
                         self.overlay = Overlay::None;
                     }
                     Some(

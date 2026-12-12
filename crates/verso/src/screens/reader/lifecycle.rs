@@ -97,6 +97,7 @@ impl Reader {
         }
         self.extension = None;
         self.annotations.cancel_import();
+        self.end_adjustment(true);
         self.selection.sleep();
         self.search.cancel(&self.worker);
         self.highlight = None;
@@ -131,6 +132,7 @@ impl Reader {
     }
     pub fn close(&mut self) -> anyhow::Result<()> {
         self.stop_pending();
+        self.end_adjustment(true);
         // Close can't wait behind the hash of a large book that isn't in the index.
         self.annotations.stop_loading();
         // Flush `sync_seen` to `books/<id>.json` before `sync_closed` may send

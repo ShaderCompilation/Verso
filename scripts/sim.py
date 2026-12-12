@@ -138,9 +138,16 @@ class Screen:
         strikethrough), 1 the colour row on colour screens."""
         pager = self.h - self.mm(11)
         gap, target = self.mm(3), self.mm(9)
-        styles = pager - 3 * (target + gap)
+        styles = pager - 4 * (target + gap)
         y = styles - row * (target + gap) + target / 2
         return self._columns(index, 5 if row else 3, y)
+
+    def detail_adjust(self):
+        """A highlight's details: the Adjust button below the note row."""
+        pager = self.h - self.mm(11)
+        gap, target = self.mm(3), self.mm(9)
+        y = pager - 3 * (target + gap) + target / 2
+        return self.tap(self.mm(5) + (self.w - 2 * self.mm(5)) / 4, y)
 
     def _columns(self, index, count, y):
         m = self.mm(5)

@@ -336,7 +336,7 @@ fn menu_opens_quick_settings_and_the_drawer_only_in_plain_reading() {
     r.text(&theme);
     assert!(!r.allows_top_drawer(), "a sheet is open");
     r.overlay = Overlay::None;
-    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen, L10n::default()));
+    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen, L10n::default(), false));
     assert!(!r.allows_top_drawer(), "extending a highlight");
     r.extension = None;
     r.selection.extending = true;

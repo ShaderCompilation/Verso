@@ -18,6 +18,7 @@ impl Reader {
             here,
             &self.store.settings().keyboard_layouts,
             self.store.color_mode() == crate::gfx::ColorMode::Color32,
+            self.layout.busy(),
             cx.l10n,
         )));
         cx.redraw();
@@ -30,7 +31,6 @@ impl Reader {
     /// shown page again if it was evicted, and prefetches. While a check runs
     /// the revision is left alone (taking one would make its reply look
     /// stale): its `Reply::Resolved` renders every highlighted page again.
-    #[allow(dead_code)] // Called by Adjust in Phase 2.
     pub(super) fn hide_annotation(&mut self, id: Option<String>, repaint: bool) {
         if self.annotations.hidden == id {
             return;
@@ -56,6 +56,101 @@ impl Reader {
                 self.request_target();
             }
             self.prefetch();
+        }
+    }
+    /// Starts adjusting highlight `index`: hides it, then jumps to where it
+    /// starts (or seeds the selection at once when that page is shown). The
+    /// hide goes first, so the page the jump renders already lacks the
+    /// shading. No jump when the resolved page is shown, so no way back is
+    /// recorded for it.
+    pub(super) fn adjust(&mut self, index: usize, cx: &mut EventCx) {
+        let Some(record) = self.annotations.collection.records.get(index).cloned() else { return };
+        let Some(page) = self.annotations.pages_of(index) else { return };
+        self.overlay = Overlay::None;
+        self.adjusting = Some(record.id.clone());
+        self.adjust_pending = true;
+        self.hide_annotation(Some(record.id), false);
+        self.selection.clear();
+        self.extension = None;
+        let shown_page = self
+            .shown
+            .as_ref()
+            .filter(|p| p.generation == self.cache.generation && p.dark == self.dark && self.is_target(p))
+            .map(|p| p.number);
+        if shown_page == Some(page) {
+            self.seed_adjustment(cx.theme);
+        } else {
+            self.jump_away(None, record.range.start.clone(), cx);
+        }
+    }
+    /// Seeds the selection with the adjusted highlight's range once its page
+    /// is displayed, and asks for its rectangles like Extend does.
+    pub(super) fn seed_adjustment(&mut self, t: &Theme) {
+        let Some(id) = self.adjusting.clone() else { return };
+        let Some(index) = self.annotations.adjust_index(&id) else {
+            self.end_adjustment(false);
+            return;
+        };
+        let Some(record) = self.annotations.collection.records.get(index).cloned() else {
+            self.end_adjustment(false);
+            return;
+        };
+        let Some(page) = self
+            .shown
+            .as_ref()
+            .filter(|p| p.generation == self.cache.generation && p.dark == self.dark && self.is_target(p))
+            .map(|p| p.number)
+        else {
+            return;
+        };
+        self.adjust_pending = false;
+        self.selection.seed(record.range, record.quotation, page);
+        self.selection.extending = true;
+        self.extension = Some(annotations::ExtendBar::new(t, self.screen, self.store.l10n(), true));
+        if let Some(context) = self.selection_context() {
+            self.selection.page(context, &self.worker);
+        }
+    }
+    /// Saves the adjusted range: keeps the note, style and colour, clears the
+    /// hide, and ends the edit. False while a save is in flight (the edit
+    /// stays open, as the note editor does).
+    pub(super) fn save_adjustment(&mut self, cx: &mut EventCx) -> bool {
+        let selection = self.selection.selected.clone();
+        let Some(s) = selection else { return false };
+        let Some(id) = self.adjusting.clone() else { return false };
+        let Some(index) = self.annotations.adjust_index(&id) else {
+            cx.toast(cx.l10n.t("notes-highlight-missing"), None);
+            self.end_adjustment(false);
+            return true;
+        };
+        let chapter = reader::chapter_title(&self.toc, s.start_page).unwrap_or_default().into_owned();
+        match self.annotations.set_range(
+            index,
+            s.range.clone(),
+            s.text.clone(),
+            chapter,
+            self.cache.generation,
+            &self.worker,
+        ) {
+            Ok(_) => {
+                self.end_adjustment(false);
+                true
+            }
+            Err(message) => {
+                cx.toast(message, None);
+                false
+            }
+        }
+    }
+    /// Ends the edit without saving (or clears the hide after a save): drops
+    /// the selection and bar, and shows the highlight's paint again.
+    pub(super) fn end_adjustment(&mut self, repaint: bool) {
+        let was_adjusting = self.adjusting.take().is_some();
+        self.adjust_pending = false;
+        if was_adjusting {
+            self.selection.clear();
+            self.extension = None;
+            self.hide_annotation(None, repaint);
         }
     }
     /// A new record for the current selection (not yet added or saved).
@@ -144,6 +239,7 @@ impl Reader {
                     self.jump_away(None, p, cx);
                 }
             }
+            Event::Adjust(i) => self.adjust(i, cx),
             Event::Remove(i) => {
                 if self.annotations.remove(i, self.cache.generation, &self.worker) {
                     // A removed bookmark's mark goes when the list closes,

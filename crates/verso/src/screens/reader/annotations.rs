@@ -133,6 +133,8 @@ pub(super) enum Event {
     DeleteNote(usize),
     /// Restyle highlight `.0`: what the details sheet now shows picked.
     Style(usize, Style, Color),
+    /// Adjust highlight `.0`'s range in the reader.
+    Adjust(usize),
     Export,
 }
 /// What the note editor writes to.
@@ -178,6 +180,9 @@ pub(super) struct View {
     retry: Button,
     edit_note: Button,
     delete_note: Button,
+    adjust: Button,
+    /// Whether a layout was busy when the view opened; Adjust waits for one.
+    layout_busy: bool,
     save_note: Button,
     cancel_note: Button,
     field: TextField,
