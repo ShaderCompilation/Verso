@@ -118,6 +118,9 @@ pub struct Scan {
     entries: Vec<Entry>,
     /// New annotation records and restyles, by book annotation identity.
     annotations: Vec<(String, annotations::import::Preview)>,
+    /// `Store::book_saves` before the scan read anything: a book record
+    /// removed after it (the book was deleted) isn't brought back.
+    book_saves: u64,
 }
 
 /// Reads the KOReader data of every available EPUB in `index`, plus
@@ -133,6 +136,7 @@ pub fn scan(
     progress: &mut dyn FnMut(usize, usize),
 ) -> Option<Scan> {
     let started = Instant::now();
+    let book_saves = store.book_saves();
     let mut seen = HashSet::new();
     let books: Vec<_> = index
         .books
@@ -149,7 +153,7 @@ pub fn scan(
             HashMap::new()
         }
     };
-    let mut scan = Scan::default();
+    let mut scan = Scan { book_saves, ..Scan::default() };
     let total = books.len();
     progress(0, total);
     for (done, (book, path)) in books.into_iter().enumerate() {
@@ -285,8 +289,10 @@ pub struct Imported {
 
 /// Writes the states the scan decided on, in one pass, then commits each
 /// book's new annotations and rebuilds Home and the opened order once. Each
-/// book is decided again from its current state, so a state changed since the
-/// scan isn't overwritten with a stale decision. `progress` gets
+/// book is decided again from its current state, under `lock_books` until
+/// the states are written, so a state changed since the scan, or while
+/// deciding, isn't overwritten with a stale decision, and a book deleted
+/// since the scan gets no record back. `progress` gets
 /// `(phase, books done, books in that phase)`.
 pub fn import(
     store: &Store,
@@ -296,9 +302,11 @@ pub fn import(
 ) -> Imported {
     let started = Instant::now();
     let mut finishes = Vec::new();
+    let lock = store.lock_books();
     let states: Vec<(String, BookState)> = scan
         .entries
         .iter()
+        .filter(|e| !store.book_removed_since(&e.id, scan.book_saves))
         .filter_map(|e| {
             let old = match store.book_checked(&e.id) {
                 Ok(old) => old,
@@ -312,7 +320,9 @@ pub fn import(
             Some((e.id.clone(), state))
         })
         .collect();
-    let (written, error) = store.save_books(&states, &mut |done, total| progress(ImportPhase::Progress, done, total));
+    let (written, error) =
+        store.write_books(&lock, &states, &mut |done, total| progress(ImportPhase::Progress, done, total));
+    drop(lock);
     // The statistics keep the finished dates of the books written (a prefix).
     let written_ids: std::collections::HashSet<&str> = states[..written].iter().map(|(id, _)| id.as_str()).collect();
     let titles: std::collections::HashMap<&str, &crate::library::Book> =
@@ -816,19 +826,25 @@ mod tests {
     }
 
     #[test]
-    fn a_record_that_cant_be_read_is_left_out_and_kept() -> anyhow::Result<()> {
+    fn a_record_broken_or_removed_after_the_scan_is_left_alone() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
-        let (store, index) = library(dir.path(), 1);
-        sidecar(&index.books[0].path, &koreader("/k0", "reading"), 2000);
-        store.save_book("0", &verso("/v0", 1000))?;
+        let (store, index) = library(dir.path(), 2);
+        for (i, book) in index.books.iter().enumerate() {
+            sidecar(&book.path, &koreader(&format!("/k{i}"), "reading"), 2000);
+            store.save_book(&i.to_string(), &verso(&format!("/v{i}"), 1000))?;
+        }
         let history = Path::new("/nonexistent");
         let found = run_scan(&store, &index, history, None);
-        assert_eq!(found.preview.newer_in_koreader, 1);
+        assert_eq!(found.preview.newer_in_koreader, 2);
+        // Book 1 deleted between the scan and the import: no record comes back.
+        store.remove_book("1")?;
         // Broken between the scan and the import, and still broken at the next scan.
         let record = dir.path().join("data/books/0.json");
         std::fs::write(&record, b"{\"position\":")?;
         assert_eq!(run_import(&store, &found, &index).written, 0);
-        assert_eq!(run_scan(&store, &index, history, None).preview.changes, 0);
+        assert!(!dir.path().join("data/books/1.json").exists());
+        // Only book 1 now: this index still lists it, as a new book.
+        assert_eq!(run_scan(&store, &index, history, None).preview.changes, 1);
         assert_eq!(std::fs::read(&record)?, b"{\"position\":");
         Ok(())
     }

@@ -734,14 +734,24 @@ impl Store {
         }
         (changed, error)
     }
-    /// Writes many books' states in one pass (the KOReader import), stopping
-    /// at the first failure. Home and the opened order aren't updated per
-    /// book: the caller rebuilds them once. Returns how many were written,
-    /// and the error that stopped the rest.
-    /// `progress(written, total)` hears of each committed book, starting
-    /// with `(0, total)` when `states` isn't empty.
+    /// `write_books` under its own lock.
+    #[cfg(test)]
     pub fn save_books(
         &self,
+        states: &[(String, BookState)],
+        progress: &mut dyn FnMut(usize, usize),
+    ) -> (usize, Option<anyhow::Error>) {
+        self.write_books(&self.lock_books(), states, progress)
+    }
+    /// Writes many books' states in one pass (the KOReader import, which
+    /// decided them under `lock`), stopping at the first failure. Home and
+    /// the opened order aren't updated per book: the caller rebuilds them
+    /// once. Returns how many were written, and the error that stopped the
+    /// rest. `progress(written, total)` hears of each committed book,
+    /// starting with `(0, total)` when `states` isn't empty.
+    pub(crate) fn write_books(
+        &self,
+        _lock: &BookWrite,
         states: &[(String, BookState)],
         progress: &mut dyn FnMut(usize, usize),
     ) -> (usize, Option<anyhow::Error>) {
@@ -759,7 +769,6 @@ impl Store {
                 }
             }
         }
-        let lock = self.lock_books();
         let (written, error) = atomic_batch_with_progress(&self.root.join("books"), &files, progress);
         let error = error.map(|(index, e)| match index.and_then(|i| states.get(i)) {
             Some((id, _)) => e.context(format!("saving the reading state of {id}")),
@@ -769,7 +778,6 @@ impl Store {
             self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
             self.bulk_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         }
-        drop(lock);
         (written, error)
     }
     /// Records finished changes in the statistics. Best effort: the
