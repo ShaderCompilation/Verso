@@ -198,6 +198,11 @@ mod tests {
         let prev = update.join("previous");
         fs::create_dir_all(&data).unwrap();
         fs::create_dir_all(&prev).unwrap();
+        let sleep = app.join("sleep");
+        fs::create_dir_all(sleep.join("Holiday Photos")).unwrap();
+        for name in ["a.JPG", "b.jpeg", "c.png", "d.webp", "._a.JPG", "Holiday Photos/e.jpg", "Holiday Photos/f.jpg"] {
+            fs::write(sleep.join(name), "").unwrap();
+        }
 
         fs::write(app.join("installed.json"), r#"{"format":1,"version":"0.1.0","dev":true,"components":[]}"#).unwrap();
         fs::write(
@@ -425,6 +430,14 @@ mod tests {
         assert!(text.contains("tap_zones: \"halves\""));
         assert!(text.contains("page_flash: 6"));
         assert!(text.contains("sleep_show: \"pictures\""));
+        // The sleep folder as counts, without its names.
+        assert!(
+            text.contains(
+                "Sleep folder (counts only): 2 JPEG, 1 PNG, 1 other; 1 dotfile(s); 1 subfolder(s) holding 2 file(s)"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("Holiday"), "{text}");
         assert!(text.contains("translate_provider: \"deepl\""));
         assert!(text.contains("deepl_api_key: <redacted>"));
         assert!(

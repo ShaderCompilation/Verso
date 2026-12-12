@@ -626,7 +626,7 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
     };
     let show = |books: &mut Books, show, list: &[Ready]| {
         store.update_settings(|s| (s.sleep_show, s.sleep_order) = (show, SleepOrder::InOrder)).unwrap();
-        books.library.set_sleep_pictures(Pictures { ready: list.to_vec(), skipped: 0 });
+        books.library.set_sleep_pictures(Pictures { ready: list.to_vec(), skipped: 0, subfolders: 0 });
         let _ = std::fs::remove_file(cache.join(sleep::LAST));
     };
     let show_selected = |books: &mut Books, show, list: &[Ready]| {
@@ -635,7 +635,7 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
                 (s.sleep_show, s.sleep_order, s.sleep_picture) = (show, SleepOrder::Selected, Some("b.png".into()));
             })
             .unwrap();
-        books.library.set_sleep_pictures(Pictures { ready: list.to_vec(), skipped: 0 });
+        books.library.set_sleep_pictures(Pictures { ready: list.to_vec(), skipped: 0, subfolders: 0 });
         let _ = std::fs::remove_file(cache.join(sleep::LAST));
     };
     // (Show, reading, without reader, with reader).

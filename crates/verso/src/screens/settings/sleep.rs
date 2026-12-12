@@ -147,7 +147,7 @@ impl Page for SleepPage {
         let s = self.store().settings();
         let l10n = self.store().l10n();
         let cover = s.sleep_show == SleepShow::BookCover;
-        let pictures = sleep_note(self.pictures.ready.len(), self.pictures.skipped, l10n);
+        let pictures = sleep_note(self.pictures.ready.len(), self.pictures.skipped, self.pictures.subfolders, l10n);
         let cover_note = sleep_cover_note(l10n).into_owned();
         let note = if cover { cover_note.clone() } else { pictures.clone() };
         let shows = sleep_shows(l10n);
@@ -634,17 +634,19 @@ fn choice_index<T: PartialEq>(list: &[(T, Cow<'static, str>)], value: T) -> usiz
     list.iter().position(|(v, _)| *v == value).unwrap_or(0)
 }
 
-/// The note under Show for pictures: how many are ready and skipped, and where they go.
-fn sleep_note(ready: usize, skipped: usize, l10n: L10n) -> String {
+/// The note under Show for pictures: how many are ready and skipped, where
+/// they go, and that pictures in subfolders aren't used when there are any.
+fn sleep_note(ready: usize, skipped: usize, subfolders: usize, l10n: L10n) -> String {
     let folder = sleep_folder_note(l10n);
-    if skipped == 0 {
+    let note = if skipped == 0 {
         l10n.fmt("sleep-pictures-note", &[("ready", ready.into()), ("folder", folder.as_ref().into())])
     } else {
         l10n.fmt(
             "sleep-pictures-note-skipped",
             &[("ready", ready.into()), ("skipped", skipped.into()), ("folder", folder.as_ref().into())],
         )
-    }
+    };
+    if subfolders == 0 { note } else { format!("{note} {}", l10n.t("sleep-subfolders-note")) }
 }
 
 #[cfg(test)]
@@ -692,6 +694,7 @@ mod tests {
                 .map(|name| sleep::Ready { name: (*name).to_owned(), path: PathBuf::new(), thumb: PathBuf::new() })
                 .collect(),
             skipped: 0,
+            subfolders: 0,
         })
     }
 
@@ -726,7 +729,7 @@ mod tests {
         let pictures = page.control("show").columns(3, 0)[1];
         tap(&mut page, &t, screen, pictures);
         assert_eq!(store.settings().sleep_show, SleepShow::Pictures);
-        assert_eq!(state(&page.page), (Some(1), sleep_note(0, 0, en)));
+        assert_eq!(state(&page.page), (Some(1), sleep_note(0, 0, 0, en)));
         assert!(options_enabled(&options.page));
         assert_eq!(PageId::SleepScreen.summary(&store), "Pictures");
         draw(&mut options, &t, screen);
@@ -737,7 +740,8 @@ mod tests {
         let black = options.control("background").columns(3, 0)[2];
         tap(&mut options, &t, screen, black);
         assert_eq!(store.settings().sleep_background, SleepBackground::Black);
-        assert_eq!(sleep_note(1, 2, en), format!("1 picture ready, 2 skipped. {}", sleep_folder_note(en)));
+        assert_eq!(sleep_note(1, 2, 0, en), format!("1 picture ready, 2 skipped. {}", sleep_folder_note(en)));
+        assert!(sleep_note(0, 0, 1, en).ends_with(". Pictures in subfolders of verso/sleep aren’t used."));
     }
 
     /// Selected enables the Picture row, Shuffle and Book cover disable it:
@@ -1104,6 +1108,7 @@ mod tests {
             picker.pictures = Arc::new(sleep::Pictures {
                 ready: vec![sleep::Ready { name: "cat.png".into(), path: PathBuf::new(), thumb: thumb_path.clone() }],
                 skipped: 0,
+                subfolders: 0,
             });
             picker.reload(&t);
             let cell = picker.grid.cell_rect(0).unwrap();

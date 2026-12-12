@@ -85,12 +85,14 @@ pub struct Ready {
     pub thumb: PathBuf,
 }
 
-/// What a pass found: the ready pictures in natural name order, and how many
-/// files couldn't be used.
+/// What a pass found: the ready pictures in natural name order, how many
+/// files couldn't be used, and how many subfolders were passed over (their
+/// pictures are never used, so Settings says so).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Pictures {
     pub ready: Vec<Ready>,
     pub skipped: usize,
+    pub subfolders: usize,
 }
 
 /// How a pass ended.
@@ -259,7 +261,8 @@ impl Sleep {
             }
         }
         let mut keep = HashSet::new();
-        let mut entries: Vec<Entry> = list(&store.sleep_dir())
+        let (files, subfolders) = list(&store.sleep_dir());
+        let mut entries: Vec<Entry> = files
             .into_iter()
             .map(|(name, source, stamp)| {
                 let key = key(&name, &stamp, target);
@@ -293,7 +296,7 @@ impl Sleep {
                 // by `failed`, so nothing is added here.
                 continue;
             }
-            if interrupted(&ready(&entries, skipped)) {
+            if interrupted(&ready(&entries, skipped, subfolders)) {
                 return Outcome::Interrupted;
             }
             let entry = &mut entries[i];
@@ -348,7 +351,7 @@ impl Sleep {
             }
         }
         prune(prune_candidates, &keep);
-        Outcome::Done(ready(&entries, skipped))
+        Outcome::Done(ready(&entries, skipped, subfolders))
     }
 }
 
@@ -364,13 +367,13 @@ struct Entry {
     thumb: bool,
 }
 
-fn ready(entries: &[Entry], skipped: usize) -> Pictures {
+fn ready(entries: &[Entry], skipped: usize, subfolders: usize) -> Pictures {
     let ready = entries.iter().filter(|e| e.ready).map(|e| Ready {
         name: e.name.clone(),
         path: e.out.clone(),
         thumb: e.thumb_out.clone(),
     });
-    Pictures { ready: ready.collect(), skipped }
+    Pictures { ready: ready.collect(), skipped, subfolders }
 }
 
 /// The thumbnail's file name for a prepared picture's `key`.
@@ -403,7 +406,10 @@ fn write_thumb(picture: &Picture, out: &Path, name: &str) -> bool {
 
 /// The folder's files, top level only and without dotfiles, in natural
 /// order. A missing folder has none.
-fn list(dir: &Path) -> Vec<(String, PathBuf, Stamp)> {
+/// The folder's pictures (top level, no dotfiles) in natural order, and how
+/// many subfolders it has that aren't dot folders.
+fn list(dir: &Path) -> (Vec<(String, PathBuf, Stamp)>, usize) {
+    let mut subfolders = 0;
     let mut files: Vec<_> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -414,13 +420,17 @@ fn list(dir: &Path) -> Vec<(String, PathBuf, Stamp)> {
                 return None;
             }
             let path = entry.path();
-            let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
+            let meta = std::fs::metadata(&path).ok()?;
+            if meta.is_dir() {
+                subfolders += 1;
+            }
+            let meta = Some(meta).filter(|m| m.is_file())?;
             let stamp = super::worker::stamp(&meta).ok()?;
             Some((name, path, stamp))
         })
         .collect();
     files.sort_by_cached_key(|(name, ..)| (Natural::new(name), name.clone()));
-    files
+    (files, subfolders)
 }
 
 /// Deletes prepared pictures (and interrupted writes) that `keep` doesn't
@@ -868,7 +878,7 @@ mod tests {
     }
 
     #[test]
-    fn bad_files_are_skipped_and_counted_and_dotfiles_ignored() {
+    fn bad_files_are_skipped_and_counted_subfolders_counted_and_dotfiles_ignored() {
         let dir = tempfile::tempdir().unwrap();
         let store = store(dir.path(), SleepShow::CoverWhileReading);
         let folder = store.sleep_dir();
@@ -881,10 +891,12 @@ mod tests {
         picture(&store, ".hidden.png", 10, 10);
         std::fs::create_dir(folder.join("nested")).unwrap();
         picture(&store, "nested/inside.png", 10, 10);
+        std::fs::create_dir(folder.join(".Trashes")).unwrap();
         let mut sleep = Sleep::default();
         let pictures = done(sleep.pass(&store, &|_| false));
         assert_eq!(pictures.ready.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["good.jpg"]);
-        assert_eq!((pictures.skipped, sleep.prepared), (3, 1));
+        // A subfolder is passed over but counted, so Settings can say so.
+        assert_eq!((pictures.skipped, pictures.subfolders, sleep.prepared), (3, 1, 1));
         // Failures aren't tried again this session, but still count.
         let failed = sleep.failed.len();
         assert_eq!(done(sleep.pass(&store, &|_| false)).skipped, 3);

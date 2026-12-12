@@ -1222,6 +1222,7 @@ sleep-cover-note = The cover of the book you’re reading or read last. For your
 sleep-summary-cover-fill = filled cover
 sleep-summary-cover-on-white = white behind it
 sleep-folder-note = Put PNG or JPEG pictures in verso/sleep over USB, or with Wi-Fi transfer → Files → Sleep pictures.
+sleep-subfolders-note = Pictures in subfolders of verso/sleep aren’t used.
 sleep-show = Show
 sleep-show-search = Sleep screen shows
 sleep-cover-fill = Fill the screen with the cover

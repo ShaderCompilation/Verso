@@ -7,7 +7,9 @@ an open book's cover, fitted and filling the screen, the Sleep screen page
 (it now links to its Pictures subpage), the subpage at Order=Selected with
 its Picture set, and its picker open as a grid of thumbnails (its own
 folder, state/picker, with distinctly patterned pictures so the cells read:
-a book cover, a disc, stripes and a cross, the cover checked).
+a book cover, a disc, stripes and a cross, the cover checked), and the
+Sleep screen page with the only picture in a subfolder (its own folder,
+state/nested), whose note says subfolders aren't used.
 
 Run `cargo build` first. Output and disposable state stay under
 screenshots/sleep-pictures; the sleep folder is state/sleep, beside each
@@ -120,4 +122,9 @@ if __name__ == '__main__':
     capture('page-selected', sleep, selected, picker_folder)
     capture('options-selected', subpage, selected, picker_folder)
     capture('picker', [*subpage, *s.tap(*PICTURE_ROW), '--settle'], selected, picker_folder)
+    # The only picture in a subfolder: none ready, and the note says why.
+    nested = OUT / 'state' / 'nested'
+    (nested / 'sleep' / 'Holiday').mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(sim.FIXTURES / 'markdown-cover.png', nested / 'sleep' / 'Holiday' / 'cover.png')
+    capture('page-subfolder', sleep, pictures, nested)
     print('captured', sorted(p.name for p in OUT.glob('*.png')))

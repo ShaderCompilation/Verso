@@ -9,7 +9,8 @@
 #   sh report.sh report [--output FILE]
 #       Writes <root>/verso/reports/report-<date>-<time>.txt (or FILE):
 #         0. Sessions: how each started and ended, its timings and frame checks
-#         1. Verso version, commit and settings summary (no library folders/book names)
+#         1. Verso version, commit and settings summary (no library folders/book names),
+#            and what the sleep picture folder holds (counts, no names)
 #         2. Update state (installed, previous, trial, last rollback)
 #         3. Crash report list + newest crash report
 #         4. Tail of verso.log and verso.log.old (up to 1,000 lines, redacted)
@@ -558,6 +559,37 @@ settings_summary() {
 }
 
 # Prints a readable summary of installed.json.
+# What verso/sleep holds, as counts only: Verso uses the top level's
+# files, so subfolders and dotfiles explain "no pictures ready".
+sleep_folder_summary() {
+    dir="${APP_DIR}/sleep"
+    if [ ! -d "${dir}" ]; then
+        printf '%s\n' 'Sleep folder: [missing]'
+        return
+    fi
+    jpeg=0 png=0 other=0 dot=0 subs=0 inside=0
+    for f in "${dir}"/* "${dir}"/.[!.]* "${dir}"/..?*; do
+        [ -e "${f}" ] || [ -L "${f}" ] || continue
+        name="${f##*/}"
+        case "${name}" in
+            .*) dot=$((dot + 1)); continue ;;
+        esac
+        if [ -d "${f}" ]; then
+            subs=$((subs + 1))
+            n="$(find "${f}" -type f 2>/dev/null | wc -l | tr -d ' ')"
+            inside=$((inside + ${n:-0}))
+            continue
+        fi
+        case "${name}" in
+            *.[jJ][pP][gG] | *.[jJ][pP][eE][gG]) jpeg=$((jpeg + 1)) ;;
+            *.[pP][nN][gG]) png=$((png + 1)) ;;
+            *) other=$((other + 1)) ;;
+        esac
+    done
+    printf 'Sleep folder (counts only): %s JPEG, %s PNG, %s other; %s dotfile(s); %s subfolder(s) holding %s file(s)\n' \
+        "${jpeg}" "${png}" "${other}" "${dot}" "${subs}" "${inside}"
+}
+
 installed_summary() {
     if [ ! -r "${INSTALLED}" ]; then
         printf '%s\n' '[no installed.json found]'
@@ -703,6 +735,7 @@ do_report() {
         device_identity
         printf 'Settings (library folders and book names omitted):\n'
         settings_summary
+        sleep_folder_summary
 
         printf '\n== 2. Update state ==\n'
         installed_summary

@@ -422,10 +422,11 @@ impl Background {
             sleep::Outcome::Done(pictures) => {
                 let took = working_time(started, self.channel.waited.get() - waited);
                 log::info!(
-                    "sleep pictures: {} ready, {} skipped, {} prepared in {took}",
+                    "sleep pictures: {} ready, {} skipped, {} prepared in {took}, {} subfolder(s) ignored",
                     pictures.ready.len(),
                     pictures.skipped,
-                    self.sleep.prepared - prepared
+                    self.sleep.prepared - prepared,
+                    pictures.subfolders
                 );
                 self.channel.sleep_pictures(pictures);
             }

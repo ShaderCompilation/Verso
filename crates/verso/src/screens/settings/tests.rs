@@ -134,7 +134,7 @@ fn every_page_fits_every_screen() {
                 .unwrap();
             let mut sleep = sleep::SleepPage::new(super::screen::tests::env(&store));
             let ready = Ready { name: "a.png".into(), path: PathBuf::new(), thumb: PathBuf::new() };
-            sleep.pictures = Arc::new(Pictures { ready: vec![ready; 1000], skipped: 1000 });
+            sleep.pictures = Arc::new(Pictures { ready: vec![ready; 1000], skipped: 1000, subfolders: 0 });
             errors.extend(fit(&t, screen, &store, sleep));
             errors.extend(fit(&t, screen, &store, sleep::SleepOptionsPage::new(super::screen::tests::env(&store))));
             for key in [key.clone(), None] {

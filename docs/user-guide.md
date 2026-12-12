@@ -1281,8 +1281,9 @@ over the screen you are on, such as an open book.
 When the Kindle sleeps, it shows the cover of the book you're reading (or read
 last), or the book's title. To use your own pictures, put PNG or JPEG files in
 `/mnt/us/verso/sleep/`, without subfolders, over USB or through Wi-Fi
-transfer's **Files → Sleep pictures**. Then open **Settings → Display → Sleep
-screen**:
+transfer's **Files → Sleep pictures**. Pictures inside a subfolder aren't used,
+and the Sleep screen page says so when the folder has one. Then open
+**Settings → Display → Sleep screen**:
 
 - **Show:** *Book cover* (default), *Pictures*, or *Cover while reading*, which
   shows the cover if the Kindle goes to sleep in a book, and a picture
