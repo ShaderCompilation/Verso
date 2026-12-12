@@ -233,6 +233,14 @@ impl Dictionaries {
                     .toggle(self.store.settings().dictionary_at_bottom),
             ],
         };
+        // A worker reply can rearrange the rows under a held finger; its
+        // release would act on whatever row now has the pressed index. A
+        // label changing nowhere (a rank or a state) keeps the press.
+        let moved = rows.len() != self.list.rows.len()
+            || rows.iter().zip(&self.list.rows).any(|(new, old)| new.label != old.label);
+        if moved {
+            self.list.cancel_press();
+        }
         self.list.rows = rows;
         // The card's switch doesn't wait for the catalog.
         if self.pending && !matches!(self.view, View::Card) {

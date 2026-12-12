@@ -510,6 +510,28 @@ fn compact_orientations_page_many_sets_and_keep_editor_controls_above_keyboard()
 }
 
 #[test]
+fn a_reply_that_moves_rows_drops_a_held_press() {
+    let (root, store) = temp_store("management-held");
+    install(&store, &["a", "b"]);
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut s = Dictionaries::new(&t, screen, store.clone(), Waker::new(|| {}), Some(DEFAULT));
+    wait(&mut s, &t);
+    // A finger lands on "a"; a reply moves "b" into its row before the
+    // finger lifts (an edit the screen didn't apply itself). The lift
+    // opens nothing.
+    let p = Point::new(s.list_rect.center().x, s.list_rect.y + t.row2 / 2);
+    with_cx(&t, screen, |cx| s.on_gesture(Gesture::Down(p), cx));
+    s.edit(Edit::MoveDictionary { set: DEFAULT.into(), dictionary: "b.ifo".into(), position: 0 });
+    wait(&mut s, &t);
+    assert_eq!(s.dictionaries[0].id(), "b.ifo");
+    with_cx(&t, screen, |cx| s.on_gesture(Gesture::Tap(p), cx));
+    assert!(matches!(&s.view, View::Set(id) if id == DEFAULT));
+    drop(s);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn opens_at_a_set_and_leaves_views_that_disappear() {
     let (root, store) = temp_store("management-views");
     install(&store, &["a", "b"]);
