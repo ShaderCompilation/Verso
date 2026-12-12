@@ -49,7 +49,8 @@ pub struct Job {
     pub page: PageLayout,
     pub dpi: u32,
     /// The book thread's `CreEngine::font_hash`: the child registers the same
-    /// fonts, but chooses its books before starting an engine.
+    /// fonts, but chooses its books before starting an engine, and stops if
+    /// its engine's hash differs.
     pub font_hash: u32,
 }
 
@@ -391,6 +392,17 @@ pub fn run_child() -> Result<()> {
     };
     send(&Report::Engine)?;
     let engine = CreEngine::new(paths, job.dpi)?;
+    // A font folder read differently from the book thread's (a failed scan,
+    // say) would lay books out under another cache key while reporting them
+    // prepared at the job's: the reader would lay them out again on open.
+    let font_hash = engine.font_hash();
+    if font_hash != job.font_hash {
+        log::warn!(
+            "prelayout: fonts differ from the book thread's ({font_hash:08x}, not {:08x}); stopping",
+            job.font_hash
+        );
+        return Ok(());
+    }
     engine.keep_cache_top(true);
     for Candidate { path, stamp, language, layout, key } in books {
         // The stamp of the file laid out, in case it changed since the scan.

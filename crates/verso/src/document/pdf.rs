@@ -100,6 +100,11 @@ const SNIPPET_AFTER: usize = 160;
 /// Info values are cut to this many bytes: a title is one line, and a
 /// hostile one would otherwise be copied whole into the library's files.
 const METADATA_BYTES: usize = 1024;
+/// Contents entries kept from a PDF's outline, and the bytes kept of each
+/// title: a hostile outline of millions of entries would otherwise be copied
+/// whole, several times, on the book thread. Above any real book's outline
+/// (verse-level Bibles reach about 31,000).
+const OUTLINE_ENTRIES: usize = 50_000;
 
 /// How a page is fit to the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -784,8 +789,7 @@ impl Pdf {
         extern "C" fn entry(user: *mut c_void, depth: c_int, title: *const c_char, page: c_int) {
             // SAFETY: `user` is the Vec below; the title is NUL-terminated.
             let out = unsafe { &mut *(user as *mut Vec<(usize, String, Option<usize>)>) };
-            let title = unsafe { CStr::from_ptr(title) }.to_string_lossy().into_owned();
-            out.push((depth.max(0) as usize, title, usize::try_from(page).ok()));
+            push_outline_entry(out, depth, unsafe { CStr::from_ptr(title) }.to_bytes(), page);
         }
         let mut out: Vec<(usize, String, Option<usize>)> = Vec::new();
         let user = &mut out as *mut _ as *mut c_void;
@@ -802,12 +806,7 @@ impl Pdf {
         }
         // SAFETY: MuPDF NUL-terminates what it copies, even when it cuts.
         let bytes = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_bytes();
-        // The cut can end inside a character: drop that partial one.
-        let end = match std::str::from_utf8(bytes) {
-            Err(e) if e.error_len().is_none() => e.valid_up_to(),
-            _ => bytes.len(),
-        };
-        let value = String::from_utf8_lossy(&bytes[..end]).trim().to_string();
+        let value = cut_text(bytes).trim().to_string();
         (!value.is_empty()).then_some(value)
     }
 
@@ -1534,6 +1533,25 @@ impl Document for PdfDocument {
     }
 }
 
+/// Adds one outline entry to `out`, up to [`OUTLINE_ENTRIES`], its title
+/// cut to [`METADATA_BYTES`].
+fn push_outline_entry(out: &mut Vec<(usize, String, Option<usize>)>, depth: c_int, title: &[u8], page: c_int) {
+    if out.len() < OUTLINE_ENTRIES {
+        let title = cut_text(&title[..title.len().min(METADATA_BYTES)]);
+        out.push((depth.max(0) as usize, title, usize::try_from(page).ok()));
+    }
+}
+
+/// `bytes` as text, without a partial character at the end (where a cut
+/// to a byte count can land).
+fn cut_text(bytes: &[u8]) -> String {
+    let end = match std::str::from_utf8(bytes) {
+        Err(e) if e.error_len().is_none() => e.valid_up_to(),
+        _ => bytes.len(),
+    };
+    String::from_utf8_lossy(&bytes[..end]).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1572,6 +1590,19 @@ mod tests {
         let info = info(&path, "PDF").unwrap();
         assert_eq!(info.title, "é".repeat((METADATA_BYTES - 1) / 2));
         assert_eq!(info.authors, "A. Writer");
+    }
+
+    #[test]
+    fn outline_entries_and_titles_are_capped() {
+        let mut out = Vec::new();
+        let long = "é".repeat(METADATA_BYTES);
+        push_outline_entry(&mut out, -1, long.as_bytes(), -1);
+        assert_eq!(out[0], (0, "é".repeat(METADATA_BYTES / 2), None));
+        for page in 0..OUTLINE_ENTRIES as c_int {
+            push_outline_entry(&mut out, 1, b"x", page);
+        }
+        assert_eq!(out.len(), OUTLINE_ENTRIES);
+        assert_eq!(out.last().unwrap().2, Some(OUTLINE_ENTRIES - 2));
     }
 
     #[test]
