@@ -447,7 +447,7 @@ fn format_position(
     pages_stale: bool,
     l10n: L10n,
 ) -> String {
-    if pages_stale && !matches!(numbering.stable, crate::document::GeneratedPages::Generated(_)) {
+    if pages_stale && !numbering.uses_generated() {
         return String::new();
     }
     numbering

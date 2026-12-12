@@ -207,10 +207,10 @@ fn picture_book_decision_is_latched_when_the_text_map_arrives() {
 
 #[test]
 fn contents_labels_use_chapter_starts_and_menu_slider_interpolates() {
-    use crate::document::{GeneratedPages, StablePages, TocEntry};
+    use crate::document::TocEntry;
     use crate::page_layout::PageNumbers;
     use crate::reader::TextMap;
-    use crate::screens::reader_menu::{MenuBook, slider_offset};
+    use crate::screens::reader_menu::slider_offset;
     use std::collections::HashMap;
     let name = "stable-pages-contents";
     remove_store(name);
@@ -253,24 +253,10 @@ fn contents_labels_use_chapter_starts_and_menu_slider_interpolates() {
     assert_eq!(slider_offset(&r.toc, text, Some(7), Some(7_200), 5, 20), Some(5_142), "interpolated before shown");
     assert_eq!(slider_offset(&r.toc, text, Some(7), Some(7_200), 19, 20), Some(40_000), "last page is the length");
     assert_eq!(slider_offset(&r.toc, text, Some(7), Some(7_200), 0, 20), Some(0));
-    // Menu label at the shown page is exact; dragged elsewhere estimates.
-    let empty = crate::document::PageMap::default();
-    let numbering = crate::document::PageNumbering {
-        map: &empty,
-        mode: PageNumbers::Book,
-        hidden: crate::reader::hidden::Hidden::none(),
-        stable: GeneratedPages::Generated(StablePages { length: 40_000, chars: 1_800 }),
-    };
-    let _menu = MenuBook {
-        chapter: "x",
-        page: 7,
-        pages: 20,
-        percent: None,
-        pages_ready: true,
-        pages_stale: false,
-        numbering,
-        offset: Some(7_200),
-    };
+    assert_eq!(slider_offset(&r.toc, text, Some(8), Some(20_000), 9, 20), Some(19_000), "descending offsets");
+    assert!(r.page_numbering().uses_generated());
+    r.settings.page_numbers = Some(PageNumbers::Screen);
+    assert!(!r.page_numbering().uses_generated());
     drop(r);
     remove_store(name);
 }

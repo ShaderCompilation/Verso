@@ -636,6 +636,10 @@ pub struct PageNumbering<'a> {
 }
 
 impl PageNumbering<'_> {
+    pub fn uses_generated(self) -> bool {
+        self.mode == PageNumbers::Book && self.map.is_empty() && matches!(self.stable, GeneratedPages::Generated(_))
+    }
+
     /// Screen pages: `Screen` mode.
     fn screen_mode(self) -> bool {
         self.mode == PageNumbers::Screen

@@ -538,7 +538,7 @@ fn progress_label(
     percent: Option<u32>,
     pages_stale: bool,
 ) -> String {
-    if pages_stale && !matches!(numbering.stable, crate::document::GeneratedPages::Generated(_)) {
+    if pages_stale && !numbering.uses_generated() {
         return String::new();
     }
     match (numbering.position_label(page, offset, pages), percent) {
@@ -562,36 +562,44 @@ pub(super) fn slider_offset(
     page: usize,
     pages: usize,
 ) -> Option<u64> {
-    if page == 0 {
-        return Some(0);
-    }
     if let Some(off) = shown_offset.filter(|_| shown_page == Some(page)) {
         return Some(off);
     }
     let text = text?;
-    if text.length == 0 || pages == 0 {
+    if text.length == 0 || page >= pages {
         return None;
     }
-    let mut points: Vec<(usize, u64)> = vec![(0, 0)];
-    for e in toc {
-        if let Some(&off) = text.starts.get(&e.position.0) {
-            points.push((e.page, off));
+    if page == 0 {
+        return Some(0);
+    }
+    if page == pages - 1 {
+        return Some(text.length);
+    }
+    // Keep just the nearest points. Page boundaries and the actual reading
+    // position take precedence over chapters starting on the same page.
+    let mut before = (0, 0);
+    let mut after = (pages - 1, text.length);
+    if let (Some(p), Some(off)) = (shown_page, shown_offset) {
+        if p > 0 && p < page {
+            before = (p, off);
+        } else if p > page && p < after.0 {
+            after = (p, off);
         }
     }
-    if let (Some(p), Some(off)) = (shown_page, shown_offset) {
-        points.push((p, off));
+    for e in toc {
+        if e.page <= before.0 || e.page >= after.0 {
+            continue;
+        }
+        let Some(&off) = text.starts.get(&e.position.0) else { continue };
+        match e.page.cmp(&page) {
+            std::cmp::Ordering::Less => before = (e.page, off),
+            std::cmp::Ordering::Greater => after = (e.page, off),
+            std::cmp::Ordering::Equal => return Some(off),
+        }
     }
-    points.push((pages - 1, text.length));
-    points.sort_unstable();
-    points.dedup_by(|a, b| a.0 == b.0);
-    if let Some(&(_, off)) = points.iter().find(|&&(p, _)| p == page) {
-        return Some(off);
-    }
-    let after = points.iter().find(|&&(p, _)| p > page)?;
-    let before = points.iter().rev().find(|&&(p, _)| p < page)?;
-    let span = (after.0 - before.0) as u128;
-    let off = u128::from(before.1) + u128::from(after.1 - before.1) * (page - before.0) as u128 / span;
-    Some(off as u64)
+    // Weight both endpoints so out-of-order text offsets cannot underflow.
+    let weighted = u128::from(before.1) * (after.0 - page) as u128 + u128::from(after.1) * (page - before.0) as u128;
+    Some((weighted / (after.0 - before.0) as u128) as u64)
 }
 
 /// The menu's two panels, for `screens/fit_tests.rs`.

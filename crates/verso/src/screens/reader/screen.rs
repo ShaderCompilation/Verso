@@ -270,14 +270,18 @@ impl Screen for Reader {
                     self.settings.page_numbers(),
                     stable_pages(&self.bars, self.bars.stable_screen, self.settings.page_chars(), self.pdf.is_some()),
                 );
-                let offset = crate::screens::reader_menu::slider_offset(
-                    &self.toc,
-                    self.bars.text.as_deref(),
-                    shown_num,
-                    shown_off,
-                    page,
-                    self.pages,
-                );
+                let offset = if numbering.uses_generated() {
+                    crate::screens::reader_menu::slider_offset(
+                        &self.toc,
+                        self.bars.text.as_deref(),
+                        shown_num,
+                        shown_off,
+                        page,
+                        self.pages,
+                    )
+                } else {
+                    None
+                };
                 menu.draw(
                     cx,
                     &MenuBook {
