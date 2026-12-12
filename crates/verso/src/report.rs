@@ -214,7 +214,7 @@ mod tests {
                 "hostname": "my-private-kindle",
                 "translate_provider": "deepl",
                 "deepl_api_key": "12345678-1234-1234-1234-1234567890ab:fx",
-                "progress_sync": {"on": true, "check": "manual", "send": "automatic", "check_on_open": true, "send_every": 15, "wifi": "battery_10", "preset": "other", "address": "http://sync.example.lan:3000", "username": "shelf-owner", "key": "0123456789abcdef0123456789abcdef", "matching": "filename", "send_details": true},
+                "progress_sync": {"on": true, "check": "manual", "send": "automatic", "check_on_open": true, "send_every": 15, "wifi": "battery_10", "preset": "other", "address": "http://sync.example.lan:3000", "username": "shelf-owner", "key": "0123456789abcdef0123456789abcdef", "matching": "filename", "send_details": {"book_orbit": false, "koreader": false, "crosspoint": true, "other": true}},
                 "orientation": "portrait",
                 "sleep_show": "pictures"
             }"#,

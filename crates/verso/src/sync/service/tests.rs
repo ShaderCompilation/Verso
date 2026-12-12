@@ -209,7 +209,7 @@ fn book_details_go_with_a_push_only_when_switched_on() {
     let mut t = setup(Some(Direction::Automatic));
     t.book.details = Details { title: "Dune".into(), ..Details::default() };
     t.push("/body/p[1]");
-    lock(&t.config).send_details = true;
+    lock(&t.config).preset = Preset::CrossPoint;
     t.push("/body/p[2]");
     assert_eq!(*lock(&t.fake.details), [None, Some(t.book.details.clone())]);
     assert!(t.state().details.is_empty(), "dropped once sent");
@@ -227,7 +227,7 @@ fn book_details_go_with_a_push_only_when_switched_on() {
 fn a_push_linked_to_a_copy_read_further_keeps_offering_it() {
     let mut t = setup(Some(Direction::Automatic));
     t.book.details = Details { filename: "a.epub".into(), ..Details::default() };
-    lock(&t.config).send_details = true;
+    lock(&t.config).set_send_details(true);
     let phone = Remote {
         position: Some(Position("/body/p[9]".into())),
         device_id: "PHONE".into(),

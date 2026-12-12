@@ -543,6 +543,19 @@ settings_summary() {
                         shown = shown (shown == "" ? "" : ", ") substr(val, RSTART, RLENGTH)
                     }
                 }
+                # Newer settings keep a switch per preset. Report only the active one.
+                if (match(val, /"preset" ?: ?"(book_orbit|koreader|crosspoint|other)"/)) {
+                    preset = substr(val, RSTART, RLENGTH)
+                    sub(/^.*: ?/, "", preset)
+                    if (match(val, /"send_details" ?: ?[{][^}]*[}]/)) {
+                        details = substr(val, RSTART, RLENGTH)
+                        if (match(details, preset " ?: ?(true|false)")) {
+                            flag = substr(details, RSTART, RLENGTH)
+                            sub(/^.*: ?/, "", flag)
+                            shown = shown ", \"send_details\": " flag
+                        }
+                    }
+                }
                 printf "  %s: {%s} (address, username and key redacted)\n", key, shown
                 printed++
                 continue

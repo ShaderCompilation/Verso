@@ -179,7 +179,7 @@ impl Page for SyncServerPage {
             .keywords(l10n.keywords("sync-server-kw-preset"));
         match sync.preset {
             Preset::Koreader => preset_row = preset_row.note(l10n.t("sync-koreader-note")),
-            Preset::CrossPoint => preset_row = preset_row.note(l10n.t("sync-crosspoint-note")),
+            Preset::CrossPoint => preset_row = preset_row.note(l10n.t("sync-crosspoint-library-note")),
             Preset::BookOrbit | Preset::Other => {}
         }
         let mut rows = vec![preset_row];
@@ -212,7 +212,7 @@ impl Page for SyncServerPage {
         // Two sections, so the login and the test start the second column
         // on a screen held sideways.
         let login = rows.split_off(rows.len() - 2);
-        let details = Row::switch("send_details", l10n.t("sync-send-details"), sync.send_details)
+        let details = Row::switch("send_details", l10n.t("sync-send-details"), sync.send_details())
             .note(l10n.t("sync-send-details-note"))
             .keywords(l10n.keywords("sync-server-kw-details"));
         vec![Section::new(rows), Section::new(login), Section::new(vec![details])]
@@ -267,7 +267,7 @@ impl Page for SyncServerPage {
             }
             ("address", RowEvent::Tap) => self.edit(Field::Address, cx.theme, cx.l10n),
             ("send_details", RowEvent::Switch(on)) => {
-                save(&self.env.store, cx, "settings-what-sync-server", |s| s.progress_sync.send_details = on);
+                save(&self.env.store, cx, "settings-what-sync-server", |s| s.progress_sync.set_send_details(on));
             }
             _ => {}
         }

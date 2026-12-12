@@ -143,15 +143,28 @@ fn switching_presets_keeps_the_login() {
     store.update_settings(|s| s.progress_sync = login.clone()).unwrap();
     let (t, screen, mut page) = server_page(&store);
     assert_eq!(PageId::SyncServer.summary(&store), "BookOrbit");
-    let presets = page.control("preset").columns(3, 0);
+    let presets = page.control("preset").columns(PRESETS.len(), 0);
     tap(&mut page, &t, screen, presets[1]);
     assert_eq!(store.settings().progress_sync, Config { preset: Preset::Koreader, ..login.clone() });
     draw(&mut page, &t, screen);
     assert!(!page.row_ids().contains(&"address"), "KOReader's server has its own address");
-    tap(&mut page, &t, screen, presets[2]);
+    tap(&mut page, &t, screen, presets[3]);
     assert_eq!(store.settings().progress_sync, Config { preset: Preset::Other, ..login });
     draw(&mut page, &t, screen);
     assert!(page.row_ids().contains(&"address"));
+    let details = page.control("send_details");
+    tap(&mut page, &t, screen, details);
+    assert!(store.settings().progress_sync.send_details());
+    draw(&mut page, &t, screen);
+    tap(&mut page, &t, screen, presets[2]);
+    draw(&mut page, &t, screen);
+    assert_eq!(store.settings().progress_sync.preset, Preset::CrossPoint);
+    let details = page.control("send_details");
+    tap(&mut page, &t, screen, details);
+    assert!(!store.settings().progress_sync.send_details());
+    draw(&mut page, &t, screen);
+    tap(&mut page, &t, screen, presets[3]);
+    assert!(store.settings().progress_sync.send_details());
 }
 
 #[test]

@@ -348,6 +348,22 @@ pub fn parse_address(typed: &str) -> Result<String, AddressError> {
     }
 }
 
+/// Separate preferences keep switching servers from carrying permission to
+/// share titles across presets. CrossPoint hides unnamed books by default.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BookDetails {
+    pub book_orbit: bool,
+    pub koreader: bool,
+    pub crosspoint: bool,
+    pub other: bool,
+}
+
+impl Default for BookDetails {
+    fn default() -> Self {
+        Self { book_orbit: false, koreader: false, crosspoint: true, other: false }
+    }
+}
+
 /// `settings.json` `progress_sync`. The password is never stored: kosync
 /// takes its MD5 as the key. Problem reports redact the address, username
 /// and key (`report.sh`).
@@ -370,7 +386,7 @@ pub struct Config {
     pub key: String,
     pub matching: Matching,
     /// Sends each book's [`Details`] with its position.
-    pub send_details: bool,
+    pub send_details: BookDetails,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -387,11 +403,29 @@ impl Default for Config {
             username: String::new(),
             key: String::new(),
             matching: Matching::default(),
-            send_details: false,
+            send_details: BookDetails::default(),
         }
     }
 }
 impl Config {
+    pub fn send_details(&self) -> bool {
+        match self.preset {
+            Preset::BookOrbit => self.send_details.book_orbit,
+            Preset::Koreader => self.send_details.koreader,
+            Preset::CrossPoint => self.send_details.crosspoint,
+            Preset::Other => self.send_details.other,
+        }
+    }
+
+    pub fn set_send_details(&mut self, on: bool) {
+        match self.preset {
+            Preset::BookOrbit => self.send_details.book_orbit = on,
+            Preset::Koreader => self.send_details.koreader = on,
+            Preset::CrossPoint => self.send_details.crosspoint = on,
+            Preset::Other => self.send_details.other = on,
+        }
+    }
+
     /// Sync is On and checks the server on its own.
     pub fn checks_automatically(&self) -> bool {
         self.on && self.check == Direction::Automatic
@@ -480,7 +514,8 @@ impl<'de> Deserialize<'de> for Config {
         }
         let v = serde_json::Value::deserialize(d)?;
         let d = Self::default();
-        Ok(Self {
+        let details = &v["send_details"];
+        let mut config = Self {
             on: field(&v, "on").unwrap_or(d.on),
             check: field(&v, "check").unwrap_or(d.check),
             send: field(&v, "send").unwrap_or(d.send),
@@ -493,7 +528,17 @@ impl<'de> Deserialize<'de> for Config {
             username: field(&v, "username").unwrap_or(d.username),
             key: field(&v, "key").unwrap_or(d.key),
             matching: field(&v, "matching").unwrap_or(d.matching),
-            send_details: field(&v, "send_details").unwrap_or(d.send_details),
-        })
+            send_details: BookDetails {
+                book_orbit: field(details, "book_orbit").unwrap_or(d.send_details.book_orbit),
+                koreader: field(details, "koreader").unwrap_or(d.send_details.koreader),
+                crosspoint: field(details, "crosspoint").unwrap_or(d.send_details.crosspoint),
+                other: field(details, "other").unwrap_or(d.send_details.other),
+            },
+        };
+        // The old single switch only tells us the choice for the saved preset.
+        if let Some(on) = details.as_bool() {
+            config.set_send_details(on);
+        }
+        Ok(config)
     }
 }

@@ -1073,7 +1073,7 @@ impl Worker {
             }
             _ => {
                 self.in_time()?;
-                let details = self.state.details.get(id).filter(|_| config.send_details).cloned();
+                let details = self.state.details.get(id).filter(|_| config.send_details()).cloned();
                 // A key with no record is read back after the push: a server
                 // may answer with a timestamp and keep nothing (a login or
                 // address other than the one the user looks at), and with
