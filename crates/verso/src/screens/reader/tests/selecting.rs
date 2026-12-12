@@ -604,6 +604,13 @@ fn adjust_fixture(name: &str) -> (Reader, std::sync::mpsc::Receiver<Command>) {
     r.toc = vec![];
     (r, commands)
 }
+/// Page `number` holding highlight 0, rendered under `revision`.
+fn highlighted_page(number: usize, revision: u64) -> Arc<Page> {
+    let mut page = (*test_page(1, number)).clone();
+    page.annotation_revision = revision;
+    page.annotations = vec![(0, vec![Rect::new(10, 10, 50, 20)])];
+    Arc::new(page)
+}
 fn seed_selection(r: &mut Reader, range: crate::document::TextRange, text: &str, page: usize) {
     use crate::document::Selection;
     r.selection.selected = Some(Selection {
@@ -637,7 +644,7 @@ fn adjusting_from_the_details_selects_the_saved_range_and_hides_the_paint() {
     use crate::document::Position as Pos;
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = adjust_fixture("adjust-start");
-    r.shown = Some(test_page(1, 2));
+    r.shown = Some(highlighted_page(2, 1));
     r.target = 2;
     let _ = commands.try_iter().count();
     // From the tap-opened details (page 2 shown): no jump, selection seeded.
@@ -655,6 +662,10 @@ fn adjusting_from_the_details_selects_the_saved_range_and_hides_the_paint() {
     assert!(matches!(sent.first(), Some(Command::Hide { id: Some(id), revision: Some(2) }) if id == "h0"));
     assert!(sent.iter().any(|c| matches!(c, Command::Select { query: SelectionQuery::Geometry(_), .. })));
     assert!(!sent.iter().any(|c| matches!(c, Command::Position { .. })), "no jump when the page is shown");
+    assert!(
+        sent.iter().any(|c| matches!(c, Command::Page { number: 2, prefetch: false, .. })),
+        "the shown page is rendered again without the shading"
+    );
     assert_eq!(r.back, None);
     remove_store("adjust-start");
 }
@@ -756,9 +767,24 @@ fn saving_while_a_save_is_in_flight_toasts_and_keeps_the_edit() {
 fn cancelling_an_adjust_saves_nothing_and_shows_the_paint() {
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = adjust_fixture("adjust-cancel");
-    r.shown = Some(test_page(1, 2));
+    r.shown = Some(highlighted_page(2, 1));
     r.target = 2;
+    // Save with the range as it was ends like Cancel: no check runs, so the
+    // shown page (rendered without the shading) is asked for again.
     test_cx(&theme, |cx| r.annotation_event(annotations::Event::Adjust(0), cx));
+    let page = highlighted_page(2, r.annotations.painted);
+    test_cx(&theme, |cx| r.receive(Reply::Page(page), cx));
+    let _ = commands.try_iter().count();
+    tap_bar(&mut r, &theme, 2);
+    assert!(r.adjusting.is_none() && r.annotations.hidden.is_none());
+    assert_eq!(r.annotations.collection.records[0].id, "h0", "nothing written");
+    let sent: Vec<_> = commands.try_iter().collect();
+    assert!(!sent.iter().any(|c| matches!(c, Command::Resolve { .. })));
+    assert!(sent.iter().any(|c| matches!(c, Command::Page { number: 2, prefetch: false, .. })), "shown again");
+    r.shown = Some(highlighted_page(2, r.annotations.painted));
+    test_cx(&theme, |cx| r.annotation_event(annotations::Event::Adjust(0), cx));
+    let page = highlighted_page(2, r.annotations.painted);
+    test_cx(&theme, |cx| r.receive(Reply::Page(page), cx));
     let _ = commands.try_iter().count();
     tap_bar(&mut r, &theme, 3);
     assert!(r.adjusting.is_none() && r.extension.is_none() && !r.selection.extending);
@@ -774,6 +800,16 @@ fn cancelling_an_adjust_saves_nothing_and_shows_the_paint() {
     r.on_sleep();
     assert!(r.adjusting.is_none() && r.annotations.hidden.is_none());
     assert_eq!(r.annotations.collection.records[0].id, "h0");
+    // Close renders nothing more ahead of the book thread's Close.
+    r.shown = Some(highlighted_page(2, r.annotations.painted));
+    test_cx(&theme, |cx| r.annotation_event(annotations::Event::Adjust(0), cx));
+    let page = highlighted_page(2, r.annotations.painted);
+    test_cx(&theme, |cx| r.receive(Reply::Page(page), cx));
+    let _ = commands.try_iter().count();
+    r.close().unwrap();
+    let sent: Vec<_> = commands.try_iter().collect();
+    assert!(matches!(sent.last(), Some(Command::Close)));
+    assert!(!sent.iter().any(|c| matches!(c, Command::Page { prefetch: false, .. })), "no page render on close");
     remove_store("adjust-cancel");
 }
 #[test]

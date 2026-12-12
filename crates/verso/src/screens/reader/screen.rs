@@ -596,6 +596,9 @@ impl Screen for Reader {
         }
     }
     fn on_sleep(&mut self) {
+        // The page comes back with the highlight's shading while asleep, so
+        // it shows on wake; close and quit don't ask for it.
+        self.end_adjustment(true);
         self.stop_pending();
         // Tried settings are laid out in full, not waited for.
         if self.trying_text() {

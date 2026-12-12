@@ -69,14 +69,16 @@ impl Reader {
         self.overlay = Overlay::None;
         self.adjusting = Some(record.id.clone());
         self.adjust_pending = true;
-        self.hide_annotation(Some(record.id), false);
-        self.selection.clear();
-        self.extension = None;
         let shown_page = self
             .shown
             .as_ref()
             .filter(|p| p.generation == self.cache.generation && p.dark == self.dark && self.is_target(p))
             .map(|p| p.number);
+        // Without a jump, nothing else renders the shown page without the
+        // shading; with one, the jump's page does.
+        self.hide_annotation(Some(record.id), shown_page == Some(page));
+        self.selection.clear();
+        self.extension = None;
         if shown_page == Some(page) {
             self.seed_adjustment(cx.theme);
         } else {
@@ -88,11 +90,11 @@ impl Reader {
     pub(super) fn seed_adjustment(&mut self, t: &Theme) {
         let Some(id) = self.adjusting.clone() else { return };
         let Some(index) = self.annotations.adjust_index(&id) else {
-            self.end_adjustment(false);
+            self.end_adjustment(true);
             return;
         };
         let Some(record) = self.annotations.collection.records.get(index).cloned() else {
-            self.end_adjustment(false);
+            self.end_adjustment(true);
             return;
         };
         let Some(page) = self
@@ -120,7 +122,7 @@ impl Reader {
         let Some(id) = self.adjusting.clone() else { return false };
         let Some(index) = self.annotations.adjust_index(&id) else {
             cx.toast(cx.l10n.t("notes-highlight-missing"), None);
-            self.end_adjustment(false);
+            self.end_adjustment(true);
             return true;
         };
         let chapter = reader::chapter_title(&self.toc, s.start_page).unwrap_or_default().into_owned();
@@ -132,8 +134,10 @@ impl Reader {
             self.cache.generation,
             &self.worker,
         ) {
+            // An unchanged range starts no check, so the shown page is asked
+            // for again here; a saved one's check renders it.
             Ok(_) => {
-                self.end_adjustment(false);
+                self.end_adjustment(true);
                 true
             }
             Err(message) => {
@@ -143,7 +147,9 @@ impl Reader {
         }
     }
     /// Ends the edit without saving (or clears the hide after a save): drops
-    /// the selection and bar, and shows the highlight's paint again.
+    /// the selection and bar, and shows the highlight's paint again. Without
+    /// `repaint` (close, quit, relayout) the shown page isn't asked for again:
+    /// nothing would show it, or the new layout renders it anyway.
     pub(super) fn end_adjustment(&mut self, repaint: bool) {
         let was_adjusting = self.adjusting.take().is_some();
         self.adjust_pending = false;
