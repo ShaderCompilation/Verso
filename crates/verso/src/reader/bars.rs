@@ -163,8 +163,13 @@ impl BarData<'_> {
                 Some(map) => ItemText::short(map.format_bar(self.page)?),
                 None => match self.generated() {
                     // Generated pages: blank while the offset is unknown,
-                    // never the screen pages.
-                    Some(stable) => ItemText::short(stable.position_label(self.offset?)),
+                    // never the screen pages. The book's last page reads the
+                    // total, as elsewhere; not in a preview, whose page and
+                    // count are the old layout's.
+                    Some(stable) => ItemText::short(stable.position_label(
+                        self.offset?,
+                        !self.pages_stale && self.pages > 0 && self.page + 1 >= self.pages,
+                    )),
                     None => return self.text(BarItem::PageTotal),
                 },
             },
@@ -436,7 +441,8 @@ mod tests {
         let at = |page, offset| BarData { stable: Some(stable), offset, ..data(&toc, page) };
         assert_eq!(text(&at(7, Some(0)), BarItem::BookPage), "1 / 12");
         assert_eq!(text(&at(7, Some(7_000)), BarItem::BookPage), "4 / 12");
-        assert_eq!(text(&at(19, Some(19_900)), BarItem::BookPage), "12 / 12");
+        assert_eq!(text(&at(18, Some(17_000)), BarItem::BookPage), "10 / 12");
+        assert_eq!(text(&at(19, Some(17_000)), BarItem::BookPage), "12 / 12", "the book's last page reads the total");
         assert_eq!(at(7, None).text(BarItem::BookPage), None, "unknown offset: blank, not screen pages");
         // The publisher's pages win over generated ones.
         let both = BarData { page_map: Some(&map), stable: Some(stable), offset: Some(7_000), ..data(&toc, 7) };

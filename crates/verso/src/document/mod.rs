@@ -586,9 +586,12 @@ impl StablePages {
         self.page_at(offset).to_string()
     }
 
-    /// Position label for a point at `offset`: `"N / total"`.
-    pub fn position_label(self, offset: u64) -> String {
-        format!("{} / {}", self.page_at(offset), self.total())
+    /// Position label for a screen page starting at `offset`: `"N / total"`.
+    /// The book's last screen page (`last`) reads the total even before the
+    /// last generated page starts.
+    pub fn position_label(self, offset: u64, last: bool) -> String {
+        let total = self.total();
+        format!("{} / {total}", if last { total } else { self.page_at(offset) })
     }
 }
 
@@ -615,7 +618,8 @@ impl PageNumbering<'_> {
     /// `PageMap::point_label`, with main screen page numbers (`"[i]"` on a
     /// hidden page). A generated page needs the point's text offset; a point
     /// with none shows no label, as front matter before the first publisher
-    /// page already does.
+    /// page already does. Without generated pages (a PDF, a picture book, the
+    /// text map not yet known) screen pages show, offset or not.
     pub fn point_label(self, screen_page: usize, offset: Option<u64>) -> Option<String> {
         if self.screen_mode() {
             return Some(self.hidden.point_label(screen_page));
@@ -623,9 +627,8 @@ impl PageNumbering<'_> {
         if !self.map.is_empty() {
             return self.map.point_label(self.mode, screen_page);
         }
-        let offset = offset?;
         if let Some(stable) = self.stable {
-            return Some(stable.point_label(offset));
+            return Some(stable.point_label(offset?));
         }
         Some(self.hidden.point_label(screen_page))
     }
@@ -647,10 +650,8 @@ impl PageNumbering<'_> {
         if screen_pages == 0 {
             return None;
         }
-        let offset = offset?;
         if let Some(stable) = self.stable {
-            let at = if screen_page + 1 >= screen_pages { stable.length } else { offset };
-            return Some(stable.position_label(at));
+            return Some(stable.position_label(offset?, screen_page + 1 >= screen_pages));
         }
         Some(self.hidden.label(screen_page.min(screen_pages - 1), screen_pages))
     }

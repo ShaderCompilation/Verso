@@ -169,8 +169,10 @@ fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
     );
     let book = PageNumbering { mode: PageNumbers::Book, ..screen };
     assert_eq!(book.point_label(7, None).as_deref(), Some("12"));
-    assert_eq!(PageNumbering { map: &empty, ..book }.point_label(4, None), None, "no offset, no label");
-    assert_eq!(PageNumbering { map: &empty, ..book }.point_label(4, Some(0)).as_deref(), Some("[2]"));
+    // No publisher map and no generated pages (a PDF, a picture book):
+    // screen pages, with or without an offset.
+    assert_eq!(PageNumbering { map: &empty, ..book }.point_label(4, None).as_deref(), Some("[2]"));
+    assert_eq!(PageNumbering { map: &empty, ..book }.position_label(7, None, 25).as_deref(), Some("5 / 22"));
     // Generated pages (no publisher list): the total rounds up, a point's
     // page clamps to it, and only the book's last screen page is forced to
     // the total — a page before the notes isn't, even at the same offset.

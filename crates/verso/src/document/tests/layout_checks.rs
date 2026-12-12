@@ -173,10 +173,29 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     assert!(matches!(turned, Some(Reply::Page(p)) if p.generation == 5));
 
     // A clean full layout at the final size agrees with the finished one.
+    // The reopened page may not be counted: the text map carries the saved
+    // position's offset, keyed by it.
     open(6, &book, &bigger, anchor.clone());
-    let (clean, clean_page) = full(until(&is_page));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let (mut replies, mut map) = (Vec::new(), None);
+    while map.is_none() || !replies.iter().any(&is_page) {
+        for reply in worker.drain() {
+            match reply {
+                Reply::Error { message, .. } => panic!("{message}"),
+                Reply::TextMap { generation: 6, map: m } => map = Some(m),
+                Reply::Opened { .. } | Reply::Page(_) if !replies.iter().any(&is_page) => replies.push(reply),
+                _ => {}
+            }
+        }
+        assert!(std::time::Instant::now() < deadline, "no page and text map");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let (clean, clean_page) = full(replies);
     assert_eq!(finished, clean);
     assert!(final_page.pixels == clean_page.pixels);
+    let map = map.expect("waited for above");
+    assert!(map.opened.contains_key(&anchor.0), "the saved position's offset");
+    assert!(clean_page.offset.or_else(|| map.opened.get(&clean_page.position.0).copied()).is_some());
 
     // A single-section book previews with full layouts.
     open(7, &single, &base, Position::default());
