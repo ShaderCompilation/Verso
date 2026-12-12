@@ -34,6 +34,11 @@ impl TopDrawer {
             auto_button: None,
             auto_rect: None,
             auto_hit: Rect::default(),
+            light_on: None,
+            warmth_on: None,
+            saved_on: None,
+            switches: [Press::default(); 2],
+            switch_hits: [Rect::default(); 2],
             tiles: Vec::new(),
             rotation: RotationPanel::new(t, Rect::default(), orientation, None, l10n),
             rotation_open: false,
@@ -84,6 +89,28 @@ impl TopDrawer {
         self.auto_button = on.map(|on| (on, Press::default()));
         self.place(t);
         self
+    }
+
+    /// The on levels saved when the drawer last closed
+    /// (`Settings::light_on`), for a row that opens at 0.
+    pub fn with_on_levels(mut self, saved: Option<KeptLight>) -> Self {
+        self.saved_on = saved;
+        self.fill_on_levels();
+        self
+    }
+
+    fn fill_on_levels(&mut self) {
+        let Some(saved) = self.saved_on else { return };
+        let level = |v: u8, max: u8| (v > 0).then_some(v.min(max));
+        self.light_on = self.light_on.or(level(saved.brightness, self.range.brightness));
+        self.warmth_on = self.warmth_on.or(saved.warmth.and_then(|w| level(w, self.range.warmth)));
+    }
+
+    /// The on levels to save (`Settings::light_on`) as the drawer closes,
+    /// if they changed while it was open.
+    pub fn changed_on_levels(&self) -> Option<KeptLight> {
+        let levels = KeptLight { brightness: self.light_on?, warmth: self.warmth_on };
+        (self.saved_on != Some(levels)).then_some(levels)
     }
 
     /// With page buttons: whether they are swapped.
@@ -244,6 +271,14 @@ impl TopDrawer {
         let (b, w) = (self.range.brightness as f32, self.range.warmth as f32);
         self.light = Some(Slider::new(0.0, b, 1.0, (light.brightness as f32).min(b)));
         self.warmth = light.warmth.map(|v| Slider::new(0.0, w, 1.0, (v as f32).min(w)));
+        // A light that is on now is what its switch restores.
+        if light.brightness > 0 {
+            self.light_on = Some(light.brightness.min(self.range.brightness));
+        }
+        if let Some(v) = light.warmth.filter(|&v| v > 0) {
+            self.warmth_on = Some(v.min(self.range.warmth));
+        }
+        self.fill_on_levels();
     }
 
     pub(super) fn book_narrow(&self, t: &Theme) -> bool {
@@ -304,6 +339,9 @@ impl TopDrawer {
                     row_parts(t, row, wide)
                 };
                 s.place(parts.slider, t);
+                // The icon and label switch the row off and on.
+                let switch = Rect::new(parts.icon.x, row.y, parts.label.right() - parts.icon.x, row.h);
+                self.switch_hits[i] = switch.at_least(0, t.target);
             }
         }
     }

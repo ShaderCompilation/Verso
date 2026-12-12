@@ -135,7 +135,8 @@ impl App {
                 services.store.has_page_buttons().then_some(settings.swap_page_buttons),
             )
             .with_sync(&self.theme, settings.progress_sync.on)
-            .with_auto_brightness(&self.theme, services.store.has_light_sensor().then_some(self.auto_brightness)),
+            .with_auto_brightness(&self.theme, services.store.has_light_sensor().then_some(self.auto_brightness))
+            .with_on_levels(settings.light_on),
         );
         self.needs_redraw = true;
     }
@@ -145,6 +146,7 @@ impl App {
     /// `Fast` slider drags (#38).
     pub(super) fn close_drawer(&mut self) {
         if let Some(drawer) = self.drawer.take() {
+            self.keep_on_levels(&drawer);
             self.forced.push(Update { rect: drawer.rect(), mode: RefreshMode::Full });
             self.needs_redraw = true;
         }
@@ -154,7 +156,8 @@ impl App {
     /// Closes the drawer without its flash, for a new screen, a full-screen
     /// refresh or sleep that repaints the whole screen anyway.
     pub(super) fn drop_drawer(&mut self) {
-        if self.drawer.take().is_some() {
+        if let Some(drawer) = self.drawer.take() {
+            self.keep_on_levels(&drawer);
             self.needs_redraw = true;
         }
         self.keep_light();
@@ -173,6 +176,14 @@ impl App {
         let kept = crate::store::KeptLight { brightness: light.brightness, warmth: light.warmth };
         if let Err(e) = services.store.update_settings(|s| s.light = Some(kept)) {
             log::error!("saving the light: {e:#}");
+        }
+    }
+
+    /// Saves the levels the Light and Warmth labels restore, if they changed.
+    fn keep_on_levels(&self, drawer: &TopDrawer) {
+        let (Some(services), Some(levels)) = (&self.services, drawer.changed_on_levels()) else { return };
+        if let Err(e) = services.store.update_settings(|s| s.light_on = Some(levels)) {
+            log::error!("saving the light's on levels: {e:#}");
         }
     }
 
@@ -629,6 +640,31 @@ pub(super) mod tests {
         d.app.on_sleep();
         let kept = crate::store::KeptLight { brightness: light.brightness, warmth: Some(4) };
         assert_eq!(store.settings().light, Some(kept));
+    }
+
+    #[test]
+    fn the_light_label_restores_the_level_it_switched_off_after_reopening() {
+        let mut d = drawer_app(true, true);
+        d.app.set_initial_frontlight(crate::platform::StartupLight {
+            light: Some(Frontlight { brightness: 9, warmth: Some(4) }),
+            sensor: false,
+        });
+        let label = |app: &App| {
+            let drawer = app.drawer.as_ref().unwrap();
+            let row = drawer.layout().sliders[0];
+            Point::new(row.x + app.theme.mm(6.0), row.center().y)
+        };
+        tap(&mut d.app, Point::new(300, 600));
+        let p = label(&d.app);
+        tap(&mut d.app, p);
+        assert_eq!(d.app.light_request(), Some(Frontlight { brightness: 0, warmth: Some(4) }));
+        d.app.close_drawer();
+        let kept = crate::store::KeptLight { brightness: 9, warmth: Some(4) };
+        assert_eq!(d.store.settings().light_on, Some(kept));
+        tap(&mut d.app, Point::new(300, 600));
+        let p = label(&d.app);
+        tap(&mut d.app, p);
+        assert_eq!(d.app.light_request(), Some(Frontlight { brightness: 9, warmth: Some(4) }));
     }
 
     #[test]

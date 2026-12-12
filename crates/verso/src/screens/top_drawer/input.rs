@@ -13,22 +13,42 @@ impl TopDrawer {
         // areas can overlap a little: light takes the touch first.
         let mut moved = false;
         if let Some(s) = &mut self.light {
-            moved |= s.on_gesture(g).is_some();
+            let event = s.on_gesture(g);
+            // A level the finger leaves above 0 is what Light's switch restores.
+            if let Some(SliderEvent::Released(v)) = event
+                && v > 0.0
+            {
+                self.light_on = Some(v as u8);
+            }
+            moved |= event.is_some();
         }
         if !self.light.as_ref().is_some_and(Slider::is_dragging)
             && let Some(s) = &mut self.warmth
         {
-            moved |= s.on_gesture(g).is_some();
+            let event = s.on_gesture(g);
+            if let Some(SliderEvent::Released(v)) = event
+                && v > 0.0
+            {
+                self.warmth_on = Some(v as u8);
+            }
+            moved |= event.is_some();
         }
         if moved {
-            return Some(DrawerEvent::Light(Frontlight {
-                brightness: self.light.as_ref().map_or(0, |s| s.value as u8),
-                warmth: self.warmth.as_ref().map(|s| s.value as u8),
-            }));
+            return Some(self.light_event());
         }
         if self.light.as_ref().is_some_and(Slider::is_dragging) || self.warmth.as_ref().is_some_and(Slider::is_dragging)
         {
             return None;
+        }
+        // A tap on a row's icon or label switches it off, or back on.
+        let mut switched = None;
+        for (i, press) in self.switches.iter_mut().enumerate() {
+            if press.on_gesture(g, self.switch_hits[i]) == Some(PressEvent::Tap) {
+                switched = Some(i);
+            }
+        }
+        if let Some(i) = switched {
+            return self.switch_light(i);
         }
         // The Light row's Auto button (after the sliders, so a drag that
         // started on the slider still owns the touch).
@@ -79,6 +99,31 @@ impl TopDrawer {
             }
         }
         self.activate(tapped?)
+    }
+
+    fn light_event(&self) -> DrawerEvent {
+        DrawerEvent::Light(Frontlight {
+            brightness: self.light.as_ref().map_or(0, |s| s.value as u8),
+            warmth: self.warmth.as_ref().map(|s| s.value as u8),
+        })
+    }
+
+    /// Light (`row` 0) or Warmth (1) to 0, remembering where it was, or
+    /// from 0 back to the remembered level (half the range if none is known).
+    fn switch_light(&mut self, row: usize) -> Option<DrawerEvent> {
+        let (slider, on, max) = if row == 0 {
+            (&mut self.light, &mut self.light_on, self.range.brightness)
+        } else {
+            (&mut self.warmth, &mut self.warmth_on, self.range.warmth)
+        };
+        let slider = slider.as_mut()?;
+        if slider.value > 0.0 {
+            *on = Some(slider.value as u8);
+            slider.value = 0.0;
+        } else {
+            slider.value = on.unwrap_or(max.div_ceil(2)).min(max) as f32;
+        }
+        Some(self.light_event())
     }
 
     fn activate(&mut self, tile: Tile) -> Option<DrawerEvent> {

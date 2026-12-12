@@ -128,6 +128,11 @@ pub struct Settings {
     /// the light is first changed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub light: Option<KeptLight>,
+    /// The levels a tap on the Top Drawer's Light or Warmth label turns the
+    /// light back on to: the last nonzero levels, saved when the drawer
+    /// closes; unset until it first closes with the light on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub light_on: Option<KeptLight>,
     /// Follow the ambient light sensor (`Platform::set_auto_brightness`),
     /// on Kindles that have one; the Top Drawer's Auto button in the Light
     /// row switches it. Off by default; older files read as off, and an
@@ -298,6 +303,7 @@ impl Default for Settings {
             dictionary_at_bottom: true,
             translate_language: None,
             light: None,
+            light_on: None,
             auto_brightness: false,
             translate_provider: TranslateProvider::default(),
             deepl_api_key: None,
@@ -955,6 +961,7 @@ mod tests {
                 "dictionary_at_bottom",
                 "translate_language",
                 "light",
+                "light_on",
                 "translate_provider",
                 "deepl_api_key",
                 "progress_sync",

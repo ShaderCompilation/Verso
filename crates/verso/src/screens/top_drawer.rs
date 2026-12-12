@@ -2,7 +2,9 @@
 //! Library and the reader.
 //!
 //! The app owns the drawer (`App`), drawn above the screen stack and below
-//! its prompts and toasts. It shows the clock, battery, Light and Warmth, and
+//! its prompts and toasts. It shows the clock, battery, Light and Warmth (a
+//! tap on a row's icon or label switches it between 0 and its on level,
+//! `TopDrawer::switch_light`), and
 //! a grid of up to 12 tiles the reader chooses in Settings → Display → Interface →
 //! Top Drawer (`Settings::drawer_tiles`, read each time the drawer opens),
 //! Settings always last. A Bluetooth tile shows
@@ -41,11 +43,11 @@ use crate::gfx::{HAlign, Icon, Weight};
 use crate::i18n::L10n;
 use crate::platform::{Edge, Frontlight, LightRange, NetError, Orientation, RefreshMode, Waker, bluetooth, ssh, wifi};
 use crate::screens::{TopDrawerBook, format};
-use crate::store::{AutoRotate, MAX_DRAWER_TILES};
+use crate::store::{AutoRotate, KeptLight, MAX_DRAWER_TILES};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{IconButton, RotationPicker, Segmented, Slider, rotation_picker};
+use crate::ui::widgets::{IconButton, RotationPicker, Segmented, Slider, SliderEvent, rotation_picker};
 
 /// While the server runs and Wi-Fi is on but the SSH address or name isn't
 /// there yet (Wi-Fi still connecting), the status is read again this often,
@@ -309,6 +311,17 @@ pub struct TopDrawer {
     auto_hit: Rect,
     /// The sliders' top step on this model.
     range: LightRange,
+    /// The levels a tap on the Light or Warmth label restores: the last
+    /// nonzero level the reader left (or the drawer opened at). `None` until
+    /// one is known; the tap then uses half the range.
+    light_on: Option<u8>,
+    warmth_on: Option<u8>,
+    /// `Settings::light_on` as the drawer opened, so closing saves only a change.
+    saved_on: Option<KeptLight>,
+    /// The Light and Warmth rows' icon and label: taps there switch the row
+    /// off and back on.
+    switches: [Press; 2],
+    switch_hits: [Rect; 2],
     /// The saved tiles (`Settings::drawer_tiles`); `tiles` is what shows.
     chosen: Vec<Tile>,
     tiles: Vec<(Tile, Press)>,

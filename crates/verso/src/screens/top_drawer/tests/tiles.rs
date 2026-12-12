@@ -295,6 +295,52 @@ fn light_sliders_drag_and_report_the_frontlight() {
 }
 
 #[test]
+fn a_tap_on_a_slider_label_switches_it_off_and_back_on() {
+    let (t, mut d) = drawer(net(Some(true), false));
+    let label = |d: &TopDrawer, i: usize| row_parts(&t, d.layout().sliders[i], false).label.center();
+    let light = |brightness, warmth| Some(DrawerEvent::Light(Frontlight { brightness, warmth: Some(warmth) }));
+    let (l, w) = (label(&d, 0), label(&d, 1));
+    assert_eq!(tap(&mut d, l), light(0, 6));
+    assert_eq!(tap(&mut d, w), light(0, 0), "Warmth switches on its own");
+    assert_eq!(tap(&mut d, l), light(12, 0));
+    assert_eq!(tap(&mut d, w), light(12, 6));
+    // A level left by a drag is what comes back, even after dragging to 0.
+    let track = row_parts(&t, d.layout().sliders[0], false).slider;
+    let (right, left) = (Point::new(track.right() - 2, track.center().y), Point::new(track.x + 2, track.center().y));
+    d.on_gesture(&Gesture::Down(right));
+    d.on_gesture(&Gesture::Tap(right));
+    d.on_gesture(&Gesture::Down(left));
+    d.on_gesture(&Gesture::Tap(left));
+    assert_eq!(tap(&mut d, l), light(24, 6));
+    assert_eq!(d.changed_on_levels(), Some(KeptLight { brightness: 24, warmth: Some(6) }));
+    // Opening at 0: the saved levels, or half the range without them.
+    let off = Frontlight { brightness: 0, warmth: Some(0) };
+    let open = |saved| {
+        let d = TopDrawer::new(
+            &t,
+            Rect::new(0, 0, 1272, 1696),
+            Orientation::Portrait,
+            false,
+            Some(off),
+            LightRange::default(),
+            net(Some(true), false),
+            LEGACY_DRAWER_TILES.to_vec(),
+            None,
+            Instant::now(),
+            crate::i18n::L10n::english(),
+        );
+        d.with_on_levels(saved)
+    };
+    let saved = KeptLight { brightness: 7, warmth: Some(3) };
+    let mut d = open(Some(saved));
+    assert_eq!(d.changed_on_levels(), None, "unchanged levels aren't saved again");
+    assert_eq!(tap(&mut d, l), light(7, 0));
+    assert_eq!(tap(&mut d, w), light(7, 3));
+    let mut d = open(None);
+    assert_eq!(tap(&mut d, l), light(12, 0));
+}
+
+#[test]
 fn light_sliders_follow_the_model_range() {
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);

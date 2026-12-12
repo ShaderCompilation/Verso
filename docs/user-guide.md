@@ -433,7 +433,9 @@ also tap the battery icon on Home or Library, or `☀` or the battery in the
 Reader Menu.
 
 - **Light** and **Warmth** sliders, from 0 to 24. Kindles without warm LEDs have
-  no Warmth slider.
+  no Warmth slider. Tap the word **Light** or **Warmth**, or the icon beside it,
+  to turn it down to 0. Tap it again to bring it back to the level it had. Each
+  works on its own.
 - **Auto**, at the end of the Light row, on Kindles with a light sensor (see
   below).
 - Up to 12 quick tiles, the same on every screen. More than 8 take a third row
@@ -487,9 +489,9 @@ Paperwhite Signature Edition, the Colorsoft, the Oasis, the Voyage and the
 Scribe. When Auto is on, Verso checks the light every few seconds while the
 Kindle is awake. When the room gets darker or brighter, the brightness starts
 to follow within about ten seconds and changes in small steps. Warmth stays
-where you set it. Moving the Light slider turns Auto off, but moving the Warmth
-slider doesn't. When you turn Auto off, the brightness stays where Auto left
-it.
+where you set it. Moving the Light slider or tapping **Light** turns Auto off,
+but changing Warmth doesn't. When you turn Auto off, the brightness stays where
+Auto left it.
 
 **Orientation** (also in **Settings → Display**) shows four arrows: tap the one
 on the side that should be the top. Oasis Kindles and the Kindle Scribe 2
