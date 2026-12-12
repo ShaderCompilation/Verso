@@ -1242,6 +1242,18 @@ pub(super) mod tests {
         d.app.on_tick(due);
         assert!(d.app.screenshot_pending);
 
+        // A press on the pill cancels it even when a finish replaces the
+        // pill before the lift.
+        let mut d = drawer_app(true, true);
+        let due = arm(&mut d);
+        let p = toast_centre(&d);
+        d.app.on_gesture(crate::ui::gesture::Gesture::Down(p));
+        d.app.toast = Some(Toast::new("Synced", None, Instant::now()));
+        d.app.on_gesture(crate::ui::gesture::Gesture::Tap(p));
+        assert!(d.app.screenshot_due.is_none());
+        d.app.on_tick(due);
+        assert!(!d.app.screenshot_pending);
+
         // Tapping its own toast cancels it.
         let mut d = drawer_app(true, true);
         let due = arm(&mut d);

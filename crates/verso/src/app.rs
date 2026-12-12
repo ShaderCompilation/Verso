@@ -76,6 +76,9 @@ pub struct App {
     toast_rect: Rect,
     /// The current touch started on the toast.
     toast_touch: bool,
+    /// The countdown whose pill that touch started on: a finish that replaces
+    /// the pill before the lift mustn't turn the cancel into a dismiss.
+    toast_touch_countdown: Option<Instant>,
     /// Refreshes asked for regardless of what changed.
     forced: Vec<Update>,
     /// Areas last refreshed with `Fast` (black and white only). They get a
@@ -188,6 +191,7 @@ impl App {
             toast: None,
             toast_rect: Rect::default(),
             toast_touch: false,
+            toast_touch_countdown: None,
             forced: Vec::new(),
             fast_debt: Vec::new(),
             kept_dirty: false,
@@ -853,6 +857,7 @@ impl App {
         if matches!(g, Gesture::Down(_)) {
             self.touch_down = true;
             self.toast_touch = self.toast.is_some() && self.toast_rect.contains(g.pos());
+            self.toast_touch_countdown = self.screenshot_due.filter(|_| self.toast_touch && self.shows_countdown());
         } else if g.ends_touch() {
             self.touch_down = false;
             self.relayout_blocked = false;
@@ -904,9 +909,9 @@ impl App {
             if g.ends_touch() {
                 self.toast_touch = false;
                 if matches!(g, Gesture::Tap(_)) {
-                    // Only the countdown's own toast cancels it; another toast
-                    // is just dismissed.
-                    if self.shows_countdown() {
+                    // Only a press on the countdown's own toast cancels it;
+                    // another toast is just dismissed.
+                    if self.toast_touch_countdown.is_some() && self.toast_touch_countdown == self.screenshot_due {
                         self.screenshot_due = None;
                     }
                     self.toast = None;
