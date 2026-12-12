@@ -14,8 +14,15 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Where chapters start in the book's text, for time left and the progress
-/// line's ticks. Text offsets don't depend on the layout.
+/// The book's text offsets: total length, where chapters start, where the
+/// hidden ranges and saved annotations start, and where the book opened.
+/// Text offsets don't depend on the layout, so they survive relayouts.
+/// One arrives per open (after the first page, in slices) — also for a
+/// book with no text (length 0), so generated-page labels can wait blank
+/// instead of flashing screen pages. `length` and `starts` drive time
+/// left, the progress line's ticks and generated page labels (see
+/// `document::StablePages`); `opened` and `annotations` key their offsets
+/// by position string, so a reply under a relayout's generation still lands.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextMap {
     /// Characters of text in the book.

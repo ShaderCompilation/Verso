@@ -13,7 +13,11 @@
 //! whose pages take longer than `CONTENTS_BEFORE_PAGE` to work out (a huge
 //! book's take seconds on the Kindle) are left out of `Opened`
 //! (`contents_pending`) and follow the first page in slices as
-//! `Reply::Contents`, then the open's text map. Search and
+//! `Reply::Contents`, then the open's text map. The text map's offsets
+//! also feed generated page labels (`StablePages`): a division on offsets
+//! the reader already has, so no label work happens per layout, and
+//! search hits carry their offset only once offsets are collected —
+//! search never starts the offset walk. Search and
 //! annotation resolution run in bounded slices so user turns stay responsive. Checked annotations survive a
 //! relayout (crengine keeps them as DOM positions): pages keep painting them,
 //! and resolving the same records again only finds their new pages.

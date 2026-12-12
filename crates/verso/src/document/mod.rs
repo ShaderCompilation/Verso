@@ -6,6 +6,12 @@
 //! across runs); `thread` serializes all engine work on `verso-book`;
 //! `prelayout` runs an interruptible child process at idle to warm `.cr3`
 //! layouts in crengine's disk cache.
+//!
+//! Page labels resolve through `PageNumbering`, built in one place
+//! (`Reader::page_numbering` / `notes_numbering`): publisher page list
+//! first, then generated pages (`StablePages`: one page per N characters,
+//! a division on text offsets, so no labels move with the layout), then
+//! screen pages. A point with no known offset shows no generated label.
 
 mod crengine;
 pub mod pdf;
