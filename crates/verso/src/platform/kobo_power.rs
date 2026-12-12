@@ -63,6 +63,9 @@ impl BatteryFiles {
         let charging = self.read("status").as_deref() == Some("Charging");
         Some(Battery { percent: percent.clamp(0, 100) as u8, charging })
     }
+    pub fn charge_now(&self) -> Option<u64> {
+        self.read("charge_now")?.parse().ok()
+    }
     /// Whether a cable is plugged in, charging or not.
     pub fn plugged(&self) -> bool {
         self.plugged_status() == Some(true)

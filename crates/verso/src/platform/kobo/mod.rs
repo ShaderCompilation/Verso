@@ -545,6 +545,10 @@ impl Platform for Kobo {
         self.model.clone()
     }
 
+    fn charge_now(&self) -> Option<u64> {
+        self.battery.as_ref()?.charge_now()
+    }
+
     fn battery(&mut self) -> Option<Battery> {
         self.battery.as_ref()?.battery()
     }

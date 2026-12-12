@@ -513,7 +513,7 @@ fn run() -> Result<i32> {
             app.frontlight = platform.frontlight();
         }
     }
-    app.set_battery(platform.battery());
+    app.set_battery(platform.battery_snapshot("launch"));
     if let Some(connected) = platform.usb_connected() {
         app.on_usb(connected);
     }
@@ -738,12 +738,13 @@ fn run() -> Result<i32> {
                     platform.wait_for_complete()?;
                     log::info!("sleep screen on the panel in {} ms", sleeping.elapsed().as_millis());
                     app.after_sleep_present();
+                    platform.battery_snapshot("sleep");
                 }
                 Some(Event::Wake) => {
                     log::info!("wake");
                     platform.resume()?;
                     gestures.reset();
-                    app.set_battery(platform.battery());
+                    app.set_battery(platform.battery_snapshot("wake"));
                     app.on_wake();
                     watch.wake();
                     if let Some(connected) = platform.usb_connected() {
@@ -842,6 +843,7 @@ fn run() -> Result<i32> {
         log::warn!("sync: still busy at exit; a page queued by quitting may not be saved");
     }
     store.wifi().shutdown();
+    platform.battery_snapshot("exit");
     log::info!("bye{}", if code == 0 { String::new() } else { format!(" (exit code {code} for the launcher)") });
     Ok(code)
 }

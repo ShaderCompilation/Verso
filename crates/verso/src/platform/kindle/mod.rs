@@ -514,6 +514,10 @@ impl Kindle {
 }
 
 impl Platform for Kindle {
+    fn charge_now(&self) -> Option<u64> {
+        self.power_files.as_ref()?.charge_now()
+    }
+
     fn battery(&mut self) -> Option<Battery> {
         if let Some(files) = &self.power_files {
             let started = Instant::now();

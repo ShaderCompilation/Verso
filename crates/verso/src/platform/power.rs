@@ -52,6 +52,9 @@ impl PowerFiles {
         let charging = read("status").is_some_and(|s| s.trim() == "Charging");
         Some(Battery { percent: percent.clamp(0, 100) as u8, charging })
     }
+    pub fn charge_now(&self) -> Option<u64> {
+        std::fs::read_to_string(self.battery.join("charge_now")).ok()?.trim().parse().ok()
+    }
     /// What the cable is plugged into, charging or not, as far as the files
     /// tell. `None` without a cable supply.
     pub fn link(&self) -> Option<Link> {
@@ -367,6 +370,12 @@ mod tests {
         );
         assert_eq!(files.battery(), Some(Battery { percent: 38, charging: false }));
         assert_eq!(files.link(), Some(Link::Unplugged), "the moisture sensor isn't a cable");
+        assert_eq!(files.charge_now(), None);
+        let charge = root.join("bd71827_bat/charge_now");
+        std::fs::write(&charge, "623000\n").unwrap();
+        assert_eq!(files.charge_now(), Some(623000));
+        std::fs::write(&charge, "unknown\n").unwrap();
+        assert_eq!(files.charge_now(), None);
         // Plugged in, as measured: Charging, and the Mains supply online.
         std::fs::write(root.join("bd71827_bat/status"), "Charging\n").unwrap();
         std::fs::write(root.join("bd71827_bat/capacity"), "41\n").unwrap();

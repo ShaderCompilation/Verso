@@ -547,6 +547,21 @@ pub trait Platform {
     fn battery(&mut self) -> Option<Battery> {
         None
     }
+    /// Raw sysfs charge counter, if the device exposes one. Only read for diagnostics.
+    fn charge_now(&self) -> Option<u64> {
+        None
+    }
+    /// Keep lifecycle readings in the session summary even when the detailed log rolls over.
+    fn battery_snapshot(&mut self, event: &str) -> Option<Battery> {
+        let battery = self.battery();
+        if let Some(Battery { percent, charging }) = battery {
+            let charge = self.charge_now().map_or_else(|| "?".to_owned(), |n| n.to_string());
+            log::info!("battery: {event} percent={percent} charging={charging} charge_now={charge}");
+        } else {
+            log::info!("battery: {event} unavailable");
+        }
+        battery
+    }
     fn usb_connected(&mut self) -> Option<bool> {
         None
     }

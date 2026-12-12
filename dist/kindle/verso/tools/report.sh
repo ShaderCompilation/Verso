@@ -8,7 +8,7 @@
 #
 #   sh report.sh report [--output FILE]
 #       Writes <root>/verso/reports/report-<date>-<time>.txt (or FILE):
-#         0. Sessions: how each started and ended, its timings and frame checks
+#         0. Sessions: how each started and ended, its timings, battery readings and frame checks
 #         1. Verso version, commit and settings summary (no library folders/book names),
 #            and what the sleep picture folder holds (counts, no names)
 #         2. Update state (installed, previous, trial, last rollback)
@@ -642,7 +642,7 @@ combined_log_tail() {
 # The lines that tell sessions apart and how each went, from both logs.
 session_lines() {
     for f in "${LOG_OLD}" "${LOG}"; do
-        [ -r "${f}" ] && grep -E ' launcher: (launched from|the last session|active app|starting Verso|Verso ended)|\] (perf:|first frame on screen|frame check|first touch|(remote|page buttons) [^:]*: ([0-9]+ forward|first |left to ))' "${f}" 2>/dev/null
+        [ -r "${f}" ] && grep -E ' launcher: (launched from|the last session|active app|starting Verso|Verso ended)|\] (perf:|battery:|first frame on screen|frame check|first touch|(remote|page buttons) [^:]*: ([0-9]+ forward|first |left to ))' "${f}" 2>/dev/null
     done | tail -n 60
 }
 
