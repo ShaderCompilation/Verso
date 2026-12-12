@@ -768,6 +768,17 @@ books reopen instantly.
   **Done**.
 - **Editing:** tap a highlight to view it, add, edit or delete its note, or
   remove the highlight.
+- **Adjusting a highlight:** to change where a highlight starts or ends, tap
+  it and then tap **Adjust** in its details. Adjust is also in a highlight's
+  details on the Notes screen. The highlight becomes a selection with two
+  handles, on the page where it starts. Its shading is hidden while you
+  adjust, so you see only the new range. Drag a handle to make the highlight
+  longer or shorter. To carry it onto another page, tap **Next**, then tap
+  where it should end. Tap **Save** to keep the change. The highlight keeps
+  its note, style, colour and creation date, and its place on the Notes
+  screen. Tap **Cancel** to leave it as it was. If the Kindle goes to sleep
+  while you adjust, nothing is saved. Adjust is greyed out while Verso is
+  still finding the book's highlights or laying the book out again.
 - **Styles:** a highlight can be a **Highlight** (a shaded background), an
   **Underline** or a **Strikethrough**. To change a highlight's style, tap it
   and pick one of the three style buttons in its details. The change is saved

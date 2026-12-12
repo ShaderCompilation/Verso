@@ -2,6 +2,14 @@
 //! `save_highlight`, `note_selection`, `export_names`, `annotation_event`;
 //! `bookmark_page`, `page_bookmarked`, `redraw_for_annotations`,
 //! `toggle_bookmark`, `mark_rect`, `bookmark_corner`.
+//!
+//! Adjusting a saved highlight (`adjust` to `save_adjustment` or
+//! `end_adjustment`): `adjusting` holds the record's id for the whole edit,
+//! and `adjust_pending` is set while the jump to its start page is on its
+//! way (touches wait; a failed or different page ends the edit). Its paint is
+//! hidden on `verso-book` (`hide_annotation`, `Command::Hide`) until the
+//! edit ends. Save replaces the record by id only when a handle moved; sleep,
+//! close and relayout end the edit without saving.
 use super::*;
 
 impl Reader {

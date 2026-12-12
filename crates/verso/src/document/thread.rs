@@ -17,6 +17,9 @@
 //! annotation resolution run in bounded slices so user turns stay responsive. Checked annotations survive a
 //! relayout (crengine keeps them as DOM positions): pages keep painting them,
 //! and resolving the same records again only finds their new pages.
+//! `Command::Hide` leaves one record (the highlight being adjusted) off pages
+//! rendered after it, under a fresh annotation revision so the reader can
+//! tell pages cached with the old paint apart.
 //! Text previews (`Command::Layout` with `preview`) use crengine's partial
 //! layout where the book allows it; the next full layout ends it, and any other
 //! command for that layout gets that full layout first. A prefetched page
