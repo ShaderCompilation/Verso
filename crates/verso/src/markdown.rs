@@ -1231,19 +1231,30 @@ fn render_events<'a>(
     }
 }
 
+/// The most events [`heading_text`] reads ahead. Every peeked event stays
+/// buffered until rendering takes it, so a token-dense heading of megabytes
+/// would otherwise be held whole.
+const MAX_HEADING_PEEK: usize = 256;
+
 /// The text of the heading just started, read ahead up to its end without
-/// taking the events: image alt text is left out, as GitHub does.
+/// taking the events: image alt text is left out, as GitHub does. Stops after
+/// [`MAX_HEADING_PEEK`] events or [`MAX_TITLE_BYTES`] of text, so a huge
+/// heading gets an id from its start.
 fn heading_text<'a, I: Iterator<Item = Event<'a>>>(events: &mut Lookahead<'a, I>) -> String {
     let mut text = String::new();
     let mut image_depth = 0usize;
     let mut n = 0;
-    while let Some(event) = events.peek(n) {
+    while n < MAX_HEADING_PEEK && text.len() < MAX_TITLE_BYTES {
+        let Some(event) = events.peek(n) else { break };
         n += 1;
         match event {
             Event::End(TagEnd::Heading(_)) => break,
             Event::Start(Tag::Image { .. }) => image_depth += 1,
             Event::End(TagEnd::Image) => image_depth = image_depth.saturating_sub(1),
-            Event::Text(t) | Event::Code(t) if image_depth == 0 => text.push_str(t),
+            Event::Text(t) | Event::Code(t) if image_depth == 0 => {
+                let room = MAX_TITLE_BYTES - text.len();
+                text.push_str(floor_char_boundary_slice(t, room));
+            }
             Event::SoftBreak | Event::HardBreak if image_depth == 0 => text.push(' '),
             _ => {}
         }
@@ -1735,6 +1746,21 @@ Body
             "{html}"
         );
         assert!(html.contains("<h2>!!!</h2>"), "no id when nothing is left: {html}");
+    }
+
+    #[test]
+    fn huge_heading_reads_ahead_only_its_start() {
+        let cases = [
+            ("token-dense", format!("# {}", "*a* ".repeat(MAX_HEADING_PEEK * 4))),
+            ("one long text", format!("# {}", "é".repeat(MAX_TITLE_BYTES))),
+        ];
+        for (name, md) in cases {
+            let mut events = Lookahead { iter: Parser::new_ext(&md, GFM_OPTIONS), ahead: Default::default() };
+            assert!(matches!(events.next(), Some(Event::Start(Tag::Heading { .. }))), "{name}");
+            let text = heading_text(&mut events);
+            assert!(events.ahead.len() <= MAX_HEADING_PEEK, "{name}: {} buffered", events.ahead.len());
+            assert!(!text.is_empty() && text.len() <= MAX_TITLE_BYTES, "{name}: {}", text.len());
+        }
     }
 
     #[test]
