@@ -112,7 +112,7 @@ pub fn reading_status_name(status: ReadingStatus, l10n: L10n) -> Cow<'static, st
     l10n.t(key)
 }
 
-/// A library group's name: the Status groups and Unknown author are worded
+/// A library group's name: Status, Unknown author and Standalones are worded
 /// here, the others named by their books.
 pub fn group_display_name<'a>(browse: Browse, group: &'a Group, l10n: L10n) -> Cow<'a, str> {
     if browse == Browse::Status
@@ -122,6 +122,9 @@ pub fn group_display_name<'a>(browse: Browse, group: &'a Group, l10n: L10n) -> C
     }
     if browse == Browse::Authors && group.key.is_empty() {
         return l10n.t("library-unknown-author");
+    }
+    if browse == Browse::Series && group.key.is_empty() {
+        return l10n.t("library-standalones");
     }
     Cow::Borrowed(&group.name)
 }

@@ -19,7 +19,8 @@
 //!   last. A `file-as` that may be another author's (calibre's joint or copied
 //!   sort names) is used only for the name it spells.
 //! - **Series** meet on the folded series name and show its most common
-//!   spelling; their books are in series order.
+//!   spelling; their books are in series order. Books without a series name
+//!   go in **Standalones**, last, in the reader’s chosen sort order.
 //! - **Genres** come from `genres::subject`, folded once per distinct
 //!   subject; a genre with one book is left out.
 //!
@@ -72,19 +73,19 @@ impl Browse {
 /// One virtual folder.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Group {
-    /// What books meet on; empty for Unknown author.
+    /// What books meet on; empty for Unknown author and Standalones.
     pub key: String,
     /// The name shown, from the books; empty where the screen words it
-    /// (`format::group_display_name`): Unknown author and the Status groups.
+    /// (`format::group_display_name`): Unknown author, Standalones and Status.
     pub name: String,
     /// The text the group sorts by, for the Go to page slider's letters:
     /// an author's surname first, a series or genre's name, empty for
-    /// Unknown author and the Status groups.
+    /// Unknown author, Standalones and Status.
     pub sort: String,
     /// Where the group goes among its view's groups.
     pub order: Natural,
     /// Positions in the index of the books not in a sub-folder: in index
-    /// order for authors and genres, in series order for series.
+    /// order for authors, genres and Standalones, in series order for series.
     pub books: Vec<usize>,
     /// Series sub-folders, by name; only in authors and genres.
     pub series: Vec<Group>,
@@ -249,15 +250,17 @@ impl Groups {
         // Series first: authors and genres reuse their names and order.
         let mut series: HashMap<usize, Series> = HashMap::new();
         let mut by_series = Buckets::default();
+        let mut standalones = Vec::new();
         // Folding is most of the work, and names repeat: fold each once.
         let mut folded: HashMap<&str, String> = HashMap::new();
         for &i in &members {
             let m = &books[i].metadata;
             let name = m.series.trim();
-            if name.is_empty() {
+            let key = folded.entry(name).or_insert_with(|| squash(&fold(name))).clone();
+            if key.is_empty() {
+                standalones.push(i);
                 continue;
             }
-            let key = folded.entry(name).or_insert_with(|| squash(&fold(name))).clone();
             let number = parse_number(&m.series_index);
             let place = (number.is_none(), number.unwrap_or_default(), Natural::new(&m.title));
             let bucket = by_series.get(&key);
@@ -320,6 +323,9 @@ impl Groups {
             })
             .collect();
         sort_groups(&mut series_groups);
+        if !standalones.is_empty() {
+            series_groups.push(Group { books: standalones, ..Group::default() });
+        }
 
         let mut by_author = Buckets::default();
         let mut author_keys: HashMap<&str, String> = HashMap::new();
@@ -658,7 +664,8 @@ mod tests {
         assert_eq!(hobb.series[0].books, [2, 0, 4], "numbered first, in series order");
         assert_eq!(hobb.books, [1, 3], "a lone series book stays loose");
         assert_eq!(hobb.all_books().count(), 5);
-        assert_eq!(names(&groups.series), ["Farseer", "Liveship"]);
+        assert_eq!(names(&groups.series), ["Farseer", "Liveship", ""]);
+        assert_eq!(groups.series[2].books, [3]);
         let fantasy = &groups.genres[0];
         assert_eq!((names(&fantasy.series), fantasy.books.as_slice()), (vec!["Farseer"], &[1][..]));
     }

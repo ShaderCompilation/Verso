@@ -248,6 +248,8 @@ place in it.
 - Authors are sorted by surname, and a book with several authors appears under
   each of them. Books in a series stay in series order. Inside an author or a
   genre, two or more books from the same series are gathered into a subfolder.
+- In **Series**, books without a series name appear together in **Standalones**
+  at the end of the list. You can sort the books inside this folder.
 - Genres come from the tags inside the books. Verso merges different spellings
   of the same genre and drops labels such as *Retail*. A genre appears only
   when at least two books have it.

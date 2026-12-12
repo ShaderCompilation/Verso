@@ -159,15 +159,18 @@ impl Books {
             None => GroupView {
                 tiles: group.series.iter().map(|s| GroupTile::new(browse, key, Some(s), s, self.l10n)).collect(),
                 books: group.books.clone(),
-                in_series: browse == Browse::Series,
+                in_series: self.in_series(),
             },
         }
     }
     /// Inside a series, books keep series order and Sort is hidden.
     pub(super) fn in_series(&self) -> bool {
+        let nav = &self.navigation;
         self.in_groups()
-            && self.navigation.group.is_some()
-            && (self.navigation.series.is_some() || self.navigation.browse == Browse::Series)
+            && nav
+                .group
+                .as_ref()
+                .is_some_and(|key| nav.series.is_some() || (nav.browse == Browse::Series && !key.is_empty()))
     }
     /// A group or series that a rescan (or for Status, a state change)
     /// removed falls back: a series to its group, a group to its view's top.
@@ -214,6 +217,16 @@ impl Books {
         if self.navigation.group.is_none() {
             let browse = self.navigation.browse;
             let count = if browse == Browse::Books { self.books.len() } else { self.tiles.len() };
+            if browse == Browse::Series
+                && let Some(last) = self.tiles.last().filter(|tile| tile.group.is_empty())
+            {
+                let standalone = l10n.count("library-count-standalones", last.books.len());
+                return if count == 1 {
+                    standalone
+                } else {
+                    format!("{} · {standalone}", format::browse_counted(browse, count - 1, l10n))
+                };
+            }
             return if count == 0 && self.scanning {
                 l10n.t("library-scanning").into_owned()
             } else {

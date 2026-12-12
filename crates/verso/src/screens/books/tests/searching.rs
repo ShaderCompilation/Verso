@@ -262,7 +262,7 @@ fn search_starts_where_it_was_opened_and_names_the_place() -> anyhow::Result<()>
     }
     let everything: Vec<String> = (0..17).map(|i| i.to_string()).collect();
     type Place = fn(&mut Books, &mut EventCx);
-    let cases: [(&str, Place, &str, bool, Vec<String>); 6] = [
+    let cases: [(&str, Place, &str, bool, Vec<String>); 7] = [
         ("Home", |b, cx| b.open_home(cx), "This folder", false, everything.clone()),
         ("a subfolder", |b, cx| b.navigate(Some("/books/Leckie".into()), cx), "This folder", true, vec!["16".into()]),
         (
@@ -274,6 +274,16 @@ fn search_starts_where_it_was_opened_and_names_the_place() -> anyhow::Result<()>
             "This author",
             true,
             vec!["16".into()],
+        ),
+        (
+            "standalones",
+            |b, cx| {
+                b.set_browse(Browse::Series, cx);
+                open(b, "Standalones", cx);
+            },
+            "This group",
+            true,
+            (0..14).chain([16]).map(|i| i.to_string()).collect(),
         ),
         (
             "a genre's series",

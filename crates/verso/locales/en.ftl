@@ -131,6 +131,12 @@ status-unread = Unread
 status-finished = Finished
 status-did-not-finish = Did not finish
 library-unknown-author = Unknown author
+library-standalones = Standalones
+library-count-standalones =
+    { $count ->
+        [one] { $count } standalone
+       *[other] { $count } standalones
+    }
 library-language-unknown = Unknown
 library-language-detected = { $language } (detected)
 library-language-detected-tagged = { $language } (detected; tagged { $tagged })
