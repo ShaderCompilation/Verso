@@ -319,7 +319,8 @@ pub(super) fn selection_checks(engine: &CreEngine, layout: &Layout) {
     assert!(doc.selection_lines().is_empty(), "only geometry selections measure lines");
     doc.annotation_clear();
     assert!(doc.annotation_check(&all, &clipped.text).unwrap());
-    assert_eq!(doc.annotation_keep(9, true).unwrap(), (0, last_page), "a highlight reports its last page");
+    let (first, last, _) = doc.annotation_keep(9, true).unwrap();
+    assert_eq!((first, last), (0, last_page), "a highlight reports its last page");
     assert_eq!(doc.annotation_finish(1), vec![9]);
     // Pages paint what a geometry select of the range gives, on every page,
     // and on the same page number after a relayout to a smaller font (a kept

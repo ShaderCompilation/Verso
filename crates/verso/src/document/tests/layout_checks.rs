@@ -243,8 +243,17 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     };
     let (h0, h1) = (highlight("h0", &picked[0]), highlight("h1", &picked[1]));
     let resolve = |revision, records: Vec<crate::annotations::Annotation>| {
+        let expected: Vec<_> = records
+            .iter()
+            .map(|a| picked.iter().find(|s| s.range == a.range).unwrap().offset.expect("text map already collected"))
+            .collect();
         worker.send(Command::Resolve { generation: 8, revision, records, fingerprint: "fp".into(), preview: false });
-        until(&|r| matches!(r, Reply::Resolved { .. }));
+        let replies = until(&|r| matches!(r, Reply::Resolved { .. }));
+        let Some(Reply::Resolved { entries, .. }) = replies.last() else { unreachable!() };
+        assert_eq!(entries.len(), expected.len());
+        for e in entries {
+            assert_eq!(e.offset, Some(expected[e.index]));
+        }
     };
     let page0 = || {
         worker.send(Command::Page { generation: 8, number: 0, part: 0, dark: false, prefetch: false });

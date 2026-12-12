@@ -315,9 +315,20 @@ fn notes_list_labels_use_the_saved_annotations_offsets() {
     assert_eq!(view.row_subs(), vec![Some("Chapter · p. 1"), Some("Chapter")]);
     // When the resolution ran before the offsets were collected, the text
     // map's batch (by start position) labels the entry instead.
-    state.offsets.insert("/b".into(), 7_200);
-    let view = View::new(&t, screen, &state, numbering, None, None, &[], false, crate::i18n::L10n::default());
+    let name = "stable-pages-late-map";
+    remove_store(name);
+    let (mut r, _commands) = test_reader(name);
+    r.settings.page_numbers = Some(PageNumbers::Book);
+    r.pages = 20;
+    r.annotations = state;
+    test_cx(&t, |cx| r.open_highlights(None, cx));
+    let map =
+        Arc::new(TextMap { length: 40_000, annotations: [("/b".to_owned(), 7_200)].into(), ..Default::default() });
+    test_cx(&t, |cx| r.receive(Reply::TextMap { generation: 1, map }, cx));
+    let Overlay::Highlights(view) = &r.overlay else { panic!("notes") };
     assert_eq!(view.row_subs(), vec![Some("Chapter · p. 1"), Some("Chapter · p. 5")]);
+    drop(r);
+    remove_store(name);
 }
 
 #[test]

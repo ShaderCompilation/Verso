@@ -666,11 +666,9 @@ impl EngineLoop {
             task.next += 1;
             // A bulk-imported page bookmark takes its opening words now and
             // is then checked like any other.
-            let mut opening_offset = None;
             if !task.preview && task.records[i].awaits_opening() {
                 match place(d, &mut task.records[i], &task.fingerprint) {
                     Some(o) => {
-                        opening_offset = o.offset;
                         task.openings.push((i, o));
                     }
                     None => {
@@ -699,7 +697,7 @@ impl EngineLoop {
                     if task.preview {
                         d.go_to_position(&a.range.start).ok().map(|_| {
                             let page = d.current_page();
-                            (page, page)
+                            (page, page, None)
                         })
                     } else {
                         d.annotation_keep(i, a.kind == Kind::Highlight).ok()
@@ -710,7 +708,7 @@ impl EngineLoop {
                 index: i,
                 page: pages.map(|p| p.0),
                 last: pages.map_or(0, |p| p.1),
-                offset: opening_offset,
+                offset: pages.and_then(|p| p.2),
             });
         }
         if task.next < task.records.len() {

@@ -1141,14 +1141,15 @@ impl CreDocument {
         })
     }
     /// Adds the range the last successful check accepted as annotation `id`,
-    /// returning its first and last page (the same page unless `painted`).
+    /// returning its first and last page and start offset if already counted.
     /// An unpainted entry (a page bookmark) counts for reading order but is
     /// never listed by [`Self::annotation_page`].
-    pub fn annotation_keep(&mut self, id: usize, painted: bool) -> Result<(usize, usize)> {
-        let mut last = 0;
-        let page = unsafe { sys::verso_cre_annotation_keep(self.raw, id.try_into()?, painted.into(), &mut last) };
+    pub fn annotation_keep(&mut self, id: usize, painted: bool) -> Result<(usize, usize, Option<u64>)> {
+        let (mut last, mut offset) = (0, -1);
+        let page =
+            unsafe { sys::verso_cre_annotation_keep(self.raw, id.try_into()?, painted.into(), &mut last, &mut offset) };
         anyhow::ensure!(page >= 0, "no checked annotation range");
-        Ok((page as usize, last.max(page) as usize))
+        Ok((page as usize, last.max(page) as usize, u64::try_from(offset).ok()))
     }
     /// The `index`-th finished annotation in reading order, as (id, first
     /// page, last page, start text offset) in the current layout; None past

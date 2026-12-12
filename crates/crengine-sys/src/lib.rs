@@ -119,7 +119,13 @@ unsafe extern "C" {
     pub fn verso_cre_annotation_clear(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_annotation_check(doc: *mut VersoCreDoc, start: *const c_char, end: *const c_char) -> c_int;
     pub fn verso_cre_annotation_checked_text(doc: *mut VersoCreDoc, buf: *mut c_char, len: c_int) -> c_int;
-    pub fn verso_cre_annotation_keep(doc: *mut VersoCreDoc, id: c_int, painted: c_int, last: *mut c_int) -> c_int;
+    pub fn verso_cre_annotation_keep(
+        doc: *mut VersoCreDoc,
+        id: c_int,
+        painted: c_int,
+        last: *mut c_int,
+        offset: *mut c_longlong,
+    ) -> c_int;
     pub fn verso_cre_annotation_kept(
         doc: *mut VersoCreDoc,
         index: c_int,

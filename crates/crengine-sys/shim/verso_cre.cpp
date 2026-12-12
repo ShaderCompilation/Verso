@@ -1526,9 +1526,10 @@ static int annotation_pages(LVDocView *v, const VersoCreDoc::Annotation &a, int 
     }
     return page;
 }
-int verso_cre_annotation_keep(VersoCreDoc *doc, int id, int painted, int *last) {
+int verso_cre_annotation_keep(VersoCreDoc *doc, int id, int painted, int *last, long long *offset) {
     GUARD(-1, {
         if (doc->checked_start.isNull()) return -1;
+        if (offset) *offset = offset_at(doc, doc->checked_start);
         doc->pending_annotations.push_back({id, doc->checked_start, doc->checked_end, painted != 0});
         return annotation_pages(doc->view, doc->pending_annotations.back(), last);
     })

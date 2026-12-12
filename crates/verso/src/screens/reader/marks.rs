@@ -210,8 +210,7 @@ impl Reader {
             cx.toast(message, None);
             return;
         }
-        // The fresh check that follows carries no offset of its own; the
-        // selection's does, so the row labels at once.
+        // Keep the selection's offset as a fallback while the text map is pending.
         if let Some(offset) = new_offset {
             self.annotations.offsets.insert(new_start, offset);
         }

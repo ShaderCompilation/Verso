@@ -362,9 +362,10 @@ int verso_cre_annotation_check(VersoCreDoc *doc, const char *start, const char *
 int verso_cre_annotation_checked_text(VersoCreDoc *doc, char *buf, int len);
 // Adds the last checked range as annotation `id`; returns its page, or -1.
 // `last` (may be NULL) gets the page a painted range ends on, else the same page.
+// Optional offset gets the checked start, or -1 before the text map walk.
 // Unpainted entries (page bookmarks) count for reading order only:
 // verso_cre_annotation_page never lists them.
-int verso_cre_annotation_keep(VersoCreDoc *doc, int id, int painted, int *last);
+int verso_cre_annotation_keep(VersoCreDoc *doc, int id, int painted, int *last, long long *offset);
 int verso_cre_annotation_finish(VersoCreDoc *doc);
 int verso_cre_annotation_order(VersoCreDoc *doc, int index);
 // The `index`-th finished annotation in reading order: returns its id (-1
