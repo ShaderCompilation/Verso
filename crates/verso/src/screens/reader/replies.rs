@@ -257,6 +257,12 @@ impl Reader {
                         self.bars.pages_stale,
                     );
                 }
+                if matches!(self.overlay, Overlay::Contents(_) | Overlay::Menu(_))
+                    && self.page_map.is_empty()
+                    && self.settings.page_numbers() == crate::page_layout::PageNumbers::Book
+                {
+                    cx.redraw();
+                }
                 let has_hidden = !self.bars.hidden.is_empty();
                 if has_hidden {
                     self.save_pending = true;

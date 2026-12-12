@@ -227,9 +227,21 @@ fn contents_labels_use_chapter_starts_and_menu_slider_interpolates() {
     starts.insert("c1".to_owned(), 0);
     starts.insert("c2".to_owned(), 18_000);
     let map = Arc::new(TextMap { length: 40_000, starts, ..Default::default() });
-    test_cx(&t, |cx| r.receive(Reply::TextMap { generation: 1, map }, cx));
+    // With no visible bars, each overlay requests its own redraw.
+    r.settings.page_layout.progress = crate::page_layout::ProgressLine::Off;
+    r.settings.page_layout.bottom.on = false;
+    r.settings.page_layout.top.on = false;
+    for menu in [true, false] {
+        r.bars.text = None;
+        if menu {
+            test_cx(&t, |cx| r.menu(cx));
+        } else {
+            r.open_contents(&t);
+        }
+        let (_, redraw) = refreshes(&t, |cx| r.receive(Reply::TextMap { generation: 1, map: map.clone() }, cx));
+        assert!(redraw, "labels arrived with menu={menu}");
+    }
     // Contents header and entries use generated pages.
-    r.open_contents(&t);
     let Overlay::Contents(contents) = &r.overlay else { panic!("contents") };
     assert_eq!(contents.row_values(), vec![Some("1"), Some("11")], "chapter starts at 0 and 18 000");
     assert_eq!(contents.position(), "p. 5 / 23");
