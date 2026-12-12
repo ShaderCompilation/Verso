@@ -445,10 +445,11 @@ impl Background {
         for (revision, change, _) in changes {
             match change {
                 PathChange::Remove(path) => {
-                    for book in self.index.books.iter().filter(|b| b.path.starts_with(path)) {
-                        if let Err(e) = self.store.remove_book(&book.id) {
-                            log::warn!("removing deleted reading state: {e}");
-                        }
+                    let removed = self.index.books.iter().filter(|b| b.path.starts_with(path));
+                    if let Err(e) = self.store.remove_books(removed.clone().map(|b| b.id.as_str())) {
+                        log::warn!("removing deleted reading state: {e:#}");
+                    }
+                    for book in removed {
                         covers::remove(
                             &self.store,
                             &cover_key(book, self.store.color_mode(), self.stretch_covers),

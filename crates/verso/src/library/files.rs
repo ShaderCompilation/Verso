@@ -200,10 +200,8 @@ pub fn delete_folder(path: &Path, index: &LibraryIndex, store: &Store) -> Deleti
         })
         .map(|b| (b.id.clone(), b.path.clone()))
         .collect();
-    for (id, _) in &books {
-        if let Err(e) = store.remove_book(id) {
-            log::warn!("removing deleted book state {id}: {e}");
-        }
+    if let Err(e) = store.remove_books(books.iter().map(|(id, _)| id.as_str())) {
+        log::warn!("removing deleted books' state: {e:#}");
     }
     Deletion { books, error }
 }

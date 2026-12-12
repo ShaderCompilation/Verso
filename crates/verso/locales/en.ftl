@@ -2629,6 +2629,7 @@ library-new-folder-title = New folder
 library-no-books-found-in = No books found in { $paths }.
 library-no-books-short = No books
 library-open-book-removed = Book was removed
+library-open-state-unreadable = Couldn't read this book's saved place. Try again in a moment.
 library-page-of = Page { $page } of { $pages }
 library-paste-choose-dest = Choose a destination folder
 library-paste-choose-other = Choose a different folder

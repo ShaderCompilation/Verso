@@ -192,7 +192,7 @@ fn opening_the_guide_leaves_the_book_under_settings() {
     // no reopen (no second Open, no Close).
     let (worker, commands) = Worker::recording_stub();
     let mut books = Books::with_store(&theme, screen, Rc::new(worker), store.clone());
-    books.open_guide(&theme);
+    books.open_guide(&theme).unwrap();
     let mut app = App::new(&info, theme.clone(), Box::new(books));
     app.set_services(services());
     settings_over(&mut app, Some(crate::guide::ID.into()));

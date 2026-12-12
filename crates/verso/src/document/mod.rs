@@ -173,6 +173,14 @@ pub struct Typography {
     /// `PageLayout` and never written again.
     #[serde(rename = "margins", skip_serializing)]
     pub legacy_margins: Option<usize>,
+    /// Line spacing before beta.11: 0, 1 or 2 for 100, 120 or 140 percent.
+    /// Read once into `line_spacing` and never written again.
+    #[serde(rename = "spacing", skip_serializing)]
+    pub legacy_spacing: Option<usize>,
+    /// Justification before beta.12; false (left) becomes `Alignment::Left`.
+    /// Read once into `alignment` and never written again.
+    #[serde(rename = "justify", skip_serializing)]
+    pub legacy_justify: Option<bool>,
 }
 
 impl Default for Typography {
@@ -192,6 +200,8 @@ impl Default for Typography {
             book_styles: true,
             book_margins: true,
             legacy_margins: None,
+            legacy_spacing: None,
+            legacy_justify: None,
         }
     }
 }
@@ -265,6 +275,12 @@ impl Typography {
     pub const PARAGRAPH_SPACING: Steps = Steps::new(20, 200, 10);
 
     pub fn normalize(&mut self) {
+        if let Some(spacing) = self.legacy_spacing.take() {
+            self.line_spacing = [100, 120, 140][spacing.min(2)];
+        }
+        if self.legacy_justify.take() == Some(false) {
+            self.alignment = Alignment::Left;
+        }
         self.size_pt = self.clamped_size();
         self.weight = Self::WEIGHT.clamp(self.weight);
         self.contrast = Self::CONTRAST.clamp(self.contrast);

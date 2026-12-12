@@ -54,7 +54,16 @@ impl Default for PageLayout {
 #[serde(default)]
 pub struct Bar {
     pub on: bool,
+    #[serde(deserialize_with = "read_slots")]
     pub slots: [Option<BarItem>; 3],
+}
+
+/// An item this build doesn't know (one a newer build added, read after a
+/// rollback) leaves its slot empty instead of failing the whole
+/// `page_layout`, which would reset every bar and margin to the defaults.
+fn read_slots<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[Option<BarItem>; 3], D::Error> {
+    let names = <[serde_json::Value; 3]>::deserialize(d)?;
+    Ok(names.map(|name| BarItem::deserialize(name).ok()))
 }
 
 /// What a slot can show.
@@ -419,6 +428,12 @@ mod tests {
         let json = serde_json::to_string(&layout).unwrap();
         assert!(json.contains(r#""clock_12h""#) && json.contains(r#""progress":"top""#), "{json}");
         assert_eq!(serde_json::from_str::<PageLayout>(&json).unwrap(), layout);
+        // An item from a newer build empties its slot and keeps the rest.
+        let newer: PageLayout =
+            serde_json::from_str(r#"{"top":{"on":true,"slots":["battery","from_later",null]},"progress":"top"}"#)
+                .unwrap();
+        assert_eq!(newer.top.slots, [Some(BarItem::Battery), None, None]);
+        assert_eq!((newer.top.on, newer.progress), (true, ProgressLine::Top));
         let partial: PageLayout = serde_json::from_str(r#"{"margins":{"top":9}}"#).unwrap();
         assert_eq!(partial.margins, Margins { sides: 3, top: 9, bottom: 2 });
         assert!(partial.chapter_marks, "marks are on unless saved off");

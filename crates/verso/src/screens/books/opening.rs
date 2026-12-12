@@ -34,7 +34,9 @@ impl Books {
             return;
         }
         let Some(book) = self.reading_book(&id) else { return };
-        self.open_book(book, cx.theme);
+        if let Err(e) = self.open_book(book, cx.theme) {
+            open_failed(&e, cx);
+        }
     }
     /// The open book's id.
     pub fn open_book_id(&self) -> Option<&str> {
@@ -75,7 +77,10 @@ impl Books {
         }
         // The guide is outside the library: opened again by its path.
         if crate::guide::is(id) {
-            return self.open_guide(t);
+            if let Err(e) = self.open_guide(t) {
+                log::warn!("not reopening the guide: {e:#}");
+            }
+            return;
         }
         // A book opened from search or another page isn't displayed now.
         let find = |index: &LibraryIndex| index.books.iter().find(|b| &b.id == id).cloned();
@@ -86,7 +91,10 @@ impl Books {
             .or_else(|| find(&self.store.library()));
         match book {
             Some(book) => {
-                self.open_book(book, t);
+                if let Err(e) = self.open_book(book, t) {
+                    log::warn!("not reopening book {id}: {e:#}");
+                    return;
+                }
                 if self.complete_index().is_none()
                     && let Some(next) = &state.next_book
                     && let Some(reader) = &mut self.reader
@@ -121,13 +129,12 @@ impl Books {
                 metadata_pending: false,
             },
             t,
-        );
-        Ok(())
+        )
     }
     /// Opens the user guide, which stays out of Home, the opened order,
     /// statistics and the sleep cover (`crate::guide`).
-    pub fn open_guide(&mut self, t: &Theme) {
-        self.open_book(crate::guide::book(), t);
+    pub fn open_guide(&mut self, t: &Theme) -> anyhow::Result<()> {
+        self.open_book(crate::guide::book(), t)
     }
     /// The Help row's way to the guide (`Action::OpenUserGuide`): a book
     /// open here is left through the normal leave path — its reader closes
@@ -145,11 +152,19 @@ impl Books {
         if self.reader.is_some() {
             self.returned(cx);
         }
-        self.open_guide(cx.theme);
+        if let Err(e) = self.open_guide(cx.theme) {
+            open_failed(&e, cx);
+        }
         cx.refresh(self.screen, RefreshMode::Clean);
         true
     }
-    pub(super) fn open_book(&mut self, book: Book, t: &Theme) {
+    /// Opens `book` in a reader, or fails without opening when its saved
+    /// state can't be read: a passing read error must not open it at the
+    /// start, whose first presented page would then be saved over its place.
+    pub(super) fn open_book(&mut self, book: Book, t: &Theme) -> anyhow::Result<()> {
+        // Only an unreadable record is an error; one that doesn't parse is
+        // set aside (lost either way) and the book opens fresh.
+        let saved = self.store.book_state_to_edit(&book.id)?.unwrap_or_default();
         let id = book.id.clone();
         let path = book.path.clone();
         let annotation_book = book.clone();
@@ -168,7 +183,6 @@ impl Books {
         let settings = self.store.settings();
         self.worker.set_dark(settings.dark_mode);
         let (mut layout, typography, page) = self.open_settings(&settings, t);
-        let saved = self.store.book(&id);
         let language = crate::library::language::resolve(&book.metadata.language, saved.language.as_ref());
         layout.shaping = crate::document::effective_shaping(layout.shaping, &language, &book.metadata.title);
         self.generation += 1;
@@ -205,6 +219,7 @@ impl Books {
             progress: raw_progress,
             pdf: saved.pdf,
         });
+        Ok(())
     }
     fn complete_index(&self) -> Option<&LibraryIndex> {
         if self.browsing_ready {
@@ -487,7 +502,10 @@ impl Books {
         // The end-of-book sheet's Next and Home.
         match leave {
             // The old page stays up until the next book's first page.
-            Leave::Next(book) => return self.open_book(*book, cx.theme),
+            Leave::Next(book) => match self.open_book(*book, cx.theme) {
+                Ok(()) => return,
+                Err(e) => open_failed(&e, cx),
+            },
             Leave::Home if !self.is_home() => {
                 self.open_home(cx);
                 if self.is_home() {
@@ -534,6 +552,12 @@ pub(super) fn load_states<'a>(
         states.insert(id.to_owned(), store.book(id));
     }
     (reads, false)
+}
+
+/// A book whose saved state couldn't be read stays closed (`open_book`).
+fn open_failed(e: &anyhow::Error, cx: &mut EventCx) {
+    log::warn!("not opening the book: {e:#}");
+    cx.toast(cx.l10n.t("library-open-state-unreadable"), None);
 }
 
 /// The open book's reader and file, carried through a rebuild at the same

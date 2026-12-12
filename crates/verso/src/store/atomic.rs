@@ -114,9 +114,24 @@ fn sync_dir(parent: &Path, known: Option<bool>) -> Result<()> {
     Ok(())
 }
 
+/// Makes removals inside `dir` durable, as `atomic_bytes` does for its
+/// renames: without it a power cut can bring a removed record back.
+pub(super) fn sync_removals(dir: &Path) -> Result<()> {
+    #[cfg(test)]
+    REMOVAL_SYNCS.with(|n| n.set(n.get() + 1));
+    let known = FOLDERS.lock_unpoisoned().get(dir).copied();
+    sync_dir(dir, known)
+}
+
 #[cfg(test)]
 thread_local! {
     static BATCH_SYNCS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static REMOVAL_SYNCS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn removal_sync_count() -> usize {
+    REMOVAL_SYNCS.with(std::cell::Cell::get)
 }
 
 #[cfg(test)]

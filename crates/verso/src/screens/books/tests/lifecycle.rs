@@ -648,7 +648,7 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
         show(&mut books, setting, &ready);
         books.reader = None;
         let home = shown(&mut books);
-        books.open_book(book.clone(), &t);
+        books.open_book(book.clone(), &t).unwrap();
         let reading = shown(&mut books);
         assert_eq!([home, reading], expected, "{setting:?}");
         // No ready pictures, or one that doesn't load: the cover.
@@ -656,7 +656,7 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
             show(&mut books, setting, list);
             books.reader = None;
             assert_eq!(shown(&mut books), "cover", "{setting:?}");
-            books.open_book(book.clone(), &t);
+            books.open_book(book.clone(), &t).unwrap();
             assert_eq!(shown(&mut books), "cover", "{setting:?}");
         }
     }
@@ -671,7 +671,7 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
         show_selected(&mut books, setting, &ready);
         books.reader = None;
         let home = shown(&mut books);
-        books.open_book(book.clone(), &t);
+        books.open_book(book.clone(), &t).unwrap();
         let reading = shown(&mut books);
         assert_eq!([home, reading], expected.map(|cell| if cell == "a" { "b" } else { cell }), "{setting:?}");
         books.after_sleep_present();
@@ -680,7 +680,7 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
             show_selected(&mut books, setting, list);
             books.reader = None;
             assert_eq!(shown(&mut books), "cover", "{setting:?}");
-            books.open_book(book.clone(), &t);
+            books.open_book(book.clone(), &t).unwrap();
             assert_eq!(shown(&mut books), "cover", "{setting:?}");
         }
     }
@@ -1022,12 +1022,32 @@ fn reopening_untagged_rtl_book_uses_saved_language_for_full_shaping() -> anyhow:
     let t = Theme::for_dpi(300);
     let portrait = Rect::new(0, 0, 1272, 1696);
     let mut books = browsing_books(&t, portrait, Rc::new(recording), store);
-    books.open_book(b, &t);
+    books.open_book(b, &t).unwrap();
     let open = commands.try_iter().find_map(|c| match c {
         Command::Open { layout, language, .. } => Some((layout.shaping, language)),
         _ => None,
     });
     assert_eq!(open, Some((TextShaping::Full, "ar".into())));
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn a_book_whose_saved_state_cant_be_read_stays_closed() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("unreadable-state")?;
+    let b = book(1);
+    // A directory in the record's place: reading it is an I/O error, not a
+    // missing record, like a passing FUSE failure.
+    let record = root.join("books").join(format!("{}.json", b.id));
+    std::fs::create_dir_all(&record)?;
+    let (recording, commands) = Worker::recording_stub();
+    let t = Theme::for_dpi(300);
+    let mut books = browsing_books(&t, Rect::new(0, 0, 1272, 1696), Rc::new(recording), store);
+    assert!(books.open_book(b, &t).is_err());
+    assert!(books.reader.is_none(), "no reader to save page 1 over the place");
+    assert!(!commands.try_iter().any(|c| matches!(c, Command::Open { .. })));
+    assert!(record.is_dir(), "the record is left for a later open");
     drop(books);
     std::fs::remove_dir_all(root)?;
     Ok(())
@@ -1055,7 +1075,7 @@ fn complete_snapshot_fills_open_reader_next_book_and_relayout_keeps_it() -> anyh
     // Open from Home before any snapshot arrives: next_book starts empty.
     let mut books = Books::with_library(&t, portrait, worker.clone(), store.clone(), Some(LibraryWorker::stub()));
     assert!(books.is_home() && !books.browsing_ready && books.pending.is_none());
-    books.open_book(first.clone(), &t);
+    books.open_book(first.clone(), &t).unwrap();
     assert_eq!(books.reader.as_ref().unwrap().cached_next_book(), None);
 
     // A partial scan checkpoint does not fill next_book.
@@ -1100,7 +1120,7 @@ fn the_guide_reopens_by_path_and_stays_off_home_and_the_sleep_cover() -> anyhow:
     let screen = Rect::new(0, 0, 1272, 1696);
     let worker = Rc::new(Worker::stub());
     let mut books = Books::with_library(&t, screen, worker.clone(), store.clone(), Some(LibraryWorker::stub()));
-    books.open_guide(&t);
+    books.open_guide(&t).unwrap();
     assert_eq!(books.open_book_id(), Some(crate::guide::ID));
     assert_eq!(books.library.sleep_cover_book(), None, "the guide never becomes the sleep cover");
     assert!(still_staged(), "the guide isn't staged for Home");

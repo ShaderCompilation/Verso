@@ -23,10 +23,10 @@ pub use crate::online::translate::Provider as TranslateProvider;
 pub use crate::platform::{DarkPictures, DarkRefresh, Orientation};
 pub use crate::reader::TapZones;
 use anyhow::{Context, Result};
-#[cfg(test)]
-pub(crate) use atomic::batch_sync_count;
 pub(crate) use atomic::{atomic, atomic_batch, atomic_bytes, read, read_checked, read_to_edit, set_aside};
-use atomic::{atomic_batch_with_progress, frozen};
+use atomic::{atomic_batch_with_progress, frozen, sync_removals};
+#[cfg(test)]
+pub(crate) use atomic::{batch_sync_count, removal_sync_count};
 pub use dictionary_folders::{
     MAX_DICTIONARY_FOLDERS, default_dictionary_folders, find_dictionary_folder, koreader_dictionary_folder,
     with_dictionary_folder, without_dictionary_folder,
@@ -822,18 +822,33 @@ impl Store {
     /// Removes a deleted book's reading state. A missing record is fine. Its
     /// statistics stay, named, under `stats/`.
     pub fn remove_book(&self, id: &str) -> Result<()> {
-        if frozen(&self.book_path(id)) {
+        self.remove_books([id])
+    }
+    /// `remove_book` for several books, with one folder sync for them all.
+    /// Every record that can go goes; the first failure is returned.
+    pub fn remove_books<'a>(&self, ids: impl IntoIterator<Item = &'a str>) -> Result<()> {
+        let books = self.root.join("books");
+        if frozen(&books) {
             return Ok(());
         }
         let _lock = self.lock_books();
-        match std::fs::remove_file(self.book_path(id)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-            _ => {
-                let saves = self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release) + 1;
-                self.removed_books.lock_unpoisoned().insert(id.to_owned(), saves);
-                Ok(())
+        let (mut removed, mut error) = (false, None);
+        for id in ids {
+            match std::fs::remove_file(self.book_path(id)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    error.get_or_insert(anyhow::Error::from(e).context(format!("removing the state of {id}")));
+                    continue;
+                }
+                result => removed |= result.is_ok(),
             }
+            let saves = self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release) + 1;
+            self.removed_books.lock_unpoisoned().insert(id.to_owned(), saves);
         }
+        // Only an actual removal: the worker repeats them for deleted books.
+        if removed {
+            sync_removals(&books)?;
+        }
+        error.map_or(Ok(()), Err)
     }
     /// Whether `id`'s record was removed after `book_saves` read `since`.
     pub(crate) fn book_removed_since(&self, id: &str, since: u64) -> bool {
@@ -1485,6 +1500,22 @@ mod tests {
         elsewhere.save_settings(&Settings::default())?;
         assert!(other.path().join("settings.json").exists(), "another data folder still saves");
         assert!(!elsewhere.live_data_edited());
+        Ok(())
+    }
+    #[test]
+    fn book_removals_are_synced_once_per_batch() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        for id in ["a", "b", "c"] {
+            store.save_book(id, &BookState::default())?;
+        }
+        let before = removal_sync_count();
+        store.remove_books(["a", "b", "missing"])?;
+        assert_eq!(removal_sync_count() - before, 1);
+        let exists = |id: &str| dir.path().join(format!("books/{id}.json")).exists();
+        assert_eq!((exists("a"), exists("b"), exists("c")), (false, false, true));
+        store.remove_book("a")?;
+        assert_eq!(removal_sync_count() - before, 1, "nothing removed, nothing to sync");
         Ok(())
     }
     #[test]

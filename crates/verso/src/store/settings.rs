@@ -1244,7 +1244,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn old_footer_and_margins_migrate_once_and_are_not_written() -> Result<()> {
+    fn old_footer_margins_spacing_and_justify_migrate_once_and_are_not_written() -> Result<()> {
         let old = r#"{"typography":{"font":"Literata","size_pt":11.0,"spacing":0,"margins":2,"justify":false},"footer":false}"#;
         let mut settings: Settings = serde_json::from_str(old)?;
         settings.normalize();
@@ -1252,18 +1252,23 @@ mod tests {
         assert!(!settings.page_layout.bottom.on);
         assert_eq!(settings.page_layout.progress, crate::page_layout::ProgressLine::Off, "the footer off had no line");
         assert_eq!(
-            (settings.typography.size_pt, settings.typography.alignment),
-            (11.0, crate::document::Alignment::Book)
+            (settings.typography.size_pt, settings.typography.line_spacing, settings.typography.alignment),
+            (11.0, 100, crate::document::Alignment::Left),
+            "tight spacing and justify off"
         );
         assert_eq!(settings.typography.paragraph_spacing, 60, "the gap Spaced always had");
         let json = serde_json::to_string(&settings)?;
         assert!(!json.contains("footer") && !json.contains(r#""margins":2"#), "{json}");
+        assert!(!json.contains(r#""spacing""#) && !json.contains(r#""justify""#), "{json}");
         let mut restored: Settings = serde_json::from_str(&json)?;
         restored.normalize();
         assert_eq!(restored.page_layout, settings.page_layout);
+        assert_eq!(restored.typography, settings.typography);
         // Normal margins and the footer on are exactly the new defaults.
-        let mut normal: Settings = serde_json::from_str(r#"{"typography":{"margins":1},"footer":true}"#)?;
+        let mut normal: Settings =
+            serde_json::from_str(r#"{"typography":{"margins":1,"spacing":1,"justify":true},"footer":true}"#)?;
         normal.normalize();
+        assert_eq!(normal.typography, crate::document::Typography::default());
         assert_eq!(
             normal.page_layout,
             PageLayout {
