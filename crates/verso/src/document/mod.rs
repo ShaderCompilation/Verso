@@ -595,6 +595,21 @@ impl StablePages {
     }
 }
 
+/// Whether a book with no publisher page list gets generated pages, screen
+/// pages, or neither yet. While the text map is unknown the book may still
+/// turn out to have generated pages, so labels wait blank instead of
+/// showing screen pages and then flipping when the map arrives.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GeneratedPages {
+    /// Screen pages: a PDF, a book with no text, or a picture book.
+    #[default]
+    Screen,
+    /// The text map hasn't arrived yet.
+    Waiting,
+    /// Generated pages from the book's text length.
+    Generated(StablePages),
+}
+
 /// Page-number inputs shared by UI that formats page labels.
 #[derive(Clone, Copy)]
 pub struct PageNumbering<'a> {
@@ -604,9 +619,9 @@ pub struct PageNumbering<'a> {
     /// page shows its place in its run. `Hidden::none()` for raw numbers
     /// (highlights and exports).
     pub hidden: &'a Hidden,
-    /// Generated pages for a book with no publisher page list; `None` where
-    /// the text map is unknown, or a picture book keeps screen pages.
-    pub stable: Option<StablePages>,
+    /// Generated pages for a book with no publisher page list: screen
+    /// pages, the text map still to come, or generated pages.
+    pub stable: GeneratedPages,
 }
 
 impl PageNumbering<'_> {
@@ -618,8 +633,9 @@ impl PageNumbering<'_> {
     /// `PageMap::point_label`, with main screen page numbers (`"[i]"` on a
     /// hidden page). A generated page needs the point's text offset; a point
     /// with none shows no label, as front matter before the first publisher
-    /// page already does. Without generated pages (a PDF, a picture book, the
-    /// text map not yet known) screen pages show, offset or not.
+    /// page already does. While the text map is outstanding there is no
+    /// label either; screen pages show where generated pages don't apply
+    /// (a PDF, a picture book, a book with no text), offset or not.
     pub fn point_label(self, screen_page: usize, offset: Option<u64>) -> Option<String> {
         if self.screen_mode() {
             return Some(self.hidden.point_label(screen_page));
@@ -627,10 +643,11 @@ impl PageNumbering<'_> {
         if !self.map.is_empty() {
             return self.map.point_label(self.mode, screen_page);
         }
-        if let Some(stable) = self.stable {
-            return Some(stable.point_label(offset?));
+        match self.stable {
+            GeneratedPages::Screen => Some(self.hidden.point_label(screen_page)),
+            GeneratedPages::Waiting => None,
+            GeneratedPages::Generated(stable) => Some(stable.point_label(offset?)),
         }
-        Some(self.hidden.point_label(screen_page))
     }
 
     /// `PageMap::position_label`, with main screen page numbers and total
@@ -650,10 +667,11 @@ impl PageNumbering<'_> {
         if screen_pages == 0 {
             return None;
         }
-        if let Some(stable) = self.stable {
-            return Some(stable.position_label(offset?, screen_page + 1 >= screen_pages));
+        match self.stable {
+            GeneratedPages::Screen => Some(self.hidden.label(screen_page.min(screen_pages - 1), screen_pages)),
+            GeneratedPages::Waiting => None,
+            GeneratedPages::Generated(stable) => Some(stable.position_label(offset?, screen_page + 1 >= screen_pages)),
         }
-        Some(self.hidden.label(screen_page.min(screen_pages - 1), screen_pages))
     }
 }
 
@@ -754,7 +772,9 @@ pub trait Document {
     fn page_info(&mut self) -> Result<PageInfo>;
     fn go_to_position(&mut self, position: &Position) -> Result<()>;
     /// Text offsets of `positions` (e.g. chapter starts) and the book's
-    /// text length. None when the book has no text.
+    /// text length — 0 for a book with no text, sent all the same so the
+    /// empty book is told apart from one whose map hasn't arrived. None
+    /// where offsets don't apply (e.g. PDF); such a book never gets a map.
     fn text_offsets(&mut self, positions: &[Position]) -> Option<(Vec<Option<u64>>, u64)>;
     /// Merged, sorted `[start, end)` character-offset ranges of marked
     /// non-linear blocks (footnotes, endnotes, `linear="no"` spine items).

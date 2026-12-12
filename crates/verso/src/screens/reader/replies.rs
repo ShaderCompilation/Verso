@@ -235,8 +235,11 @@ impl Reader {
                             ) || (has_hidden && *i == crate::page_layout::BarItem::Percent)
                         })
                 };
+                // The bar redraws on the map's arrival whenever it would
+                // change: from blank while waiting to generated pages, or
+                // to screen pages for a book with no text.
                 let generated_bar = self.page_map.is_empty()
-                    && stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()).is_some()
+                    && self.pdf.is_none()
                     && self.settings.page_layout.shows(crate::page_layout::BarItem::BookPage);
                 let bars_need = uses(&layout.top)
                     || uses(&layout.bottom)

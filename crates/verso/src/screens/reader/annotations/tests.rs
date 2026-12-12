@@ -2,6 +2,7 @@
 //! editor.
 
 use super::*;
+use crate::document::GeneratedPages;
 #[test]
 fn obsolete_resolutions_and_cancelled_imports_never_change_saved_entries() {
     let mut state = State { revision: 7, resolving: true, import_id: 9, importing: true, ..Default::default() };
@@ -341,7 +342,7 @@ fn notes_targets_follow_their_records_past_a_removal_and_a_removed_one_closes() 
     let screen = Rect::new(0, 0, 1072, 1448);
     let empty_map = PageMap::default();
     let empty = PageNumbering {
-        stable: None,
+        stable: GeneratedPages::Screen,
         map: &empty_map,
         mode: PageNumbers::Screen,
         hidden: crate::reader::hidden::Hidden::none(),
@@ -369,7 +370,7 @@ fn a_held_tap_on_a_notes_row_is_dropped_when_the_rows_reorder_under_it() {
     let t = Theme::for_dpi(300);
     let empty_map = PageMap::default();
     let empty = PageNumbering {
-        stable: None,
+        stable: GeneratedPages::Screen,
         map: &empty_map,
         mode: PageNumbers::Screen,
         hidden: crate::reader::hidden::Hidden::none(),
@@ -472,7 +473,7 @@ fn the_note_editor_saves_on_submit_hides_its_keyboard_and_fits_short_screens() {
     let t = Theme::for_dpi(300);
     let empty_map = PageMap::default();
     let empty = PageNumbering {
-        stable: None,
+        stable: GeneratedPages::Screen,
         map: &empty_map,
         mode: PageNumbers::Screen,
         hidden: crate::reader::hidden::Hidden::none(),
@@ -517,7 +518,7 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
     let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
     let empty_map = PageMap::default();
     let empty = PageNumbering {
-        stable: None,
+        stable: GeneratedPages::Screen,
         map: &empty_map,
         mode: PageNumbers::Screen,
         hidden: crate::reader::hidden::Hidden::none(),
@@ -562,7 +563,7 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
         ],
     };
     let pub_screen = PageNumbering {
-        stable: None,
+        stable: GeneratedPages::Screen,
         map: &pub_map,
         mode: PageNumbers::Screen,
         hidden: crate::reader::hidden::Hidden::none(),
@@ -571,7 +572,7 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
     assert_eq!(pub_view.list.rows[0].sub.as_deref(), Some("Chapter · p. 3"), "before first marker");
     assert_eq!(pub_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 5 (book 12–13)"));
     let pub_book = PageNumbering {
-        stable: None,
+        stable: GeneratedPages::Screen,
         map: &pub_map,
         mode: PageNumbers::Book,
         hidden: crate::reader::hidden::Hidden::none(),
@@ -630,7 +631,7 @@ fn tap_segment(view: &mut View, row: Rect, k: usize, n: usize, state: &State) ->
     let t = Theme::for_dpi(300);
     let empty_map = PageMap::default();
     let empty = PageNumbering {
-        stable: None,
+        stable: GeneratedPages::Screen,
         map: &empty_map,
         mode: PageNumbers::Screen,
         hidden: crate::reader::hidden::Hidden::none(),
@@ -734,7 +735,7 @@ fn the_details_sheet_picks_a_style_and_on_colour_screens_a_colour_but_not_for_bo
     let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
     let empty_map = PageMap::default();
     let empty = PageNumbering {
-        stable: None,
+        stable: GeneratedPages::Screen,
         map: &empty_map,
         mode: PageNumbers::Screen,
         hidden: crate::reader::hidden::Hidden::none(),
@@ -803,7 +804,7 @@ fn adjusting_is_offered_for_a_highlight_and_fires_only_when_enabled() {
     let screen = Rect::new(0, 0, 1264, 1680);
     let empty_map = PageMap::default();
     let empty = PageNumbering {
-        stable: None,
+        stable: GeneratedPages::Screen,
         map: &empty_map,
         mode: PageNumbers::Screen,
         hidden: crate::reader::hidden::Hidden::none(),
@@ -848,7 +849,7 @@ fn colour_chips_list_one_colours_highlights_in_reading_order() {
     let screen = Rect::new(0, 0, 1264, 1680);
     let empty_map = PageMap::default();
     let empty = PageNumbering {
-        stable: None,
+        stable: GeneratedPages::Screen,
         map: &empty_map,
         mode: PageNumbers::Screen,
         hidden: crate::reader::hidden::Hidden::none(),
@@ -905,7 +906,7 @@ fn full_list_opened_while_loading_populates_when_loaded_while_subset_stays_narro
     let mut state = State::default();
     let empty_map = PageMap::default();
     let empty = PageNumbering {
-        stable: None,
+        stable: GeneratedPages::Screen,
         map: &empty_map,
         mode: PageNumbers::Screen,
         hidden: crate::reader::hidden::Hidden::none(),

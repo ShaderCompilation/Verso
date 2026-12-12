@@ -22,7 +22,7 @@ pub(super) fn bar_data<'a>(
     target: usize,
     pages: usize,
     bars: &'a BarState,
-    stable: Option<crate::document::StablePages>,
+    stable: crate::document::GeneratedPages,
     l10n: crate::i18n::L10n,
 ) -> reader::bars::BarData<'a> {
     let measured = bars.speed.value().or_else(|| bars.global_speed.value());

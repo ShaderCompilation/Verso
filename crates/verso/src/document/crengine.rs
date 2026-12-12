@@ -810,7 +810,9 @@ impl Document for CreDocument {
 
     fn text_offsets(&mut self, positions: &[Position]) -> Option<(Vec<Option<u64>>, u64)> {
         self.counted = true;
-        let length = u64::try_from(unsafe { sys::verso_cre_text_length(self.raw) }).ok().filter(|&l| l > 0)?;
+        // A book with no text comes back with length 0, sent all the same:
+        // the reader tells it from a map that hasn't arrived yet.
+        let length = u64::try_from(unsafe { sys::verso_cre_text_length(self.raw) }).ok()?;
         let offsets = positions
             .iter()
             .map(|p| {

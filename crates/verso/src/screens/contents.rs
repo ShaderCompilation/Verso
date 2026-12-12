@@ -458,7 +458,7 @@ fn tree(toc: &[TocEntry]) -> (Vec<Option<usize>>, Vec<bool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::{PageMap, PageMapEntry};
+    use crate::document::{GeneratedPages, PageMap, PageMapEntry};
     use crate::geom::Point;
     use crate::page_layout::PageNumbers;
 
@@ -490,7 +490,7 @@ mod tests {
         let empty = PageMap::default();
         let l10n = L10n::default();
         let screen_num = PageNumbering {
-            stable: None,
+            stable: GeneratedPages::Screen,
             map: &empty,
             mode: PageNumbers::Screen,
             hidden: crate::reader::hidden::Hidden::none(),
@@ -549,7 +549,7 @@ mod tests {
         };
         let short_toc = vec![entry("Cover", 1, 0), entry("Preface", 1, 2), entry("Chapter 1", 1, 7)];
         let book_num = PageNumbering {
-            stable: None,
+            stable: GeneratedPages::Screen,
             map: &map,
             mode: PageNumbers::Book,
             hidden: crate::reader::hidden::Hidden::none(),
@@ -571,7 +571,7 @@ mod tests {
             screen,
             &short_toc,
             PageNumbering {
-                stable: None,
+                stable: GeneratedPages::Screen,
                 map: &map,
                 mode: PageNumbers::Screen,
                 hidden: crate::reader::hidden::Hidden::none(),

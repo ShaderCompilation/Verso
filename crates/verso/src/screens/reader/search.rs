@@ -1085,7 +1085,7 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::TextRange;
+    use crate::document::{GeneratedPages, TextRange};
 
     fn hit(before: &str, matched: &str, after: &str) -> SearchHit {
         SearchHit {
@@ -1284,13 +1284,13 @@ mod tests {
             entries: vec![PageMapEntry { label: "12".into(), page: 3 }, PageMapEntry { label: "13".into(), page: 3 }],
         };
         let screen = PageNumbering {
-            stable: None,
+            stable: GeneratedPages::Screen,
             map: &map,
             mode: PageNumbers::Screen,
             hidden: crate::reader::hidden::Hidden::none(),
         };
         let book = PageNumbering {
-            stable: None,
+            stable: GeneratedPages::Screen,
             map: &map,
             mode: PageNumbers::Book,
             hidden: crate::reader::hidden::Hidden::none(),

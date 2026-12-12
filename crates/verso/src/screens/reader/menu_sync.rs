@@ -7,12 +7,12 @@ use super::*;
 
 impl Reader {
     /// Generated pages for this book: its text length at the configured
-    /// characters per page. None with a publisher page list, before the
-    /// text map arrives, or in a picture book averaging under 100
-    /// characters per screen page, which keeps screen pages.
-    pub(super) fn stable_pages(&self) -> Option<crate::document::StablePages> {
+    /// characters per page. Screen pages with a publisher page list, a PDF,
+    /// a book with no text, or a picture book averaging under 100 characters
+    /// per screen page; waiting while the text map is outstanding.
+    pub(super) fn stable_pages(&self) -> crate::document::GeneratedPages {
         if !self.page_map.is_empty() {
-            return None;
+            return crate::document::GeneratedPages::Screen;
         }
         stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some())
     }
@@ -380,21 +380,20 @@ impl Reader {
     }
 }
 
-/// Generated pages from the bars' text map; None for a PDF, before it
-/// arrives, or in a picture book averaging under 100 characters per screen
-/// page.
-pub(super) fn stable_pages(
-    bars: &BarState,
-    pages: usize,
-    chars: u32,
-    pdf: bool,
-) -> Option<crate::document::StablePages> {
+/// Generated pages from the bars' text map: generated pages once it arrives
+/// (unless the book has no text or is a picture book averaging under 100
+/// characters per screen page, which keep screen pages), waiting while it's
+/// outstanding, and screen pages for a PDF, which never gets one.
+pub(super) fn stable_pages(bars: &BarState, pages: usize, chars: u32, pdf: bool) -> crate::document::GeneratedPages {
+    use crate::document::{GeneratedPages, StablePages};
     if pdf {
-        return None;
+        return GeneratedPages::Screen;
     }
-    let text = bars.text.as_deref().filter(|t| t.length > 0)?;
-    (pages > 0 && text.length / pages as u64 >= 100)
-        .then_some(crate::document::StablePages { length: text.length, chars })
+    let Some(text) = bars.text.as_deref() else { return GeneratedPages::Waiting };
+    if text.length == 0 || pages == 0 || text.length / (pages as u64) < 100 {
+        return GeneratedPages::Screen;
+    }
+    GeneratedPages::Generated(StablePages { length: text.length, chars })
 }
 /// Page numbers from the fields they read, so a site holding `overlay`
 /// mutably can still build them.
@@ -402,14 +401,14 @@ pub(super) fn page_numbering<'a>(
     map: &'a PageMap,
     hidden: &'a Hidden,
     mode: crate::page_layout::PageNumbers,
-    stable: Option<crate::document::StablePages>,
+    stable: crate::document::GeneratedPages,
 ) -> PageNumbering<'a> {
     PageNumbering { map, mode, hidden, stable }
 }
 pub(super) fn notes_numbering<'a>(
     map: &'a PageMap,
     mode: crate::page_layout::PageNumbers,
-    stable: Option<crate::document::StablePages>,
+    stable: crate::document::GeneratedPages,
 ) -> PageNumbering<'a> {
     PageNumbering { map, mode, hidden: Hidden::none(), stable }
 }

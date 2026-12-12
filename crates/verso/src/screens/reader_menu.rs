@@ -599,6 +599,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer, l10n
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::GeneratedPages;
     use crate::geom::Point;
 
     fn tap(menu: &mut ReaderMenu, p: Point) -> Option<MenuEvent> {
@@ -740,7 +741,7 @@ mod tests {
         use crate::page_layout::PageNumbers;
         let empty = PageMap::default();
         let screen = PageNumbering {
-            stable: None,
+            stable: GeneratedPages::Screen,
             map: &empty,
             mode: PageNumbers::Screen,
             hidden: crate::reader::hidden::Hidden::none(),
@@ -760,7 +761,7 @@ mod tests {
             ],
         };
         let book = PageNumbering {
-            stable: None,
+            stable: GeneratedPages::Screen,
             map: &map,
             mode: PageNumbers::Book,
             hidden: crate::reader::hidden::Hidden::none(),

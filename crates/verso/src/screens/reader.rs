@@ -576,10 +576,12 @@ impl Reader {
     /// the text map is known) the entry has no place in the text.
     pub(super) fn set_section_hidden(&mut self, section: &HiddenSection, hide: bool) -> bool {
         let listed = self.hidden_sections.contains(section);
+        // A length-0 map (a book with no text) resolves nothing, like one
+        // that hasn't arrived yet.
         let resolves = || {
             !section.position.is_empty()
                 && self.toc.iter().any(|e| e.position.0 == section.position && e.level == section.level)
-                && self.bars.text.as_ref().is_none_or(|t| t.starts.contains_key(&section.position))
+                && self.bars.text.as_ref().is_none_or(|t| t.length == 0 || t.starts.contains_key(&section.position))
         };
         if listed == hide || (hide && !resolves()) {
             return false;
@@ -606,7 +608,9 @@ impl Reader {
     /// open Contents and asks for the pages turns now land on.
     pub(super) fn rebuild_hidden(&mut self) {
         use reader::hidden::{manual_sections, marked_pages};
-        let text = self.bars.text.as_deref();
+        // A book with no text gets a length-0 map; it resolves nothing, like
+        // a map that hasn't arrived.
+        let text = self.bars.text.as_deref().filter(|t| t.length > 0);
         // A PDF has no text offsets to leave an entry out by.
         let manual = if self.pdf.is_none() {
             manual_sections(&self.hidden_sections, &self.toc, text, &self.bars.starts, self.pages)
