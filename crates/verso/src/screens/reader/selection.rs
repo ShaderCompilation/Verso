@@ -28,6 +28,10 @@ pub(super) struct SelectionState {
     captured: bool,
     dragging: bool,
     moved: bool,
+    /// A handle was dragged or the selection extended since it was seeded:
+    /// an untouched Adjust saves nothing, whatever form crengine rewrote
+    /// the seeded range into.
+    pub(super) edited: bool,
     offset: Point,
     released: bool,
     /// The `Geometry` request that resizes a long-pressed word to a
@@ -45,6 +49,7 @@ impl SelectionState {
         self.anchor = None;
         self.queued = None;
         self.dragging = false;
+        self.edited = false;
         self.released = false;
     }
 
@@ -228,6 +233,7 @@ impl SelectionState {
     }
 
     fn focus(&mut self, point: Point, context: SelectionRequest, worker: &Worker) {
+        self.edited = true;
         self.needs_quote = true;
         let focus = Point::new(point.x - self.offset.x, point.y - self.offset.y);
         if self.pending.is_some() {

@@ -78,10 +78,12 @@ impl State {
         self.resolved.iter().find(|e| e.index == index).and_then(|e| e.page)
     }
     /// When the saved highlight `index` can be adjusted in the reader: it
-    /// resolved to a page in this layout, and no check is running (taking a
-    /// revision for the hide would make its reply look stale).
-    pub fn can_adjust(&self, index: usize) -> bool {
-        !self.checking()
+    /// resolved to a page in this layout, no layout is under way or due, and
+    /// no check is running (taking a revision for the hide would make its
+    /// reply look stale). `layout_busy` is the reader's live state.
+    pub fn can_adjust(&self, index: usize, layout_busy: bool) -> bool {
+        !layout_busy
+            && !self.checking()
             && self.collection.records.get(index).is_some_and(|a| a.kind == Kind::Highlight)
             && self.pages_of(index).is_some()
     }

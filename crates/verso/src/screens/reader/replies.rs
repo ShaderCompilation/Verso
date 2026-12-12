@@ -482,7 +482,22 @@ impl Reader {
         self.shown = Some(page.clone());
         self.pill_shown(cx);
         if self.adjust_pending {
-            self.seed_adjustment(cx.theme);
+            // The jump's page, nothing else: navigation (a key, a link) that
+            // lands elsewhere ends the edit, showing the paint again, rather
+            // than seeding its range on the wrong page.
+            let seeded = self.shown.as_ref().is_some_and(|p| {
+                p.generation == self.cache.generation
+                    && self.adjusting.as_deref().is_some_and(|id| {
+                        self.annotations
+                            .adjust_index(id)
+                            .is_some_and(|i| self.annotations.pages_of(i) == Some(p.number))
+                    })
+            });
+            if seeded {
+                self.seed_adjustment(cx.theme, false);
+            } else {
+                self.end_adjustment(true);
+            }
         }
         if self.selection.extending
             && let Some(context) = self.selection_context()

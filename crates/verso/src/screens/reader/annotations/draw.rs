@@ -3,7 +3,7 @@
 use super::*;
 
 impl View {
-    pub fn draw(&mut self, cx: &mut DrawCx, state: &State, numbering: PageNumbering<'_>) {
+    pub fn draw(&mut self, cx: &mut DrawCx, state: &State, numbering: PageNumbering<'_>, layout_busy: bool) {
         let t = cx.theme;
         cx.canvas.fill(PAPER);
         self.top.title = cx.l10n.t(if self.editing_note() { "notes-note-title" } else { "notes-title" }).into_owned();
@@ -140,7 +140,7 @@ impl View {
                     self.edit_note.enabled = state.ready;
                     self.edit_note.draw(cx);
                     if a.kind == Kind::Highlight {
-                        self.adjust.enabled = state.can_adjust(index) && !self.layout_busy;
+                        self.adjust.enabled = state.can_adjust(index, layout_busy);
                         self.adjust.draw(cx);
                     }
                     if a.note.is_some() {

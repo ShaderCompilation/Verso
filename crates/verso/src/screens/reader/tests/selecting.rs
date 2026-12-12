@@ -625,6 +625,7 @@ fn seed_selection(r: &mut Reader, range: crate::document::TextRange, text: &str,
         context: None,
     });
     r.selection.extending = true;
+    r.selection.edited = true;
     r.extension = Some(annotations::ExtendBar::new(&Theme::for_dpi(150), r.screen, L10n::default(), true));
 }
 fn bar_button(theme: &Theme, screen: Rect, index: usize) -> crate::geom::Point {
@@ -647,6 +648,11 @@ fn adjusting_from_the_details_selects_the_saved_range_and_hides_the_paint() {
     r.shown = Some(highlighted_page(2, 1));
     r.target = 2;
     let _ = commands.try_iter().count();
+    // While a layout runs, Adjust refuses to start.
+    r.layout = LayoutState::Running { trying: false, notice: Notice::Hidden };
+    test_cx(&theme, |cx| r.annotation_event(annotations::Event::Adjust(0), cx));
+    assert!(r.adjusting.is_none() && r.annotations.hidden.is_none(), "no adjust during a layout");
+    r.layout = LayoutState::Idle { trying: false };
     // From the tap-opened details (page 2 shown): no jump, selection seeded.
     test_cx(&theme, |cx| r.annotation_event(annotations::Event::Adjust(0), cx));
     assert!(matches!(r.overlay, Overlay::None));
@@ -697,7 +703,45 @@ fn adjusting_from_notes_hides_before_it_jumps() {
     assert!(r.selection.extending && r.extension.is_some());
     assert_eq!(r.selection.selected.as_ref().map(|s| s.range.start.clone()), Some(Position("a".into())));
     assert_eq!(r.back.as_ref().map(|o| o.page), Some(0), "the way back is kept, as Jump does");
+    assert_eq!(
+        commands.try_iter().filter(|c| matches!(c, Command::Select { .. })).count(),
+        1,
+        "one engine lookup per entry: display asks once for the jump's page"
+    );
     remove_store("adjust-jump");
+}
+#[test]
+fn gestures_wait_out_a_pending_jump_and_a_page_elsewhere_ends_the_edit() {
+    use crate::geom::Point;
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = adjust_fixture("adjust-pending");
+    r.shown = Some(test_page(1, 0));
+    r.target = 0;
+    test_cx(&theme, |cx| r.annotation_event(annotations::Event::Adjust(0), cx));
+    assert!(r.adjust_pending && r.adjusting.as_deref() == Some("h0"));
+    let _ = commands.try_iter().count();
+    // A page-turn tap and a tap on the hidden highlight's area are ignored.
+    for p in [Point::new(550, 400), Point::new(20, 20)] {
+        test_cx(&theme, |cx| {
+            r.on_gesture(Gesture::Down(p), cx);
+            r.on_gesture(Gesture::Tap(p), cx);
+        });
+        assert!(r.adjust_pending && r.target == 0, "still waiting for the jump's page");
+        assert!(matches!(r.overlay, Overlay::None), "no details opened");
+        assert!(!commands.try_iter().any(|c| matches!(c, Command::Page { .. } | Command::Position { .. })));
+    }
+    // A page that is not the jump's, arriving by a key turn, ends the edit.
+    r.target = 1;
+    let elsewhere = {
+        let mut page = (*test_page(1, 1)).clone();
+        page.annotation_revision = r.annotations.painted;
+        Arc::new(page)
+    };
+    test_cx(&theme, |cx| r.receive(Reply::Page(elsewhere), cx));
+    assert!(!r.adjust_pending && r.adjusting.is_none() && r.selection.selected.is_none());
+    assert_eq!(r.annotations.hidden, None, "the paint shows again");
+    assert!(commands.try_iter().any(|c| matches!(c, Command::Hide { id: None, .. })));
+    remove_store("adjust-pending");
 }
 #[test]
 fn saving_an_adjust_replaces_the_record_by_id_and_clears_the_hide() {
@@ -774,6 +818,12 @@ fn cancelling_an_adjust_saves_nothing_and_shows_the_paint() {
     test_cx(&theme, |cx| r.annotation_event(annotations::Event::Adjust(0), cx));
     let page = highlighted_page(2, r.annotations.painted);
     test_cx(&theme, |cx| r.receive(Reply::Page(page), cx));
+    // crengine rewrites the seeded range's form; an untouched Save is still
+    // unchanged, whatever that form is.
+    {
+        let s = r.selection.selected.as_mut().expect("seeded");
+        s.range.end = crate::document::Position("b-rewritten".into());
+    }
     let _ = commands.try_iter().count();
     tap_bar(&mut r, &theme, 2);
     assert!(r.adjusting.is_none() && r.annotations.hidden.is_none());

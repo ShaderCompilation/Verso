@@ -6,6 +6,12 @@ use super::*;
 
 impl Reader {
     pub(super) fn gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+        if self.adjust_pending {
+            // The jump's page hasn't arrived: ignore touches, so none turns
+            // the page away or opens the hidden highlight's details. The
+            // selection seeds when that page is displayed.
+            return Action::None;
+        }
         if self.selection.extending {
             if let Some(bar) = &mut self.extension {
                 let on_handle = matches!(g, Gesture::Down(p) if self.selection.on_handle(p, cx.theme, None));
@@ -381,7 +387,7 @@ impl Reader {
                 cx.redraw();
                 let numbering =
                     PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: Hidden::none() };
-                if let Some(event) = view.gesture(&g, &self.annotations, numbering, cx.theme) {
+                if let Some(event) = view.gesture(&g, &self.annotations, numbering, cx.theme, self.layout.busy()) {
                     self.annotation_event(event, cx);
                 }
             }

@@ -38,7 +38,6 @@ impl View {
         here: Option<usize>,
         layouts: &[KeyboardLayout],
         color: bool,
-        layout_busy: bool,
         l10n: L10n,
     ) -> Self {
         let mut top = TopBar::new(l10n.t("notes-title"), true);
@@ -126,7 +125,6 @@ impl View {
             edit_note,
             delete_note,
             adjust,
-            layout_busy,
             save_note,
             cancel_note,
             field,

@@ -181,8 +181,6 @@ pub(super) struct View {
     edit_note: Button,
     delete_note: Button,
     adjust: Button,
-    /// Whether a layout was busy when the view opened; Adjust waits for one.
-    layout_busy: bool,
     save_note: Button,
     cancel_note: Button,
     field: TextField,

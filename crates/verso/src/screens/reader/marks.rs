@@ -18,7 +18,6 @@ impl Reader {
             here,
             &self.store.settings().keyboard_layouts,
             self.store.color_mode() == crate::gfx::ColorMode::Color32,
-            self.layout.busy(),
             cx.l10n,
         )));
         cx.redraw();
@@ -64,6 +63,9 @@ impl Reader {
     /// shading. No jump when the resolved page is shown, so no way back is
     /// recorded for it.
     pub(super) fn adjust(&mut self, index: usize, cx: &mut EventCx) {
+        if self.layout.busy() || self.annotations.checking() {
+            return;
+        }
         let Some(record) = self.annotations.collection.records.get(index).cloned() else { return };
         let Some(page) = self.annotations.pages_of(index) else { return };
         self.overlay = Overlay::None;
@@ -80,14 +82,18 @@ impl Reader {
         self.selection.clear();
         self.extension = None;
         if shown_page == Some(page) {
-            self.seed_adjustment(cx.theme);
+            // The no-jump path asks for the rectangles here; the jump path's
+            // `display` asks once the page arrives, so each entry costs one
+            // engine lookup.
+            self.seed_adjustment(cx.theme, true);
         } else {
             self.jump_away(None, record.range.start.clone(), cx);
         }
     }
     /// Seeds the selection with the adjusted highlight's range once its page
     /// is displayed, and asks for its rectangles like Extend does.
-    pub(super) fn seed_adjustment(&mut self, t: &Theme) {
+    /// `ask` only on the no-jump path: `display` covers the jump's page.
+    pub(super) fn seed_adjustment(&mut self, t: &Theme, ask: bool) {
         let Some(id) = self.adjusting.clone() else { return };
         let Some(index) = self.annotations.adjust_index(&id) else {
             self.end_adjustment(true);
@@ -109,7 +115,7 @@ impl Reader {
         self.selection.seed(record.range, record.quotation, page);
         self.selection.extending = true;
         self.extension = Some(annotations::ExtendBar::new(t, self.screen, self.store.l10n(), true));
-        if let Some(context) = self.selection_context() {
+        if ask && let Some(context) = self.selection_context() {
             self.selection.page(context, &self.worker);
         }
     }
@@ -125,6 +131,13 @@ impl Reader {
             self.end_adjustment(true);
             return true;
         };
+        if !self.selection.edited {
+            // Untouched since the seed: what it produced, in whatever form
+            // crengine rewrote it into. Nothing to write (or check), even
+            // while a save is in flight.
+            self.end_adjustment(true);
+            return true;
+        }
         let chapter = reader::chapter_title(&self.toc, s.start_page).unwrap_or_default().into_owned();
         match self.annotations.set_range(
             index,

@@ -290,7 +290,7 @@ impl Screen for Reader {
             Overlay::Highlights(view) => {
                 let numbering =
                     PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: Hidden::none() };
-                view.draw(cx, &self.annotations, numbering);
+                view.draw(cx, &self.annotations, numbering, self.layout.busy());
             }
             Overlay::Footnote(note) => note.draw(cx),
             Overlay::RemoveBookmark(confirm) => confirm.draw(cx),
