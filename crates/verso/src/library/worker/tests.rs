@@ -612,12 +612,15 @@ fn an_index_that_cant_be_read_is_never_saved_over() -> Result<()> {
     let status = finished(true);
     assert!(status.errors.iter().any(|e| e.contains("Couldn't read the library index")), "{:?}", status.errors);
     assert_eq!(std::fs::read(&saved)?, newer, "neither the checkpoint nor the pass saved");
+    // Nor Home: a scan without the index can give books other ids.
+    assert!(store.home_summary().is_none() && store.opened().is_none());
     // The next pass reads the file again; gone now, the scan is saved.
     std::fs::remove_file(&saved)?;
     worker.rescan();
     finished(false);
     drop(worker);
     assert_eq!(store.library().books.len(), 1);
+    assert!(store.home_summary().is_some_and(|s| s.complete), "and Home rebuilt");
     Ok(())
 }
 

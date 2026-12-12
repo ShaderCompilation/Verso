@@ -492,16 +492,7 @@ impl Background {
             self.set_status(self.status.scanning, self.status.working, &all);
         }
         // This also runs during shutdown; stop between records then.
-        let counts = hierarchy(&mut self.collections, &self.index, &self.roots).top_level_counts(&self.roots);
-        let channel = &self.channel;
-        match self
-            .store
-            .rebuild_home_summary_until(&self.index, counts, &self.roots, self.text_files, &|| channel.stopped())
-        {
-            Ok(rebuilt) => self.channel.rebuilt(rebuilt, self.revision),
-            Err(_) if self.channel.stopped() => {}
-            Err(e) => log::warn!("rebuilding Home after file edits: {e:#}"),
-        }
+        self.rebuild_home();
         self.publish();
         {
             let mut state = self.channel.lock();
@@ -573,7 +564,14 @@ impl Background {
         self.channel.status(self.status.clone());
     }
 
+    /// Rebuilds and saves Home and the opened order from the index. Not while
+    /// `library.json` can't be read: a scan without it gives moved books new
+    /// ids, so their reading state would drop out of the saved caches, which
+    /// are marked complete and kept. `read_index` rebuilds once it reads.
     pub(super) fn rebuild_home(&mut self) {
+        if self.index_unread.is_some() {
+            return;
+        }
         let counts = hierarchy(&mut self.collections, &self.index, &self.roots).top_level_counts(&self.roots);
         let channel = &self.channel;
         match self
