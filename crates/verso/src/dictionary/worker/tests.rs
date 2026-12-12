@@ -144,6 +144,7 @@ fn inner(f: &Fixture) -> Inner {
         failed_queries: Default::default(),
         word_forms: WordForms::new(f.store.wordforms_dir(), f.store.hunspell_dir()),
         prefs_error: None,
+        logged_problems: Vec::new(),
     };
     assert!(inner.discover(&|| true));
     inner

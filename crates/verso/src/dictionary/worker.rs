@@ -305,6 +305,9 @@ struct Inner {
     /// The preference file exists but couldn't be read or parsed. Automatic
     /// saves then leave it alone; the user's next change replaces it.
     prefs_error: Option<String>,
+    /// The problems behind "Search incomplete" as last logged, so a lookup
+    /// logs them only when they change.
+    logged_problems: Vec<String>,
 }
 /// Absent preferences are empty; an unreadable or invalid file is an error.
 fn read_preferences(path: &std::path::Path) -> anyhow::Result<(Preferences, bool)> {
@@ -812,12 +815,7 @@ impl Inner {
             reply.selected = Some(first.dictionary.clone());
             reply.state = Some(State::Error(UNREADABLE.into()));
         }
-        log::debug!(
-            "dictionary search complete: {:?}, {} matches, set {}",
-            started.elapsed(),
-            reply.matches.len(),
-            self.active_set
-        );
+        self.log_lookup(query, &reply, started.elapsed());
         publish(request, reply, current);
     }
     /// Opens (building if needed) the index of every dictionary that some
@@ -930,11 +928,57 @@ impl Inner {
         }
     }
     fn read_error(&mut self, id: &str, query: &str, languages: &[String], parts: bool, error: anyhow::Error) {
+        log::warn!("dictionary {id}: read failed: {error:#}");
         self.close(id);
         let failed = FailedQuery { query: query.into(), languages: languages.to_vec(), parts };
         self.failed_queries.insert(id.into(), failed);
         if let Some(d) = self.catalog.dictionaries.iter_mut().find(|d| d.id == id) {
             d.error = Some(format!("{error:#}"));
+        }
+    }
+    /// One info line per finished lookup, and the problems that make the
+    /// screen say "Search incomplete" (the same list it uses) whenever they
+    /// change. The word itself stays out of the log: reports get shared.
+    fn log_lookup(&mut self, query: &str, reply: &Reply, elapsed: std::time::Duration) {
+        let problems: Vec<String> = reply
+            .warnings
+            .iter()
+            .map(|w| w.text(L10n::english()))
+            .chain(
+                reply
+                    .dictionaries
+                    .iter()
+                    .filter(|d| !d.disabled)
+                    .filter_map(|d| d.error.as_ref().map(|e| format!("dictionary {}: {e}", d.id))),
+            )
+            .collect();
+        let outcome = match &reply.state {
+            Some(State::Definition { base_forms: Some(f), .. }) if f.parts => "compound parts",
+            Some(State::Definition { base_forms: Some(_), .. }) => "base forms",
+            Some(State::Definition { .. }) => "definition",
+            Some(State::Missing) => "no dictionaries",
+            Some(State::Disabled) => "all dictionaries off",
+            Some(State::NoResult) => "no result",
+            Some(State::Error(_)) => "unreadable",
+            None => "none",
+        };
+        let searched = reply.dictionaries.iter().filter(|d| !d.disabled).count();
+        log::info!(
+            "dictionary lookup: {outcome} in {:?}, {} chars, {} matches from {searched} dictionaries, set {}, {} problems",
+            elapsed,
+            query.chars().count(),
+            reply.matches.len(),
+            self.active_set,
+            problems.len()
+        );
+        if problems != self.logged_problems {
+            for problem in &problems {
+                log::warn!("dictionary problem: {problem}");
+            }
+            if problems.is_empty() {
+                log::info!("dictionary problems: none now");
+            }
+            self.logged_problems = problems;
         }
     }
 
@@ -1059,6 +1103,10 @@ impl Inner {
                 return;
             }
             d.error = result.err().map(|e| format!("{e:#}"));
+            match &d.error {
+                Some(e) => log::warn!("dictionary {dictionary}: retry failed: {e}"),
+                None => log::info!("dictionary {dictionary}: readable again"),
+            }
             if d.error.is_none() {
                 self.failed_queries.remove(dictionary);
                 if let Ok(info) = super::Info::read(&d.path) {
@@ -1109,6 +1157,7 @@ impl Service {
                     failed_queries: Default::default(),
                     word_forms,
                     prefs_error: None,
+                    logged_problems: Vec::new(),
                 };
                 downloads::recover(&Folder::new(inner.store.dictionary_downloads_dir()));
                 inner.load();
