@@ -19,6 +19,7 @@ fn notes_text_map() -> Arc<TextMap> {
         starts: [("ch2".into(), 4_000), ("notes".into(), 8_000)].into_iter().collect(),
         marked_hidden: vec![(8_000, 10_000)],
         has_non_linear_flows: true,
+        ..Default::default()
     })
 }
 
@@ -68,6 +69,7 @@ fn effective_switch_is_book_value_else_settings_default() {
             r.target,
             r.pages,
             &r.bars,
+            r.stable_pages(),
             crate::i18n::L10n::english(),
         );
         assert_eq!(d.progress, expected_progress, "case {i}");
@@ -113,6 +115,7 @@ fn ranges_arriving_after_first_page_redraw_bars_and_correct_saved_progress() {
         r.target,
         r.pages,
         &r.bars,
+        r.stable_pages(),
         crate::i18n::L10n::english(),
     );
     assert_eq!((d.progress, d.percent()), (5_000, 50));
@@ -166,6 +169,7 @@ fn reopen_fast_path_first_page_is_not_converted_twice() {
         r.target,
         r.pages,
         &r.bars,
+        r.stable_pages(),
         crate::i18n::L10n::english(),
     );
     assert_eq!(d.progress, 5_000, "fast-path progress must convert once (4000 -> 5000), not twice");
@@ -232,6 +236,7 @@ fn toggling_in_contents_changes_percentage_and_saves_per_book_value() {
             r.target,
             r.pages,
             &r.bars,
+            r.stable_pages(),
             crate::i18n::L10n::english()
         )
         .percent(),
@@ -258,6 +263,7 @@ fn toggling_in_contents_changes_percentage_and_saves_per_book_value() {
         r.target,
         r.pages,
         &r.bars,
+        r.stable_pages(),
         crate::i18n::L10n::english(),
     );
     assert_eq!((d.progress, d.percent()), (5_000, 50));
@@ -280,6 +286,7 @@ fn toggling_in_contents_changes_percentage_and_saves_per_book_value() {
         r.target,
         r.pages,
         &r.bars,
+        r.stable_pages(),
         crate::i18n::L10n::english(),
     );
     assert_eq!((d.progress, d.percent()), (4_000, 40));
@@ -312,6 +319,7 @@ fn open_book_without_own_value_follows_settings_default() {
             r.target,
             r.pages,
             &r.bars,
+            r.stable_pages(),
             crate::i18n::L10n::english()
         )
         .percent(),
@@ -334,6 +342,7 @@ fn open_book_without_own_value_follows_settings_default() {
             r.target,
             r.pages,
             &r.bars,
+            r.stable_pages(),
             crate::i18n::L10n::english()
         )
         .percent(),
@@ -356,6 +365,7 @@ fn open_book_without_own_value_follows_settings_default() {
             r.target,
             r.pages,
             &r.bars,
+            r.stable_pages(),
             crate::i18n::L10n::english()
         )
         .percent(),
@@ -426,6 +436,7 @@ fn the_last_main_page_reads_100_and_finishes_and_later_notes_neither_reread_nor_
         r.target,
         r.pages,
         &r.bars,
+        r.stable_pages(),
         crate::i18n::L10n::english(),
     );
     assert_eq!((d.page, d.percent(), d.fraction()), (5, 100, 1.0));
@@ -543,7 +554,7 @@ fn contents_the_way_back_and_the_koreader_card_show_main_page_numbers() {
         r.back = Some(Origin { position: Position::default(), page, generation: 1 });
         assert_eq!(r.back_label(), back);
     }
-    assert_eq!(r.notes_numbering().point_label(3).as_deref(), Some("4"));
+    assert_eq!(r.notes_numbering().point_label(3, None).as_deref(), Some("4"));
 
     // KOReader at 60% of the book: page 4, the third main page, and 75% of
     // the main text.
@@ -627,6 +638,7 @@ fn counts(r: &Reader) -> (u32, String, Option<u64>) {
         r.target,
         r.pages,
         &r.bars,
+        r.stable_pages(),
         crate::i18n::L10n::english(),
     );
     (d.percent(), r.bars.hidden.label(4, 10), d.chars_left(false))

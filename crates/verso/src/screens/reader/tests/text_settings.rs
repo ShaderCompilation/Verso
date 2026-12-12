@@ -291,6 +291,7 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
             r.target,
             r.pages,
             &r.bars,
+            r.stable_pages(),
             crate::i18n::L10n::english(),
         );
         assert_eq!((bars.page, bars.progress), (5, 1234));

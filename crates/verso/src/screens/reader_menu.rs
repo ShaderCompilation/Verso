@@ -534,7 +534,7 @@ fn progress_label(
     if pages_stale {
         return String::new();
     }
-    match (numbering.position_label(page, pages), percent) {
+    match (numbering.position_label(page, None, pages), percent) {
         (Some(pos), Some(percent)) => format!("{} · {percent}%", crate::gfx::isolate_bidi(&pos)),
         (Some(pos), None) => pos,
         (None, Some(percent)) => format!("{percent}%"),
@@ -739,8 +739,12 @@ mod tests {
         use crate::document::{PageMap, PageMapEntry};
         use crate::page_layout::PageNumbers;
         let empty = PageMap::default();
-        let screen =
-            PageNumbering { map: &empty, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
+        let screen = PageNumbering {
+            stable: None,
+            map: &empty,
+            mode: PageNumbers::Screen,
+            hidden: crate::reader::hidden::Hidden::none(),
+        };
         assert_eq!(progress_label(screen, 111, 438, Some(26), false), "112 / 438 · 26%");
         assert_eq!(progress_label(screen, 0, 438, Some(0), false), "1 / 438 · 0%");
         assert_eq!(progress_label(screen, 437, 438, Some(100), false), "438 / 438 · 100%");
@@ -755,7 +759,12 @@ mod tests {
                 PageMapEntry { page: 20, label: "340".into() },
             ],
         };
-        let book = PageNumbering { map: &map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
+        let book = PageNumbering {
+            stable: None,
+            map: &map,
+            mode: PageNumbers::Book,
+            hidden: crate::reader::hidden::Hidden::none(),
+        };
         assert_eq!(progress_label(book, 7, 25, Some(26), false), "12–13 / 340 · 26%");
         assert_eq!(progress_label(book, 7, 25, None, false), "12–13 / 340");
         assert_eq!(progress_label(book, 2, 25, Some(5), false), "iv · 5%");

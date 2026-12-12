@@ -11,7 +11,7 @@ pub(super) fn bookmark_label(opening: &str, l10n: L10n) -> String {
 pub(super) fn format_page_status(screen_page: usize, numbering: PageNumbering<'_>, l10n: L10n) -> String {
     match numbering.mode {
         PageNumbers::Book => numbering
-            .point_label(screen_page)
+            .point_label(screen_page, None)
             .map(|l| l10n.fmt("notes-page-short", &[("page", l.into())]))
             .unwrap_or_default(),
         PageNumbers::Screen => {

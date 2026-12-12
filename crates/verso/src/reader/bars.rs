@@ -3,7 +3,7 @@
 use super::TextMap;
 use super::hidden::{Hidden, PageNumber};
 use crate::clock::LocalTime;
-use crate::document::{PageMap, TocEntry};
+use crate::document::{PageMap, StablePages, TocEntry};
 use crate::i18n::L10n;
 use crate::page_layout::BarItem;
 use crate::platform::Battery;
@@ -38,11 +38,15 @@ pub struct BarData<'a> {
     pub speed_estimated: bool,
     /// The publisher's page map, when the book has one.
     pub page_map: Option<&'a PageMap>,
+    /// Generated pages for a book without a publisher page list, when its
+    /// text map is known and it isn't a picture book.
+    pub stable: Option<StablePages>,
     pub clock: Option<LocalTime>,
     pub battery: Option<Battery>,
-    /// The page is a preview of tried text settings: page numbers and
-    /// counts are the old layout's, so the items built on them are hidden
-    /// until the full layout lands.
+    /// The page is a preview of tried text settings: screen page numbers
+    /// and counts are the old layout's, so the items built on them are
+    /// hidden until the full layout lands. A generated *Book page* is
+    /// layout-independent and still shows.
     pub pages_stale: bool,
     /// The interface language the values are worded in.
     pub l10n: L10n,
@@ -93,6 +97,10 @@ impl BarData<'_> {
     fn book_title(&self) -> Cow<'_, str> {
         if self.title.trim().is_empty() { self.l10n.t("reader-book-fallback") } else { Cow::Borrowed(self.title) }
     }
+    /// Generated pages, when there's no publisher page list to win.
+    fn generated(&self) -> Option<StablePages> {
+        self.page_map.filter(|m| !m.is_empty()).map_or(self.stable, |_| None)
+    }
     /// The hidden pages and ranges; none when the reader gave none.
     fn hidden(&self) -> &Hidden {
         self.hidden.unwrap_or(Hidden::none())
@@ -122,7 +130,8 @@ impl BarData<'_> {
     pub fn text(&self, item: BarItem) -> Option<ItemText> {
         if self.pages_stale {
             match item {
-                BarItem::PageTotal | BarItem::PagesLeft | BarItem::PageInChapter | BarItem::BookPage => return None,
+                BarItem::PageTotal | BarItem::PagesLeft | BarItem::PageInChapter => return None,
+                BarItem::BookPage if self.generated().is_none() => return None,
                 BarItem::ChapterPagesLeft => return Some(self.chapter().0),
                 _ => {}
             }
@@ -152,7 +161,12 @@ impl BarData<'_> {
             BarItem::PageTotal => ItemText::short(self.hidden().label(self.page, self.pages)),
             BarItem::BookPage => match self.page_map.filter(|m| !m.is_empty()) {
                 Some(map) => ItemText::short(map.format_bar(self.page)?),
-                None => return self.text(BarItem::PageTotal),
+                None => match self.generated() {
+                    // Generated pages: blank while the offset is unknown,
+                    // never the screen pages.
+                    Some(stable) => ItemText::short(stable.position_label(self.offset?)),
+                    None => return self.text(BarItem::PageTotal),
+                },
             },
             BarItem::TimeLeftChapter => ItemText::short(
                 self.l10n.fmt("reader-bar-time-left-chapter", &[("time", self.time_left(true)?.into())]),
@@ -385,6 +399,13 @@ mod tests {
         ] {
             assert_eq!(BarData { pages_stale: true, ..fresh }.text(item), fresh.text(item), "{item:?}");
         }
+        // A generated Book page doesn't depend on the layout, so it shows
+        // during the preview; without an offset it stays blank.
+        let stable = StablePages { length: 20_000, chars: 1_800 };
+        let d = BarData { stable: Some(stable), offset: Some(7_000), pages_stale: true, ..data(&toc, 7) };
+        assert_eq!(text(&d, BarItem::BookPage), "4 / 12");
+        assert_eq!(text(&BarData { offset: None, ..d }, BarItem::BookPage), "", "no offset, no label");
+        assert_eq!(text(&d, BarItem::PageTotal), "", "screen pages stay hidden");
     }
 
     #[test]
@@ -404,10 +425,22 @@ mod tests {
         assert_eq!(text(&at(2), BarItem::BookPage), "iv");
         assert_eq!(text(&at(7), BarItem::BookPage), "12–13 / 340");
         assert_eq!(text(&at(8), BarItem::BookPage), "13 / 340");
-        // Empty or absent page map (e.g. PDFs/comics) falls back to PageTotal.
+        // Empty or absent page map without generated pages (e.g.
+        // PDFs/comics) falls back to PageTotal.
         let empty = PageMap::default();
         assert_eq!(text(&BarData { page_map: Some(&empty), ..data(&toc, 7) }, BarItem::BookPage), "8 / 20");
         assert_eq!(text(&data(&toc, 7), BarItem::BookPage), "8 / 20");
+        // With generated pages: the offset and length give the label, and
+        // while either is unknown it stays blank instead of falling back.
+        let stable = StablePages { length: 20_000, chars: 1_800 };
+        let at = |page, offset| BarData { stable: Some(stable), offset, ..data(&toc, page) };
+        assert_eq!(text(&at(7, Some(0)), BarItem::BookPage), "1 / 12");
+        assert_eq!(text(&at(7, Some(7_000)), BarItem::BookPage), "4 / 12");
+        assert_eq!(text(&at(19, Some(19_900)), BarItem::BookPage), "12 / 12");
+        assert_eq!(at(7, None).text(BarItem::BookPage), None, "unknown offset: blank, not screen pages");
+        // The publisher's pages win over generated ones.
+        let both = BarData { page_map: Some(&map), stable: Some(stable), offset: Some(7_000), ..data(&toc, 7) };
+        assert_eq!(text(&both, BarItem::BookPage), "12–13 / 340");
     }
 
     #[test]

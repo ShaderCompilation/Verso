@@ -430,7 +430,7 @@ impl Reader {
             // Page numbers changed with the layout; the place itself didn't.
             return l10n.t("reader-back-previous").into_owned();
         }
-        let Some(page) = self.page_numbering().point_label(origin.page) else {
+        let Some(page) = self.page_numbering().point_label(origin.page, None) else {
             return l10n.t("reader-back-previous").into_owned();
         };
         let mut label = l10n.fmt("reader-back-page", &[("page", page.into())]);

@@ -1217,13 +1217,22 @@ impl EngineLoop {
 /// reader accepts any generation from the open on.
 fn send_text_map(d: &mut Book, out: &Replies, generation: u64, contents: &[TocEntry]) {
     let started = Instant::now();
-    let chapters: Vec<_> = contents.iter().map(|e| e.position.clone()).collect();
-    if let Some((offsets, length)) = d.doc().text_offsets(&chapters) {
-        let starts = chapters.into_iter().zip(offsets).filter_map(|(p, o)| Some((p.0, o?))).collect();
+    let mut positions: Vec<_> = contents.iter().map(|e| e.position.clone()).collect();
+    let chapters = positions.len();
+    // The saved page opens without counting, so its offset joins this batch:
+    // same walk, no new one.
+    if let Some(saved) = d.cre().and_then(|c| c.saved_position().cloned()) {
+        positions.push(saved);
+    }
+    if let Some((offsets, length)) = d.doc().text_offsets(&positions) {
+        let mut offsets = offsets.into_iter();
+        let starts =
+            positions[..chapters].iter().cloned().zip(offsets.by_ref()).filter_map(|(p, o)| Some((p.0, o?))).collect();
+        let opened = positions[chapters..].iter().cloned().zip(offsets).filter_map(|(p, o)| Some((p.0, o?))).collect();
         log::info!("chapter offsets in {:?}", started.elapsed());
         let marked_hidden = d.doc().hidden_ranges();
         let has_non_linear_flows = d.doc().has_non_linear_flows();
-        let map = Arc::new(crate::reader::TextMap { length, starts, marked_hidden, has_non_linear_flows });
+        let map = Arc::new(crate::reader::TextMap { length, starts, marked_hidden, has_non_linear_flows, opened });
         out.send(Reply::TextMap { generation, map });
     }
 }

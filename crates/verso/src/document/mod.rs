@@ -554,6 +554,44 @@ impl PageMap {
     }
 }
 
+/// Generated pages for a book with no publisher page list: one page per
+/// `chars` characters of its text, so a label is a division on a text
+/// offset and doesn't move with font, size, margins or spacing. The total
+/// counts all of the book's text, notes included, so leaving notes out of
+/// progress can't move it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StablePages {
+    /// Characters of text before a page.
+    pub length: u64,
+    /// Characters per generated page.
+    pub chars: u32,
+}
+
+impl StablePages {
+    /// Total generated pages: `max(1, ceil(length / chars))`.
+    pub fn total(self) -> u64 {
+        let chars = u64::from(self.chars.max(1));
+        (self.length.div_ceil(chars)).max(1)
+    }
+
+    /// The generated page a point at text offset `offset` is on:
+    /// `offset / chars + 1`, clamped to the total.
+    pub fn page_at(self, offset: u64) -> u64 {
+        let chars = u64::from(self.chars.max(1));
+        (offset / chars + 1).min(self.total())
+    }
+
+    /// Point label for a point at `offset`: its generated page.
+    pub fn point_label(self, offset: u64) -> String {
+        self.page_at(offset).to_string()
+    }
+
+    /// Position label for a point at `offset`: `"N / total"`.
+    pub fn position_label(self, offset: u64) -> String {
+        format!("{} / {}", self.page_at(offset), self.total())
+    }
+}
+
 /// Page-number inputs shared by UI that formats page labels.
 #[derive(Clone, Copy)]
 pub struct PageNumbering<'a> {
@@ -563,30 +601,58 @@ pub struct PageNumbering<'a> {
     /// page shows its place in its run. `Hidden::none()` for raw numbers
     /// (highlights and exports).
     pub hidden: &'a Hidden,
+    /// Generated pages for a book with no publisher page list; `None` where
+    /// the text map is unknown, or a picture book keeps screen pages.
+    pub stable: Option<StablePages>,
 }
 
 impl PageNumbering<'_> {
-    /// Screen pages: `Screen` mode, or a book without a page map.
-    fn screen(self) -> bool {
-        self.mode == PageNumbers::Screen || self.map.is_empty()
+    /// Screen pages: `Screen` mode.
+    fn screen_mode(self) -> bool {
+        self.mode == PageNumbers::Screen
     }
 
     /// `PageMap::point_label`, with main screen page numbers (`"[i]"` on a
-    /// hidden page).
-    pub fn point_label(self, screen_page: usize) -> Option<String> {
-        if self.screen() {
+    /// hidden page). A generated page needs the point's text offset; a point
+    /// with none shows no label, as front matter before the first publisher
+    /// page already does.
+    pub fn point_label(self, screen_page: usize, offset: Option<u64>) -> Option<String> {
+        if self.screen_mode() {
             return Some(self.hidden.point_label(screen_page));
         }
-        self.map.point_label(self.mode, screen_page)
+        if !self.map.is_empty() {
+            return self.map.point_label(self.mode, screen_page);
+        }
+        let offset = offset?;
+        if let Some(stable) = self.stable {
+            return Some(stable.point_label(offset));
+        }
+        Some(self.hidden.point_label(screen_page))
     }
 
     /// `PageMap::position_label`, with main screen page numbers and total
-    /// (`"[i / n]"` on a hidden page).
-    pub fn position_label(self, screen_page: usize, screen_pages: usize) -> Option<String> {
-        if self.screen() && screen_pages > 0 {
+    /// (`"[i / n]"` on a hidden page). On the book's last screen page a
+    /// generated label reads the total even before the last generated page
+    /// starts; pass the point's text offset where known.
+    pub fn position_label(self, screen_page: usize, offset: Option<u64>, screen_pages: usize) -> Option<String> {
+        if self.screen_mode() {
+            if screen_pages == 0 {
+                return None;
+            }
             return Some(self.hidden.label(screen_page.min(screen_pages - 1), screen_pages));
         }
-        self.map.position_label(self.mode, screen_page, screen_pages)
+        if !self.map.is_empty() {
+            return self.map.position_label(self.mode, screen_page, screen_pages);
+        }
+        if screen_pages == 0 {
+            return None;
+        }
+        let offset = offset?;
+        if let Some(stable) = self.stable {
+            let at = if screen_page + 1 >= screen_pages { stable.length } else { offset };
+            return Some(stable.position_label(at));
+        }
+        Some(self.hidden.label(screen_page.min(screen_pages - 1), screen_pages))
     }
 }
 

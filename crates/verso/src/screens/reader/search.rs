@@ -397,7 +397,7 @@ impl SearchView {
 
 fn return_label(origin: &Origin, generation: u64, numbering: PageNumbering<'_>, l10n: L10n) -> String {
     if origin.generation == generation
-        && let Some(label) = numbering.point_label(origin.page)
+        && let Some(label) = numbering.point_label(origin.page, None)
     {
         l10n.fmt("search-return-page", &[("page", label.into())])
     } else {
@@ -406,7 +406,7 @@ fn return_label(origin: &Origin, generation: u64, numbering: PageNumbering<'_>, 
 }
 
 fn result_context(chapter: &str, page: usize, stale: bool, numbering: PageNumbering<'_>, l10n: L10n) -> String {
-    if !stale && let Some(label) = numbering.point_label(page) {
+    if !stale && let Some(label) = numbering.point_label(page, None) {
         l10n.fmt("search-result-page", &[("chapter", crate::gfx::isolate_bidi(chapter).into()), ("page", label.into())])
     } else {
         chapter.to_owned()
@@ -1283,9 +1283,18 @@ mod tests {
         let map = PageMap {
             entries: vec![PageMapEntry { label: "12".into(), page: 3 }, PageMapEntry { label: "13".into(), page: 3 }],
         };
-        let screen =
-            PageNumbering { map: &map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
-        let book = PageNumbering { map: &map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
+        let screen = PageNumbering {
+            stable: None,
+            map: &map,
+            mode: PageNumbers::Screen,
+            hidden: crate::reader::hidden::Hidden::none(),
+        };
+        let book = PageNumbering {
+            stable: None,
+            map: &map,
+            mode: PageNumbers::Book,
+            hidden: crate::reader::hidden::Hidden::none(),
+        };
         let l10n = L10n::default();
         assert_eq!(result_context("Chapter 1", 3, false, screen, l10n), "Chapter 1 · page 4");
         assert_eq!(result_context("Chapter 1", 3, false, book, l10n), "Chapter 1 · page 12");

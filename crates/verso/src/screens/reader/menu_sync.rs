@@ -6,14 +6,24 @@
 use super::*;
 
 impl Reader {
+    /// Generated pages for this book: its text length at the configured
+    /// characters per page. None with a publisher page list, before the
+    /// text map arrives, or in a picture book averaging under 100
+    /// characters per screen page, which keeps screen pages.
+    pub(super) fn stable_pages(&self) -> Option<crate::document::StablePages> {
+        if !self.page_map.is_empty() {
+            return None;
+        }
+        stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some())
+    }
     /// Page numbers as the reader shows them: main pages when notes are
     /// left out of progress.
     pub(super) fn page_numbering(&self) -> PageNumbering<'_> {
-        PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: &self.bars.hidden }
+        page_numbering(&self.page_map, &self.bars.hidden, self.settings.page_numbers(), self.stable_pages())
     }
     /// Page numbers for highlights and notes, which keep raw numbers.
     pub(super) fn notes_numbering(&self) -> PageNumbering<'_> {
-        PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: Hidden::none() }
+        notes_numbering(&self.page_map, self.settings.page_numbers(), self.stable_pages())
     }
     pub(super) fn open_contents(&mut self, theme: &Theme) {
         let hide_notes =
@@ -273,22 +283,25 @@ impl Reader {
         self.sync_overlay_rtl();
         let page_numbers_changed = self.settings.page_numbers() != saved.page_numbers();
         self.settings.page_numbers = saved.page_numbers;
-        if page_numbers_changed {
+        let page_chars_changed = self.settings.page_chars() != saved.page_chars();
+        self.settings.page_chars = saved.page_chars;
+        if page_numbers_changed || page_chars_changed {
             match &mut self.overlay {
                 Overlay::Contents(contents) => {
-                    let numbering = PageNumbering {
-                        map: &self.page_map,
-                        mode: self.settings.page_numbers(),
-                        hidden: &self.bars.hidden,
-                    };
+                    let numbering = page_numbering(
+                        &self.page_map,
+                        &self.bars.hidden,
+                        self.settings.page_numbers(),
+                        stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                    );
                     contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
                 }
                 Overlay::Highlights(view) => {
-                    let numbering = PageNumbering {
-                        map: &self.page_map,
-                        mode: self.settings.page_numbers(),
-                        hidden: Hidden::none(),
-                    };
+                    let numbering = notes_numbering(
+                        &self.page_map,
+                        self.settings.page_numbers(),
+                        stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                    );
                     view.refresh_keep(&self.annotations, numbering);
                 }
                 _ => {}
@@ -365,4 +378,38 @@ impl Reader {
             }
         }
     }
+}
+
+/// Generated pages from the bars' text map; None for a PDF, before it
+/// arrives, or in a picture book averaging under 100 characters per screen
+/// page.
+pub(super) fn stable_pages(
+    bars: &BarState,
+    pages: usize,
+    chars: u32,
+    pdf: bool,
+) -> Option<crate::document::StablePages> {
+    if pdf {
+        return None;
+    }
+    let text = bars.text.as_deref().filter(|t| t.length > 0)?;
+    (pages > 0 && text.length / pages as u64 >= 100)
+        .then_some(crate::document::StablePages { length: text.length, chars })
+}
+/// Page numbers from the fields they read, so a site holding `overlay`
+/// mutably can still build them.
+pub(super) fn page_numbering<'a>(
+    map: &'a PageMap,
+    hidden: &'a Hidden,
+    mode: crate::page_layout::PageNumbers,
+    stable: Option<crate::document::StablePages>,
+) -> PageNumbering<'a> {
+    PageNumbering { map, mode, hidden, stable }
+}
+pub(super) fn notes_numbering<'a>(
+    map: &'a PageMap,
+    mode: crate::page_layout::PageNumbers,
+    stable: Option<crate::document::StablePages>,
+) -> PageNumbering<'a> {
+    PageNumbering { map, mode, hidden: Hidden::none(), stable }
 }

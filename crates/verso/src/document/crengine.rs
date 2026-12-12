@@ -1027,6 +1027,11 @@ impl CreDocument {
         self.known_progress = (!position.0.is_empty()).then_some((position, progress));
     }
 
+    /// The position the book opened at, when it has one.
+    pub fn saved_position(&self) -> Option<&Position> {
+        self.known_progress.as_ref().map(|(p, _)| p)
+    }
+
     pub fn position(&mut self) -> Result<Position> {
         Ok(Position(read_string(|buf, len| unsafe { sys::verso_cre_position(self.raw, buf, len) })?))
     }

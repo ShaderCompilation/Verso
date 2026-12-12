@@ -27,6 +27,11 @@ pub struct TextMap {
     pub marked_hidden: Vec<(u64, u64)>,
     /// Whether the engine recorded any non-linear flows for this book.
     pub has_non_linear_flows: bool,
+    /// Text offset of the position the book opened at, by position string:
+    /// the saved page is shown without counting, so its own page has no
+    /// offset until it is counted. Keyed by position, not page, so a reply
+    /// under a relayout's generation still lands.
+    pub opened: std::collections::HashMap<String, u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

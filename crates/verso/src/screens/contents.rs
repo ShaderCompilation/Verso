@@ -123,7 +123,7 @@ impl Contents {
             level = (only + 1..toc.len()).filter(|&i| parent[i] == Some(only)).collect();
         }
 
-        let labels = toc.iter().map(|e| numbering.point_label(e.page)).collect();
+        let labels = toc.iter().map(|e| numbering.point_label(e.page, None)).collect();
         let position = format_position(numbering, current, pages, pages_stale, l10n);
         let mut contents = Self {
             screen,
@@ -163,7 +163,7 @@ impl Contents {
     /// Rebuilds the entry labels and position label for updated page-number
     /// settings, keeping the current fold state and list page.
     pub fn refresh_labels(&mut self, numbering: PageNumbering<'_>, current: usize, pages: usize, pages_stale: bool) {
-        self.labels = self.entries.iter().map(|e| numbering.point_label(e.page)).collect();
+        self.labels = self.entries.iter().map(|e| numbering.point_label(e.page, None)).collect();
         self.position = format_position(numbering, current, pages, pages_stale, self.l10n);
         self.loading = pages == 0;
         self.rebuild();
@@ -432,7 +432,7 @@ fn format_position(
         return String::new();
     }
     numbering
-        .position_label(current, pages)
+        .position_label(current, None, pages)
         .map_or_else(String::new, |label| l10n.fmt("contents-page-position", &[("label", label.into())]))
 }
 
@@ -489,8 +489,12 @@ mod tests {
         }
         let empty = PageMap::default();
         let l10n = L10n::default();
-        let screen_num =
-            PageNumbering { map: &empty, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
+        let screen_num = PageNumbering {
+            stable: None,
+            map: &empty,
+            mode: PageNumbers::Screen,
+            hidden: crate::reader::hidden::Hidden::none(),
+        };
         let mut c = Contents::new(&theme, screen, &toc, screen_num, 54, 200, false, None, None, l10n);
         assert_eq!(c.position, "p. 55 / 200");
         // The root opens by itself, and only the current part shows its chapters.
@@ -544,8 +548,12 @@ mod tests {
             ],
         };
         let short_toc = vec![entry("Cover", 1, 0), entry("Preface", 1, 2), entry("Chapter 1", 1, 7)];
-        let book_num =
-            PageNumbering { map: &map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
+        let book_num = PageNumbering {
+            stable: None,
+            map: &map,
+            mode: PageNumbers::Book,
+            hidden: crate::reader::hidden::Hidden::none(),
+        };
         let c = Contents::new(&theme, screen, &short_toc, book_num, 7, 25, false, None, None, l10n);
         assert_eq!(c.position(), "p. 12–13 / 340");
         assert_eq!(c.row_values(), vec![None, Some("iv"), Some("12")]);
@@ -562,7 +570,12 @@ mod tests {
             &theme,
             screen,
             &short_toc,
-            PageNumbering { map: &map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() },
+            PageNumbering {
+                stable: None,
+                map: &map,
+                mode: PageNumbers::Screen,
+                hidden: crate::reader::hidden::Hidden::none(),
+            },
             7,
             25,
             true,
