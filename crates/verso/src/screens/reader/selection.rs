@@ -138,6 +138,7 @@ impl SelectionState {
             start_rtl: false,
             end_rtl: false,
             context: None,
+            offset: None,
         });
         self.anchor = Some(range);
     }
@@ -410,6 +411,7 @@ mod tests {
             start_rtl: false,
             end_rtl: false,
             context: None,
+            offset: None,
         }
     }
     fn next(commands: &std::sync::mpsc::Receiver<Command>) -> (SelectionRequest, SelectionQuery) {

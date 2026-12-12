@@ -212,9 +212,15 @@ impl Reader {
             return;
         }
         let Some(a) = self.draft(picked.unwrap_or(self.store.settings().highlight)) else { return };
+        let new_offset = self.selection.selected.as_ref().and_then(|s| s.offset);
+        let new_start = a.range.start.0.clone();
         if let Err(message) = self.annotations.add(a) {
             cx.toast(message, None);
             return;
+        }
+        // Keep the selection's offset as a fallback while the text map is pending.
+        if let Some(offset) = new_offset {
+            self.annotations.offsets.insert(new_start, offset);
         }
         if let Some(mark) = picked
             && let Err(e) = self.store.update_settings(|s| s.highlight = mark)
@@ -236,6 +242,11 @@ impl Reader {
             return;
         }
         let Some(a) = self.draft(self.store.settings().highlight) else { return };
+        // Seed the new entry's label offset now: opening the editor clears
+        // the selection it came from.
+        if let Some(offset) = self.selection.selected.as_ref().and_then(|s| s.offset) {
+            self.annotations.offsets.insert(a.range.start.0.clone(), offset);
+        }
         self.open_highlights(None, cx);
         if let Overlay::Highlights(view) = &mut self.overlay {
             view.edit_note(annotations::NoteTarget::New(Box::new(a)), &self.annotations, cx.theme);
@@ -272,11 +283,16 @@ impl Reader {
                     // A removed bookmark's mark goes when the list closes,
                     // which draws the page again.
                     if let Overlay::Highlights(view) = &mut self.overlay {
-                        let numbering = PageNumbering {
-                            map: &self.page_map,
-                            mode: self.settings.page_numbers(),
-                            hidden: Hidden::none(),
-                        };
+                        let numbering = notes_numbering(
+                            &self.page_map,
+                            self.settings.page_numbers(),
+                            stable_pages(
+                                &self.bars,
+                                self.bars.stable_screen,
+                                self.settings.page_chars(),
+                                self.pdf.is_some(),
+                            ),
+                        );
                         view.after_remove(&self.annotations, numbering, cx.theme);
                     }
                 }
@@ -304,11 +320,16 @@ impl Reader {
                     }
                     annotations::NoteTarget::Existing(i) => self.annotations.set_note(i, note).map(|_| {
                         if let Overlay::Highlights(view) = &mut self.overlay {
-                            let numbering = PageNumbering {
-                                map: &self.page_map,
-                                mode: self.settings.page_numbers(),
-                                hidden: Hidden::none(),
-                            };
+                            let numbering = notes_numbering(
+                                &self.page_map,
+                                self.settings.page_numbers(),
+                                stable_pages(
+                                    &self.bars,
+                                    self.bars.stable_screen,
+                                    self.settings.page_chars(),
+                                    self.pdf.is_some(),
+                                ),
+                            );
                             view.refresh_keep(&self.annotations, numbering);
                             view.close_note(cx.theme);
                         }
@@ -321,11 +342,16 @@ impl Reader {
             Event::DeleteNote(i) => match self.annotations.set_note(i, None) {
                 Ok(_) => {
                     if let Overlay::Highlights(view) = &mut self.overlay {
-                        let numbering = PageNumbering {
-                            map: &self.page_map,
-                            mode: self.settings.page_numbers(),
-                            hidden: Hidden::none(),
-                        };
+                        let numbering = notes_numbering(
+                            &self.page_map,
+                            self.settings.page_numbers(),
+                            stable_pages(
+                                &self.bars,
+                                self.bars.stable_screen,
+                                self.settings.page_chars(),
+                                self.pdf.is_some(),
+                            ),
+                        );
                         view.refresh_keep(&self.annotations, numbering);
                         view.detail(i);
                     }
@@ -353,11 +379,16 @@ impl Reader {
                             cx.toast(cx.l10n.t("reader-highlight-style-error"), None);
                         }
                         if let Overlay::Highlights(view) = &mut self.overlay {
-                            let numbering = PageNumbering {
-                                map: &self.page_map,
-                                mode: self.settings.page_numbers(),
-                                hidden: Hidden::none(),
-                            };
+                            let numbering = notes_numbering(
+                                &self.page_map,
+                                self.settings.page_numbers(),
+                                stable_pages(
+                                    &self.bars,
+                                    self.bars.stable_screen,
+                                    self.settings.page_chars(),
+                                    self.pdf.is_some(),
+                                ),
+                            );
                             view.refresh_keep(&self.annotations, numbering);
                         }
                     }

@@ -2,7 +2,7 @@
 //! Hand-written: the interface is small. See that header for what each
 //! function does. Use crengine from one thread at a time.
 
-use std::os::raw::{c_char, c_int};
+use std::os::raw::{c_char, c_int, c_longlong};
 
 // `verso_cre_selection_text` fields.
 pub const VERSO_CRE_SELECTION_START: c_int = 0;
@@ -24,6 +24,7 @@ pub const VERSO_CRE_HIT_BEFORE: c_int = 2;
 pub const VERSO_CRE_HIT_MATCH: c_int = 3;
 pub const VERSO_CRE_HIT_AFTER: c_int = 4;
 pub const VERSO_CRE_HIT_PAGE: c_int = 5;
+pub const VERSO_CRE_HIT_OFFSET: c_int = 6;
 
 // `verso_cre_toc_entry` fields.
 pub const VERSO_CRE_TOC_NAME: c_int = 0;
@@ -118,8 +119,20 @@ unsafe extern "C" {
     pub fn verso_cre_annotation_clear(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_annotation_check(doc: *mut VersoCreDoc, start: *const c_char, end: *const c_char) -> c_int;
     pub fn verso_cre_annotation_checked_text(doc: *mut VersoCreDoc, buf: *mut c_char, len: c_int) -> c_int;
-    pub fn verso_cre_annotation_keep(doc: *mut VersoCreDoc, id: c_int, painted: c_int, last: *mut c_int) -> c_int;
-    pub fn verso_cre_annotation_kept(doc: *mut VersoCreDoc, index: c_int, page: *mut c_int, last: *mut c_int) -> c_int;
+    pub fn verso_cre_annotation_keep(
+        doc: *mut VersoCreDoc,
+        id: c_int,
+        painted: c_int,
+        last: *mut c_int,
+        offset: *mut c_longlong,
+    ) -> c_int;
+    pub fn verso_cre_annotation_kept(
+        doc: *mut VersoCreDoc,
+        index: c_int,
+        page: *mut c_int,
+        last: *mut c_int,
+        offset: *mut c_longlong,
+    ) -> c_int;
     pub fn verso_cre_annotation_finish(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_annotation_order(doc: *mut VersoCreDoc, index: c_int) -> c_int;
     pub fn verso_cre_annotation_page(
@@ -132,8 +145,10 @@ unsafe extern "C" {
     pub fn verso_cre_annotation_geometry(doc: *mut VersoCreDoc, page: c_int, kept: c_int) -> c_int;
     pub fn verso_cre_page_opening(doc: *mut VersoCreDoc, start: *const c_char, max_chars: c_int) -> c_int;
     pub fn verso_cre_page_opening_text(doc: *mut VersoCreDoc, field: c_int, buf: *mut c_char, len: c_int) -> c_int;
+    pub fn verso_cre_page_opening_offset(doc: *mut VersoCreDoc) -> c_longlong;
     pub fn verso_cre_bookmark_check(doc: *mut VersoCreDoc, start: *const c_char, end: *const c_char) -> c_int;
     pub fn verso_cre_selection_text(doc: *mut VersoCreDoc, field: c_int, buf: *mut c_char, len: c_int) -> c_int;
+    pub fn verso_cre_selection_offset(doc: *mut VersoCreDoc) -> c_longlong;
     pub fn verso_cre_selection_context(doc: *mut VersoCreDoc, anchor: *mut c_int, spaced: *mut c_int) -> c_int;
     pub fn verso_cre_selection_unit(
         doc: *mut VersoCreDoc,

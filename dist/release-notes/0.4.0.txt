@@ -2,6 +2,11 @@ Verso 0.4.0, with experimental Kobo support, proper right-to-left reading,
 and notes that can stay out of your reading progress.
 
 ## New
+- Book page in a book without a page list now shows generated pages:
+  one page per Settings → Reading → Pages → Characters per page
+  characters, so the number stays the same when font settings change.
+  With Page numbers set to Book pages, Contents, the Reader Menu, search
+  results and notes use the same numbers in such books.
 - Experimental Kobo support: Verso now has a Kobo build alongside the
   Kindle one, for supported Kobo e-readers. It is in the same release;
   see the install guide for the Kobo files.

@@ -43,11 +43,16 @@ impl Reader {
                         self.prefetch();
                     }
                     if let Overlay::Highlights(view) = &mut self.overlay {
-                        let numbering = PageNumbering {
-                            map: &self.page_map,
-                            mode: self.settings.page_numbers(),
-                            hidden: Hidden::none(),
-                        };
+                        let numbering = notes_numbering(
+                            &self.page_map,
+                            self.settings.page_numbers(),
+                            stable_pages(
+                                &self.bars,
+                                self.bars.stable_screen,
+                                self.settings.page_chars(),
+                                self.pdf.is_some(),
+                            ),
+                        );
                         view.records_removed(&removed, cx.theme);
                         view.refresh_keep(&self.annotations, numbering);
                     }
@@ -176,11 +181,16 @@ impl Reader {
                     self.open_contents(cx.theme);
                     cx.redraw();
                 } else if let Overlay::Highlights(view) = &mut self.overlay {
-                    let numbering = PageNumbering {
-                        map: &self.page_map,
-                        mode: self.settings.page_numbers(),
-                        hidden: Hidden::none(),
-                    };
+                    let numbering = notes_numbering(
+                        &self.page_map,
+                        self.settings.page_numbers(),
+                        stable_pages(
+                            &self.bars,
+                            self.bars.stable_screen,
+                            self.settings.page_chars(),
+                            self.pdf.is_some(),
+                        ),
+                    );
                     view.refresh_keep(&self.annotations, numbering);
                     cx.redraw();
                 } else if matches!(self.overlay, Overlay::Menu(_)) {
@@ -199,21 +209,67 @@ impl Reader {
                 cx.redraw();
             }
             Reply::TextMap { generation, map } if generation >= self.bars.opened => {
+                self.annotations.offsets = map.annotations.clone();
                 self.bars.text = Some(map);
+                self.latch_stable_screen();
                 self.bars.ticks = None;
                 self.rebuild_hidden();
+                let shown_off = self.shown_offset();
                 if matches!(self.overlay, Overlay::Contents(_))
                     && self.bars.text.as_ref().is_some_and(|t| t.has_non_linear_flows)
                 {
                     self.open_contents(cx.theme);
+                    cx.redraw();
+                } else if let Overlay::Highlights(view) = &mut self.overlay {
+                    // Entries resolved before the offsets were collected
+                    // take their generated labels from the map now.
+                    let numbering = notes_numbering(
+                        &self.page_map,
+                        self.settings.page_numbers(),
+                        stable_pages(
+                            &self.bars,
+                            self.bars.stable_screen,
+                            self.settings.page_chars(),
+                            self.pdf.is_some(),
+                        ),
+                    );
+                    view.refresh_keep(&self.annotations, numbering);
+                    cx.redraw();
+                } else if let Overlay::Contents(contents) = &mut self.overlay {
+                    // Generated pages may label the entries now.
+                    let numbering = page_numbering(
+                        &self.page_map,
+                        &self.bars.hidden,
+                        self.settings.page_numbers(),
+                        stable_pages(
+                            &self.bars,
+                            self.bars.stable_screen,
+                            self.settings.page_chars(),
+                            self.pdf.is_some(),
+                        ),
+                    );
+                    contents.refresh_labels(
+                        numbering,
+                        self.bars.text.as_deref(),
+                        shown_off,
+                        self.target,
+                        self.pages,
+                        self.bars.pages_stale,
+                    );
+                }
+                if matches!(self.overlay, Overlay::Contents(_) | Overlay::Menu(_))
+                    && self.page_map.is_empty()
+                    && self.settings.page_numbers() == crate::page_layout::PageNumbers::Book
+                {
                     cx.redraw();
                 }
                 let has_hidden = !self.bars.hidden.is_empty();
                 if has_hidden {
                     self.save_pending = true;
                 }
-                // Time left, ticks and (with hidden ranges) percentage can now show;
-                // the first page is often up already.
+                // Time left, ticks, a generated Book page and (with hidden
+                // ranges) percentage can now show; the first page is often
+                // up already.
                 let layout = &self.settings.page_layout;
                 let uses = |bar: &crate::page_layout::Bar| {
                     bar.on
@@ -225,9 +281,16 @@ impl Reader {
                             ) || (has_hidden && *i == crate::page_layout::BarItem::Percent)
                         })
                 };
+                // The bar redraws on the map's arrival whenever it would
+                // change: from blank while waiting to generated pages, or
+                // to screen pages for a book with no text.
+                let generated_bar = self.page_map.is_empty()
+                    && self.pdf.is_none()
+                    && self.settings.page_layout.shows(crate::page_layout::BarItem::BookPage);
                 let bars_need = uses(&layout.top)
                     || uses(&layout.bottom)
                     || layout.progress != crate::page_layout::ProgressLine::Off
+                    || generated_bar
                     || (has_hidden && matches!(self.overlay, Overlay::Menu(_)));
                 if self.shown.is_some() && bars_need {
                     cx.redraw();
@@ -410,6 +473,8 @@ impl Reader {
             // The latest layout asked for, in full.
             self.layout.landed(true);
             self.bars.pages_stale = false;
+        } else {
+            self.bars.label_anchor = None;
         }
         // A page turn rather than a jump (links, Contents, Back), however
         // many pages a quick run of turns skipped.
@@ -556,10 +621,22 @@ impl Reader {
             menu.progress.value = self.bars.hidden.main_index(page.number, self.pages) as f32;
             menu.progress.max = self.bars.hidden.main_total(self.pages).saturating_sub(1) as f32;
         }
+        let shown_off = self.shown_offset();
         if layout_changed && let Overlay::Contents(contents) = &mut self.overlay {
-            let numbering =
-                PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: &self.bars.hidden };
-            contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
+            let numbering = page_numbering(
+                &self.page_map,
+                &self.bars.hidden,
+                self.settings.page_numbers(),
+                stable_pages(&self.bars, self.bars.stable_screen, self.settings.page_chars(), self.pdf.is_some()),
+            );
+            contents.refresh_labels(
+                numbering,
+                self.bars.text.as_deref(),
+                shown_off,
+                self.target,
+                self.pages,
+                self.bars.pages_stale,
+            );
         }
         if layout_changed && let Some(position) = self.pending_position.take() {
             self.jump_position(None, position, cx);
@@ -594,6 +671,20 @@ impl Reader {
     /// Sends the layout for the current settings at the anchor; the caller
     /// sets `layout`.
     pub(super) fn send_layout(&mut self, preview: bool) {
+        // A new page top may fall on the other side of a generated page
+        // boundary. Pin only the label, leaving progress and timing alone.
+        if self.bars.label_anchor.is_none()
+            && self.pdf.is_none()
+            && self.page_map.is_empty()
+            && let Some(page) = &self.shown
+        {
+            let offset = if page.number + 1 == self.pages {
+                self.bars.text.as_ref().map(|t| t.length).or(page.offset)
+            } else {
+                page.offset
+            };
+            self.bars.label_anchor = Some((page.position.clone(), offset));
+        }
         if !preview {
             self.language.pending_shaping_relayout = false;
         }

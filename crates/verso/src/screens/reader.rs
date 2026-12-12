@@ -64,6 +64,7 @@ use book_language::BookLanguage;
 use end::{EndEvent, EndSheet};
 use image_viewer::ImageViewer;
 use layout::{LayoutEvent, LayoutView};
+use menu_sync::{notes_numbering, page_numbering, stable_pages};
 use search::{Origin, SearchBar, SearchView, Session};
 use selection::SelectionState;
 use std::rc::Rc;
@@ -251,6 +252,11 @@ struct BarState {
     /// The generation the book was opened with; its text map carries it.
     opened: u64,
     text: Option<Arc<TextMap>>,
+    /// Picture-book keep-screen-pages decision made when this open's text map arrived; None until then. Later page counts don't re-evaluate it.
+    stable_screen: Option<bool>,
+    /// The place whose generated number survives reflow until navigation.
+    /// A reopened page may still be waiting for its offset in the text map.
+    label_anchor: Option<(Position, Option<u64>)>,
     /// Active hidden character ranges for main progress, ticks and time left,
     /// and hidden pages for main page numbers.
     hidden: reader::hidden::Hidden,
@@ -284,6 +290,11 @@ struct BarState {
     pages_stale: bool,
 }
 impl BarState {
+    fn anchor_offset(&self) -> Option<u64> {
+        let (position, offset) = self.label_anchor.as_ref()?;
+        offset.or_else(|| self.text.as_ref()?.opened.get(&position.0).copied())
+    }
+
     /// Main progress for `page` in basis points (`0..=10_000`), or its raw
     /// progress while no hidden ranges apply.
     pub(super) fn progress(&self, page: &Page) -> u32 {
@@ -575,10 +586,12 @@ impl Reader {
     /// the text map is known) the entry has no place in the text.
     pub(super) fn set_section_hidden(&mut self, section: &HiddenSection, hide: bool) -> bool {
         let listed = self.hidden_sections.contains(section);
+        // A length-0 map (a book with no text) resolves nothing, like one
+        // that hasn't arrived yet.
         let resolves = || {
             !section.position.is_empty()
                 && self.toc.iter().any(|e| e.position.0 == section.position && e.level == section.level)
-                && self.bars.text.as_ref().is_none_or(|t| t.starts.contains_key(&section.position))
+                && self.bars.text.as_ref().is_none_or(|t| t.length == 0 || t.starts.contains_key(&section.position))
         };
         if listed == hide || (hide && !resolves()) {
             return false;
@@ -605,7 +618,9 @@ impl Reader {
     /// open Contents and asks for the pages turns now land on.
     pub(super) fn rebuild_hidden(&mut self) {
         use reader::hidden::{manual_sections, marked_pages};
-        let text = self.bars.text.as_deref();
+        // A book with no text gets a length-0 map; it resolves nothing, like
+        // a map that hasn't arrived.
+        let text = self.bars.text.as_deref().filter(|t| t.length > 0);
         // A PDF has no text offsets to leave an entry out by.
         let manual = if self.pdf.is_none() {
             manual_sections(&self.hidden_sections, &self.toc, text, &self.bars.starts, self.pages)
@@ -632,13 +647,22 @@ impl Reader {
             self.bars.ticks = None;
             // Skipping turns land elsewhere now.
             self.prefetch_settled();
+            let shown_off = self.shown_offset();
             if let Overlay::Contents(contents) = &mut self.overlay {
-                let numbering = PageNumbering {
-                    map: &self.page_map,
-                    mode: self.settings.page_numbers(),
-                    hidden: &self.bars.hidden,
-                };
-                contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
+                let numbering = page_numbering(
+                    &self.page_map,
+                    &self.bars.hidden,
+                    self.settings.page_numbers(),
+                    stable_pages(&self.bars, self.bars.stable_screen, self.settings.page_chars(), self.pdf.is_some()),
+                );
+                contents.refresh_labels(
+                    numbering,
+                    self.bars.text.as_deref(),
+                    shown_off,
+                    self.target,
+                    self.pages,
+                    self.bars.pages_stale,
+                );
             }
         }
     }

@@ -6,6 +6,12 @@
 //! across runs); `thread` serializes all engine work on `verso-book`;
 //! `prelayout` runs an interruptible child process at idle to warm `.cr3`
 //! layouts in crengine's disk cache.
+//!
+//! Page labels resolve through `PageNumbering`, built in one place
+//! (`Reader::page_numbering` / `notes_numbering`): publisher page list
+//! first, then generated pages (`StablePages`: one page per N characters,
+//! a division on text offsets, so no labels move with the layout), then
+//! screen pages. A point with no known offset shows no generated label.
 
 mod crengine;
 pub mod pdf;
@@ -315,6 +321,9 @@ pub struct TextRange {
 pub struct Opening {
     pub range: TextRange,
     pub text: String,
+    /// Characters of text before the start, for generated page labels.
+    /// None until the book's text offsets have been collected, and for PDFs.
+    pub offset: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -334,6 +343,10 @@ pub struct Selection {
     /// unit, for dictionary lookup to find a longer match; `None` for other
     /// queries and documents without it.
     pub context: Option<LookupContext>,
+    /// Characters of text before the selection's start, for generated page
+    /// labels on a new highlight. None until the book's text offsets have
+    /// been collected, and for PDFs.
+    pub offset: Option<u64>,
 }
 
 /// The units around a long-pressed word, in reading order within its
@@ -413,6 +426,10 @@ pub struct SearchHit {
     /// A PDF hit's rectangles on its page, in points (`[x0, y0, x1, y1]`,
     /// one per line it spans). Empty for books.
     pub boxes: Vec<[f32; 4]>,
+    /// Characters of text before the match, for generated page labels.
+    /// None until the book's text offsets have been collected, and for
+    /// PDFs.
+    pub offset: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -554,6 +571,62 @@ impl PageMap {
     }
 }
 
+/// Generated pages for a book with no publisher page list: one page per
+/// `chars` characters of its text, so a label is a division on a text
+/// offset and doesn't move with font, size, margins or spacing. The total
+/// counts all of the book's text, notes included, so leaving notes out of
+/// progress can't move it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StablePages {
+    /// Characters of text before a page.
+    pub length: u64,
+    /// Characters per generated page.
+    pub chars: u32,
+}
+
+impl StablePages {
+    /// Total generated pages: `max(1, ceil(length / chars))`.
+    pub fn total(self) -> u64 {
+        let chars = u64::from(self.chars.max(1));
+        (self.length.div_ceil(chars)).max(1)
+    }
+
+    /// The generated page a point at text offset `offset` is on:
+    /// `offset / chars + 1`, clamped to the total.
+    pub fn page_at(self, offset: u64) -> u64 {
+        let chars = u64::from(self.chars.max(1));
+        (offset / chars + 1).min(self.total())
+    }
+
+    /// Point label for a point at `offset`: its generated page.
+    pub fn point_label(self, offset: u64) -> String {
+        self.page_at(offset).to_string()
+    }
+
+    /// Position label for a screen page starting at `offset`: `"N / total"`.
+    /// The book's last screen page (`last`) reads the total even before the
+    /// last generated page starts.
+    pub fn position_label(self, offset: u64, last: bool) -> String {
+        let total = self.total();
+        format!("{} / {total}", if last { total } else { self.page_at(offset) })
+    }
+}
+
+/// Whether a book with no publisher page list gets generated pages, screen
+/// pages, or neither yet. While the text map is unknown the book may still
+/// turn out to have generated pages, so labels wait blank instead of
+/// showing screen pages and then flipping when the map arrives.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GeneratedPages {
+    /// Screen pages: a PDF, a book with no text, or a picture book.
+    #[default]
+    Screen,
+    /// The text map hasn't arrived yet.
+    Waiting,
+    /// Generated pages from the book's text length.
+    Generated(StablePages),
+}
+
 /// Page-number inputs shared by UI that formats page labels.
 #[derive(Clone, Copy)]
 pub struct PageNumbering<'a> {
@@ -563,30 +636,63 @@ pub struct PageNumbering<'a> {
     /// page shows its place in its run. `Hidden::none()` for raw numbers
     /// (highlights and exports).
     pub hidden: &'a Hidden,
+    /// Generated pages for a book with no publisher page list: screen
+    /// pages, the text map still to come, or generated pages.
+    pub stable: GeneratedPages,
 }
 
 impl PageNumbering<'_> {
-    /// Screen pages: `Screen` mode, or a book without a page map.
-    fn screen(self) -> bool {
-        self.mode == PageNumbers::Screen || self.map.is_empty()
+    pub fn uses_generated(self) -> bool {
+        self.mode == PageNumbers::Book && self.map.is_empty() && matches!(self.stable, GeneratedPages::Generated(_))
+    }
+
+    /// Screen pages: `Screen` mode.
+    fn screen_mode(self) -> bool {
+        self.mode == PageNumbers::Screen
     }
 
     /// `PageMap::point_label`, with main screen page numbers (`"[i]"` on a
-    /// hidden page).
-    pub fn point_label(self, screen_page: usize) -> Option<String> {
-        if self.screen() {
+    /// hidden page). A generated page needs the point's text offset; a point
+    /// with none shows no label, as front matter before the first publisher
+    /// page already does. While the text map is outstanding there is no
+    /// label either; screen pages show where generated pages don't apply
+    /// (a PDF, a picture book, a book with no text), offset or not.
+    pub fn point_label(self, screen_page: usize, offset: Option<u64>) -> Option<String> {
+        if self.screen_mode() {
             return Some(self.hidden.point_label(screen_page));
         }
-        self.map.point_label(self.mode, screen_page)
+        if !self.map.is_empty() {
+            return self.map.point_label(self.mode, screen_page);
+        }
+        match self.stable {
+            GeneratedPages::Screen => Some(self.hidden.point_label(screen_page)),
+            GeneratedPages::Waiting => None,
+            GeneratedPages::Generated(stable) => Some(stable.point_label(offset?)),
+        }
     }
 
     /// `PageMap::position_label`, with main screen page numbers and total
-    /// (`"[i / n]"` on a hidden page).
-    pub fn position_label(self, screen_page: usize, screen_pages: usize) -> Option<String> {
-        if self.screen() && screen_pages > 0 {
+    /// (`"[i / n]"` on a hidden page). On the book's last screen page a
+    /// generated label reads the total even before the last generated page
+    /// starts; pass the point's text offset where known.
+    pub fn position_label(self, screen_page: usize, offset: Option<u64>, screen_pages: usize) -> Option<String> {
+        if self.screen_mode() {
+            if screen_pages == 0 {
+                return None;
+            }
             return Some(self.hidden.label(screen_page.min(screen_pages - 1), screen_pages));
         }
-        self.map.position_label(self.mode, screen_page, screen_pages)
+        if !self.map.is_empty() {
+            return self.map.position_label(self.mode, screen_page, screen_pages);
+        }
+        if screen_pages == 0 {
+            return None;
+        }
+        match self.stable {
+            GeneratedPages::Screen => Some(self.hidden.label(screen_page.min(screen_pages - 1), screen_pages)),
+            GeneratedPages::Waiting => None,
+            GeneratedPages::Generated(stable) => Some(stable.position_label(offset?, screen_page + 1 >= screen_pages)),
+        }
     }
 }
 
@@ -687,7 +793,9 @@ pub trait Document {
     fn page_info(&mut self) -> Result<PageInfo>;
     fn go_to_position(&mut self, position: &Position) -> Result<()>;
     /// Text offsets of `positions` (e.g. chapter starts) and the book's
-    /// text length. None when the book has no text.
+    /// text length — 0 for a book with no text, sent all the same so the
+    /// empty book is told apart from one whose map hasn't arrived. None
+    /// where offsets don't apply (e.g. PDF); such a book never gets a map.
     fn text_offsets(&mut self, positions: &[Position]) -> Option<(Vec<Option<u64>>, u64)>;
     /// Merged, sorted `[start, end)` character-offset ranges of marked
     /// non-linear blocks (footnotes, endnotes, `linear="no"` spine items).

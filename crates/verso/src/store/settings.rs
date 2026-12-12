@@ -20,6 +20,11 @@ pub struct Settings {
     /// read through `Settings::page_numbers()`.
     #[serde(default)]
     pub page_numbers: Option<PageNumbers>,
+    /// Characters per generated page in a book without publisher page
+    /// numbers. Missing in a saved file reads as `None`, which
+    /// `Settings::page_chars()` reads as the default; read through it.
+    #[serde(default)]
+    pub page_chars: Option<u32>,
     /// The old progress-footer toggle, read once to migrate into
     /// `page_layout` and never written again.
     #[serde(rename = "footer", skip_serializing)]
@@ -265,6 +270,7 @@ impl Default for Settings {
             typography: Typography::default(),
             page_layout: PageLayout::default(),
             page_numbers: Some(PageNumbers::Screen),
+            page_chars: None,
             legacy_footer: None,
             library_folder: None,
             library_folders: None,
@@ -338,6 +344,11 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    /// Default generated-page size in characters, about a paperback page.
+    pub const PAGE_CHARS_DEFAULT: u32 = 1_800;
+    pub const PAGE_CHARS_MIN: u32 = 500;
+    pub const PAGE_CHARS_MAX: u32 = 5_000;
+    pub const PAGE_CHARS_STEP: u32 = 100;
     /// Shows the interface in `code` and adds that language's keyboard
     /// layout when Verso has one. Never removes a layout.
     pub fn set_language(&mut self, code: &str) {
@@ -349,6 +360,12 @@ impl Settings {
     /// Which page numbering the reader uses outside the page bars.
     pub fn page_numbers(&self) -> PageNumbers {
         self.page_numbers.unwrap_or(PageNumbers::Screen)
+    }
+    /// Characters per generated page in a book without publisher page
+    /// numbers, clamped to [`Settings::PAGE_CHARS_MIN`]..=[`Settings::PAGE_CHARS_MAX`].
+    pub fn page_chars(&self) -> u32 {
+        self.page_chars
+            .map_or(Settings::PAGE_CHARS_DEFAULT, |c| c.clamp(Settings::PAGE_CHARS_MIN, Settings::PAGE_CHARS_MAX))
     }
     /// Which `.txt` files the library lists.
     pub fn text_files(&self) -> TextFiles {
@@ -369,6 +386,9 @@ impl Settings {
             } else {
                 PageNumbers::Screen
             });
+        }
+        if let Some(chars) = self.page_chars {
+            self.page_chars = Some(chars.clamp(Self::PAGE_CHARS_MIN, Self::PAGE_CHARS_MAX));
         }
         self.typography.normalize();
         if !FolderPreview::OFFERED.contains(&self.folder_preview) {
@@ -896,6 +916,7 @@ mod tests {
             "language",
             "hostname",
             "page_numbers",
+            "page_chars",
             "footer",
             "daily_goal_kind",
             "daily_reading_goal_pages",
@@ -925,6 +946,7 @@ mod tests {
                 "typography",
                 "page_layout",
                 "page_numbers",
+                "page_chars",
                 "library_folder",
                 "library_folders",
                 "page_flash",

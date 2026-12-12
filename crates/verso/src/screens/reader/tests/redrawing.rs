@@ -361,7 +361,7 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
         note: None,
         provenance: None,
     }];
-    let on = |page, last| vec![crate::document::thread::Resolved { index: 0, page: Some(page), last }];
+    let on = |page, last| vec![crate::document::thread::Resolved { index: 0, page: Some(page), last, offset: None }];
     assert!(!resolve(&mut r, on(1, 1), 2));
     assert_eq!(rendered(), vec![1]);
     assert!(!r.annotations.paint_pending, "the shown page is still right");
@@ -617,6 +617,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
         start_rtl: false,
         end_rtl: false,
         context: None,
+        offset: None,
     });
     r.cache.insert(test_page(1, 4), (3, 0));
     let _: Vec<_> = commands.try_iter().collect();

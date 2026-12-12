@@ -18,6 +18,7 @@ mod redrawing;
 mod searching;
 mod selecting;
 mod server_sync;
+mod stable_pages;
 mod text_settings;
 
 fn with_bars(top: bool, bottom: bool) -> Settings {

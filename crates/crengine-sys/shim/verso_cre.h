@@ -69,6 +69,9 @@ enum {
  * 3=endpoint bits (start visible=1, end visible=2, start character laid out
  * right to left=4, end's last character right to left=8), 4=start page. */
 int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len);
+/* The last selection's start text offset, or -1 until the text offsets are
+ * collected (a select never collects them itself). */
+long long verso_cre_selection_offset(VersoCreDoc *doc);
 /* A word select's (0) lookup context: the selected unit and those beside it
  * in its paragraph, in reading order. Units are grapheme clusters in scripts
  * written without spaces (Han, kana, Thai, Lao, Khmer, Myanmar), where the
@@ -145,9 +148,12 @@ enum {
     VERSO_CRE_HIT_MATCH = 3,
     VERSO_CRE_HIT_AFTER = 4,
     VERSO_CRE_HIT_PAGE = 5,
+    VERSO_CRE_HIT_OFFSET = 6,
 };
 /* Hit fields: 0=start, 1=exclusive end, 2=text before, 3=match, 4=text after
- * (UTF-8, returns full length), 5=page number (returned directly). */
+ * (UTF-8, returns full length), 5=page number and 6=text offset, both
+ * returned directly; the offset is -1 until the text offsets are collected
+ * (search never collects them itself). */
 int verso_cre_search_hit(VersoCreDoc *doc, int index, int field, char *buf, int len);
 
 /* Where crengine's error messages go, instead of stderr. Call before
@@ -356,16 +362,19 @@ int verso_cre_annotation_check(VersoCreDoc *doc, const char *start, const char *
 int verso_cre_annotation_checked_text(VersoCreDoc *doc, char *buf, int len);
 // Adds the last checked range as annotation `id`; returns its page, or -1.
 // `last` (may be NULL) gets the page a painted range ends on, else the same page.
+// Optional offset gets the checked start, or -1 before the text map walk.
 // Unpainted entries (page bookmarks) count for reading order only:
 // verso_cre_annotation_page never lists them.
-int verso_cre_annotation_keep(VersoCreDoc *doc, int id, int painted, int *last);
+int verso_cre_annotation_keep(VersoCreDoc *doc, int id, int painted, int *last, long long *offset);
 int verso_cre_annotation_finish(VersoCreDoc *doc);
 int verso_cre_annotation_order(VersoCreDoc *doc, int index);
 // The `index`-th finished annotation in reading order: returns its id (-1
 // past the end) and its pages in the current layout, as
-// verso_cre_annotation_keep reports them. Kept ranges are DOM positions, so
-// they stay valid across relayouts of the same open book.
-int verso_cre_annotation_kept(VersoCreDoc *doc, int index, int *page, int *last);
+// verso_cre_annotation_keep reports them. `offset` (may be NULL) gets its
+// start text offset, -1 until the text offsets are collected. Kept ranges
+// are DOM positions, so they stay valid across relayouts of the same open
+// book.
+int verso_cre_annotation_kept(VersoCreDoc *doc, int index, int *page, int *last, long long *offset);
 // The painted annotations on `page`: their ids, and in `kept` (may be
 // NULL) their indexes for verso_cre_annotation_geometry. Returns the count;
 // copies at most capacity.
@@ -391,6 +400,9 @@ enum {
 };
 /* The last opening's field 0 = start, 1 = end, 2 = text; full UTF-8 length. */
 int verso_cre_page_opening_text(VersoCreDoc *doc, int field, char *buf, int len);
+/* The last opening's start text offset, or -1 until the text offsets are
+ * collected. */
+long long verso_cre_page_opening_offset(VersoCreDoc *doc);
 /* Checks a saved bookmark like verso_cre_annotation_check: the start must still
  * exist; a non-empty end must be a text position after it. An empty end checks
  * only the start, and the checked text is empty. Returns the checked text's

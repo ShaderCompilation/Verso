@@ -158,18 +158,63 @@ fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
     // With notes left out, screen pages count main pages, and a hidden page
     // shows its place in its run; publisher labels stay the book's.
     let hidden = Hidden::default().with_pages(25, std::iter::once(3..6));
-    let screen = PageNumbering { map: &map, mode: PageNumbers::Screen, hidden: &hidden };
+    let screen =
+        PageNumbering { map: &map, mode: PageNumbers::Screen, hidden: &hidden, stable: GeneratedPages::Screen };
     assert_eq!(
-        (screen.point_label(7).as_deref(), screen.position_label(7, 25).as_deref()),
+        (screen.point_label(7, None).as_deref(), screen.position_label(7, None, 25).as_deref()),
         (Some("5"), Some("5 / 22"))
     );
     assert_eq!(
-        (screen.point_label(4).as_deref(), screen.position_label(4, 25).as_deref()),
+        (screen.point_label(4, None).as_deref(), screen.position_label(4, None, 25).as_deref()),
         (Some("[2]"), Some("[2 / 3]"))
     );
     let book = PageNumbering { mode: PageNumbers::Book, ..screen };
-    assert_eq!(book.point_label(7).as_deref(), Some("12"));
-    assert_eq!(PageNumbering { map: &empty, ..book }.point_label(4).as_deref(), Some("[2]"));
+    assert_eq!(book.point_label(7, None).as_deref(), Some("12"));
+    // No publisher map and no generated pages (a PDF, a picture book, a book
+    // with no text): screen pages, with or without an offset.
+    assert_eq!(PageNumbering { map: &empty, ..book }.point_label(4, None).as_deref(), Some("[2]"));
+    assert_eq!(PageNumbering { map: &empty, ..book }.position_label(7, None, 25).as_deref(), Some("5 / 22"));
+    // While the text map is outstanding the labels wait blank.
+    let waiting = PageNumbering { stable: GeneratedPages::Waiting, ..book };
+    assert_eq!(PageNumbering { map: &empty, ..waiting }.point_label(4, Some(0)), None);
+    assert_eq!(PageNumbering { map: &empty, ..waiting }.position_label(7, Some(0), 25), None);
+    // Generated pages (no publisher list): the total rounds up, a point's
+    // page clamps to it, and only the book's last screen page is forced to
+    // the total — a page before the notes isn't, even at the same offset.
+    let stable = StablePages { length: 10_001, chars: 1_800 };
+    assert_eq!(stable.total(), 6, "ceil(10_001 / 1_800)");
+    assert_eq!((stable.page_at(0), stable.page_at(1_799), stable.page_at(1_800)), (1, 1, 2));
+    assert_eq!(stable.page_at(10_001), 6, "clamped to the total");
+    assert_eq!(stable.page_at(u64::MAX), 6);
+    assert_eq!(StablePages { length: 3_600, chars: 1_800 }.total(), 2, "exact multiple");
+    assert_eq!(StablePages { length: 1, chars: 1_800 }.total(), 1);
+    let generated = PageNumbering {
+        map: &empty,
+        mode: PageNumbers::Book,
+        hidden: Hidden::none(),
+        stable: GeneratedPages::Generated(stable),
+    };
+    assert_eq!(generated.point_label(0, Some(0)).as_deref(), Some("1"));
+    assert_eq!(generated.position_label(0, Some(0), 8).as_deref(), Some("1 / 6"));
+    assert_eq!(
+        generated.position_label(6, Some(9_000), 8).as_deref(),
+        Some("6 / 6"),
+        "page 6 of 8 at offset 9 000 reads 6"
+    );
+    assert_eq!(
+        generated.position_label(7, Some(9_000), 8).as_deref(),
+        Some("6 / 6"),
+        "the book's last screen page (notes after the last main page) reads the total"
+    );
+    assert_eq!(generated.position_label(7, Some(0), 8).as_deref(), Some("6 / 6"), "forced even at offset 0");
+    // An unknown offset shows no label; screen mode and the publisher map
+    // ignore generated pages.
+    assert_eq!(generated.point_label(0, None), None);
+    assert_eq!(generated.position_label(0, None, 8), None);
+    let generated_screen = PageNumbering { mode: PageNumbers::Screen, ..generated };
+    assert_eq!(generated_screen.point_label(0, Some(0)).as_deref(), Some("1"));
+    assert_eq!(generated_screen.position_label(7, Some(9_000), 8).as_deref(), Some("8 / 8"));
+    assert_eq!(PageNumbering { map: &map, ..generated }.position_label(7, Some(0), 25).as_deref(), Some("12–13 / 340"));
     // Label cleaning: trims "Page " / "p. " prefixes (including newlines/tabs),
     // collapses whitespace, drops control chars, cuts labels over 12 chars with
     // "…", and ignores overly long numeric totals.

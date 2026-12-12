@@ -40,6 +40,7 @@ use crate::{
     },
 };
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::path::PathBuf;
 #[derive(Default)]
 pub(super) struct State {
@@ -53,6 +54,10 @@ pub(super) struct State {
     /// Highlight id currently hidden from painted pages (while adjusting).
     pub hidden: Option<String>,
     pub resolved: Vec<Resolved>,
+    /// Text offsets of saved annotations' starts, by start position, from
+    /// the text map's batch: the fallback for entries whose resolution ran
+    /// before the offsets were collected. Kept across relayouts.
+    pub offsets: HashMap<String, u64>,
     /// Indices the last applied resolution removed (lost bulk-imported
     /// bookmarks), numbered before the removal; the reader takes them to
     /// remap the open Notes view (`View::records_removed`).

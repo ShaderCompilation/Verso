@@ -39,6 +39,7 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
             r.target,
             r.pages,
             &r.bars,
+            r.stable_pages(),
             crate::i18n::L10n::english(),
         );
         (d.speed, d.speed_estimated)

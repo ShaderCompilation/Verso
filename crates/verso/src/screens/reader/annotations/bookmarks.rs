@@ -135,7 +135,8 @@ impl State {
         let index = self.collection.records.len() - 1;
         let at =
             self.resolved.iter().position(|e| e.page.is_none_or(|p| p >= request.page)).unwrap_or(self.resolved.len());
-        self.resolved.insert(at, Resolved { index, page: Some(request.page), last: request.page });
+        self.resolved
+            .insert(at, Resolved { index, page: Some(request.page), last: request.page, offset: opening.offset });
         None
     }
 }

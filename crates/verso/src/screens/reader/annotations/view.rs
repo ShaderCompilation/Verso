@@ -8,10 +8,15 @@ pub(super) fn bookmark_label(opening: &str, l10n: L10n) -> String {
     let words = opening.split_whitespace().collect::<Vec<_>>().join(" ");
     if words.is_empty() { l10n.t("notes-blank-page").into_owned() } else { format!("{words}…") }
 }
-pub(super) fn format_page_status(screen_page: usize, numbering: PageNumbering<'_>, l10n: L10n) -> String {
+pub(super) fn format_page_status(
+    screen_page: usize,
+    offset: Option<u64>,
+    numbering: PageNumbering<'_>,
+    l10n: L10n,
+) -> String {
     match numbering.mode {
         PageNumbers::Book => numbering
-            .point_label(screen_page)
+            .point_label(screen_page, offset)
             .map(|l| l10n.fmt("notes-page-short", &[("page", l.into())]))
             .unwrap_or_default(),
         PageNumbers::Screen => {
@@ -275,7 +280,8 @@ impl View {
                     let status = if state.resolving {
                         self.l10n.t("notes-locating").into_owned()
                     } else if let Some(page) = pages.get(*i).copied().flatten() {
-                        format_page_status(page, numbering, self.l10n)
+                        let offset = state.offset_of(*i);
+                        format_page_status(page, offset, numbering, self.l10n)
                     } else {
                         self.l10n.t("notes-unresolved").into_owned()
                     };

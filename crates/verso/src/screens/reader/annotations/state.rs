@@ -59,6 +59,16 @@ impl State {
     pub fn checking(&self) -> bool {
         !self.ready || self.resolving
     }
+    /// Entry `index`'s start text offset for generated page labels: its
+    /// resolution's own when it has one, else the text map's batch by its
+    /// start position.
+    pub fn offset_of(&self, index: usize) -> Option<u64> {
+        self.resolved
+            .iter()
+            .find(|e| e.index == index)
+            .and_then(|e| e.offset)
+            .or_else(|| self.collection.records.get(index).and_then(|a| self.offsets.get(&a.range.start.0).copied()))
+    }
     /// The page of each saved entry in the current layout, by saved index;
     /// None while locating and for unresolved entries.
     pub fn pages(&self) -> Vec<Option<usize>> {

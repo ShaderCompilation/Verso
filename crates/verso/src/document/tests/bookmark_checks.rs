@@ -19,11 +19,14 @@ pub(super) fn bookmark_checks(engine: &CreEngine, layout: &Layout, book: &std::p
     assert!(rest.is_empty() || rest.starts_with(char::is_whitespace), "ends on a word boundary: {rest:?}");
     doc.annotation_clear();
     assert!(doc.bookmark_check(&opening.range, &opening.text).unwrap());
-    assert_eq!(doc.annotation_keep(0, false).unwrap(), (5, 5));
+    assert_eq!(doc.annotation_keep(0, false).unwrap(), (5, 5, doc.page_info().unwrap().offset));
     // A highlight of the words after the opening, on the same page.
     let after = TextRange { start: opening.range.end.clone(), end: long.range.end.clone() };
     assert!(doc.annotation_check(&after, rest).unwrap());
-    assert_eq!(doc.annotation_keep(1, true).unwrap(), (5, 5));
+    assert_eq!(
+        doc.annotation_keep(1, true).unwrap(),
+        (5, 5, doc.text_offsets(std::slice::from_ref(&after.start)).unwrap().0[0])
+    );
     assert_eq!(doc.annotation_finish(2), vec![0, 1], "the page start comes first");
     assert_eq!(marked(&mut doc, 5), vec![1], "only highlights are painted");
     assert!(marked(&mut doc, 4).is_empty());
@@ -44,7 +47,12 @@ pub(super) fn bookmark_checks(engine: &CreEngine, layout: &Layout, book: &std::p
     assert!(!doc.bookmark_check(&opening.range, "").unwrap());
     // An imported bookmark has only a position: its opening words are read
     // from there to the end of the page holding it, and then check.
-    assert_eq!(doc.opening_at(&opening.range.start, 80).unwrap(), opening, "a page start reads as its page");
+    let reread = doc.opening_at(&opening.range.start, 80).unwrap();
+    assert_eq!(
+        (reread.range.clone(), reread.text.clone()),
+        (opening.range.clone(), opening.text.clone()),
+        "a page start reads as its page"
+    );
     let mid = doc.opening_at(&opening.range.end, 400).unwrap();
     assert_eq!(mid.range.start, opening.range.end, "starts at the position, not the page start");
     assert!(mid.text.trim().starts_with(rest.trim()), "{mid:?} / {rest:?}");
@@ -61,11 +69,14 @@ pub(super) fn bookmark_checks(engine: &CreEngine, layout: &Layout, book: &std::p
     let kept: Vec<_> = (0..).map_while(|i| doc.annotation_kept(i)).collect();
     doc.annotation_clear();
     assert!(doc.bookmark_check(&opening.range, &opening.text).unwrap());
-    let (page, _) = doc.annotation_keep(0, false).unwrap();
+    let (page, _, _) = doc.annotation_keep(0, false).unwrap();
     assert!(page > 5, "a bigger font pushes the page later: {page}");
     assert!(doc.annotation_check(&after, rest).unwrap());
-    let (first, last) = doc.annotation_keep(1, true).unwrap();
-    assert_eq!(kept, vec![(0, page, page), (1, first, last)]);
+    let (first, last, _) = doc.annotation_keep(1, true).unwrap();
+    assert_eq!(
+        kept.iter().map(|&(id, first, last, _)| (id, first, last)).collect::<Vec<_>>(),
+        vec![(0, page, page), (1, first, last)]
+    );
     assert!(marked(&mut doc, first).contains(&1) && marked(&mut doc, last).contains(&1));
     doc.go_to_position(&opening.range.start).unwrap();
     assert_eq!(doc.current_page(), page);
@@ -109,7 +120,7 @@ pub(super) fn textless_bookmark_checks(engine: &CreEngine, layout: &Layout) {
     assert_eq!((cover.range.end.0.as_str(), cover.text.as_str()), ("", ""), "{cover:?}");
     doc.annotation_clear();
     assert!(doc.bookmark_check(&cover.range, "").unwrap());
-    assert_eq!(doc.annotation_keep(0, false).unwrap(), (0, 0));
+    assert_eq!(doc.annotation_keep(0, false).unwrap(), (0, 0, None));
     assert!(!doc.bookmark_check(&cover.range, "Some words").unwrap(), "words a picture page never had");
     // With no words to compare, a changed book leaves the bookmark unresolved.
     let mut saved = crate::annotations::Annotation {

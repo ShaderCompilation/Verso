@@ -29,6 +29,10 @@ pub(super) struct Origin {
     pub position: Position,
     pub page: usize,
     pub generation: u64,
+    /// The page's text offset, for generated page labels on the way back.
+    /// Text offsets don't depend on the layout, so it stays valid across
+    /// relayouts. None while the page was shown without counting.
+    pub offset: Option<u64>,
 }
 
 #[derive(Default)]
@@ -379,7 +383,7 @@ impl SearchView {
             let inner = r.inset_xy(t.margin, t.mm(2.0));
             let chapter = reader::chapter_title(toc, hit.page).unwrap_or_else(|| book_fallback.clone());
             let caption = t.caption.line_height().ceil() as i32;
-            let context = result_context(&chapter, hit.page, session.stale(generation), numbering, cx.l10n);
+            let context = result_context(&chapter, hit.page, hit.offset, session.stale(generation), numbering, cx.l10n);
             cx.line(&context, t.caption.gray(fg2), Rect { h: caption, ..inner }, HAlign::Left);
             let lines = Rect { y: inner.y + caption, h: inner.h - caption, ..inner };
             draw_snippet(cx, hit, lines, fg, !pressed);
@@ -397,7 +401,7 @@ impl SearchView {
 
 fn return_label(origin: &Origin, generation: u64, numbering: PageNumbering<'_>, l10n: L10n) -> String {
     if origin.generation == generation
-        && let Some(label) = numbering.point_label(origin.page)
+        && let Some(label) = numbering.point_label(origin.page, origin.offset)
     {
         l10n.fmt("search-return-page", &[("page", label.into())])
     } else {
@@ -405,8 +409,15 @@ fn return_label(origin: &Origin, generation: u64, numbering: PageNumbering<'_>, 
     }
 }
 
-fn result_context(chapter: &str, page: usize, stale: bool, numbering: PageNumbering<'_>, l10n: L10n) -> String {
-    if !stale && let Some(label) = numbering.point_label(page) {
+fn result_context(
+    chapter: &str,
+    page: usize,
+    offset: Option<u64>,
+    stale: bool,
+    numbering: PageNumbering<'_>,
+    l10n: L10n,
+) -> String {
+    if !stale && let Some(label) = numbering.point_label(page, offset) {
         l10n.fmt("search-result-page", &[("chapter", crate::gfx::isolate_bidi(chapter).into()), ("page", label.into())])
     } else {
         chapter.to_owned()
@@ -963,10 +974,12 @@ impl Reader {
         if !relayout && self.search.stale(self.cache.generation) {
             return;
         }
+        let shown_offset = self.shown_offset();
         self.search.origin.get_or_insert_with(|| Origin {
             position: shown.position.clone(),
             page: shown.number,
             generation: shown.generation,
+            offset: shown_offset,
         });
         self.search.current = Some(index);
         // The search bar's Return is the way back from hits.
@@ -1085,7 +1098,7 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::TextRange;
+    use crate::document::{GeneratedPages, TextRange};
 
     fn hit(before: &str, matched: &str, after: &str) -> SearchHit {
         SearchHit {
@@ -1095,6 +1108,7 @@ mod tests {
             matched: matched.into(),
             after: after.into(),
             boxes: Vec::new(),
+            offset: None,
         }
     }
 
@@ -1283,21 +1297,41 @@ mod tests {
         let map = PageMap {
             entries: vec![PageMapEntry { label: "12".into(), page: 3 }, PageMapEntry { label: "13".into(), page: 3 }],
         };
-        let screen =
-            PageNumbering { map: &map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
-        let book = PageNumbering { map: &map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
+        let screen = PageNumbering {
+            stable: GeneratedPages::Screen,
+            map: &map,
+            mode: PageNumbers::Screen,
+            hidden: crate::reader::hidden::Hidden::none(),
+        };
+        let book = PageNumbering {
+            stable: GeneratedPages::Screen,
+            map: &map,
+            mode: PageNumbers::Book,
+            hidden: crate::reader::hidden::Hidden::none(),
+        };
         let l10n = L10n::default();
-        assert_eq!(result_context("Chapter 1", 3, false, screen, l10n), "Chapter 1 · page 4");
-        assert_eq!(result_context("Chapter 1", 3, false, book, l10n), "Chapter 1 · page 12");
-        assert_eq!(result_context("الفصل الأول", 3, false, screen, l10n), "\u{2068}الفصل الأول\u{2069} · page 4");
-        assert_eq!(result_context("الفصل الأول", 3, true, book, l10n), "الفصل الأول");
-        assert_eq!(result_context("Cover", 0, false, book, l10n), "Cover");
-        assert_eq!(result_context("Chapter 1", 3, true, book, l10n), "Chapter 1");
-        let origin = Origin { position: Position("p".into()), page: 3, generation: 2 };
+        assert_eq!(result_context("Chapter 1", 3, None, false, screen, l10n), "Chapter 1 · page 4");
+        assert_eq!(result_context("Chapter 1", 3, None, false, book, l10n), "Chapter 1 · page 12");
+        assert_eq!(result_context("الفصل الأول", 3, None, false, screen, l10n), "\u{2068}الفصل الأول\u{2069} · page 4");
+        assert_eq!(result_context("الفصل الأول", 3, None, true, book, l10n), "الفصل الأول");
+        assert_eq!(result_context("Cover", 0, None, false, book, l10n), "Cover");
+        assert_eq!(result_context("Chapter 1", 3, None, true, book, l10n), "Chapter 1");
+        // A generated page comes from the hit's offset, screen page aside; a
+        // hit without one shows no label.
+        let empty = PageMap { entries: Vec::new() };
+        let generated = PageNumbering {
+            stable: GeneratedPages::Generated(crate::document::StablePages { length: 10_000, chars: 1_800 }),
+            map: &empty,
+            mode: PageNumbers::Book,
+            hidden: crate::reader::hidden::Hidden::none(),
+        };
+        assert_eq!(result_context("Chapter 1", 3, Some(3_700), false, generated, l10n), "Chapter 1 · page 3");
+        assert_eq!(result_context("Chapter 1", 3, None, false, generated, l10n), "Chapter 1");
+        let origin = Origin { position: Position("p".into()), page: 3, generation: 2, offset: None };
         assert_eq!(return_label(&origin, 2, screen, l10n), "Return to page 4");
         assert_eq!(return_label(&origin, 2, book, l10n), "Return to page 12");
         assert_eq!(return_label(&origin, 3, book, l10n), "Return");
-        let front = Origin { position: Position("f".into()), page: 0, generation: 2 };
+        let front = Origin { position: Position("f".into()), page: 0, generation: 2, offset: None };
         assert_eq!(return_label(&front, 2, book, l10n), "Return");
     }
 }

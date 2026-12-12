@@ -56,6 +56,46 @@ pub(super) fn search_checks(engine: &CreEngine, layout: &Layout) {
     let shown = doc.select(lovelace[0].page, &SelectionQuery::Range(lovelace[0].range.clone())).unwrap().unwrap();
     assert_eq!(shown.text, "Lovelace");
     assert!(doc.search_start("   ").is_err());
+    // A search before the text offsets are collected gives hits no offset
+    // and doesn't collect them: a saved page still opens uncounted.
+    {
+        let mut fresh = engine.open(&path, layout, None).unwrap();
+        fresh.go_to_page(1);
+        let saved = fresh.position().unwrap();
+        fresh.remember_progress(saved.clone(), 4321);
+        let (hits, _) = search_all(&mut fresh, "ada", std::time::Duration::from_secs(1));
+        assert!(hits.iter().all(|h| h.offset.is_none()), "no labels before the offsets are collected");
+        fresh.go_to_position(&saved).unwrap();
+        let info = fresh.page_info().unwrap();
+        assert_eq!(info.position, saved);
+        assert!(info.offset.is_none(), "the search didn't start the offset walk");
+        // Once collected, hits carry the offset of their start, by the same
+        // numbers the text map gives, in reading order.
+        let (starts, length) = fresh.text_offsets(&[]).unwrap();
+        assert!(starts.is_empty() && length > 0);
+        let (hits, _) = search_all(&mut fresh, "ada", std::time::Duration::from_secs(1));
+        let positions: Vec<_> = hits.iter().map(|h| h.range.start.clone()).collect();
+        let (offsets, _) = fresh.text_offsets(&positions).unwrap();
+        assert_eq!(hits.iter().map(|h| h.offset).collect::<Vec<_>>(), offsets, "hit offsets match the text map");
+        assert!(hits.windows(2).all(|w| w[0].offset <= w[1].offset), "offsets in reading order");
+        let first = hits[0].offset.unwrap();
+        assert!(first > 0 && first < length);
+        // A selection and a page opening carry their start's offset the
+        // same way, once the offsets are collected.
+        let shown = fresh.select(hits[0].page, &SelectionQuery::Range(hits[0].range.clone())).unwrap().unwrap();
+        assert_eq!(shown.offset, hits[0].offset, "the selection's start offset matches its hit's");
+        fresh.go_to_page(1);
+        let opening = fresh.page_opening(80).unwrap();
+        let (offs, _) = fresh.text_offsets(std::slice::from_ref(&opening.range.start)).unwrap();
+        assert_eq!(opening.offset, offs[0], "the opening's start offset matches the text map");
+        // A pointer at an element (a chapter start can be one) counts from
+        // the first text inside or after it, like the text map does.
+        let toc = fresh.toc().unwrap();
+        if let Some(chapter) = toc.iter().find(|e| !e.position.0.is_empty()) {
+            let (offs, _) = fresh.text_offsets(std::slice::from_ref(&chapter.position)).unwrap();
+            assert!(offs[0].is_some(), "an element start resolves to the next text's offset");
+        }
+    }
     // A relayout invalidates a running search; the same query then finds
     // the same ranges at new page numbers.
     doc.search_start("ada").unwrap();
@@ -279,7 +319,8 @@ pub(super) fn selection_checks(engine: &CreEngine, layout: &Layout) {
     assert!(doc.selection_lines().is_empty(), "only geometry selections measure lines");
     doc.annotation_clear();
     assert!(doc.annotation_check(&all, &clipped.text).unwrap());
-    assert_eq!(doc.annotation_keep(9, true).unwrap(), (0, last_page), "a highlight reports its last page");
+    let (first, last, _) = doc.annotation_keep(9, true).unwrap();
+    assert_eq!((first, last), (0, last_page), "a highlight reports its last page");
     assert_eq!(doc.annotation_finish(1), vec![9]);
     // Pages paint what a geometry select of the range gives, on every page,
     // and on the same page number after a relayout to a smaller font (a kept

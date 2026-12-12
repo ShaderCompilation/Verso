@@ -507,6 +507,8 @@ fn contents_opened_before_repagination_uses_positions_after_it_finishes() {
         r.screen,
         &old_toc,
         numbering,
+        None,
+        None,
         0,
         r.pages,
         false,

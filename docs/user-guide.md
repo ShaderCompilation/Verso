@@ -593,7 +593,9 @@ read. Verso can leave them out.
   **Finished** when you reach the last page that counts. A page that also has
   some counted text still counts.
 - **What stays the same:** page numbers on highlights and in exports still count
-  every page. So do publisher's page numbers and the *Book page* bar item.
+  every page. So do publisher's page numbers, generated pages and the
+  *Book page* bar item: generated pages count all of the book's text,
+  notes included, so leaving notes out does not move them.
   Reading notes still adds to your reading stats.
 - **Page numbers in brackets:** a left-out page shows its place among the
   left-out pages around it. For example, `[3 / 12]` is the third of 12 pages.
@@ -696,7 +698,11 @@ books reopen instantly.
     reader menu, search results and new highlights name chapters the same way.
     *Book page* shows the publisher's page numbers, which don't change with
     your font settings. Only some EPUBs have them. In a book without them,
-    *Book page* shows screen pages instead. The bar items stay independent of **Page numbers**, so
+    *Book page* shows generated pages instead: one generated page per
+    **Characters per page** (see **Page numbers** below), so the number
+    stays the same when you change your font, size, margins or spacing,
+    including while you change them in the Text sheet. The bar items stay
+    independent of **Page numbers**, so
     you can still show screen pages, book pages, or both in the bars. Time
     left starts from a typical reading speed and is marked with *~* until
     Verso has timed a few pages of your reading. After that, it uses your own
@@ -713,10 +719,23 @@ books reopen instantly.
 - **Page numbers** (**Settings → Reading → Pages**) chooses whether
   Contents, the Reader Menu, the Notes list, Search results and the Back pill
   show *Screen pages* (default) or *Book pages*. *Book pages* uses the
-  publisher's page numbers when the book has them. A book without them shows
-  screen pages instead. Front matter before the first numbered page leaves
-  the page number blank rather than mixing in screen pages. PDFs and comics
-  always show screen pages.
+  publisher's page numbers when the book has them. A book without them gets
+  generated pages instead: one generated page per **Characters per page**
+  characters of the book's text, so the numbers stay the same when you
+  change your font, size, margins or spacing. Generated numbers are not
+  printed pages, and they look the same as publisher numbers. They are
+  stable across your settings, but a Verso update that changes how text is
+  counted can move them. All of the book's text counts, notes included, so
+  the numbers do not move when you leave notes out of progress. Front
+  matter before the first numbered page leaves the page number blank
+  rather than mixing in screen pages. PDFs, comics and books with almost
+  no text per page (picture books) always show screen pages.
+- **Characters per page** (**Settings → Reading → Pages**) sets how many
+  characters of text make one generated page, from 500 to 5,000 (default
+  1,800, about a paperback page in Latin script). It applies to every book.
+  Characters are counted one by one, so a Chinese, Japanese or Korean book
+  needs a much lower value for a generated page to hold a similar amount
+  of text.
 - **Full refresh** (**Settings → Display → Full refresh**) sets how often
   the whole screen flashes to clear ghosting. A flash takes a moment, so
   more flashes mean cleaner screens but slower changes.

@@ -55,6 +55,7 @@ struct VersoCreDoc {
     std::vector<VersoCreLine> selection_lines;
     bool selection_lines_ready = false;
     int selection_visible = 0, selection_page = 0;
+    long long selection_offset = -1;
     // A word select's lookup context (see verso_cre_selection_context).
     struct ContextUnit { lString32 text, start, end; };
     std::vector<ContextUnit> context_units;
@@ -68,7 +69,7 @@ struct VersoCreDoc {
     ldomXPointerEx checked_start, checked_end;
     lString8 checked_text;
     // Book search: a cursor that advances block by block, and the last batch.
-    struct Hit { lString32 start, end, before, match, after; int page; };
+    struct Hit { lString32 start, end, before, match, after; int page; long long offset = -1; };
     lString32 search_pattern;
     ldomXPointerEx search_cursor, search_end;
     int search_page = 0, search_found = 0, search_status = 1;
@@ -92,6 +93,7 @@ struct VersoCreDoc {
     lString8 page_position;
     // The last verso_cre_page_opening result.
     lString32 opening_start, opening_end, opening_text;
+    long long opening_offset = -1;
     // Where reading resumes while partial re-layout is on (verso_cre_partial_begin).
     ldomXPointer partial_anchor;
     // The bookmark of the page shown, taken by go_to_page and reused by
@@ -357,6 +359,25 @@ static void collect_offsets(VersoCreDoc *doc) {
     std::sort(doc->offsets.begin(), doc->offsets.end());
     doc->offsets.shrink_to_fit();
     doc->offsets_collected = true;
+}
+
+// The offset of an already-located pointer, or -1 when the offsets aren't
+// collected yet: unlike text_offset this never starts the walk, so search
+// callers can't pay for one. A pointer at an element counts from the first
+// text inside or after it (its offset then doesn't apply); none left means
+// the book's end. Callers pass a pointer by value: it may move on.
+static long long offset_at(VersoCreDoc *doc, ldomXPointerEx p) {
+    if (!doc->offsets_collected || p.isNull() || !doc->text_length) return -1;
+    int offset = std::max(0, p.getOffset());
+    if (!p.isText()) {
+        if (!p.nextText()) return (long long)doc->text_length;
+        offset = 0;
+    }
+    int index = p.getNode()->getDataIndex();
+    auto it = std::lower_bound(doc->offsets.begin(), doc->offsets.end(), index,
+                               [](const std::pair<int, uint32_t> &e, int i) { return e.first < i; });
+    if (it == doc->offsets.end() || it->first != index) return -1;
+    return (long long)std::min<uint64_t>((uint64_t)it->second + offset, doc->text_length);
 }
 
 static bool selection_skipped(ldomNode *n);
@@ -1289,6 +1310,7 @@ int verso_cre_search_step(VersoCreDoc *doc, int max_ms) {
                 hit.before = removeSoftHyphens(block_text_before(a, SNIPPET_BEFORE));
                 hit.after = removeSoftHyphens(block_text_after(b, SNIPPET_AFTER));
                 hit.page = v->getBookmarkPage(a);
+                hit.offset = offset_at(doc, a);
                 doc->search_hits.push_back(hit);
                 doc->search_found++;
             }
@@ -1322,6 +1344,7 @@ int verso_cre_search_hit(VersoCreDoc *doc, int index, int field, char *buf, int 
             case VERSO_CRE_HIT_MATCH: return copy_utf8(hit.match, buf, len);
             case VERSO_CRE_HIT_AFTER: return copy_utf8(hit.after, buf, len);
             case VERSO_CRE_HIT_PAGE: return hit.page;
+            case VERSO_CRE_HIT_OFFSET: return (int)hit.offset;
         }
         return -1;
     })
@@ -1388,6 +1411,7 @@ int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
         }
         if (range.isNull() || range.getStart().compare(range.getEnd()) >= 0) return 0;
         doc->selection_page = v->getBookmarkPage(range.getStart());
+        doc->selection_offset = offset_at(doc, range.getStart());
         doc->selection_start = range.getStart().toString();
         doc->selection_end = range.getEnd().toString();
         if (mode == 0 || mode == 2) doc->selection_text = removeSoftHyphens(range.getRangeText());
@@ -1405,6 +1429,9 @@ int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
         page_geometry(doc, range, *visible, mode == 3);
         return 1;
     })
+}
+long long verso_cre_selection_offset(VersoCreDoc *doc) {
+    GUARD(-1, { return doc->selection_offset; })
 }
 int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len) {
     GUARD(-1, {
@@ -1499,19 +1526,21 @@ static int annotation_pages(LVDocView *v, const VersoCreDoc::Annotation &a, int 
     }
     return page;
 }
-int verso_cre_annotation_keep(VersoCreDoc *doc, int id, int painted, int *last) {
+int verso_cre_annotation_keep(VersoCreDoc *doc, int id, int painted, int *last, long long *offset) {
     GUARD(-1, {
         if (doc->checked_start.isNull()) return -1;
+        if (offset) *offset = offset_at(doc, doc->checked_start);
         doc->pending_annotations.push_back({id, doc->checked_start, doc->checked_end, painted != 0});
         return annotation_pages(doc->view, doc->pending_annotations.back(), last);
     })
 }
-int verso_cre_annotation_kept(VersoCreDoc *doc, int index, int *page, int *last) {
+int verso_cre_annotation_kept(VersoCreDoc *doc, int index, int *page, int *last, long long *offset) {
     GUARD(-1, {
         if (index < 0 || index >= (int)doc->annotations.size()) return -1;
         const auto &a = doc->annotations[index];
         int first = annotation_pages(doc->view, a, last);
         if (page) *page = first;
+        if (offset) *offset = offset_at(doc, a.start);
         return a.id;
     })
 }
@@ -1590,6 +1619,7 @@ int verso_cre_page_opening(VersoCreDoc *doc, const char *start, int max_chars) {
         doc->opening_start.clear();
         doc->opening_end.clear();
         doc->opening_text.clear();
+        doc->opening_offset = -1;
         ldomXPointer bm;
         int page;
         if (start && *start) {
@@ -1606,6 +1636,7 @@ int verso_cre_page_opening(VersoCreDoc *doc, const char *start, int max_chars) {
             page = v->getCurPage();
         }
         doc->opening_start = bm.toString();
+        doc->opening_offset = offset_at(doc, ldomXPointerEx(bm));
         auto visible = v->getPageDocumentRange(page);
         if (bm.isNull() || visible.isNull()) return 0;
         // The range's end can be the first line of the next page (crengine
@@ -1673,6 +1704,9 @@ int verso_cre_page_opening(VersoCreDoc *doc, const char *start, int max_chars) {
         doc->opening_text = removeSoftHyphens(ldomXRange(first, end).getRangeText());
         return UnicodeToUtf8(doc->opening_text).length();
     })
+}
+long long verso_cre_page_opening_offset(VersoCreDoc *doc) {
+    GUARD(-1, { return doc->opening_offset; })
 }
 int verso_cre_page_opening_text(VersoCreDoc *doc, int field, char *buf, int len) {
     GUARD(-1, {
@@ -2233,18 +2267,7 @@ int verso_cre_restore(VersoCreDoc *doc, const char *position) {
 // an element counts from the first text inside or after it. -1 if unknown.
 static long long text_offset(VersoCreDoc *doc, const ldomXPointer &pos) {
     if (!doc->offsets_collected) collect_offsets(doc);
-    if (pos.isNull() || !doc->text_length) return -1;
-    ldomXPointerEx p(pos);
-    int offset = std::max(0, pos.getOffset());
-    if (!p.isText()) {
-        if (!p.nextText()) return (long long)doc->text_length;
-        offset = 0;
-    }
-    int index = p.getNode()->getDataIndex();
-    auto it = std::lower_bound(doc->offsets.begin(), doc->offsets.end(), index,
-                               [](const std::pair<int, uint32_t> &e, int i) { return e.first < i; });
-    if (it == doc->offsets.end() || it->first != index) return -1;
-    return (long long)std::min<uint64_t>((uint64_t)it->second + offset, doc->text_length);
+    return offset_at(doc, ldomXPointerEx(pos));
 }
 int verso_cre_progress(VersoCreDoc *doc) {
     GUARD(0, {

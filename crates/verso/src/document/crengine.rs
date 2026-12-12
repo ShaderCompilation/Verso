@@ -679,6 +679,7 @@ impl Document for CreDocument {
             end_rtl: endpoints & 8 != 0,
             rects,
             context: if mode == 0 { self.selection_context()? } else { None },
+            offset: u64::try_from(unsafe { sys::verso_cre_selection_offset(self.raw) }).ok(),
         }))
     }
 
@@ -698,6 +699,8 @@ impl Document for CreDocument {
                 |field| read_string(|buf, len| unsafe { sys::verso_cre_search_hit(self.raw, i, field, buf, len) });
             let page =
                 unsafe { sys::verso_cre_search_hit(self.raw, i, sys::VERSO_CRE_HIT_PAGE, std::ptr::null_mut(), 0) };
+            let offset =
+                unsafe { sys::verso_cre_search_hit(self.raw, i, sys::VERSO_CRE_HIT_OFFSET, std::ptr::null_mut(), 0) };
             hits.push(SearchHit {
                 range: TextRange {
                     start: Position(string(sys::VERSO_CRE_HIT_START)?),
@@ -708,6 +711,7 @@ impl Document for CreDocument {
                 matched: string(sys::VERSO_CRE_HIT_MATCH)?,
                 after: string(sys::VERSO_CRE_HIT_AFTER)?,
                 boxes: Vec::new(),
+                offset: u64::try_from(offset).ok(),
             });
         }
         let mut searched: c_int = 0;
@@ -810,7 +814,9 @@ impl Document for CreDocument {
 
     fn text_offsets(&mut self, positions: &[Position]) -> Option<(Vec<Option<u64>>, u64)> {
         self.counted = true;
-        let length = u64::try_from(unsafe { sys::verso_cre_text_length(self.raw) }).ok().filter(|&l| l > 0)?;
+        // A book with no text comes back with length 0, sent all the same:
+        // the reader tells it from a map that hasn't arrived yet.
+        let length = u64::try_from(unsafe { sys::verso_cre_text_length(self.raw) }).ok()?;
         let offsets = positions
             .iter()
             .map(|p| {
@@ -1027,6 +1033,11 @@ impl CreDocument {
         self.known_progress = (!position.0.is_empty()).then_some((position, progress));
     }
 
+    /// The position the book opened at, when it has one.
+    pub fn saved_position(&self) -> Option<&Position> {
+        self.known_progress.as_ref().map(|(p, _)| p)
+    }
+
     pub fn position(&mut self) -> Result<Position> {
         Ok(Position(read_string(|buf, len| unsafe { sys::verso_cre_position(self.raw, buf, len) })?))
     }
@@ -1126,26 +1137,31 @@ impl CreDocument {
         Ok(Opening {
             range: TextRange { start, end: Position(field(sys::VERSO_CRE_OPENING_END)?) },
             text: field(sys::VERSO_CRE_OPENING_TEXT)?,
+            offset: u64::try_from(unsafe { sys::verso_cre_page_opening_offset(self.raw) }).ok(),
         })
     }
     /// Adds the range the last successful check accepted as annotation `id`,
-    /// returning its first and last page (the same page unless `painted`).
+    /// returning its first and last page and start offset if already counted.
     /// An unpainted entry (a page bookmark) counts for reading order but is
     /// never listed by [`Self::annotation_page`].
-    pub fn annotation_keep(&mut self, id: usize, painted: bool) -> Result<(usize, usize)> {
-        let mut last = 0;
-        let page = unsafe { sys::verso_cre_annotation_keep(self.raw, id.try_into()?, painted.into(), &mut last) };
+    pub fn annotation_keep(&mut self, id: usize, painted: bool) -> Result<(usize, usize, Option<u64>)> {
+        let (mut last, mut offset) = (0, -1);
+        let page =
+            unsafe { sys::verso_cre_annotation_keep(self.raw, id.try_into()?, painted.into(), &mut last, &mut offset) };
         anyhow::ensure!(page >= 0, "no checked annotation range");
-        Ok((page as usize, last.max(page) as usize))
+        Ok((page as usize, last.max(page) as usize, u64::try_from(offset).ok()))
     }
     /// The `index`-th finished annotation in reading order, as (id, first
-    /// page, last page) in the current layout; None past the end. Finished
-    /// ranges stay valid when the same open book is laid out again.
-    pub fn annotation_kept(&mut self, index: usize) -> Option<(usize, usize, usize)> {
-        let (mut page, mut last) = (0, 0);
-        let id =
-            unsafe { sys::verso_cre_annotation_kept(self.raw, c_int::try_from(index).ok()?, &mut page, &mut last) };
-        (id >= 0).then(|| (id as usize, page.max(0) as usize, last.max(page).max(0) as usize))
+    /// page, last page, start text offset) in the current layout; None past
+    /// the end. Finished ranges stay valid when the same open book is laid
+    /// out again.
+    pub fn annotation_kept(&mut self, index: usize) -> Option<(usize, usize, usize, Option<u64>)> {
+        let (mut page, mut last, mut offset) = (0, 0, -1);
+        let id = unsafe {
+            sys::verso_cre_annotation_kept(self.raw, c_int::try_from(index).ok()?, &mut page, &mut last, &mut offset)
+        };
+        (id >= 0)
+            .then(|| (id as usize, page.max(0) as usize, last.max(page).max(0) as usize, u64::try_from(offset).ok()))
     }
     pub fn annotation_finish(&mut self, count: usize) -> Vec<usize> {
         unsafe {

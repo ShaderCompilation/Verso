@@ -22,9 +22,14 @@ pub(super) fn bar_data<'a>(
     target: usize,
     pages: usize,
     bars: &'a BarState,
+    stable: crate::document::GeneratedPages,
     l10n: crate::i18n::L10n,
 ) -> reader::bars::BarData<'a> {
     let measured = bars.speed.value().or_else(|| bars.global_speed.value());
+    // The reopened page comes from the cache still offsetless; the text map
+    // carries its offset by position.
+    let offset =
+        page.and_then(|p| p.offset.or_else(|| bars.text.as_deref().and_then(|t| t.opened.get(&p.position.0).copied())));
     reader::bars::BarData {
         toc,
         title: &metadata.title,
@@ -35,7 +40,8 @@ pub(super) fn bar_data<'a>(
         page: page.filter(|_| !bars.pages_stale).map_or(target, |p| p.number),
         pages,
         progress: page.map_or(0, |p| bars.progress(p)),
-        offset: page.and_then(|p| p.offset),
+        offset,
+        label_anchor: bars.anchor_offset(),
         text: bars.text.as_deref(),
         hidden: Some(&bars.hidden),
         ticks: bars.ticks.as_deref(),
@@ -45,6 +51,7 @@ pub(super) fn bar_data<'a>(
         speed: Some(measured.unwrap_or(crate::reader::speed::TYPICAL_CHARS_PER_SEC)),
         speed_estimated: measured.is_none(),
         page_map: Some(page_map),
+        stable,
         clock: bars.clock,
         battery: bars.battery,
         pages_stale: bars.pages_stale,

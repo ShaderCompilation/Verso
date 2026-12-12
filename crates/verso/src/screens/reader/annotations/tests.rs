@@ -2,13 +2,14 @@
 //! editor.
 
 use super::*;
+use crate::document::GeneratedPages;
 #[test]
 fn obsolete_resolutions_and_cancelled_imports_never_change_saved_entries() {
     let mut state = State { revision: 7, resolving: true, import_id: 9, importing: true, ..Default::default() };
     let reply = |revision, preview| Reply::Resolved {
         generation: 1,
         revision,
-        entries: vec![Resolved { index: 0, page: Some(3), last: 3 }],
+        entries: vec![Resolved { index: 0, page: Some(3), last: 3, offset: None }],
         openings: vec![],
         preview,
         painted: 0,
@@ -35,7 +36,7 @@ fn committed_resolution_invalidates_queued_running_and_completed_import_previews
         let resolved = |revision, preview| Reply::Resolved {
             generation: 1,
             revision,
-            entries: vec![Resolved { index: 0, page: Some(3), last: 3 }],
+            entries: vec![Resolved { index: 0, page: Some(3), last: 3, offset: None }],
             openings: vec![],
             preview,
             painted: 0,
@@ -108,7 +109,7 @@ fn with_bookmarks() -> State {
     }
     state.resolved = [(0, 2), (1, 4), (3, 6), (4, 6), (2, 6)]
         .into_iter()
-        .map(|(index, page)| Resolved { index, page: Some(page), last: page })
+        .map(|(index, page)| Resolved { index, page: Some(page), last: page, offset: None })
         .collect();
     state
 }
@@ -119,7 +120,22 @@ fn opening(start: &str) -> Opening {
             end: crate::document::Position(format!("{start}/text().20")),
         },
         text: "It was a bright cold".into(),
+        offset: None,
     }
+}
+#[test]
+fn a_new_bookmark_keeps_its_opening_offset_in_its_resolved_entry() {
+    let mut state = with_bookmarks();
+    let mut sent = vec![];
+    // Page 3 has no bookmark: toggling asks for its opening words, whose
+    // reply carries the start's text offset.
+    assert_eq!(state.toggle_with(1, 3, false, &mut |c| sent.push(c)), Ok(Toggle::Requested));
+    let Some(Command::Opening(request)) = sent.pop() else { panic!("asks for the opening words") };
+    let mut opening = opening("/p[3]");
+    opening.offset = Some(7_200);
+    assert!(state.receive_opening(request, Ok(opening), 1, "Chapter".into()).is_none());
+    let entry = state.resolved.iter().find(|e| e.page == Some(3)).expect("the bookmark resolved");
+    assert_eq!(entry.offset, Some(7_200), "the new bookmark keeps its start offset");
 }
 #[test]
 fn toggling_adds_one_bookmark_and_removes_every_bookmark_on_the_page() {
@@ -205,7 +221,7 @@ fn stale_or_failed_opening_replies_add_nothing() {
     state.receive(Reply::Resolved {
         generation: 1,
         revision: state.revision,
-        entries: (0..count).map(|index| Resolved { index, page: Some(1), last: 1 }).collect(),
+        entries: (0..count).map(|index| Resolved { index, page: Some(1), last: 1, offset: None }).collect(),
         openings: vec![],
         preview: false,
         painted: 0,
@@ -266,14 +282,19 @@ fn imported_bookmarks_take_their_opening_words_and_unresolved_ones_are_left_out(
     state.apply(worker::Reply::Preview(id, Ok(preview)), 1, &mut |c| sent.push(c));
     assert!(matches!(sent.pop(), Some(Command::Resolve { preview: true, .. })));
     let found = [(0, None), (1, Some(7)), (2, None)];
-    assert!(state.receive(Reply::Resolved {
-        generation: 1,
-        revision: id,
-        entries: found.into_iter().map(|(index, page)| Resolved { index, page, last: page.unwrap_or(0) }).collect(),
-        openings: vec![(1, opening("/body/p[3]"))],
-        preview: true,
-        painted: 0,
-    }));
+    assert!(
+        state.receive(Reply::Resolved {
+            generation: 1,
+            revision: id,
+            entries: found
+                .into_iter()
+                .map(|(index, page)| Resolved { index, page, last: page.unwrap_or(0), offset: None })
+                .collect(),
+            openings: vec![(1, opening("/body/p[3]"))],
+            preview: true,
+            painted: 0,
+        })
+    );
     let counts = state.preview_counts();
     let expected = ImportCounts {
         highlights: 1,
@@ -313,14 +334,19 @@ fn bulk_imported_bookmarks_are_placed_on_open_and_lost_ones_removed() {
     let mut sent = vec![];
     state.resolve_with(1, &mut |c| sent.push(c));
     let found = [(0, Some(2)), (1, Some(5)), (2, None), (3, None)];
-    assert!(state.receive(Reply::Resolved {
-        generation: 1,
-        revision: state.revision,
-        entries: found.into_iter().map(|(index, page)| Resolved { index, page, last: page.unwrap_or(0) }).collect(),
-        openings: vec![(1, opening("/body/p[3]"))],
-        preview: false,
-        painted: 0,
-    }));
+    assert!(
+        state.receive(Reply::Resolved {
+            generation: 1,
+            revision: state.revision,
+            entries: found
+                .into_iter()
+                .map(|(index, page)| Resolved { index, page, last: page.unwrap_or(0), offset: None })
+                .collect(),
+            openings: vec![(1, opening("/body/p[3]"))],
+            preview: false,
+            painted: 0,
+        })
+    );
     let records = &state.collection.records;
     assert_eq!(records.len(), 3, "the lost import is removed; Verso's own unresolved bookmark stays");
     let placed = &records[1];
@@ -340,8 +366,12 @@ fn notes_targets_follow_their_records_past_a_removal_and_a_removed_one_closes() 
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1072, 1448);
     let empty_map = PageMap::default();
-    let empty =
-        PageNumbering { map: &empty_map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
+    let empty = PageNumbering {
+        stable: GeneratedPages::Screen,
+        map: &empty_map,
+        mode: PageNumbers::Screen,
+        hidden: crate::reader::hidden::Hidden::none(),
+    };
     let state = ready(&["a", "lost", "b", "c"]);
     let removed = [1];
     let l10n = L10n::default();
@@ -364,8 +394,12 @@ fn notes_targets_follow_their_records_past_a_removal_and_a_removed_one_closes() 
 fn a_held_tap_on_a_notes_row_is_dropped_when_the_rows_reorder_under_it() {
     let t = Theme::for_dpi(300);
     let empty_map = PageMap::default();
-    let empty =
-        PageNumbering { map: &empty_map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
+    let empty = PageNumbering {
+        stable: GeneratedPages::Screen,
+        map: &empty_map,
+        mode: PageNumbers::Screen,
+        hidden: crate::reader::hidden::Hidden::none(),
+    };
     // Still locating: saved order. Resolved: "b" comes first.
     let mut state = State { resolving: true, ..ready(&["a", "b"]) };
     let mut view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, empty, None, None, &[], false, L10n::default());
@@ -380,8 +414,10 @@ fn a_held_tap_on_a_notes_row_is_dropped_when_the_rows_reorder_under_it() {
     };
     assert!(held(&mut view, &state), "an unchanged refresh keeps the tap");
     state.resolving = false;
-    state.resolved =
-        [(1, 2), (0, 5)].into_iter().map(|(index, page)| Resolved { index, page: Some(page), last: page }).collect();
+    state.resolved = [(1, 2), (0, 5)]
+        .into_iter()
+        .map(|(index, page)| Resolved { index, page: Some(page), last: page, offset: None })
+        .collect();
     view.gesture(&Gesture::Down(p), &state, empty, &t, false);
     view.refresh_keep(&state, empty);
     assert_eq!(view.ids, vec![1, 0]);
@@ -463,8 +499,12 @@ fn the_note_editor_saves_on_submit_hides_its_keyboard_and_fits_short_screens() {
     let mut icons = IconRenderer::default();
     let t = Theme::for_dpi(300);
     let empty_map = PageMap::default();
-    let empty =
-        PageNumbering { map: &empty_map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
+    let empty = PageNumbering {
+        stable: GeneratedPages::Screen,
+        map: &empty_map,
+        mode: PageNumbers::Screen,
+        hidden: crate::reader::hidden::Hidden::none(),
+    };
     for (w, h) in [(1072, 1448), (1448, 1072), (1272, 1696), (1696, 1272)] {
         let screen = Rect::new(0, 0, w, h);
         let mut view = View::new(&t, screen, &state, empty, None, None, &[], false, L10n::default());
@@ -504,8 +544,12 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
     let state = with_bookmarks();
     let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
     let empty_map = PageMap::default();
-    let empty =
-        PageNumbering { map: &empty_map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
+    let empty = PageNumbering {
+        stable: GeneratedPages::Screen,
+        map: &empty_map,
+        mode: PageNumbers::Screen,
+        hidden: crate::reader::hidden::Hidden::none(),
+    };
     // 6" screens in both orientations, and the 300 dpi presets.
     for (w, h, dpi) in [(600, 800, 167), (800, 600, 167), (1072, 1448, 300), (1696, 1272, 300)] {
         let t = Theme::for_dpi(dpi);
@@ -545,13 +589,21 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
             crate::document::PageMapEntry { label: "13".into(), page: 4 },
         ],
     };
-    let pub_screen =
-        PageNumbering { map: &pub_map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
+    let pub_screen = PageNumbering {
+        stable: GeneratedPages::Screen,
+        map: &pub_map,
+        mode: PageNumbers::Screen,
+        hidden: crate::reader::hidden::Hidden::none(),
+    };
     let pub_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, pub_screen, None, None, &[], false, l10n);
     assert_eq!(pub_view.list.rows[0].sub.as_deref(), Some("Chapter · p. 3"), "before first marker");
     assert_eq!(pub_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 5 (book 12–13)"));
-    let pub_book =
-        PageNumbering { map: &pub_map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
+    let pub_book = PageNumbering {
+        stable: GeneratedPages::Screen,
+        map: &pub_map,
+        mode: PageNumbers::Book,
+        hidden: crate::reader::hidden::Hidden::none(),
+    };
     let mut book_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, pub_book, None, None, &[], false, l10n);
     assert_eq!(book_view.list.rows[0].sub.as_deref(), Some("Chapter"), "before first marker in book mode");
     assert_eq!(book_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 12"));
@@ -596,7 +648,7 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
     let mut state = with_bookmarks();
     state.collection.records[1].quotation.clear();
     state.resolved.retain(|e| e.index != 3);
-    state.resolved.push(Resolved { index: 3, page: None, last: 0 });
+    state.resolved.push(Resolved { index: 3, page: None, last: 0, offset: None });
     let view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, empty, None, None, &[], false, l10n);
     assert_eq!(view.list.rows[1].label, "A page without text");
     assert_eq!(view.list.rows[4].sub.as_deref(), Some("Chapter · Unresolved"));
@@ -605,8 +657,12 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
 fn tap_segment(view: &mut View, row: Rect, k: usize, n: usize, state: &State) -> Option<Event> {
     let t = Theme::for_dpi(300);
     let empty_map = PageMap::default();
-    let empty =
-        PageNumbering { map: &empty_map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
+    let empty = PageNumbering {
+        stable: GeneratedPages::Screen,
+        map: &empty_map,
+        mode: PageNumbers::Screen,
+        hidden: crate::reader::hidden::Hidden::none(),
+    };
     let p = crate::geom::Point::new(row.x + row.w * (2 * k as i32 + 1) / (2 * n as i32), row.center().y);
     view.gesture(&Gesture::Down(p), state, empty, &t, false);
     view.gesture(&Gesture::Tap(p), state, empty, &t, false)
@@ -705,8 +761,12 @@ fn the_details_sheet_picks_a_style_and_on_colour_screens_a_colour_but_not_for_bo
     let state = with_bookmarks();
     let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
     let empty_map = PageMap::default();
-    let empty =
-        PageNumbering { map: &empty_map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
+    let empty = PageNumbering {
+        stable: GeneratedPages::Screen,
+        map: &empty_map,
+        mode: PageNumbers::Screen,
+        hidden: crate::reader::hidden::Hidden::none(),
+    };
     for (w, h, dpi, color) in [
         (600, 800, 167, false),
         (800, 600, 167, false),
@@ -770,8 +830,12 @@ fn adjusting_is_offered_for_a_highlight_and_fires_only_when_enabled() {
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1264, 1680);
     let empty_map = PageMap::default();
-    let empty =
-        PageNumbering { map: &empty_map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
+    let empty = PageNumbering {
+        stable: GeneratedPages::Screen,
+        map: &empty_map,
+        mode: PageNumbers::Screen,
+        hidden: crate::reader::hidden::Hidden::none(),
+    };
     let state = with_bookmarks();
     let p = |view: &View| view.adjust.rect().center();
     // A resolved highlight (index 0, page 2): the tap asks for Adjust.
@@ -807,12 +871,16 @@ fn colour_chips_list_one_colours_highlights_in_reading_order() {
     (h2.style, h2.color) = (Style::Underline, Color::Blue);
     state.collection.add(h2);
     state.collection.records[2].color = Color::Blue;
-    state.resolved.insert(0, Resolved { index: 5, page: Some(1), last: 1 });
+    state.resolved.insert(0, Resolved { index: 5, page: Some(1), last: 1, offset: None });
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1264, 1680);
     let empty_map = PageMap::default();
-    let empty =
-        PageNumbering { map: &empty_map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
+    let empty = PageNumbering {
+        stable: GeneratedPages::Screen,
+        map: &empty_map,
+        mode: PageNumbers::Screen,
+        hidden: crate::reader::hidden::Hidden::none(),
+    };
     let l10n = L10n::default();
     let gray = View::new(&t, screen, &state, empty, None, None, &[], false, l10n);
     assert!(gray.chips.is_none() && gray.colors.is_none(), "gray screens pick and filter no colour");
@@ -864,8 +932,12 @@ fn full_list_opened_while_loading_populates_when_loaded_while_subset_stays_narro
     let screen = Rect::new(0, 0, 1072, 1448);
     let mut state = State::default();
     let empty_map = PageMap::default();
-    let empty =
-        PageNumbering { map: &empty_map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
+    let empty = PageNumbering {
+        stable: GeneratedPages::Screen,
+        map: &empty_map,
+        mode: PageNumbers::Screen,
+        hidden: crate::reader::hidden::Hidden::none(),
+    };
     let l10n = L10n::default();
     let mut full = View::new(&t, screen, &state, empty, None, None, &[], false, l10n);
     assert!(full.ids.is_empty(), "empty while loading");
