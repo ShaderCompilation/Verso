@@ -276,14 +276,15 @@ impl Page for PagesPage {
         cx.section_label(&l10n.t("pages-chars"), Rect::new(rect.x, rect.y, rect.w, label_h));
         let s = self.store.settings();
         let chars = s.page_chars();
-        let sign = |text: &str| SideLabel { text: text.into(), style: t.heading };
-        let mut stepper = Stepper::new(sign("−"), sign("+"), chars.to_string());
+        let stepper = &mut self.page_chars;
+        stepper.less.style = t.heading;
+        stepper.more.style = t.heading;
+        stepper.value = chars.to_string();
         stepper.can_less = chars > Settings::PAGE_CHARS_MIN;
         stepper.can_more = chars < Settings::PAGE_CHARS_MAX;
         let ctrl = Rect::new(rect.x, rect.y + label_h + t.mm(1.5), rect.w, t.button_h.max(t.mm(10.0)));
         stepper.place(ctrl, t.mm(16.0));
         stepper.draw(cx);
-        self.page_chars = stepper;
     }
 
     fn custom_pressed(&self) -> u32 {
@@ -547,16 +548,19 @@ mod tests {
         let chars_rect = numbers.control("page_chars");
         let less = crate::geom::Point::new(chars_rect.x + t.mm(8.0), chars_rect.center().y);
         let more = crate::geom::Point::new(chars_rect.right() - t.mm(8.0), chars_rect.center().y);
-        let tap_at = |page: &mut SettingsPage<PagesPage>, p: crate::geom::Point| {
-            let g = |page: &mut SettingsPage<PagesPage>, p| {
-                use crate::ui::gesture::Gesture;
-                let mut redraw = false;
-                super::super::screen::tests::with_cx(&t, screen, &mut redraw, |cx| {
-                    page.on_gesture(Gesture::Down(p), cx);
-                    page.on_gesture(Gesture::Tap(p), cx);
-                });
-            };
-            g(page, p);
+        use crate::ui::gesture::Gesture;
+        let gesture = |page: &mut SettingsPage<PagesPage>, g| {
+            let mut redraw = false;
+            super::super::screen::tests::with_cx(&t, screen, &mut redraw, |cx| {
+                page.on_gesture(g, cx);
+            });
+            if redraw {
+                draw(page, &t, screen);
+            }
+        };
+        let tap_at = |page: &mut SettingsPage<PagesPage>, p| {
+            gesture(page, Gesture::Down(p));
+            gesture(page, Gesture::Tap(p));
         };
         tap_at(&mut numbers, more);
         assert_eq!(store.settings().page_chars(), 1_900, "steps up by 100");
@@ -564,6 +568,16 @@ mod tests {
         tap_at(&mut numbers, less);
         tap_at(&mut numbers, less);
         assert_eq!(store.settings().page_chars(), 1_700, "steps down by 100");
+        gesture(&mut numbers, Gesture::Down(more));
+        gesture(&mut numbers, Gesture::LongPress(more));
+        let repeat = numbers.deadline().expect("a held stepper repeats after redraw");
+        super::super::screen::tests::with_cx(&t, screen, &mut false, |cx| {
+            cx.now = repeat;
+            numbers.on_tick(cx);
+        });
+        gesture(&mut numbers, Gesture::End(more));
+        assert_eq!(store.settings().page_chars(), 1_900);
+        assert!(numbers.deadline().is_none());
         // At the extremes the stepper refuses to move.
         store.update_settings(|s| s.page_chars = Some(500)).unwrap();
         draw(&mut numbers, &t, screen);
