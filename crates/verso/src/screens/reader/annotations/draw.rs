@@ -71,7 +71,7 @@ impl View {
                 if let Some(a) = state.collection.records.get(index) {
                     if self.detail_pages.is_empty() {
                         let page = state.pages().get(index).copied().flatten().map(|p| {
-                            let offset = state.resolved.iter().find(|e| e.index == index).and_then(|e| e.offset);
+                            let offset = state.offset_of(index);
                             format_page_status(p, offset, numbering, cx.l10n)
                         });
                         let place: Vec<String> = [Some(a.chapter.trim()), page.as_deref()]

@@ -280,7 +280,7 @@ impl View {
                     let status = if state.resolving {
                         self.l10n.t("notes-locating").into_owned()
                     } else if let Some(page) = pages.get(*i).copied().flatten() {
-                        let offset = state.resolved.iter().find(|e| e.index == *i).and_then(|e| e.offset);
+                        let offset = state.offset_of(*i);
                         format_page_status(page, offset, numbering, self.l10n)
                     } else {
                         self.l10n.t("notes-unresolved").into_owned()

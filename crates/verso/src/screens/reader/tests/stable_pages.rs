@@ -313,6 +313,11 @@ fn notes_list_labels_use_the_saved_annotations_offsets() {
     state.resolved[1].offset = None;
     let view = View::new(&t, screen, &state, numbering, None, None, &[], false, crate::i18n::L10n::default());
     assert_eq!(view.row_subs(), vec![Some("Chapter · p. 1"), Some("Chapter")]);
+    // When the resolution ran before the offsets were collected, the text
+    // map's batch (by start position) labels the entry instead.
+    state.offsets.insert("/b".into(), 7_200);
+    let view = View::new(&t, screen, &state, numbering, None, None, &[], false, crate::i18n::L10n::default());
+    assert_eq!(view.row_subs(), vec![Some("Chapter · p. 1"), Some("Chapter · p. 5")]);
 }
 
 #[test]

@@ -209,6 +209,7 @@ impl Reader {
                 cx.redraw();
             }
             Reply::TextMap { generation, map } if generation >= self.bars.opened => {
+                self.annotations.offsets = map.annotations.clone();
                 self.bars.text = Some(map);
                 self.latch_stable_screen();
                 self.bars.ticks = None;
@@ -218,6 +219,21 @@ impl Reader {
                     && self.bars.text.as_ref().is_some_and(|t| t.has_non_linear_flows)
                 {
                     self.open_contents(cx.theme);
+                    cx.redraw();
+                } else if let Overlay::Highlights(view) = &mut self.overlay {
+                    // Entries resolved before the offsets were collected
+                    // take their generated labels from the map now.
+                    let numbering = notes_numbering(
+                        &self.page_map,
+                        self.settings.page_numbers(),
+                        stable_pages(
+                            &self.bars,
+                            self.bars.stable_screen,
+                            self.settings.page_chars(),
+                            self.pdf.is_some(),
+                        ),
+                    );
+                    view.refresh_keep(&self.annotations, numbering);
                     cx.redraw();
                 } else if let Overlay::Contents(contents) = &mut self.overlay {
                     // Generated pages may label the entries now.
