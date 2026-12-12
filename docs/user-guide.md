@@ -788,7 +788,8 @@ books reopen instantly.
   across pages, tap **Extend**, turn pages, tap where the passage ends, then tap
   **Done**.
 - **Editing:** tap a highlight to view it, add, edit or delete its note, or
-  remove the highlight.
+  remove the highlight. Tap **×** at the top right to return directly to
+  the book. The back arrow at the top left takes you to the Notes list.
 - **Adjusting a highlight:** to change where a highlight starts or ends, tap
   it and then tap **Adjust** in its details. Adjust is also in a highlight's
   details on the Notes screen. The highlight becomes a selection with two

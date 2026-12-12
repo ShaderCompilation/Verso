@@ -47,6 +47,11 @@ impl View {
     ) -> Self {
         let mut top = TopBar::new(l10n.t("notes-title"), true);
         top.place(screen, t);
+        let mut close = IconButton::new(Icon::Close);
+        close.place_at(
+            crate::geom::Point::new(screen.right() - t.margin - t.target / 2 + t.mm(2.0), top.rect().center().y),
+            t,
+        );
         let mut pager = Pager::new(1);
         pager.place(Rect::new(t.margin, screen.bottom() - t.mm(11.0), screen.w - 2 * t.margin, t.mm(11.0)), t);
         let gap = t.mm(3.0);
@@ -117,6 +122,7 @@ impl View {
         let mut v = Self {
             l10n,
             top,
+            close,
             list: List::new(vec![]),
             pager,
             ids: vec![],

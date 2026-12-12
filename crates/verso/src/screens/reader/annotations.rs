@@ -34,8 +34,8 @@ use crate::{
         theme::{INK2, PAPER, Theme},
         widget::DrawCx,
         widgets::{
-            Button, ButtonKind, Keyboard, KeyboardLayout, List, ListEvent, Pager, Row, Segment, Segmented, TextArea,
-            TextField, TopBar,
+            Button, ButtonKind, IconButton, Keyboard, KeyboardLayout, List, ListEvent, Pager, Row, Segment, Segmented,
+            TextArea, TextField, TopBar,
         },
     },
 };
@@ -163,6 +163,7 @@ fn filters(l10n: L10n) -> [Cow<'static, str>; 3] {
 pub(super) struct View {
     l10n: L10n,
     top: TopBar,
+    close: IconButton,
     list: List,
     pager: Pager,
     /// All · Highlights · Bookmarks; hidden for a tapped overlap subset.

@@ -135,6 +135,9 @@ impl View {
                 }
             }
             &Mode::Detail(i) => {
+                if self.close.on_gesture(g) {
+                    return Some(Event::Close);
+                }
                 self.pager.on_gesture(g);
                 if self.primary.on_gesture(g) {
                     return Some(Event::Jump(i));

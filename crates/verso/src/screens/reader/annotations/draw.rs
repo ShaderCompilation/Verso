@@ -7,6 +7,7 @@ impl View {
         let t = cx.theme;
         cx.canvas.fill(PAPER);
         self.top.title = cx.l10n.t(if self.editing_note() { "notes-note-title" } else { "notes-title" }).into_owned();
+        self.top.trailing = if matches!(self.mode, Mode::Detail(_)) { t.target } else { 0 };
         self.top.draw(cx);
         match &self.mode {
             Mode::List => {
@@ -68,6 +69,7 @@ impl View {
                 }
             }
             &Mode::Detail(index) => {
+                self.close.draw(cx);
                 if let Some(a) = state.collection.records.get(index) {
                     if self.detail_pages.is_empty() {
                         let page = state.pages().get(index).copied().flatten().map(|p| {

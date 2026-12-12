@@ -826,6 +826,31 @@ fn the_details_sheet_picks_a_style_and_on_colour_screens_a_colour_but_not_for_bo
     assert!(view.detail_body(Kind::Bookmark).h > view.detail_body(Kind::Highlight).h, "its text uses the room");
 }
 #[test]
+fn closing_highlight_details_skips_the_list_while_back_returns_to_it() {
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1264, 1680);
+    let map = PageMap::default();
+    let numbering = PageNumbering {
+        stable: GeneratedPages::Screen,
+        map: &map,
+        mode: PageNumbers::Screen,
+        hidden: crate::reader::hidden::Hidden::none(),
+    };
+    let state = ready(&["a"]);
+    let mut view = View::new(&t, screen, &state, numbering, None, None, &[], false, L10n::default());
+    let tap = |view: &mut View, x| {
+        let p = crate::geom::Point::new(x, t.top_bar / 2);
+        view.gesture(&Gesture::Down(p), &state, numbering, &t, false);
+        view.gesture(&Gesture::Tap(p), &state, numbering, &t, false)
+    };
+    view.detail(0);
+    assert!(tap(&mut view, t.target).is_none());
+    assert!(matches!(view.mode, Mode::List));
+    assert!(tap(&mut view, screen.w - t.target).is_none());
+    view.detail(0);
+    assert!(matches!(tap(&mut view, screen.w - t.target), Some(Event::Close)));
+}
+#[test]
 fn adjusting_is_offered_for_a_highlight_and_fires_only_when_enabled() {
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1264, 1680);
