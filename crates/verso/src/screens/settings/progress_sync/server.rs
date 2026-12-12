@@ -1,8 +1,8 @@
 //! Settings → Reading → Progress sync → Server: the preset, the address,
 //! the username and the password (each typed in a panel above the
 //! keyboard), the plain-HTTP warning, *Test connection*, and whether pushes
-//! carry the book's details. The password is never stored: kosync takes its
-//! MD5 as the key, so only that is saved.
+//! carry the book's details for CrossPoint and Other. Verso saves only
+//! the MD5 hash that kosync uses as the key.
 //! The test runs on `verso-sync` like *Sync now*; its answer shows on this
 //! page only.
 use crate::geom::Rect;
@@ -212,10 +212,14 @@ impl Page for SyncServerPage {
         // Two sections, so the login and the test start the second column
         // on a screen held sideways.
         let login = rows.split_off(rows.len() - 2);
-        let details = Row::switch("send_details", l10n.t("sync-send-details"), sync.send_details())
-            .note(l10n.t("sync-send-details-note"))
-            .keywords(l10n.keywords("sync-server-kw-details"));
-        vec![Section::new(rows), Section::new(login), Section::new(vec![details])]
+        let mut sections = vec![Section::new(rows), Section::new(login)];
+        if matches!(sync.preset, Preset::CrossPoint | Preset::Other) {
+            let details = Row::switch("send_details", l10n.t("sync-send-details"), sync.send_details())
+                .note(l10n.t("sync-send-details-note"))
+                .keywords(l10n.keywords("sync-server-kw-details"));
+            sections.push(Section::new(vec![details]));
+        }
+        sections
     }
 
     fn custom_height(&self, id: RowId, _w: i32, t: &Theme, _text: &mut crate::gfx::TextRenderer) -> i32 {

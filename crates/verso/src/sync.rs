@@ -23,10 +23,8 @@ mod tests;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Key(pub String);
 
-/// What a server may learn about a book besides its key, with
-/// [`Config::send_details`] on: KOReader's and CrossPoint's `metadata`, which
-/// lets a server name the book and link copies of it. Empty fields are left
-/// out.
+/// Optional metadata sent when [`Config::send_details`] is on. Servers can
+/// use it to name a book and link copies of it. Empty fields are left out.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Details {
@@ -352,15 +350,13 @@ pub fn parse_address(typed: &str) -> Result<String, AddressError> {
 /// share titles across presets. CrossPoint hides unnamed books by default.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct BookDetails {
-    pub book_orbit: bool,
-    pub koreader: bool,
     pub crosspoint: bool,
     pub other: bool,
 }
 
 impl Default for BookDetails {
     fn default() -> Self {
-        Self { book_orbit: false, koreader: false, crosspoint: true, other: false }
+        Self { crosspoint: true, other: false }
     }
 }
 
@@ -410,8 +406,7 @@ impl Default for Config {
 impl Config {
     pub fn send_details(&self) -> bool {
         match self.preset {
-            Preset::BookOrbit => self.send_details.book_orbit,
-            Preset::Koreader => self.send_details.koreader,
+            Preset::BookOrbit | Preset::Koreader => false,
             Preset::CrossPoint => self.send_details.crosspoint,
             Preset::Other => self.send_details.other,
         }
@@ -419,8 +414,7 @@ impl Config {
 
     pub fn set_send_details(&mut self, on: bool) {
         match self.preset {
-            Preset::BookOrbit => self.send_details.book_orbit = on,
-            Preset::Koreader => self.send_details.koreader = on,
+            Preset::BookOrbit | Preset::Koreader => {}
             Preset::CrossPoint => self.send_details.crosspoint = on,
             Preset::Other => self.send_details.other = on,
         }
@@ -529,8 +523,6 @@ impl<'de> Deserialize<'de> for Config {
             key: field(&v, "key").unwrap_or(d.key),
             matching: field(&v, "matching").unwrap_or(d.matching),
             send_details: BookDetails {
-                book_orbit: field(details, "book_orbit").unwrap_or(d.send_details.book_orbit),
-                koreader: field(details, "koreader").unwrap_or(d.send_details.koreader),
                 crosspoint: field(details, "crosspoint").unwrap_or(d.send_details.crosspoint),
                 other: field(details, "other").unwrap_or(d.send_details.other),
             },

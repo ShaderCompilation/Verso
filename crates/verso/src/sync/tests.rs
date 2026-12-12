@@ -297,13 +297,18 @@ fn book_details_follow_the_preset_across_restarts() -> anyhow::Result<()> {
     let mut saved: Config = serde_json::from_str(&serde_json::to_string(&config)?)?;
     for preset in presets {
         saved.preset = preset;
-        assert_eq!(saved.send_details(), preset != Preset::CrossPoint);
+        assert_eq!(saved.send_details(), preset == Preset::Other);
     }
     Ok(())
 }
 
 #[test]
 fn legacy_book_details_apply_only_to_the_saved_preset() -> anyhow::Result<()> {
+    let mut config: Config = serde_json::from_str(r#"{"send_details":{"book_orbit":true,"koreader":true}}"#)?;
+    for preset in [Preset::BookOrbit, Preset::Koreader] {
+        config.preset = preset;
+        assert!(!config.send_details());
+    }
     let mut config: Config = serde_json::from_str(r#"{"preset":"other","send_details":true}"#)?;
     assert!(config.send_details());
     config.preset = Preset::BookOrbit;
@@ -318,7 +323,7 @@ fn config_reads_field_by_field() -> anyhow::Result<()> {
     let read = |json: &str| serde_json::from_str::<Config>(json);
     let full = r#"{"on":true,"check":"manual","send":"automatic","check_on_open":false,"check_on_wake":true,
         "send_every":15,"wifi":"battery_30","preset":"other","address":"http://pc:3000","username":"me","key":"k",
-        "matching":"filename","send_details":{"book_orbit":false,"koreader":false,"crosspoint":true,"other":true}}"#;
+        "matching":"filename","send_details":{"crosspoint":true,"other":true}}"#;
     let config = read(full)?;
     assert_eq!(
         (config.on, config.check, config.check_on_open, config.send_every, config.wifi, config.username.as_str()),

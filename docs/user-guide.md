@@ -1064,13 +1064,15 @@ On the **Server** page:
   CrossPoint Sync app or website); Verso never creates one. The password is saved only as a hash, never itself. **Test
   connection** checks the address and login without syncing. If the server
   says the login is wrong, automatic sync waits until you change it.
-- **Send book details** is on by default for *CrossPoint* and off for the
-  other servers. Verso remembers your choice separately for each server option.
+- **Send book details** is available only for *CrossPoint* and *Other*.
+  It defaults to on for *CrossPoint* and off for *Other*.
+  Verso remembers your choice separately for each option.
   All addresses you enter under *Other* share one choice.
   When this is on, Verso sends the book's title, author, language and file name
-  with each position. When it is off, Verso sends only the code that matches
-  the book, your place in it, how far through it you are, and the device's
-  name and random code.
+  with each position.
+  When it is off or unavailable, Verso sends only the code that matches the
+  book, your place in it, how far through it you are, and the device's name
+  and random code.
 
 CrossPoint Sync hides books without a title or file name by default. To see
 them without sharing book details, turn on **Show books without metadata**
