@@ -268,8 +268,8 @@ reader-bar-chapter-pages-left =
         [one] { $count } pág. rest.
        *[other] { $count } págs. rest.
     }
-reader-bar-time-left-chapter = { $time } restantes en el capítulo
-reader-bar-time-left-book = { $time } restantes en el libro
+reader-bar-time-left-chapter = Quedan { $time } en el capítulo
+reader-bar-time-left-book = Quedan { $time } en el libro
 annotation-style-highlight = Resaltado
 annotation-style-underline = Subrayado
 annotation-style-strikethrough = Tachado
