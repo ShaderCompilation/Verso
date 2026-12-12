@@ -348,6 +348,7 @@ impl Settings {
     pub const PAGE_CHARS_DEFAULT: u32 = 1_800;
     pub const PAGE_CHARS_MIN: u32 = 500;
     pub const PAGE_CHARS_MAX: u32 = 5_000;
+    pub const PAGE_CHARS_STEP: u32 = 100;
     /// Shows the interface in `code` and adds that language's keyboard
     /// layout when Verso has one. Never removes a layout.
     pub fn set_language(&mut self, code: &str) {

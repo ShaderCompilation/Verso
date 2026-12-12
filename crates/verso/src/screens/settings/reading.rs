@@ -12,8 +12,11 @@ use crate::page_layout::PageNumbers;
 use crate::screens::format::{color_name, style_name};
 use crate::screens::{Action, EventCx};
 use crate::store::{Settings, Store, TapZones};
+use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
+use crate::ui::widgets::{SideLabel, Step, Stepper};
+use std::time::Instant;
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, draw_zones, join, save};
@@ -183,11 +186,25 @@ impl Page for ReadingPage {
 /// and skipped by page turns.
 pub(super) struct PagesPage {
     store: Store,
+    page_chars: Stepper,
 }
 
 impl PagesPage {
     pub(super) fn new(store: Store) -> Self {
-        Self { store }
+        Self {
+            store,
+            page_chars: Stepper::new(
+                SideLabel {
+                    text: "−".into(),
+                    style: crate::gfx::TextStyle::new(14.0, crate::gfx::Weight::Regular, crate::gfx::Family::Sans),
+                },
+                SideLabel {
+                    text: "+".into(),
+                    style: crate::gfx::TextStyle::new(14.0, crate::gfx::Weight::Regular, crate::gfx::Family::Sans),
+                },
+                "",
+            ),
+        }
     }
 }
 
@@ -209,6 +226,9 @@ impl Page for PagesPage {
                 )
                 .note(l10n.t("pages-numbers-note"))
                 .keywords(l10n.keywords("pages-kw-numbers")),
+                Row::custom("page_chars", l10n.t("pages-chars"))
+                    .note(l10n.t("pages-chars-note"))
+                    .keywords(l10n.keywords("pages-kw-chars")),
             ]),
             Section::new(vec![
                 Row::switch("hide_notes", l10n.t("pages-hide-notes"), s.hide_notes)
@@ -234,6 +254,79 @@ impl Page for PagesPage {
             }
             _ => false,
         };
+        Action::None
+    }
+
+    fn custom_height(&self, id: RowId, _w: i32, t: &Theme, _text: &mut TextRenderer) -> i32 {
+        if id != "page_chars" {
+            return 0;
+        }
+        // Label line plus the stepper (SettingsLayout's note sits below the
+        // custom control and is measured from the row's note).
+        t.mm(5.5) + t.mm(1.5) + t.button_h.max(t.mm(10.0))
+    }
+
+    fn draw_custom(&mut self, id: RowId, rect: Rect, cx: &mut DrawCx) {
+        if id != "page_chars" {
+            return;
+        }
+        let t = cx.theme;
+        let l10n = cx.l10n;
+        let label_h = t.mm(5.5);
+        cx.section_label(&l10n.t("pages-chars"), Rect::new(rect.x, rect.y, rect.w, label_h));
+        let s = self.store.settings();
+        let chars = s.page_chars();
+        let sign = |text: &str| SideLabel { text: text.into(), style: t.heading };
+        let mut stepper = Stepper::new(sign("−"), sign("+"), chars.to_string());
+        stepper.can_less = chars > Settings::PAGE_CHARS_MIN;
+        stepper.can_more = chars < Settings::PAGE_CHARS_MAX;
+        let ctrl = Rect::new(rect.x, rect.y + label_h + t.mm(1.5), rect.w, t.button_h.max(t.mm(10.0)));
+        stepper.place(ctrl, t.mm(16.0));
+        stepper.draw(cx);
+        self.page_chars = stepper;
+    }
+
+    fn custom_pressed(&self) -> u32 {
+        match self.page_chars.pressed() {
+            Some(Step::Less) => 1,
+            Some(Step::More) => 2,
+            None => 0,
+        }
+    }
+
+    fn custom_gesture(&mut self, id: RowId, _rect: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
+        if id != "page_chars" {
+            return Action::None;
+        }
+        if let Some(step) = self.page_chars.on_gesture(g) {
+            let cur = self.store.settings().page_chars();
+            let next = match step {
+                Step::Less => cur.saturating_sub(Settings::PAGE_CHARS_STEP).max(Settings::PAGE_CHARS_MIN),
+                Step::More => cur.saturating_add(Settings::PAGE_CHARS_STEP).min(Settings::PAGE_CHARS_MAX),
+            };
+            if next != cur {
+                save(&self.store, cx, "settings-what-page-chars", |s| s.page_chars = Some(next));
+            }
+        }
+        Action::None
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.page_chars.deadline()
+    }
+
+    fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if let Some(step) = self.page_chars.on_tick(cx.now) {
+            let cur = self.store.settings().page_chars();
+            let next = match step {
+                Step::Less => cur.saturating_sub(Settings::PAGE_CHARS_STEP).max(Settings::PAGE_CHARS_MIN),
+                Step::More => cur.saturating_add(Settings::PAGE_CHARS_STEP).min(Settings::PAGE_CHARS_MAX),
+            };
+            if next != cur {
+                save(&self.store, cx, "settings-what-page-chars", |s| s.page_chars = Some(next));
+            }
+            cx.redraw();
+        }
         Action::None
     }
 }
@@ -419,6 +512,7 @@ mod tests {
     use super::super::screen::SettingsPage;
     use super::super::screen::tests::{draw, env, tap};
     use super::*;
+    use crate::screens::Screen;
 
     #[test]
     fn rows_save_and_device_switches_show_with_their_hardware() {
@@ -448,6 +542,37 @@ mod tests {
             pages_summary(&store.settings(), L10n::default()),
             "Book pages · notes out of progress · notes skipped"
         );
+        // Characters per page steps by 100 within 500..5 000 (default 1 800).
+        assert_eq!(store.settings().page_chars(), 1_800);
+        let chars_rect = numbers.control("page_chars");
+        let less = crate::geom::Point::new(chars_rect.x + t.mm(8.0), chars_rect.center().y);
+        let more = crate::geom::Point::new(chars_rect.right() - t.mm(8.0), chars_rect.center().y);
+        let tap_at = |page: &mut SettingsPage<PagesPage>, p: crate::geom::Point| {
+            let g = |page: &mut SettingsPage<PagesPage>, p| {
+                use crate::ui::gesture::Gesture;
+                let mut redraw = false;
+                super::super::screen::tests::with_cx(&t, screen, &mut redraw, |cx| {
+                    page.on_gesture(Gesture::Down(p), cx);
+                    page.on_gesture(Gesture::Tap(p), cx);
+                });
+            };
+            g(page, p);
+        };
+        tap_at(&mut numbers, more);
+        assert_eq!(store.settings().page_chars(), 1_900, "steps up by 100");
+        draw(&mut numbers, &t, screen);
+        tap_at(&mut numbers, less);
+        tap_at(&mut numbers, less);
+        assert_eq!(store.settings().page_chars(), 1_700, "steps down by 100");
+        // At the extremes the stepper refuses to move.
+        store.update_settings(|s| s.page_chars = Some(500)).unwrap();
+        draw(&mut numbers, &t, screen);
+        tap_at(&mut numbers, less);
+        assert_eq!(store.settings().page_chars(), 500);
+        store.update_settings(|s| s.page_chars = Some(5_000)).unwrap();
+        draw(&mut numbers, &t, screen);
+        tap_at(&mut numbers, more);
+        assert_eq!(store.settings().page_chars(), 5_000);
         let both = store.clone().with_page_buttons(true).with_frame_tap(true);
         let mut page = SettingsPage::new(&t, screen, both.clone(), ReadingPage::new(env(&both)));
         draw(&mut page, &t, screen);

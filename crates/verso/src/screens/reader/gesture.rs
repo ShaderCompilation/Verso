@@ -388,7 +388,7 @@ impl Reader {
                 let numbering = notes_numbering(
                     &self.page_map,
                     self.settings.page_numbers(),
-                    stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                    stable_pages(&self.bars, self.bars.stable_screen, self.settings.page_chars(), self.pdf.is_some()),
                 );
                 if let Some(event) = view.gesture(&g, &self.annotations, numbering, cx.theme, self.layout.busy()) {
                     self.annotation_event(event, cx);
@@ -525,7 +525,7 @@ impl Reader {
                     self.target,
                     self.pages,
                     &self.bars,
-                    stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                    stable_pages(&self.bars, self.bars.stable_screen, self.settings.page_chars(), self.pdf.is_some()),
                     cx.l10n,
                 );
                 let before = view.visual_state();

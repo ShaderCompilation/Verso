@@ -46,7 +46,12 @@ impl Reader {
                         let numbering = notes_numbering(
                             &self.page_map,
                             self.settings.page_numbers(),
-                            stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                            stable_pages(
+                                &self.bars,
+                                self.bars.stable_screen,
+                                self.settings.page_chars(),
+                                self.pdf.is_some(),
+                            ),
                         );
                         view.records_removed(&removed, cx.theme);
                         view.refresh_keep(&self.annotations, numbering);
@@ -179,7 +184,12 @@ impl Reader {
                     let numbering = notes_numbering(
                         &self.page_map,
                         self.settings.page_numbers(),
-                        stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                        stable_pages(
+                            &self.bars,
+                            self.bars.stable_screen,
+                            self.settings.page_chars(),
+                            self.pdf.is_some(),
+                        ),
                     );
                     view.refresh_keep(&self.annotations, numbering);
                     cx.redraw();
@@ -200,8 +210,10 @@ impl Reader {
             }
             Reply::TextMap { generation, map } if generation >= self.bars.opened => {
                 self.bars.text = Some(map);
+                self.latch_stable_screen();
                 self.bars.ticks = None;
                 self.rebuild_hidden();
+                let shown_off = self.shown_offset();
                 if matches!(self.overlay, Overlay::Contents(_))
                     && self.bars.text.as_ref().is_some_and(|t| t.has_non_linear_flows)
                 {
@@ -213,9 +225,21 @@ impl Reader {
                         &self.page_map,
                         &self.bars.hidden,
                         self.settings.page_numbers(),
-                        stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                        stable_pages(
+                            &self.bars,
+                            self.bars.stable_screen,
+                            self.settings.page_chars(),
+                            self.pdf.is_some(),
+                        ),
                     );
-                    contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
+                    contents.refresh_labels(
+                        numbering,
+                        self.bars.text.as_deref(),
+                        shown_off,
+                        self.target,
+                        self.pages,
+                        self.bars.pages_stale,
+                    );
                 }
                 let has_hidden = !self.bars.hidden.is_empty();
                 if has_hidden {
@@ -573,14 +597,22 @@ impl Reader {
             menu.progress.value = self.bars.hidden.main_index(page.number, self.pages) as f32;
             menu.progress.max = self.bars.hidden.main_total(self.pages).saturating_sub(1) as f32;
         }
+        let shown_off = self.shown_offset();
         if layout_changed && let Overlay::Contents(contents) = &mut self.overlay {
             let numbering = page_numbering(
                 &self.page_map,
                 &self.bars.hidden,
                 self.settings.page_numbers(),
-                stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                stable_pages(&self.bars, self.bars.stable_screen, self.settings.page_chars(), self.pdf.is_some()),
             );
-            contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
+            contents.refresh_labels(
+                numbering,
+                self.bars.text.as_deref(),
+                shown_off,
+                self.target,
+                self.pages,
+                self.bars.pages_stale,
+            );
         }
         if layout_changed && let Some(position) = self.pending_position.take() {
             self.jump_position(None, position, cx);

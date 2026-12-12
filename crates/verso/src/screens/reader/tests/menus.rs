@@ -146,6 +146,8 @@ fn page_buttons_turn_pages_in_plain_reading_and_page_open_lists() {
         r.screen,
         &toc,
         numbering,
+        None,
+        None,
         0,
         r.pages,
         false,

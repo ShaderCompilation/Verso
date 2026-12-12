@@ -68,6 +68,10 @@ pub struct MenuBook<'a> {
     pub pages_ready: bool,
     pub pages_stale: bool,
     pub numbering: PageNumbering<'a>,
+    /// Text offset of the page the slider stands for: exact on the shown
+    /// page, interpolated by screen page between known points elsewhere
+    /// (chapter starts, the shown page, page 0 and the last page).
+    pub offset: Option<u64>,
 }
 
 pub struct ReaderMenu {
@@ -289,7 +293,8 @@ impl ReaderMenu {
         cx.canvas.fill_rounded_rect(h, h.h as f32 / 2.0, LINE);
         cx.fill(self.panel, PAPER);
         cx.hline(self.panel.y, 0, self.panel.right(), t.border, INK);
-        let progress = progress_label(book.numbering, book.page, book.pages, book.percent, book.pages_stale);
+        let progress =
+            progress_label(book.numbering, book.page, book.offset, book.pages, book.percent, book.pages_stale);
         let reserve = if progress.is_empty() { 0 } else { cx.text.width(&progress, t.small).ceil() as i32 + t.mm(2.0) };
         cx.line(book.chapter, t.body, Rect { w: (self.info.w - reserve).max(0), ..self.info }, HAlign::Left);
         cx.line(&progress, t.small.gray(INK2), self.info, HAlign::Right);
@@ -523,23 +528,70 @@ fn draw_icon_label(
 
 /// `"{pos} · {percent}%"` for the zero-based `page`, just `"{pos}"` while
 /// its percentage isn't known, just `"{percent}%"` when no page label
-/// applies, or empty while pages are stale.
+/// applies, or empty while pages are stale. Generated pages show during a
+/// preview, as in the bars and Contents.
 fn progress_label(
     numbering: PageNumbering<'_>,
     page: usize,
+    offset: Option<u64>,
     pages: usize,
     percent: Option<u32>,
     pages_stale: bool,
 ) -> String {
-    if pages_stale {
+    if pages_stale && !matches!(numbering.stable, crate::document::GeneratedPages::Generated(_)) {
         return String::new();
     }
-    match (numbering.position_label(page, None, pages), percent) {
+    match (numbering.position_label(page, offset, pages), percent) {
         (Some(pos), Some(percent)) => format!("{} · {percent}%", crate::gfx::isolate_bidi(&pos)),
         (Some(pos), None) => pos,
         (None, Some(percent)) => format!("{percent}%"),
         (None, None) => String::new(),
     }
+}
+
+/// While the slider is dragged off the shown page, its label's offset is an
+/// estimate: linear by screen page between the nearest known points
+/// (chapter starts from the text map at their Contents pages, the shown
+/// page, page 0 at offset 0 and the last page at the book's length). On a
+/// known point, and on the shown page, it is exact.
+pub(super) fn slider_offset(
+    toc: &[crate::document::TocEntry],
+    text: Option<&crate::reader::TextMap>,
+    shown_page: Option<usize>,
+    shown_offset: Option<u64>,
+    page: usize,
+    pages: usize,
+) -> Option<u64> {
+    if page == 0 {
+        return Some(0);
+    }
+    if let Some(off) = shown_offset.filter(|_| shown_page == Some(page)) {
+        return Some(off);
+    }
+    let text = text?;
+    if text.length == 0 || pages == 0 {
+        return None;
+    }
+    let mut points: Vec<(usize, u64)> = vec![(0, 0)];
+    for e in toc {
+        if let Some(&off) = text.starts.get(&e.position.0) {
+            points.push((e.page, off));
+        }
+    }
+    if let (Some(p), Some(off)) = (shown_page, shown_offset) {
+        points.push((p, off));
+    }
+    points.push((pages - 1, text.length));
+    points.sort_unstable();
+    points.dedup_by(|a, b| a.0 == b.0);
+    if let Some(&(_, off)) = points.iter().find(|&&(p, _)| p == page) {
+        return Some(off);
+    }
+    let after = points.iter().find(|&&(p, _)| p > page)?;
+    let before = points.iter().rev().find(|&&(p, _)| p < page)?;
+    let span = (after.0 - before.0) as u128;
+    let off = u128::from(before.1) + u128::from(after.1 - before.1) * (page - before.0) as u128 / span;
+    Some(off as u64)
 }
 
 /// The menu's two panels, for `screens/fit_tests.rs`.
@@ -746,11 +798,11 @@ mod tests {
             mode: PageNumbers::Screen,
             hidden: crate::reader::hidden::Hidden::none(),
         };
-        assert_eq!(progress_label(screen, 111, 438, Some(26), false), "112 / 438 · 26%");
-        assert_eq!(progress_label(screen, 0, 438, Some(0), false), "1 / 438 · 0%");
-        assert_eq!(progress_label(screen, 437, 438, Some(100), false), "438 / 438 · 100%");
-        assert_eq!(progress_label(screen, 0, 0, Some(100), false), "100%");
-        assert_eq!(progress_label(screen, 111, 438, None, false), "112 / 438");
+        assert_eq!(progress_label(screen, 111, None, 438, Some(26), false), "112 / 438 · 26%");
+        assert_eq!(progress_label(screen, 0, None, 438, Some(0), false), "1 / 438 · 0%");
+        assert_eq!(progress_label(screen, 437, None, 438, Some(100), false), "438 / 438 · 100%");
+        assert_eq!(progress_label(screen, 0, None, 0, Some(100), false), "100%");
+        assert_eq!(progress_label(screen, 111, None, 438, None, false), "112 / 438");
 
         let map = PageMap {
             entries: vec![
@@ -766,15 +818,15 @@ mod tests {
             mode: PageNumbers::Book,
             hidden: crate::reader::hidden::Hidden::none(),
         };
-        assert_eq!(progress_label(book, 7, 25, Some(26), false), "12–13 / 340 · 26%");
-        assert_eq!(progress_label(book, 7, 25, None, false), "12–13 / 340");
-        assert_eq!(progress_label(book, 2, 25, Some(5), false), "iv · 5%");
+        assert_eq!(progress_label(book, 7, None, 25, Some(26), false), "12–13 / 340 · 26%");
+        assert_eq!(progress_label(book, 7, None, 25, None, false), "12–13 / 340");
+        assert_eq!(progress_label(book, 2, None, 25, Some(5), false), "iv · 5%");
         // Before the first marker: no book label, so just the percentage (or empty while scrubbing).
-        assert_eq!(progress_label(book, 0, 25, Some(2), false), "2%");
-        assert_eq!(progress_label(book, 0, 25, None, false), "");
+        assert_eq!(progress_label(book, 0, None, 25, Some(2), false), "2%");
+        assert_eq!(progress_label(book, 0, None, 25, None, false), "");
         // While pages are stale, the label is hidden in both modes.
-        assert_eq!(progress_label(book, 7, 25, Some(26), true), "");
-        assert_eq!(progress_label(screen, 111, 438, Some(26), true), "");
+        assert_eq!(progress_label(book, 7, None, 25, Some(26), true), "");
+        assert_eq!(progress_label(screen, 111, None, 438, Some(26), true), "");
     }
 
     #[test]

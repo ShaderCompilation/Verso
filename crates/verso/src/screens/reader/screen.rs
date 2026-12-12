@@ -127,7 +127,7 @@ impl Screen for Reader {
                 self.target,
                 self.pages,
                 &self.bars,
-                stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                stable_pages(&self.bars, self.bars.stable_screen, self.settings.page_chars(), self.pdf.is_some()),
                 cx.l10n,
             );
             view.draw(cx, &data);
@@ -154,7 +154,12 @@ impl Screen for Reader {
                         self.target,
                         self.pages,
                         &self.bars,
-                        stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                        stable_pages(
+                            &self.bars,
+                            self.bars.stable_screen,
+                            self.settings.page_chars(),
+                            self.pdf.is_some(),
+                        ),
                         cx.l10n,
                     )
                     .chapter_starts();
@@ -168,7 +173,7 @@ impl Screen for Reader {
                     self.target,
                     self.pages,
                     &self.bars,
-                    stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                    stable_pages(&self.bars, self.bars.stable_screen, self.settings.page_chars(), self.pdf.is_some()),
                     cx.l10n,
                 );
                 bars::draw(cx, layout, &geometry, &data, self.is_rtl());
@@ -239,6 +244,8 @@ impl Screen for Reader {
         {
             card.draw(cx);
         }
+        let shown_off = self.shown_offset();
+        let shown_num = self.shown.as_ref().map(|p| p.number);
         match &mut self.overlay {
             Overlay::None => {}
             Overlay::Menu(menu) => {
@@ -261,7 +268,15 @@ impl Screen for Reader {
                     &self.page_map,
                     &self.bars.hidden,
                     self.settings.page_numbers(),
-                    stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                    stable_pages(&self.bars, self.bars.stable_screen, self.settings.page_chars(), self.pdf.is_some()),
+                );
+                let offset = crate::screens::reader_menu::slider_offset(
+                    &self.toc,
+                    self.bars.text.as_deref(),
+                    shown_num,
+                    shown_off,
+                    page,
+                    self.pages,
                 );
                 menu.draw(
                     cx,
@@ -273,6 +288,7 @@ impl Screen for Reader {
                         pages_ready: laid_out,
                         pages_stale: self.bars.pages_stale,
                         numbering,
+                        offset,
                     },
                 );
             }
@@ -288,7 +304,7 @@ impl Screen for Reader {
                     &self.page_map,
                     &self.bars.hidden,
                     self.settings.page_numbers(),
-                    stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                    stable_pages(&self.bars, self.bars.stable_screen, self.settings.page_chars(), self.pdf.is_some()),
                 );
                 view.draw(cx, &self.search, &self.toc, self.cache.generation, numbering);
             }
@@ -296,7 +312,7 @@ impl Screen for Reader {
                 let numbering = notes_numbering(
                     &self.page_map,
                     self.settings.page_numbers(),
-                    stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                    stable_pages(&self.bars, self.bars.stable_screen, self.settings.page_chars(), self.pdf.is_some()),
                 );
                 view.draw(cx, &self.annotations, numbering, self.layout.busy());
             }
@@ -525,7 +541,7 @@ impl Screen for Reader {
                 let numbering = notes_numbering(
                     &self.page_map,
                     self.settings.page_numbers(),
-                    stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                    stable_pages(&self.bars, self.bars.stable_screen, self.settings.page_chars(), self.pdf.is_some()),
                 );
                 view.refresh_keep(&self.annotations, numbering);
             }

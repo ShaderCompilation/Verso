@@ -9,12 +9,31 @@ impl Reader {
     /// Generated pages for this book: its text length at the configured
     /// characters per page. Screen pages with a publisher page list, a PDF,
     /// a book with no text, or a picture book averaging under 100 characters
-    /// per screen page; waiting while the text map is outstanding.
+    /// per screen page when the text map arrived; waiting while outstanding.
     pub(super) fn stable_pages(&self) -> crate::document::GeneratedPages {
         if !self.page_map.is_empty() {
             return crate::document::GeneratedPages::Screen;
         }
-        stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some())
+        stable_pages(&self.bars, self.bars.stable_screen, self.settings.page_chars(), self.pdf.is_some())
+    }
+    /// The shown page's text offset: its own when counted, else the reopened
+    /// page's from the text map's `opened` override (its cached page has none).
+    pub(super) fn shown_offset(&self) -> Option<u64> {
+        let page = self.shown.as_deref()?;
+        page.offset.or_else(|| self.bars.text.as_deref().and_then(|t| t.opened.get(&page.position.0).copied()))
+    }
+    /// This open's picture-book decision from the just-arrived text map and
+    /// the page count then standing. A relayout before the map with no pages
+    /// yet leaves it unset for the next arrival.
+    pub(super) fn latch_stable_screen(&mut self) {
+        if self.bars.stable_screen.is_some() || self.pdf.is_some() {
+            return;
+        }
+        let Some(text) = self.bars.text.as_deref() else { return };
+        if self.pages == 0 {
+            return;
+        }
+        self.bars.stable_screen = Some(text.length == 0 || text.length / (self.pages as u64) < 100);
     }
     /// Page numbers as the reader shows them: main pages when notes are
     /// left out of progress.
@@ -39,6 +58,8 @@ impl Reader {
             self.screen,
             &self.toc,
             self.page_numbering(),
+            self.bars.text.as_deref(),
+            self.shown_offset(),
             self.target,
             self.pages,
             self.bars.pages_stale,
@@ -286,21 +307,39 @@ impl Reader {
         let page_chars_changed = self.settings.page_chars() != saved.page_chars();
         self.settings.page_chars = saved.page_chars;
         if page_numbers_changed || page_chars_changed {
+            let shown_off = self.shown_offset();
             match &mut self.overlay {
                 Overlay::Contents(contents) => {
                     let numbering = page_numbering(
                         &self.page_map,
                         &self.bars.hidden,
                         self.settings.page_numbers(),
-                        stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                        stable_pages(
+                            &self.bars,
+                            self.bars.stable_screen,
+                            self.settings.page_chars(),
+                            self.pdf.is_some(),
+                        ),
                     );
-                    contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
+                    contents.refresh_labels(
+                        numbering,
+                        self.bars.text.as_deref(),
+                        shown_off,
+                        self.target,
+                        self.pages,
+                        self.bars.pages_stale,
+                    );
                 }
                 Overlay::Highlights(view) => {
                     let numbering = notes_numbering(
                         &self.page_map,
                         self.settings.page_numbers(),
-                        stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                        stable_pages(
+                            &self.bars,
+                            self.bars.stable_screen,
+                            self.settings.page_chars(),
+                            self.pdf.is_some(),
+                        ),
                     );
                     view.refresh_keep(&self.annotations, numbering);
                 }
@@ -380,20 +419,26 @@ impl Reader {
     }
 }
 
-/// Generated pages from the bars' text map: generated pages once it arrives
-/// (unless the book has no text or is a picture book averaging under 100
-/// characters per screen page, which keep screen pages), waiting while it's
-/// outstanding, and screen pages for a PDF, which never gets one.
-pub(super) fn stable_pages(bars: &BarState, pages: usize, chars: u32, pdf: bool) -> crate::document::GeneratedPages {
+/// Generated pages from the bars' text map once this open's picture-book
+/// decision is latched (`stable_screen`): generated pages unless the book
+/// has no text or averages under 100 characters per screen page, waiting
+/// while the map or its decision is outstanding, and screen pages for a PDF.
+pub(super) fn stable_pages(
+    bars: &BarState,
+    stable_screen: Option<bool>,
+    chars: u32,
+    pdf: bool,
+) -> crate::document::GeneratedPages {
     use crate::document::{GeneratedPages, StablePages};
     if pdf {
         return GeneratedPages::Screen;
     }
     let Some(text) = bars.text.as_deref() else { return GeneratedPages::Waiting };
-    if text.length == 0 || pages == 0 || text.length / (pages as u64) < 100 {
-        return GeneratedPages::Screen;
+    match stable_screen {
+        None => GeneratedPages::Waiting,
+        Some(true) => GeneratedPages::Screen,
+        Some(false) => GeneratedPages::Generated(StablePages { length: text.length, chars }),
     }
-    GeneratedPages::Generated(StablePages { length: text.length, chars })
 }
 /// Page numbers from the fields they read, so a site holding `overlay`
 /// mutably can still build them.

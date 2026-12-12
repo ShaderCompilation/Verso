@@ -252,6 +252,8 @@ struct BarState {
     /// The generation the book was opened with; its text map carries it.
     opened: u64,
     text: Option<Arc<TextMap>>,
+    /// Picture-book keep-screen-pages decision made when this open's text map arrived; None until then. Later page counts don't re-evaluate it.
+    stable_screen: Option<bool>,
     /// Active hidden character ranges for main progress, ticks and time left,
     /// and hidden pages for main page numbers.
     hidden: reader::hidden::Hidden,
@@ -637,14 +639,22 @@ impl Reader {
             self.bars.ticks = None;
             // Skipping turns land elsewhere now.
             self.prefetch_settled();
+            let shown_off = self.shown_offset();
             if let Overlay::Contents(contents) = &mut self.overlay {
                 let numbering = page_numbering(
                     &self.page_map,
                     &self.bars.hidden,
                     self.settings.page_numbers(),
-                    stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                    stable_pages(&self.bars, self.bars.stable_screen, self.settings.page_chars(), self.pdf.is_some()),
                 );
-                contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
+                contents.refresh_labels(
+                    numbering,
+                    self.bars.text.as_deref(),
+                    shown_off,
+                    self.target,
+                    self.pages,
+                    self.bars.pages_stale,
+                );
             }
         }
     }

@@ -267,7 +267,12 @@ impl Reader {
                         let numbering = notes_numbering(
                             &self.page_map,
                             self.settings.page_numbers(),
-                            stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                            stable_pages(
+                                &self.bars,
+                                self.bars.stable_screen,
+                                self.settings.page_chars(),
+                                self.pdf.is_some(),
+                            ),
                         );
                         view.after_remove(&self.annotations, numbering, cx.theme);
                     }
@@ -299,7 +304,12 @@ impl Reader {
                             let numbering = notes_numbering(
                                 &self.page_map,
                                 self.settings.page_numbers(),
-                                stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                                stable_pages(
+                                    &self.bars,
+                                    self.bars.stable_screen,
+                                    self.settings.page_chars(),
+                                    self.pdf.is_some(),
+                                ),
                             );
                             view.refresh_keep(&self.annotations, numbering);
                             view.close_note(cx.theme);
@@ -316,7 +326,12 @@ impl Reader {
                         let numbering = notes_numbering(
                             &self.page_map,
                             self.settings.page_numbers(),
-                            stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                            stable_pages(
+                                &self.bars,
+                                self.bars.stable_screen,
+                                self.settings.page_chars(),
+                                self.pdf.is_some(),
+                            ),
                         );
                         view.refresh_keep(&self.annotations, numbering);
                         view.detail(i);
@@ -348,7 +363,12 @@ impl Reader {
                             let numbering = notes_numbering(
                                 &self.page_map,
                                 self.settings.page_numbers(),
-                                stable_pages(&self.bars, self.pages, self.settings.page_chars(), self.pdf.is_some()),
+                                stable_pages(
+                                    &self.bars,
+                                    self.bars.stable_screen,
+                                    self.settings.page_chars(),
+                                    self.pdf.is_some(),
+                                ),
                             );
                             view.refresh_keep(&self.annotations, numbering);
                         }
