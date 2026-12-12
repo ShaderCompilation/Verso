@@ -1067,6 +1067,9 @@ On the **Server** page:
   says the login is wrong, automatic sync waits until you change it.
 - **Send book details** is available only for *CrossPoint* and *Other*.
   It defaults to on for *CrossPoint* and off for *Other*.
+  If you set up CrossPoint Sync's hosted server under *Other* before the
+  *CrossPoint* option existed, Verso moves it to *CrossPoint* once, so book
+  details are sent until you turn them off.
   Verso remembers your choice separately for each option.
   All addresses you enter under *Other* share one choice.
   When this is on, Verso sends the book's title, author, language and file name

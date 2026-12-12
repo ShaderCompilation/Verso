@@ -318,6 +318,35 @@ fn legacy_book_details_apply_only_to_the_saved_preset() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A v0.4.0 CrossPoint setup (Other at the hosted address, no
+/// `send_details`) moves to the preset once, with book details on; a newer
+/// config, another address or another preset stays.
+#[test]
+fn old_crosspoint_setups_move_to_the_preset() -> anyhow::Result<()> {
+    for (json, moves) in [
+        (r#"{"preset":"other","address":"https://sync.crosspointreader.com"}"#, true),
+        (r#"{"preset":"other","address":" HTTPS://Sync.CrossPointReader.com/ "}"#, true),
+        (r#"{"preset":"other","address":"http://sync.crosspointreader.com"}"#, true),
+        (r#"{"preset":"other","address":"https://sync.crosspointreader.com/kosync"}"#, false),
+        (r#"{"preset":"other","address":"https://sync.crosspointreader.com.evil"}"#, false),
+        (r#"{"preset":"other","address":"https://sync.example.org"}"#, false),
+        (r#"{"preset":"book_orbit","address":"https://sync.crosspointreader.com"}"#, false),
+        (
+            r#"{"preset":"other","address":"https://sync.crosspointreader.com","send_details":{"crosspoint":true,"other":false}}"#,
+            false,
+        ),
+    ] {
+        let config: Config = serde_json::from_str(json)?;
+        assert_eq!(config.preset == Preset::CrossPoint, moves, "{json}");
+        if moves {
+            assert!(config.send_details(), "{json}");
+            let saved: Config = serde_json::from_str(&serde_json::to_string(&config)?)?;
+            assert_eq!(saved, config, "{json}");
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn config_reads_field_by_field() -> anyhow::Result<()> {
     let read = |json: &str| serde_json::from_str::<Config>(json);

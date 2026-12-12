@@ -498,6 +498,14 @@ impl Login {
     }
 }
 
+/// The hosted CrossPoint server's address, with any letter case, scheme or
+/// trailing slash.
+fn is_crosspoint_server(address: &str) -> bool {
+    let host = kosync::CROSSPOINT_SERVER.trim_start_matches("https://");
+    let address = address.trim().trim_end_matches('/');
+    ["https://", "http://"].iter().any(|scheme| address.eq_ignore_ascii_case(&format!("{scheme}{host}")))
+}
+
 /// Field by field: one invalid value (a newer build's direction, after a
 /// rollback) resets only itself, and anything but an object is the default.
 /// A `mode` from before the two directions is ignored: sync reads as Off.
@@ -530,6 +538,12 @@ impl<'de> Deserialize<'de> for Config {
         // The old single switch only tells us the choice for the saved preset.
         if let Some(on) = details.as_bool() {
             config.set_send_details(on);
+        }
+        // Before the CrossPoint preset, its server was set up as Other. Only a
+        // config without `send_details` (saved before it) moves, so choosing
+        // Other with that address later stays Other.
+        if config.preset == Preset::Other && details.is_null() && is_crosspoint_server(&config.address) {
+            config.preset = Preset::CrossPoint;
         }
         Ok(config)
     }
