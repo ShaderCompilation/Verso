@@ -1,6 +1,8 @@
 //! The `verso-sync` thread behind `Store::sync()`: the only owner of
 //! `sync-state.json` and the only place that talks to the server. The UI
-//! only sends [`Job`]s and drains [`Reply`]s; it never waits.
+//! only sends [`Job`]s and drains [`Reply`]s; it never waits. Only exit
+//! waits, briefly ([`Service::wait_idle_for`]), so the page quitting
+//! queued ([`Job::Queue`]) is saved for the next launch to send.
 //!
 //! - A push is queued in `pending` first (the newest position per book), then
 //!   sent when a request may go out. Every send reads the server's record
@@ -132,6 +134,9 @@ pub enum Job {
     /// Sends what is pending (sending Automatic only). `battery` as for
     /// [`Job::Pull`].
     Flush { trigger: Trigger, battery: Option<Battery> },
+    /// Queues a position without sending it: quitting can't wait for the
+    /// network. The next send, after the next launch, takes it.
+    Queue { book: Book, local: Local },
     /// Queues `page`, the open book's page on screen, sends what is pending, then asks for the
     /// open book's record, in Manual too. `id` comes back with the answer.
     SyncNow { id: u64, open: Option<(Book, u64)>, page: Option<Local> },
@@ -229,7 +234,6 @@ pub(crate) struct Hooks {
 enum Message {
     Job(Box<Job>),
     /// Answers once every job before it has run.
-    #[cfg(test)]
     Ping(mpsc::Sender<()>),
     /// The back-off ends now.
     #[cfg(test)]
@@ -428,14 +432,20 @@ impl Service {
         }
     }
 
+    /// Waits up to `timeout` until every job sent before has run; false
+    /// when one still runs (a request waiting on the network).
+    pub fn wait_idle_for(&self, timeout: Duration) -> bool {
+        let (tx, rx) = mpsc::channel();
+        if !lock(&self.jobs).as_ref().is_some_and(|jobs| jobs.send(Message::Ping(tx)).is_ok()) {
+            return true;
+        }
+        rx.recv_timeout(timeout).is_ok()
+    }
+
     /// Waits until every job sent before has run.
     #[cfg(test)]
     pub(crate) fn wait_idle(&self) {
-        let (tx, rx) = mpsc::channel();
-        if let Some(jobs) = lock(&self.jobs).as_ref() {
-            let _ = jobs.send(Message::Ping(tx));
-        }
-        let _ = rx.recv_timeout(Duration::from_secs(10));
+        self.wait_idle_for(Duration::from_secs(10));
     }
 }
 
@@ -645,7 +655,6 @@ impl Worker {
             };
             match message {
                 Message::Job(job) => self.job(*job),
-                #[cfg(test)]
                 Message::Ping(done) => {
                     let _ = done.send(());
                 }
@@ -762,6 +771,9 @@ impl Worker {
                     let _ = self.flush(&config, Some(&book));
                     self.deadline = None;
                 }
+            }
+            Job::Queue { book, local } => {
+                self.queue(&config, &book, local);
             }
             Job::Flush { trigger, battery } => {
                 if self.state.pending.is_empty() || !self.sends(&config) || self.backoff.blocked(Instant::now()) {

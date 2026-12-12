@@ -221,6 +221,23 @@ fn sleep_and_close_return_without_waiting_on_the_network() {
     assert_eq!(pending.get("a").map(|l| l.position.0.as_str()), Some("page-2"), "both queued; the newest kept");
 }
 
+/// Quitting queues the moved page without reaching for the network, and
+/// it is saved for the next launch to send.
+#[test]
+fn quitting_queues_the_page_for_the_next_launch() {
+    let reach: Box<Reach> = Box::new(|_, _, _| panic!("quitting reached for the network"));
+    let t = setup_with(Some(Direction::Automatic), reach);
+    // No check at the open: only quitting could reach.
+    t.config.lock().unwrap().check = Direction::Manual;
+    let mut reader = sync_reader(&t, 1);
+    present(&mut reader, 0);
+    present(&mut reader, 1);
+    reader.on_quit().unwrap();
+    assert!(t.service.wait_idle_for(Duration::from_secs(5)));
+    let pending = t.state().pending;
+    assert_eq!(pending.get("a").map(|l| l.position.0.as_str()), Some("page-1"));
+}
+
 /// Closing on the same page after an offline reading push still flushes what
 /// is pending and holds Wi-Fi under the Wi-Fi rule.
 #[test]

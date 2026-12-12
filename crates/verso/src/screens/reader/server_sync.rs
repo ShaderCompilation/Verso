@@ -134,6 +134,18 @@ impl Reader {
         }
     }
 
+    /// Quitting: queues the page shown when it moved, without sending it
+    /// (exit doesn't wait for the network). The next launch's first send
+    /// takes it; the book reopens on it as already sent.
+    pub(super) fn sync_quit(&mut self) {
+        let (Some(book), Some(page)) = (&self.sync.book, &self.shown) else { return };
+        if self.sync.sent.as_ref() == Some(&page.position) {
+            return;
+        }
+        self.sync.sent = Some(page.position.clone());
+        self.store.sync().send(Job::Queue { book: book.clone(), local: local(page) });
+    }
+
     /// Close, sleep and reading: queues the page shown when it moved; returns
     /// true when a push was sent.
     pub(super) fn queue_sync(&mut self, trigger: Trigger) -> bool {

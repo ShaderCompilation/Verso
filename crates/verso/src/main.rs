@@ -834,6 +834,13 @@ fn run() -> Result<i32> {
     let code = app.exit_code();
     // Screens let go of Wi-Fi as they close; a switch that starts still finishes.
     drop(app);
+    // Quitting queued the open book's page; let the sync thread save it.
+    // A request already waiting on the network isn't waited for.
+    if let Some(sync) = store.sync_started()
+        && !sync.wait_idle_for(Duration::from_secs(2))
+    {
+        log::warn!("sync: still busy at exit; a page queued by quitting may not be saved");
+    }
     store.wifi().shutdown();
     log::info!("bye{}", if code == 0 { String::new() } else { format!(" (exit code {code} for the launcher)") });
     Ok(code)

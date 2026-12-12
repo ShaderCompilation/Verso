@@ -620,6 +620,9 @@ impl Screen for Reader {
     }
     fn on_quit(&mut self) -> anyhow::Result<()> {
         self.stop_pending();
-        self.save_all_and_dictionary()
+        // Saved first, as at close: the sync thread reads `sync_seen`.
+        let saved = self.save_all_and_dictionary();
+        self.sync_quit();
+        saved
     }
 }
