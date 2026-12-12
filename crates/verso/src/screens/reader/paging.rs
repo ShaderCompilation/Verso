@@ -209,7 +209,12 @@ impl Reader {
     }
     /// The displayed page, as a place to come back to.
     pub(super) fn here(&self) -> Option<Origin> {
-        self.shown.as_ref().map(|p| Origin { position: p.position.clone(), page: p.number, generation: p.generation })
+        self.shown.as_ref().map(|p| Origin {
+            position: p.position.clone(),
+            page: p.number,
+            generation: p.generation,
+            offset: self.shown_offset(),
+        })
     }
     /// A jump that offers the way back to where the reader was.
     pub(super) fn jump_away(&mut self, page: Option<usize>, position: Position, cx: &mut EventCx) {
@@ -430,7 +435,7 @@ impl Reader {
             // Page numbers changed with the layout; the place itself didn't.
             return l10n.t("reader-back-previous").into_owned();
         }
-        let Some(page) = self.page_numbering().point_label(origin.page, None) else {
+        let Some(page) = self.page_numbering().point_label(origin.page, origin.offset) else {
             return l10n.t("reader-back-previous").into_owned();
         };
         let mut label = l10n.fmt("reader-back-page", &[("page", page.into())]);

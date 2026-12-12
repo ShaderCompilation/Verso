@@ -679,6 +679,7 @@ impl Document for CreDocument {
             end_rtl: endpoints & 8 != 0,
             rects,
             context: if mode == 0 { self.selection_context()? } else { None },
+            offset: u64::try_from(unsafe { sys::verso_cre_selection_offset(self.raw) }).ok(),
         }))
     }
 
@@ -1136,6 +1137,7 @@ impl CreDocument {
         Ok(Opening {
             range: TextRange { start, end: Position(field(sys::VERSO_CRE_OPENING_END)?) },
             text: field(sys::VERSO_CRE_OPENING_TEXT)?,
+            offset: u64::try_from(unsafe { sys::verso_cre_page_opening_offset(self.raw) }).ok(),
         })
     }
     /// Adds the range the last successful check accepted as annotation `id`,
@@ -1149,13 +1151,16 @@ impl CreDocument {
         Ok((page as usize, last.max(page) as usize))
     }
     /// The `index`-th finished annotation in reading order, as (id, first
-    /// page, last page) in the current layout; None past the end. Finished
-    /// ranges stay valid when the same open book is laid out again.
-    pub fn annotation_kept(&mut self, index: usize) -> Option<(usize, usize, usize)> {
-        let (mut page, mut last) = (0, 0);
-        let id =
-            unsafe { sys::verso_cre_annotation_kept(self.raw, c_int::try_from(index).ok()?, &mut page, &mut last) };
-        (id >= 0).then(|| (id as usize, page.max(0) as usize, last.max(page).max(0) as usize))
+    /// page, last page, start text offset) in the current layout; None past
+    /// the end. Finished ranges stay valid when the same open book is laid
+    /// out again.
+    pub fn annotation_kept(&mut self, index: usize) -> Option<(usize, usize, usize, Option<u64>)> {
+        let (mut page, mut last, mut offset) = (0, 0, -1);
+        let id = unsafe {
+            sys::verso_cre_annotation_kept(self.raw, c_int::try_from(index).ok()?, &mut page, &mut last, &mut offset)
+        };
+        (id >= 0)
+            .then(|| (id as usize, page.max(0) as usize, last.max(page).max(0) as usize, u64::try_from(offset).ok()))
     }
     pub fn annotation_finish(&mut self, count: usize) -> Vec<usize> {
         unsafe {

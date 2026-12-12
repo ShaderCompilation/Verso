@@ -44,7 +44,12 @@ pub(super) fn bookmark_checks(engine: &CreEngine, layout: &Layout, book: &std::p
     assert!(!doc.bookmark_check(&opening.range, "").unwrap());
     // An imported bookmark has only a position: its opening words are read
     // from there to the end of the page holding it, and then check.
-    assert_eq!(doc.opening_at(&opening.range.start, 80).unwrap(), opening, "a page start reads as its page");
+    let reread = doc.opening_at(&opening.range.start, 80).unwrap();
+    assert_eq!(
+        (reread.range.clone(), reread.text.clone()),
+        (opening.range.clone(), opening.text.clone()),
+        "a page start reads as its page"
+    );
     let mid = doc.opening_at(&opening.range.end, 400).unwrap();
     assert_eq!(mid.range.start, opening.range.end, "starts at the position, not the page start");
     assert!(mid.text.trim().starts_with(rest.trim()), "{mid:?} / {rest:?}");
@@ -65,7 +70,10 @@ pub(super) fn bookmark_checks(engine: &CreEngine, layout: &Layout, book: &std::p
     assert!(page > 5, "a bigger font pushes the page later: {page}");
     assert!(doc.annotation_check(&after, rest).unwrap());
     let (first, last) = doc.annotation_keep(1, true).unwrap();
-    assert_eq!(kept, vec![(0, page, page), (1, first, last)]);
+    assert_eq!(
+        kept.iter().map(|&(id, first, last, _)| (id, first, last)).collect::<Vec<_>>(),
+        vec![(0, page, page), (1, first, last)]
+    );
     assert!(marked(&mut doc, first).contains(&1) && marked(&mut doc, last).contains(&1));
     doc.go_to_position(&opening.range.start).unwrap();
     assert_eq!(doc.current_page(), page);

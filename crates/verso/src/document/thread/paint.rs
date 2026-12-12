@@ -202,6 +202,10 @@ pub struct Resolved {
     pub page: Option<usize>,
     /// The page a highlight ends on (`page` for a bookmark; 0 when unresolved).
     pub last: usize,
+    /// Characters of text before the entry's start, for generated page
+    /// labels in the Notes list. None until the book's text offsets have
+    /// been collected, for PDFs, and for unresolved entries.
+    pub offset: Option<u64>,
 }
 /// Book fonts registered by `verso-book`, shared with Settings without
 /// draining replies meant for an open reader. `None` while `verso-book` is

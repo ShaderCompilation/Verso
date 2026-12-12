@@ -551,7 +551,7 @@ fn contents_the_way_back_and_the_koreader_card_show_main_page_numbers() {
 
     // The way back, to a main page and to a note page; highlights keep raw numbers.
     for (page, back) in [(3, "Back to p. 2 · Two"), (2, "Back to p. [2] · Notes")] {
-        r.back = Some(Origin { position: Position::default(), page, generation: 1 });
+        r.back = Some(Origin { position: Position::default(), page, generation: 1, offset: None });
         assert_eq!(r.back_label(), back);
     }
     assert_eq!(r.notes_numbering().point_label(3, None).as_deref(), Some("4"));

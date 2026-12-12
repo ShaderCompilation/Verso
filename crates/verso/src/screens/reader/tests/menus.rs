@@ -199,6 +199,7 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
         result: Ok(Opening {
             range: TextRange { start: Position("/p[3]".into()), end: Position("/p[3]/text().20".into()) },
             text: "It was a bright cold".into(),
+            offset: None,
         }),
     };
     let draw = |r: &mut Reader| {
@@ -487,7 +488,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
         note: None,
         provenance: None,
     });
-    r.annotations.resolved = vec![crate::document::thread::Resolved { index: 0, page: Some(7), last: 7 }];
+    r.annotations.resolved = vec![crate::document::thread::Resolved { index: 0, page: Some(7), last: 7, offset: None }];
     test_cx(&theme, |cx| r.open_highlights(None, cx));
     let Overlay::Highlights(view) = &r.overlay else { unreachable!() };
     assert_eq!(view.row_subs(), vec![Some("Chapter 1 · p. 12")]);

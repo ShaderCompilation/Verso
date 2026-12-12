@@ -315,6 +315,9 @@ pub struct TextRange {
 pub struct Opening {
     pub range: TextRange,
     pub text: String,
+    /// Characters of text before the start, for generated page labels.
+    /// None until the book's text offsets have been collected, and for PDFs.
+    pub offset: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -334,6 +337,10 @@ pub struct Selection {
     /// unit, for dictionary lookup to find a longer match; `None` for other
     /// queries and documents without it.
     pub context: Option<LookupContext>,
+    /// Characters of text before the selection's start, for generated page
+    /// labels on a new highlight. None until the book's text offsets have
+    /// been collected, and for PDFs.
+    pub offset: Option<u64>,
 }
 
 /// The units around a long-pressed word, in reading order within its

@@ -86,7 +86,7 @@ pub(super) fn resolve_pdf(
                 }
                 openings.push((index, o));
             }
-            Resolved { index, page, last: page.unwrap_or(0) }
+            Resolved { index, page, last: page.unwrap_or(0), offset: None }
         })
         .collect();
     entries.sort_by_key(|e| e.page.unwrap_or(usize::MAX));

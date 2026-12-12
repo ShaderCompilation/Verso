@@ -80,6 +80,21 @@ pub(super) fn search_checks(engine: &CreEngine, layout: &Layout) {
         assert!(hits.windows(2).all(|w| w[0].offset <= w[1].offset), "offsets in reading order");
         let first = hits[0].offset.unwrap();
         assert!(first > 0 && first < length);
+        // A selection and a page opening carry their start's offset the
+        // same way, once the offsets are collected.
+        let shown = fresh.select(hits[0].page, &SelectionQuery::Range(hits[0].range.clone())).unwrap().unwrap();
+        assert_eq!(shown.offset, hits[0].offset, "the selection's start offset matches its hit's");
+        fresh.go_to_page(1);
+        let opening = fresh.page_opening(80).unwrap();
+        let (offs, _) = fresh.text_offsets(std::slice::from_ref(&opening.range.start)).unwrap();
+        assert_eq!(opening.offset, offs[0], "the opening's start offset matches the text map");
+        // A pointer at an element (a chapter start can be one) counts from
+        // the first text inside or after it, like the text map does.
+        let toc = fresh.toc().unwrap();
+        if let Some(chapter) = toc.iter().find(|e| !e.position.0.is_empty()) {
+            let (offs, _) = fresh.text_offsets(std::slice::from_ref(&chapter.position)).unwrap();
+            assert!(offs[0].is_some(), "an element start resolves to the next text's offset");
+        }
     }
     // A relayout invalidates a running search; the same query then finds
     // the same ranges at new page numbers.

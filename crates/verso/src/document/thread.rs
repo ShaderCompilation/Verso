@@ -641,7 +641,7 @@ impl EngineLoop {
         self.contents = toc.clone();
         self.out.send(Reply::Contents { generation, toc });
         if task.text_map {
-            send_text_map(d, &self.out, generation, &self.contents);
+            send_text_map(d, &self.out, generation, &self.contents, self.annotations.records());
         }
         true
     }
@@ -654,9 +654,9 @@ impl EngineLoop {
         let started = Instant::now();
         while task.reuse && task.next < task.records.len() && started.elapsed() < Duration::from_millis(12) {
             match d.annotation_kept(task.next) {
-                Some((index, page, last)) => {
+                Some((index, page, last, offset)) => {
                     task.next += 1;
-                    task.found.push(Resolved { index, page: Some(page), last });
+                    task.found.push(Resolved { index, page: Some(page), last, offset });
                 }
                 None => task.next = task.records.len(),
             }
@@ -666,11 +666,15 @@ impl EngineLoop {
             task.next += 1;
             // A bulk-imported page bookmark takes its opening words now and
             // is then checked like any other.
+            let mut opening_offset = None;
             if !task.preview && task.records[i].awaits_opening() {
                 match place(d, &mut task.records[i], &task.fingerprint) {
-                    Some(o) => task.openings.push((i, o)),
+                    Some(o) => {
+                        opening_offset = o.offset;
+                        task.openings.push((i, o));
+                    }
                     None => {
-                        task.found.push(Resolved { index: i, page: None, last: 0 });
+                        task.found.push(Resolved { index: i, page: None, last: 0, offset: None });
                         continue;
                     }
                 }
@@ -683,10 +687,11 @@ impl EngineLoop {
                 let opening = d.opening_at(&a.range.start, OPENING_CHARS).ok();
                 let page =
                     opening.as_ref().and_then(|_| d.go_to_position(&a.range.start).ok().map(|_| d.current_page()));
+                let offset = opening.as_ref().and_then(|o| o.offset);
                 if let (Some(o), Some(_)) = (opening, page) {
                     task.openings.push((i, o));
                 }
-                task.found.push(Resolved { index: i, page, last: page.unwrap_or(0) });
+                task.found.push(Resolved { index: i, page, last: page.unwrap_or(0), offset });
                 continue;
             }
             let pages = holds(d, a, &task.fingerprint)
@@ -701,7 +706,12 @@ impl EngineLoop {
                     }
                 })
                 .flatten();
-            task.found.push(Resolved { index: i, page: pages.map(|p| p.0), last: pages.map_or(0, |p| p.1) });
+            task.found.push(Resolved {
+                index: i,
+                page: pages.map(|p| p.0),
+                last: pages.map_or(0, |p| p.1),
+                offset: opening_offset,
+            });
         }
         if task.next < task.records.len() {
             return true;
@@ -719,6 +729,7 @@ impl EngineLoop {
                 index,
                 page: None,
                 last: 0,
+                offset: None,
             }));
         } else if !task.preview {
             let order = d.annotation_finish(task.records.len());
@@ -1206,7 +1217,7 @@ impl EngineLoop {
         if contents_pending {
             self.contents_task = Some(ContentsTask { started, generation, text_map });
         } else if text_map {
-            send_text_map(d, &self.out, generation, &self.contents);
+            send_text_map(d, &self.out, generation, &self.contents, self.annotations.records());
         }
         Ok(())
     }
@@ -1215,7 +1226,7 @@ impl EngineLoop {
 /// first page is on its way and the contents are known. A relayout that
 /// overtakes the contents sends it under the layout's generation, so the
 /// reader accepts any generation from the open on.
-fn send_text_map(d: &mut Book, out: &Replies, generation: u64, contents: &[TocEntry]) {
+fn send_text_map(d: &mut Book, out: &Replies, generation: u64, contents: &[TocEntry], annotations: &[Annotation]) {
     let started = Instant::now();
     let mut positions: Vec<_> = contents.iter().map(|e| e.position.clone()).collect();
     let chapters = positions.len();
@@ -1224,15 +1235,35 @@ fn send_text_map(d: &mut Book, out: &Replies, generation: u64, contents: &[TocEn
     if let Some(saved) = d.cre().and_then(|c| c.saved_position().cloned()) {
         positions.push(saved);
     }
+    let opened_end = positions.len();
+    // The saved annotations' starts join it too, for the Notes list's labels.
+    // (`annotations` are the painted records of the last full check; until
+    // the first check finishes the batch is empty and their resolution
+    // reply carries the offsets instead.)
+    positions.extend(annotations.iter().map(|a| a.range.start.clone()));
     if let Some((offsets, length)) = d.doc().text_offsets(&positions) {
         let mut offsets = offsets.into_iter();
         let starts =
             positions[..chapters].iter().cloned().zip(offsets.by_ref()).filter_map(|(p, o)| Some((p.0, o?))).collect();
-        let opened = positions[chapters..].iter().cloned().zip(offsets).filter_map(|(p, o)| Some((p.0, o?))).collect();
+        let opened = positions[chapters..opened_end]
+            .iter()
+            .cloned()
+            .zip(offsets.by_ref())
+            .filter_map(|(p, o)| Some((p.0, o?)))
+            .collect();
+        let annotations =
+            positions[opened_end..].iter().cloned().zip(offsets).filter_map(|(p, o)| Some((p.0, o?))).collect();
         log::info!("chapter offsets in {:?}", started.elapsed());
         let marked_hidden = d.doc().hidden_ranges();
         let has_non_linear_flows = d.doc().has_non_linear_flows();
-        let map = Arc::new(crate::reader::TextMap { length, starts, marked_hidden, has_non_linear_flows, opened });
+        let map = Arc::new(crate::reader::TextMap {
+            length,
+            starts,
+            marked_hidden,
+            has_non_linear_flows,
+            opened,
+            annotations,
+        });
         out.send(Reply::TextMap { generation, map });
     }
 }

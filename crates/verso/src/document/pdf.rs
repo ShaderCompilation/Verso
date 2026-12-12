@@ -1228,7 +1228,7 @@ impl PdfDocument {
         let text = opening_words(&self.pdf.page_text(page)?, max_chars);
         let start = position(page, 0);
         let end = if text.is_empty() { Position::default() } else { start.clone() };
-        Ok(Opening { range: TextRange { start, end }, text })
+        Ok(Opening { range: TextRange { start, end }, text, offset: None })
     }
 
     /// A search hit's rectangles (`boxes`, page points) on screen, over the
@@ -1381,6 +1381,7 @@ impl Document for PdfDocument {
             start_rtl: false,
             end_rtl: false,
             context: None,
+            offset: None,
         }))
     }
 

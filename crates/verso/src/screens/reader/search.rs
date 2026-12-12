@@ -29,6 +29,10 @@ pub(super) struct Origin {
     pub position: Position,
     pub page: usize,
     pub generation: u64,
+    /// The page's text offset, for generated page labels on the way back.
+    /// Text offsets don't depend on the layout, so it stays valid across
+    /// relayouts. None while the page was shown without counting.
+    pub offset: Option<u64>,
 }
 
 #[derive(Default)]
@@ -397,7 +401,7 @@ impl SearchView {
 
 fn return_label(origin: &Origin, generation: u64, numbering: PageNumbering<'_>, l10n: L10n) -> String {
     if origin.generation == generation
-        && let Some(label) = numbering.point_label(origin.page, None)
+        && let Some(label) = numbering.point_label(origin.page, origin.offset)
     {
         l10n.fmt("search-return-page", &[("page", label.into())])
     } else {
@@ -970,10 +974,12 @@ impl Reader {
         if !relayout && self.search.stale(self.cache.generation) {
             return;
         }
+        let shown_offset = self.shown_offset();
         self.search.origin.get_or_insert_with(|| Origin {
             position: shown.position.clone(),
             page: shown.number,
             generation: shown.generation,
+            offset: shown_offset,
         });
         self.search.current = Some(index);
         // The search bar's Return is the way back from hits.
@@ -1321,11 +1327,11 @@ mod tests {
         };
         assert_eq!(result_context("Chapter 1", 3, Some(3_700), false, generated, l10n), "Chapter 1 · page 3");
         assert_eq!(result_context("Chapter 1", 3, None, false, generated, l10n), "Chapter 1");
-        let origin = Origin { position: Position("p".into()), page: 3, generation: 2 };
+        let origin = Origin { position: Position("p".into()), page: 3, generation: 2, offset: None };
         assert_eq!(return_label(&origin, 2, screen, l10n), "Return to page 4");
         assert_eq!(return_label(&origin, 2, book, l10n), "Return to page 12");
         assert_eq!(return_label(&origin, 3, book, l10n), "Return");
-        let front = Origin { position: Position("f".into()), page: 0, generation: 2 };
+        let front = Origin { position: Position("f".into()), page: 0, generation: 2, offset: None };
         assert_eq!(return_label(&front, 2, book, l10n), "Return");
     }
 }

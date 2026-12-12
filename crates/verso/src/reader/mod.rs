@@ -32,6 +32,11 @@ pub struct TextMap {
     /// offset until it is counted. Keyed by position, not page, so a reply
     /// under a relayout's generation still lands.
     pub opened: std::collections::HashMap<String, u64>,
+    /// Text offset of each saved annotation's start, by its start position:
+    /// the Notes list's generated page labels. Filled by the same batch as
+    /// `starts`, from the painted records the last full check accepted; a
+    /// new annotation's reply carries its own instead.
+    pub annotations: std::collections::HashMap<String, u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -27,6 +27,7 @@ fn extension_bar_never_takes_a_selection_handle_or_a_drag_through_its_strip() {
         start_rtl: false,
         end_rtl: false,
         context: None,
+        offset: None,
     });
     r.selection.extend();
     r.extension = Some(annotations::ExtendBar::new(&theme, r.screen, L10n::default(), false));
@@ -76,6 +77,7 @@ fn the_dictionary_card_acts_on_the_book_selection_and_yields_handles_beside_it()
             start_rtl: false,
             end_rtl: false,
             context: None,
+            offset: None,
         });
         test_cx(&theme, |cx| r.lookup("word", Tab::Dictionary, cx));
         let Overlay::Lookup(lookup) = &r.overlay else { panic!("no lookup") };
@@ -202,6 +204,7 @@ fn a_long_press_stays_offline_and_sleeping_or_closing_drops_online_lookups() {
         start_rtl: false,
         end_rtl: false,
         context: None,
+        offset: None,
     };
     let long = Selection { text: "字".repeat(LONGEST_WORD + 1), ..word.clone() };
     let settings = Settings { translate_language: Some("de".into()), ..r.store.settings() };
@@ -302,6 +305,7 @@ fn the_highlight_follows_each_dictionarys_match_and_a_drag_looks_up_the_passage_
         start_rtl: false,
         end_rtl: false,
         context: Some(context),
+        offset: None,
     };
     let select = |commands: &std::sync::mpsc::Receiver<Command>| {
         commands
@@ -408,6 +412,7 @@ fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
             start_rtl: false,
             end_rtl: false,
             context: None,
+            offset: None,
         });
         test_cx(&theme, |cx| r.open_passage_actions(cx));
         let Overlay::SelectionActions(bar) = &r.overlay else { panic!("no passage bar") };
@@ -527,6 +532,7 @@ fn extending_hides_search_controls_offers_passage_actions_on_done_and_restores_t
         start_rtl: false,
         end_rtl: false,
         context: None,
+        offset: None,
     });
     r.selection.extend();
     r.extension = Some(annotations::ExtendBar::new(&theme, r.screen, L10n::default(), false));
@@ -597,8 +603,10 @@ fn adjust_fixture(name: &str) -> (Reader, std::sync::mpsc::Receiver<Command>) {
     };
     r.annotations.collection.add(mark("h0", "a", "b", "two words"));
     r.annotations.collection.add(mark("h1", "c", "d", "more words"));
-    r.annotations.resolved =
-        vec![Resolved { index: 0, page: Some(2), last: 2 }, Resolved { index: 1, page: Some(5), last: 5 }];
+    r.annotations.resolved = vec![
+        Resolved { index: 0, page: Some(2), last: 2, offset: None },
+        Resolved { index: 1, page: Some(5), last: 5, offset: None },
+    ];
     r.pages = 10;
     r.layout = LayoutState::Idle { trying: false };
     r.toc = vec![];
@@ -623,6 +631,7 @@ fn seed_selection(r: &mut Reader, range: crate::document::TextRange, text: &str,
         start_rtl: false,
         end_rtl: false,
         context: None,
+        offset: None,
     });
     r.selection.extending = true;
     r.selection.edited = true;
@@ -1112,6 +1121,7 @@ fn selection_composes_on_canvas_and_dismissal_or_sleep_restores_cached_pixels() 
             start_rtl: false,
             end_rtl: false,
             context: None,
+            offset: None,
         });
         let info =
             DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
@@ -1174,6 +1184,7 @@ fn a_style_picked_in_the_details_is_saved_remembered_and_used_by_the_next_highli
         start_rtl: false,
         end_rtl: false,
         context: None,
+        offset: None,
     });
     let next = r.draft(r.store.settings().highlight).unwrap();
     assert_eq!((next.style, next.color), (Style::Underline, Color::Yellow));

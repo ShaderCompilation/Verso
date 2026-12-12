@@ -264,6 +264,98 @@ fn contents_labels_use_chapter_starts_and_menu_slider_interpolates() {
 }
 
 #[test]
+fn notes_list_labels_use_the_saved_annotations_offsets() {
+    use crate::document::thread::Resolved;
+    use crate::document::{GeneratedPages, StablePages};
+    use crate::page_layout::PageNumbers;
+    use crate::screens::reader::annotations::{State, View};
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1072, 1448);
+    let mut state = State::default();
+    state.ready = true;
+    let ann = |id: &str, start: &str| crate::annotations::Annotation {
+        version: 1,
+        kind: crate::annotations::Kind::Highlight,
+        style: Default::default(),
+        color: Default::default(),
+        id: id.into(),
+        book: "book".into(),
+        fingerprint: "content".into(),
+        range: crate::document::TextRange {
+            start: crate::document::Position(start.into()),
+            end: crate::document::Position("/b".into()),
+        },
+        quotation: "Quote".into(),
+        created: "2026-11-15".into(),
+        chapter: "Chapter".into(),
+        note: None,
+        provenance: None,
+    };
+    state.collection.add(ann("h0", "/a"));
+    state.collection.add(ann("h1", "/b"));
+    // Resolved on pages 2 and 6, at generated pages 1 (offset 0) and 5
+    // (offset 7 200 at 1 800 chars/page).
+    state.resolved = vec![
+        Resolved { index: 0, page: Some(2), last: 2, offset: Some(0) },
+        Resolved { index: 1, page: Some(6), last: 6, offset: Some(7_200) },
+    ];
+    let empty_map = crate::document::PageMap::default();
+    let numbering = crate::document::PageNumbering {
+        map: &empty_map,
+        mode: PageNumbers::Book,
+        hidden: crate::reader::hidden::Hidden::none(),
+        stable: GeneratedPages::Generated(StablePages { length: 40_000, chars: 1_800 }),
+    };
+    let view = View::new(&t, screen, &state, numbering, None, None, &[], false, crate::i18n::L10n::default());
+    assert_eq!(view.row_subs(), vec![Some("Chapter · p. 1"), Some("Chapter · p. 5")]);
+    // A resolved entry with no known offset shows no page, as front
+    // matter before the first publisher page already does.
+    state.resolved[1].offset = None;
+    let view = View::new(&t, screen, &state, numbering, None, None, &[], false, crate::i18n::L10n::default());
+    assert_eq!(view.row_subs(), vec![Some("Chapter · p. 1"), Some("Chapter")]);
+}
+
+#[test]
+fn back_pill_labels_use_the_origins_offset() {
+    let name = "stable-pages-back";
+    remove_store(name);
+    let (mut r, _commands) = test_reader(name);
+    r.settings.page_numbers = Some(crate::page_layout::PageNumbers::Book);
+    let t = Theme::for_dpi(300);
+    r.pages = 20;
+    place_text_page(&mut r, 7, 7_200);
+    test_cx(&t, |cx| {
+        r.receive(
+            Reply::TextMap { generation: 1, map: Arc::new(TextMap { length: 40_000, ..Default::default() }) },
+            cx,
+        );
+    });
+    // The shown page is the origin of the way back; its offset (7 200 at
+    // 1 800 chars/page) labels it p. 5, not its screen page.
+    let origin = r.here().expect("a shown page");
+    assert_eq!(origin.offset, Some(7_200));
+    r.back = Some(origin);
+    assert!(r.back_label().contains("p. 5"), "back pill: {}", r.back_label());
+    // A jump away keeps that origin (and its offset) for the way back.
+    r.back = None;
+    place_text_page(&mut r, 7, 7_200);
+    test_cx(&t, |cx| r.jump_away_to_page(9, cx));
+    assert_eq!(r.back.as_ref().and_then(|o| o.offset), Some(7_200), "jump_away keeps the offset");
+    // Without an offset (shown before counting) the label falls back
+    // gracefully to the plain way back.
+    if let Some(p) = r.shown.as_mut() {
+        Arc::make_mut(p).offset = None;
+    }
+    r.bars.text = None;
+    let origin = r.here().expect("a shown page");
+    assert_eq!(origin.offset, None);
+    r.back = Some(origin);
+    assert_eq!(r.back_label(), crate::i18n::L10n::english().t("reader-back-previous"));
+    drop(r);
+    remove_store(name);
+}
+
+#[test]
 fn page_chars_defaults_and_clamps() {
     let mut s = Settings::default();
     assert_eq!(s.page_chars(), 1_800, "missing reads as the default");

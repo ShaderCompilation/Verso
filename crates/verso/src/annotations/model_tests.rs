@@ -237,7 +237,7 @@ fn placed_is_deterministic_and_preserves_the_record() {
             .map(|(s, e)| TextRange { start: Position(s.to_owned()), end: Position(e.to_owned()) }),
         r#gen::constant_from(["", "opening words", "Привет"]),
     ))
-    .map(|(range, text)| Opening { range, text: text.to_owned() });
+    .map(|(range, text)| Opening { range, text: text.to_owned(), offset: None });
     let inputs = r#gen::tuple((annotation_gen(), opening, r#gen::constant_from(["", "fp1", "content"])));
 
     tear_pbt::property(inputs, |cx, (base, opening, fingerprint)| {
