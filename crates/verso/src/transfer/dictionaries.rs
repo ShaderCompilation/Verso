@@ -586,6 +586,13 @@ impl Dictionaries {
             ready.push(Ready { base, info });
         }
 
+        // Unpacked files are written without a sync of their own: flush them
+        // before the renames, so a power cut can't leave final names pointing
+        // at missing or torn data that discovery would accept as installed.
+        if let Err(e) = sync_files(staged_root) {
+            return write_error("Couldn't save dictionary files", e);
+        }
+
         // Second pass: install each validated dictionary into its own safe,
         // clash-free folder under `data/dictionaries/`.
         let dict_root = self.store.dictionary_dir();
@@ -629,6 +636,11 @@ impl Dictionaries {
                 "folder": folder_name,
                 "word_count": item.info.count,
             }));
+        }
+        // The renames, and any shared `res/` copied rather than moved.
+        if let Err(e) = sync_files(&dict_root) {
+            roll_back(&installed_dirs);
+            return write_error("Couldn't save dictionary files", e);
         }
 
         self.changed.store(true, Ordering::SeqCst);
@@ -1060,6 +1072,10 @@ fn claim_unique_folder(dict_root: &Path, base_name: &str) -> io::Result<(PathBuf
         }
     }
     Err(io::Error::new(io::ErrorKind::AlreadyExists, "couldn't pick a free dictionary folder name"))
+}
+
+fn sync_files(dir: &Path) -> io::Result<()> {
+    crate::platform::storage::sync_storage(dir).map_err(|e| io::Error::other(format!("{e:#}")))
 }
 
 fn move_dictionary_files(
