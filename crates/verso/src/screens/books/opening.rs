@@ -1,6 +1,16 @@
 //! Opening books, the reader's replies and return, reading states, library
 //! warm-up and background pre-layout.
 use super::*;
+use crate::platform::Battery;
+use crate::store::PrelayoutMode;
+
+pub(super) fn prelayout_allowed(mode: PrelayoutMode, battery: Option<Battery>) -> bool {
+    match mode {
+        PrelayoutMode::Automatic => battery.is_none_or(|b| b.charging || b.percent >= PRELAYOUT_MIN_BATTERY),
+        PrelayoutMode::ChargingOnly => battery.is_some_and(|b| b.charging),
+        PrelayoutMode::Off => false,
+    }
+}
 
 impl Books {
     pub(super) fn book(&self, id: &str) -> Option<&Book> {
@@ -448,11 +458,11 @@ impl Books {
     }
     pub(super) fn start_prelayout(&mut self, cx: &EventCx) {
         self.prelayout_due = false;
-        if cx.battery.is_some_and(|b| b.percent < PRELAYOUT_MIN_BATTERY && !b.charging) {
-            log::info!("prelayout: skipped on low battery");
+        let settings = self.store.settings();
+        if !prelayout_allowed(settings.prelayout, cx.battery) {
             return;
         }
-        let (layout, typography, page) = self.open_settings(&self.store.settings(), cx.theme);
+        let (layout, typography, page) = self.open_settings(&settings, cx.theme);
         self.worker.send(Command::Prelayout { layout, typography, page });
     }
     /// A book thread reply for the open reader. A book that didn't open

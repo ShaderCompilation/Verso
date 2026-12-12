@@ -1209,8 +1209,8 @@ book, and use the same safety checks and rollback as an update. Installing a
 download requires the latest version of Verso. Removing one doesn't need Wi-Fi;
 its files are cleaned up at the next update or download.
 
-After fonts change, books are laid out again: recent books in the background,
-and others the next time you open them.
+After fonts change, Verso lays out books again. Books that Verso hasn't
+prepared in the background may take longer to open the first time.
 
 ---
 
@@ -1263,6 +1263,12 @@ Two pages are worth a note:
   buttons and messages: English or Russian. The change applies at once, with
   one full refresh. Text that isn't translated yet shows in English. Choosing a
   language also adds its keyboard layout, when Verso has one.
+- **Advanced → Background prelayout** lets Verso prepare books you’re likely
+  to read next so they open faster. Verso starts after five seconds of
+  inactivity on Home or in Library. **Automatic** (the default) skips this
+  below 20% battery unless the device is charging. **Charging only** stops
+  preparation when charging stops. **Off** keeps existing layouts and still
+  lets Verso save layouts as you open books.
 - **Advanced** has **Stop the Kindle Store** (on by default). While Verso
   runs, Verso turns off several of Amazon's background services to free
   memory, and brings them back when you leave. This switch also turns off the

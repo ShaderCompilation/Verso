@@ -73,6 +73,8 @@ pub enum Action {
     /// Auto-rotate's mode changed (and was saved): start or stop following
     /// the sensor, or keep another side.
     AutoRotate(crate::store::AutoRotate),
+    /// Apply a saved background prelayout mode to the library under Settings.
+    PrelayoutChanged,
     /// Open the Top Drawer (quick settings) over this screen.
     OpenTopDrawer,
     /// Open Settings (the list when `None`, or a specific page).
@@ -160,6 +162,9 @@ pub trait Screen {
     fn take_page_change(&mut self) -> bool {
         false
     }
+
+    /// Power or the prelayout setting changed, even under another screen.
+    fn update_prelayout(&mut self, _battery: Option<Battery>) {}
 
     /// True while a drawing shows the current battery reading, so a battery
     /// change redraws. The Top Drawer shows it on its own.

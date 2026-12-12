@@ -1,16 +1,18 @@
-//! Settings → Advanced: text shaping, hanging punctuation, confirming exit,
-//! stopping the Kindle Store (on Kindles; the launcher reads it), and in
-//! developer mode the Developer screen.
+//! Settings → Advanced: text shaping, hanging punctuation, background
+//! prelayout, confirming exit, stopping the Kindle Store (on Kindles; the
+//! launcher reads it), and in developer mode the Developer screen.
 use std::borrow::Cow;
 
 use crate::document::TextShaping;
 use crate::i18n::L10n;
 use crate::screens::developer::DeveloperScreen;
 use crate::screens::{Action, EventCx};
-use crate::store::{Settings, Store};
+use crate::store::{PrelayoutMode, Settings, Store};
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{PageId, join, save};
+
+const PRELAYOUT_MODES: [PrelayoutMode; 3] = [PrelayoutMode::Automatic, PrelayoutMode::ChargingOnly, PrelayoutMode::Off];
 
 fn shaping_names(l10n: L10n) -> [Cow<'static, str>; 3] {
     [l10n.t("advanced-shaping-full"), l10n.t("advanced-shaping-light"), Cow::Borrowed("FreeType")]
@@ -80,6 +82,14 @@ impl Page for AdvancedPage {
             Row::text("next_book", l10n.t("advanced-next-book")),
         ])];
         sections.push(Section::new(vec![
+            Row::choice(
+                "prelayout",
+                l10n.t("advanced-prelayout"),
+                [l10n.t("advanced-prelayout-auto"), l10n.t("advanced-prelayout-charging"), l10n.t("switch-off")],
+                PRELAYOUT_MODES.iter().position(|&mode| mode == s.prelayout),
+            )
+            .note(l10n.t("advanced-prelayout-note"))
+            .keywords(l10n.keywords("advanced-kw-prelayout")),
             Row::switch("confirm_exit", l10n.t("advanced-confirm-exit"), s.confirm_exit)
                 .note(l10n.t("advanced-confirm-exit-note"))
                 .keywords(l10n.keywords("advanced-kw-confirm-exit")),
@@ -108,6 +118,11 @@ impl Page for AdvancedPage {
             ("hanging", RowEvent::Switch(on)) => {
                 save(store, cx, "settings-what-hanging", |s| s.hanging_punctuation = on);
             }
+            ("prelayout", RowEvent::Choose(i)) => {
+                if save(store, cx, "settings-what-prelayout", |s| s.prelayout = PRELAYOUT_MODES[i]) {
+                    return Action::PrelayoutChanged;
+                }
+            }
             ("confirm_exit", RowEvent::Switch(on)) => {
                 save(store, cx, "settings-what-exit-confirm", |s| s.confirm_exit = on);
             }
@@ -132,7 +147,7 @@ mod tests {
     use crate::ui::theme::Theme;
 
     #[test]
-    fn confirm_exit_saves_from_advanced() {
+    fn advanced_controls_save() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));
         let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
@@ -141,5 +156,9 @@ mod tests {
         let confirm = page.control("confirm_exit");
         tap(&mut page, &t, screen, confirm);
         assert!(store.settings().confirm_exit);
+        let choice = page.control("prelayout");
+        let (action, _) = tap(&mut page, &t, screen, choice);
+        assert!(matches!(action, Action::PrelayoutChanged));
+        assert_eq!(Store::at(dir.path().join("data")).settings().prelayout, PrelayoutMode::ChargingOnly);
     }
 }

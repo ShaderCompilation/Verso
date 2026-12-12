@@ -1430,12 +1430,22 @@ impl App {
         }
     }
 
+    fn update_prelayout(&mut self) {
+        for screen in &mut self.stack {
+            screen.update_prelayout(self.battery);
+        }
+    }
+
     /// Keeps the reading for the next frame, and redraws only when something
     /// on screen shows it: a frame that changes nothing still copies the
     /// diff baseline.
     pub fn set_battery(&mut self, battery: Option<Battery>) {
         if self.battery != battery {
+            let charging_changed = self.battery.map(|b| b.charging) != battery.map(|b| b.charging);
             self.battery = battery;
+            if charging_changed {
+                self.update_prelayout();
+            }
             if self.drawer.is_some() || self.stack.last().is_none_or(|s| s.shows_live_battery()) {
                 self.needs_redraw = true;
             }
@@ -1627,6 +1637,7 @@ impl App {
             // Only the waveforms change, from the next frame: the pixels on
             // screen stay right, so nothing flashes.
             Action::DarkRefresh(dark) => self.dark_refresh_request = Some(dark),
+            Action::PrelayoutChanged => self.update_prelayout(),
             Action::AutoRotate(mode) => self.auto_rotate_changed(mode),
             Action::UiFont(font) => {
                 self.relayout_blocked = false;

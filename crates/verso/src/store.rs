@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 pub use settings::MAX_DAILY_GOAL_PAGES;
 pub use settings::{
     AutoRotate, DRAWER_TILES, FolderPreview, GoalKind, KeptLight, LibraryView, MAX_DAILY_GOAL_MINS, MAX_DRAWER_TILES,
-    ProgressStyle, Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, UiFont, fix_drawer_tiles,
+    PrelayoutMode, ProgressStyle, Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, UiFont, fix_drawer_tiles,
 };
 #[cfg(test)]
 pub(crate) use settings::{DEFAULT_PAGE_FLASH, LEGACY_DRAWER_TILES};

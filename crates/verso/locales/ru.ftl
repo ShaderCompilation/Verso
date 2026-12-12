@@ -1770,7 +1770,6 @@ downloads-update-first-note = Загрузки берутся из новейш�
 module-remove-title = Удалить { $name }?
 module-remove-message = Verso перезапустится на главную для удаления. Файлы ({ $size }) будут удалены при следующем обновлении или загрузке.
 module-install-message = { $about }Загрузка: { $download }, после установки — { $unpacked }. Verso перезапустится на главную для установки.
-module-fonts-relayout-note = После этого книги переверстаются: недавние — в фоне, остальные — при первом открытии.
 module-blocked-remove = Запустите Verso обычным способом для удаления загрузок.
 module-blocked-install = Запустите Verso обычным способом для установки загрузок.
 get-dicts-heading-books = На языках ваших книг

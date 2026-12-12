@@ -212,6 +212,7 @@ pub struct Settings {
     pub daily_reading_goal_pages: u32,
     /// Group a day's sessions by book in Reading Stats' Calendar tab.
     pub stats_group_by_book: bool,
+    pub prelayout: PrelayoutMode,
     /// Ask before exiting (about a running SSH server when there is one);
     /// off, exits never ask and SSH keeps running. Settings → Advanced.
     pub confirm_exit: bool,
@@ -334,6 +335,7 @@ impl Default for Settings {
             daily_goal_kind: GoalKind::default(),
             daily_reading_goal_pages: 0,
             stats_group_by_book: false,
+            prelayout: PrelayoutMode::default(),
             confirm_exit: false,
             stop_kindle_store: true,
             keyboard_layouts: vec![KeyboardLayout::En],
@@ -414,6 +416,16 @@ impl Settings {
 pub const MAX_DAILY_GOAL_MINS: u32 = 8 * 60;
 /// The longest daily reading goal, in pages. A longer saved one reads as this.
 pub const MAX_DAILY_GOAL_PAGES: u32 = 1000;
+
+/// When to prepare likely next books while Home or Library is idle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrelayoutMode {
+    #[default]
+    Automatic,
+    ChargingOnly,
+    Off,
+}
 
 /// Whether the daily reading goal counts time or pages.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -722,6 +734,7 @@ mod tests {
         // The removed sleep screen choice is ignored in existing files.
         let mut settings: Settings = serde_json::from_str(r#"{"footer":false,"sleep_screen":"amazon"}"#)?;
         settings.normalize();
+        assert_eq!(settings.prelayout, PrelayoutMode::Automatic);
         assert_eq!(settings.folder_preview, FolderPreview::Stack);
         assert!(settings.koreader_progress, "KOReader progress is on by default, in existing files too");
         assert!(!settings.progress_sync.on, "progress sync is off");
@@ -1007,6 +1020,7 @@ mod tests {
                 "daily_goal_kind",
                 "daily_reading_goal_pages",
                 "stats_group_by_book",
+                "prelayout",
                 "confirm_exit",
                 "stop_kindle_store",
                 "keyboard_layouts",

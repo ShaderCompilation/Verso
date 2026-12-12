@@ -376,7 +376,7 @@ impl ModuleSheet {
         };
         if module.has_fonts() {
             message.push(' ');
-            message.push_str(&l10n.t("module-fonts-relayout-note"));
+            message.push_str(&l10n.t("module-fonts-reopen-note"));
         }
         let blocked = (!update::can_install())
             .then(|| l10n.t(if remove { "module-blocked-remove" } else { "module-blocked-install" }));

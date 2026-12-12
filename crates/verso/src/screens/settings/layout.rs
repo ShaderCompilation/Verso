@@ -82,6 +82,9 @@ pub(super) fn page(
     let mut out = PageLayout { labels: Vec::new(), rows: Vec::new() };
     if !two_columns {
         place_sections(t, text, sections, area, custom, &mut out);
+        if out.labels.is_empty() {
+            fit_gaps(t, &mut out.rows, area.bottom());
+        }
         return out;
     }
     let w = (area.w - t.mm(COLUMN_GAP_MM)) / 2;
@@ -116,7 +119,34 @@ pub(super) fn page(
         out.rows.extend(section.rows.into_iter().map(|p| p.moved(dx, y)));
         y += h;
     }
+    if out.labels.is_empty() {
+        let cut = out.rows.partition_point(|p| p.rect.x == left.x);
+        fit_gaps(t, &mut out.rows[..cut], area.bottom());
+        fit_gaps(t, &mut out.rows[cut..], area.bottom());
+    }
     out
+}
+
+/// On a crowded page (Advanced on a 6" Kindle), shrink the gaps in
+/// proportion, keeping the controls and their touch targets intact.
+fn fit_gaps(t: &Theme, rows: &mut [Placed], bottom: i32) {
+    let Some(last) = rows.last() else { return };
+    let overflow = last.rect.bottom() - bottom;
+    if overflow <= 0 {
+        return;
+    }
+    let spare = |gap: i32| (gap - t.mm(1.0)).max(0);
+    let available: i32 = rows.windows(2).map(|r| spare(r[1].rect.y - r[0].rect.bottom())).sum();
+    if available < overflow {
+        return;
+    }
+    let mut previous = rows[0].rect.bottom();
+    let mut total = 0;
+    for row in &mut rows[1..] {
+        total += spare(row.rect.y - previous);
+        previous = row.rect.bottom();
+        *row = row.moved(0, -(total * overflow / available));
+    }
 }
 
 fn place_sections(

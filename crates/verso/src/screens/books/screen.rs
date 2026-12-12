@@ -816,6 +816,12 @@ impl Screen for Books {
     fn take_page_turn(&mut self) -> bool {
         self.reader.as_mut().is_some_and(|r| r.take_page_turn())
     }
+    fn update_prelayout(&mut self, battery: Option<crate::platform::Battery>) {
+        self.prelayout_due = opening::prelayout_allowed(self.store.settings().prelayout, battery);
+        if !self.prelayout_due {
+            self.worker.send(Command::StopPrelayout);
+        }
+    }
     fn on_sleep(&mut self) {
         // A clash sheet can wait through sleep, and power can fail meanwhile.
         self.persist_paste();

@@ -5,6 +5,45 @@ use super::*;
 use crate::screens::books::navigation::relayout_stack_from;
 
 #[test]
+fn prelayout_respects_power_and_mode_changes() -> anyhow::Result<()> {
+    use crate::platform::Battery;
+    use crate::store::PrelayoutMode::{Automatic, ChargingOnly, Off};
+
+    let dir = tempfile::tempdir()?;
+    let store = Store::at(dir.path().join("data"));
+    let (worker, commands) = Worker::recording_stub();
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books = browsing_books(&t, screen, Rc::new(worker), store.clone());
+    let charging = Some(Battery { percent: 10, charging: true });
+    let low = Some(Battery { percent: 19, charging: false });
+    let normal = Some(Battery { percent: 20, charging: false });
+    for (mode, battery, allowed) in [
+        (Automatic, None, true),
+        (Automatic, low, false),
+        (Automatic, normal, true),
+        (Automatic, charging, true),
+        (ChargingOnly, None, false),
+        (ChargingOnly, charging, true),
+        (ChargingOnly, normal, false),
+        (Off, charging, false),
+    ] {
+        store.update_settings(|s| s.prelayout = mode)?;
+        books.update_prelayout(battery);
+        assert_eq!(books.prelayout_due, allowed);
+        assert_eq!(commands.try_iter().any(|c| matches!(c, Command::StopPrelayout)), !allowed);
+        // A scan or a wake can re-arm the timer independently of power.
+        with_cx(&t, screen, |cx| {
+            cx.battery = battery;
+            books.start_prelayout(cx);
+        });
+        assert_eq!(commands.try_iter().any(|c| matches!(c, Command::Prelayout { .. })), allowed);
+        assert!(!books.prelayout_due);
+    }
+    Ok(())
+}
+
+#[test]
 fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("relayout")?;
     let t = Theme::for_dpi(300);
