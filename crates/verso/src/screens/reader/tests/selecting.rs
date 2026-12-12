@@ -741,6 +741,12 @@ fn gestures_wait_out_a_pending_jump_and_a_page_elsewhere_ends_the_edit() {
     assert!(!r.adjust_pending && r.adjusting.is_none() && r.selection.selected.is_none());
     assert_eq!(r.annotations.hidden, None, "the paint shows again");
     assert!(commands.try_iter().any(|c| matches!(c, Command::Hide { id: None, .. })));
+    // A jump whose page fails ends the edit too, so touches work again.
+    test_cx(&theme, |cx| r.annotation_event(annotations::Event::Adjust(0), cx));
+    assert!(r.adjust_pending);
+    let (generation, number) = (r.cache.generation, r.target);
+    test_cx(&theme, |cx| r.receive(Reply::PageFailed { generation, number, part: 0, message: "failed".into() }, cx));
+    assert!(!r.adjust_pending && r.adjusting.is_none() && r.annotations.hidden.is_none());
     remove_store("adjust-pending");
 }
 #[test]

@@ -304,6 +304,10 @@ impl Reader {
                     self.pending_turn = false;
                     // A repaint of the target ends here too: it never displays.
                     self.annotations.paint_pending = false;
+                    // So does an Adjust waiting for this page, or touches
+                    // would stay ignored. Asking for the page again would
+                    // only fail again.
+                    self.end_adjustment(false);
                     // Over a page still shown, the toast is enough: reading goes on.
                     if self.shown.is_none() {
                         self.error = Some(message.clone());
@@ -324,6 +328,7 @@ impl Reader {
                 // and the repaint it would have shown.
                 self.annotations.resolving = false;
                 self.annotations.paint_pending = false;
+                self.end_adjustment(false);
                 self.opening_notice_at = None;
                 self.opening_dots.stop();
                 self.layout = LayoutState::Idle { trying: self.layout.trying() };
