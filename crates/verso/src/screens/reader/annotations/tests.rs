@@ -711,15 +711,22 @@ fn the_details_sheet_picks_a_style_and_on_colour_screens_a_colour_but_not_for_bo
     let empty_map = PageMap::default();
     let empty =
         PageNumbering { map: &empty_map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
-    for (w, h, dpi, color) in [(1072, 1448, 300, false), (1264, 1680, 300, true)] {
+    for (w, h, dpi, color) in [
+        (600, 800, 167, false),
+        (800, 600, 167, false),
+        (1072, 1448, 300, false),
+        (1264, 1680, 300, true),
+        (1680, 1264, 300, true),
+    ] {
         let t = Theme::for_dpi(dpi);
         let mut view =
             View::new(&t, Rect::new(0, 0, w, h), &state, empty, None, None, &[], color, false, L10n::default());
         assert_eq!(view.colors.is_some(), color, "{w}x{h}: a colour row only on colour screens");
         let rows_top = view.colors.as_ref().unwrap_or(&view.styles).rect().y;
         assert!(view.highlight_body.bottom() < rows_top, "{w}x{h}");
-        assert!(view.styles.rect().bottom() < view.adjust.rect().y, "{w}x{h}: Adjust below the style rows");
-        assert!(view.adjust.rect().bottom() < view.edit_note.rect().y, "{w}x{h}");
+        assert!(view.styles.rect().bottom() < view.edit_note.rect().y, "{w}x{h}");
+        let (styles, adjust) = (view.styles.rect(), view.adjust.rect());
+        assert!(adjust.y == styles.y && styles.right() < adjust.x, "{w}x{h}: Adjust beside the styles");
         assert!(view.highlight_body.h >= 3 * t.body.line_height() as i32, "{w}x{h}: room for the passage");
         let mode = if color { ColorMode::Color32 } else { ColorMode::Gray8 };
         // Highlight 0 draws its rows; bookmark 1 none: the page is the same

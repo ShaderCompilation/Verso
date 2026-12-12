@@ -64,10 +64,6 @@ impl View {
         let note_y = y - t.target - gap;
         edit_note.place(left(note_y), t);
         delete_note.place(right(note_y), t);
-        // Highlights get an Adjust row below the note row; a bookmark's
-        // details text runs down to it instead.
-        let sub_y = note_y - t.target - gap;
-        adjust.place(left(sub_y), t);
         let mut save_note = Button::new(l10n.t("action-save"), ButtonKind::Primary);
         let mut cancel_note = Button::new(l10n.t("action-cancel"), ButtonKind::Secondary);
         save_note.place(left(y), t);
@@ -80,11 +76,15 @@ impl View {
             screen.w - 2 * t.margin,
             y - import.rect().bottom() - t.mm(5.0),
         );
-        let detail_body = Rect { h: sub_y - body.y - t.mm(2.0), ..body };
+        let detail_body = Rect { h: note_y - body.y - t.mm(2.0), ..body };
         let row = |y| Rect::new(t.margin, y, body.w, t.target);
         let icons = Style::ALL.iter().map(|&s| Segment::Icon(style_icon(s))).collect();
         let mut styles = Segmented::new(icons, 0);
-        styles.place(row(sub_y - t.target - gap));
+        // Adjust shares the style row (three icons need only half of it), so
+        // the passage keeps its three lines on a 6" 167 dpi screen.
+        let styles_y = note_y - t.target - gap;
+        styles.place(left(styles_y));
+        adjust.place(right(styles_y), t);
         let swatches = || Color::ALL.iter().map(|c| Segment::Swatch(c.tint())).collect();
         let colors = color.then(|| {
             let mut colors = Segmented::new(swatches(), 0);

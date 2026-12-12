@@ -94,7 +94,7 @@ def adjust(state, listing):
     settings = sim.read_json(here / 'settings.json')
     settings['orientation'] = 'portrait'  # the saved state was left landscape
     sim.write_json(here / 'settings.json', sim.with_language(settings))
-    # The details, from the Notes list, with Adjust under the note row.
+    # The details, from the Notes list, with Adjust beside the styles.
     details = [*listing, *screen.notes_row(0)]
     sim.run(OUT / 'adjust-details.png', details, here, books, device='pw6', quiet=False)
     # Adjust: the highlight becomes a selection with handles on its start

@@ -135,19 +135,23 @@ class Screen:
 
     def detail_row(self, row, index):
         """A highlight's details: `row` 0 is the style row (fill, underline,
-        strikethrough), 1 the colour row on colour screens."""
+        strikethrough, in the row's left half), 1 the colour row on colour
+        screens."""
         pager = self.h - self.mm(11)
         gap, target = self.mm(3), self.mm(9)
-        styles = pager - 4 * (target + gap)
+        styles = pager - 3 * (target + gap)
         y = styles - row * (target + gap) + target / 2
-        return self._columns(index, 5 if row else 3, y)
+        if row:
+            return self._columns(index, 5, y)
+        half = (self.w - 2 * self.mm(5) - gap) / 2
+        return self.tap(self.mm(5) + half * (2 * index + 1) / 6, y)
 
     def detail_adjust(self):
-        """A highlight's details: the Adjust button below the note row."""
+        """A highlight's details: the Adjust button, right of the styles."""
         pager = self.h - self.mm(11)
         gap, target = self.mm(3), self.mm(9)
         y = pager - 3 * (target + gap) + target / 2
-        return self.tap(self.mm(5) + (self.w - 2 * self.mm(5)) / 4, y)
+        return self.tap(self.w - self.mm(5) - (self.w - 2 * self.mm(5) - gap) / 4, y)
 
     def _columns(self, index, count, y):
         m = self.mm(5)
