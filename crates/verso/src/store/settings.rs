@@ -1139,7 +1139,7 @@ mod tests {
     /// removes one; a language without a layout leaves the list alone.
     #[test]
     fn a_language_adds_its_keyboard_layout() {
-        use KeyboardLayout::{Ar, No, Ru, Sv};
+        use KeyboardLayout::{Ar, Es, No, Ru, Sv};
         let mut s = Settings { keyboard_layouts: vec![Ar], ..Default::default() };
         let mut chose = |code| {
             s.set_language(code);
@@ -1151,6 +1151,7 @@ mod tests {
         assert_eq!(chose("hy"), ("hy".into(), vec![Ru, Ar]), "no Armenian layout");
         assert_eq!(chose("nb-NO"), ("nb-NO".into(), vec![No, Ru, Ar]));
         assert_eq!(chose("fi"), ("fi".into(), vec![No, Sv, Ru, Ar]));
+        assert_eq!(chose("es-ES"), ("es-ES".into(), vec![No, Sv, Ru, Ar, Es]));
     }
     #[test]
     fn keyboard_layouts_default_to_english_and_read_forgivingly() -> Result<()> {

@@ -139,6 +139,7 @@ fn layout_row(layout: KeyboardLayout) -> RowId {
         KeyboardLayout::Uk => "uk",
         KeyboardLayout::Ar => "ar",
         KeyboardLayout::He => "he",
+        KeyboardLayout::Es => "es",
     }
 }
 

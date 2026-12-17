@@ -29,12 +29,13 @@ pub enum KeyboardLayout {
     Uk,
     Ar,
     He,
+    Es,
 }
 
 impl KeyboardLayout {
     /// Every layout, in the order the Globe key cycles them.
-    pub const ALL: [KeyboardLayout; 9] =
-        [Self::En, Self::De, Self::Da, Self::No, Self::Sv, Self::Ru, Self::Uk, Self::Ar, Self::He];
+    pub const ALL: [KeyboardLayout; 10] =
+        [Self::En, Self::De, Self::Da, Self::No, Self::Sv, Self::Ru, Self::Uk, Self::Ar, Self::He, Self::Es];
 
     /// The layout for interface language `code` (a tag like `ru` or
     /// `nb-NO`), None when Verso has none or it is English's.
@@ -48,6 +49,7 @@ impl KeyboardLayout {
             "sv" | "fi" => Self::Sv,
             "ru" => Self::Ru,
             "uk" => Self::Uk,
+            "es" => Self::Es,
             _ => return None,
         })
     }
@@ -64,6 +66,7 @@ impl KeyboardLayout {
             Self::Uk => "Українська",
             Self::Ar => "العربية",
             Self::He => "עברית",
+            Self::Es => "Español",
         }
     }
 
@@ -80,6 +83,7 @@ impl KeyboardLayout {
             Self::Da => (22, "qwertyuiopå", "asdfghjklæø", 0, "zxcvbnm", 4),
             Self::No => (22, "qwertyuiopå", "asdfghjkløæ", 0, "zxcvbnm", 4),
             Self::Sv => (22, "qwertyuiopå", "asdfghjklöä", 0, "zxcvbnm", 4),
+            Self::Es => (22, "qwertyuiop", "asdfghjklñ", 1, "zxcvbnm", 4),
             Self::En => (20, "qwertyuiop", "asdfghjkl", 1, "zxcvbnm", 3),
         }
     }
@@ -739,6 +743,18 @@ mod tests {
     }
 
     #[test]
+    fn spanish_layout_types_enye_and_its_capital() {
+        let t = Theme::for_dpi(300);
+        let now = Instant::now();
+        let mut k = Keyboard::new(&[KeyboardLayout::Es]);
+        k.place(Rect::new(0, 0, 1272, 1696), &t);
+
+        assert_eq!(tap_label(&mut k, "ñ", &t, now), Some(TextInput::Insert("ñ".into())));
+        tap_label(&mut k, "⇧", &t, now);
+        assert_eq!(tap_label(&mut k, "Ñ", &t, now), Some(TextInput::Insert("Ñ".into())));
+    }
+
+    #[test]
     fn shift_gives_one_character_capitals_only() {
         let t = Theme::for_dpi(300);
         let t0 = Instant::now();
@@ -784,6 +800,7 @@ mod tests {
         let latin = || ('a'..='z').collect::<String>();
         let alphabet = |layout| match layout {
             KeyboardLayout::En => latin(),
+            KeyboardLayout::Es => latin() + "ñ",
             KeyboardLayout::De => latin() + "äöüß",
             KeyboardLayout::Da | KeyboardLayout::No => latin() + "æøå",
             KeyboardLayout::Sv => latin() + "åäö",

@@ -301,8 +301,8 @@ matter: `di tim` finds *Đi tìm*, and `елка` finds *Ёлка*.
 
 The touch keyboard types in **English** by default. Verso also has **Deutsch**,
 **Dansk**, **Norsk**, **Svenska / Suomi** (one layout for Swedish and Finnish),
-**Русский**, **Українська**, **العربية** (Arabic) and **עברית** (Hebrew)
-layouts. Turn the ones you want on in
+**Русский**, **Українська**, **العربية** (Arabic), **עברית** (Hebrew) and
+**Español** layouts. Turn the ones you want on in
 **Settings → Display → Interface → Keyboard layouts**. The globe key then
 switches between the layouts you turned on. The keyboard has Shift
 (double-tap it for Caps Lock), `123` and `ABC` to switch to symbols and back,
