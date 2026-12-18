@@ -117,10 +117,17 @@ if pidof reader.lua >/dev/null 2>&1; then
     log "KOReader is running; close it before starting Verso"
     exit 1
 fi
-POWER_STATE="$(lipc-get-prop com.lab126.powerd state 2>/dev/null)"
-if [ "${POWER_STATE}" != "active" ]; then
-    log "the Kindle isn't awake (power state: ${POWER_STATE}); not starting"
-    exit 1
+# A replacement home screen such as Inkwell runs its own root without
+# Amazon's userspace, so there is no lipc to ask: something running there
+# means the Kindle is awake.
+if command -v lipc-get-prop >/dev/null 2>&1; then
+    POWER_STATE="$(lipc-get-prop com.lab126.powerd state 2>/dev/null)"
+    if [ "${POWER_STATE}" != "active" ]; then
+        log "the Kindle isn't awake (power state: ${POWER_STATE}); not starting"
+        exit 1
+    fi
+else
+    log "no lipc-get-prop (not Amazon's system); not checking that the Kindle is awake"
 fi
 echo $$ >"${PIDFILE}"
 

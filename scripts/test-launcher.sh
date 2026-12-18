@@ -711,6 +711,22 @@ absent "${R}/verso/running"
 [ "$(cat "${W}/fb")" = abcdefghijkl ] || fail "screen not restored as saved: $(cat "${W}/fb")"
 absent "${W}/tmp/verso-fb.dump"
 
+# The awake check: powerd saying anything but active refuses, and a root
+# without lipc (a replacement home screen such as Inkwell) starts anyway.
+begin "awake check"
+fresh
+echo screenSaver >"${W}/prop-state"
+launch
+runs_are ""
+logged "the Kindle isn't awake (power state: screenSaver); not starting"
+not_called 'killall -STOP awesome'
+fresh
+mv "${W}/bin/lipc-get-prop" "${W}/lipc-get-prop.away"
+launch
+mv "${W}/lipc-get-prop.away" "${W}/bin/lipc-get-prop"
+runs_are "0.1.0"
+logged "no lipc-get-prop (not Amazon's system); not checking that the Kindle is awake"
+
 # How much of the framebuffer is saved, for sysfs files as real screens give
 # them: "name|saved bytes|stride|virtual_size|mode|modes". A mode of "none"
 # leaves that file out, "empty" makes it empty; "\n" splits the modes' lines.
