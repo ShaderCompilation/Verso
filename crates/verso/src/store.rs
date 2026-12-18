@@ -1287,6 +1287,11 @@ impl Store {
                     log::info!("Wi-Fi: no Automatic mode under launcher protocol {protocol}");
                     keeper = keeper.without_auto();
                 }
+                // Without powerd the home screen owns Wi-Fi: Verso only reads it.
+                if crate::platform::wifi::home_screen_owns_wifi() {
+                    log::info!("Wi-Fi: no wifid; the home screen switches it");
+                    keeper = keeper.without_auto();
+                }
                 std::sync::Arc::new(keeper)
             })
             .clone()

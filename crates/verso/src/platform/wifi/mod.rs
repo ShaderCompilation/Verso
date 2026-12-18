@@ -81,6 +81,15 @@ pub fn auto_available(protocol: u32) -> bool {
     protocol == 0 || protocol >= 3
 }
 
+/// A Kindle without powerd (a replacement home screen such as Inkwell):
+/// there's no wifid, so Verso reads Wi-Fi and the home screen switches it.
+pub fn home_screen_owns_wifi() -> bool {
+    #[cfg(feature = "kindle")]
+    return crate::platform::kindle::without_powerd();
+    #[cfg(not(feature = "kindle"))]
+    false
+}
+
 /// The launcher restores Wi-Fi from this marker, in the device's marker
 /// folder (/tmp on the Kindle); dist/kindle/verso/verso.sh has the same name.
 pub const RESTORE_MARKER: &str = "verso-wifi-restore";
@@ -280,12 +289,23 @@ mod imp {
     const SETTLE_TIMEOUT: Duration = Duration::from_secs(2);
     const SETTLE_POLL: Duration = Duration::from_millis(100);
 
+    /// Without powerd (a replacement home screen such as Inkwell) there's no
+    /// wifid: the home screen runs `wpa_supplicant`, and Wi-Fi is on while
+    /// `wlan0` has joined a network.
     pub fn enabled() -> Result<bool> {
+        if super::home_screen_owns_wifi() {
+            let operstate = std::fs::read_to_string("/sys/class/net/wlan0/operstate").unwrap_or_default();
+            return Ok(operstate.trim() == "up");
+        }
         get("com.lab126.wifid", "enable")
     }
 
     /// `wirelessEnable` (airplane mode off) and `wifid enable`.
     pub fn switches() -> Result<(bool, bool)> {
+        if super::home_screen_owns_wifi() {
+            let on = enabled()?;
+            return Ok((on, on));
+        }
         Ok((get("com.lab126.cmd", "wirelessEnable")?, enabled()?))
     }
 
@@ -313,6 +333,9 @@ mod imp {
 
     /// Wi-Fi only: the keeper brings Bluetooth back after an off.
     pub fn set_enabled(on: bool) -> Result<()> {
+        // The home screen's Wi-Fi app owns the switch (the keeper runs
+        // without Automatic mode there, so this is a hold finding it off).
+        ensure!(!super::home_screen_owns_wifi(), "no wifid: Wi-Fi is switched in the home screen's Wi-Fi app");
         // Follow KOReader's kindleEnableWifi ordering: allow wireless before
         // enabling Wi-Fi, and disable Wi-Fi before disabling wireless.
         let properties = [("com.lab126.cmd", "wirelessEnable"), ("com.lab126.wifid", "enable")];
