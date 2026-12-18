@@ -489,7 +489,7 @@ fresh() {
     rm -rf "${R}" "${W}/tmp" "${W}/runs" "${W}/calls" "${W}/protocol" "${W}/steps" "${W}/rules" "${W}/rules.new" "${W}/sh-active" "${W}/ssh-running" "${W}/verso-running" "${W}/wifi-launch-state" "${W}"/prop-* "${W}/fake-dmesg" "${W}/deny-docs-rename" "${W}"/queue-* \
         "${W}"/default-* "${W}/tmp-free" "${W}/sysfs" "${W}/prettyversion" "${W}/no-unlock" "${W}/no-status-bar" "${W}/block-unlock" "${W}/waiting" \
         "${W}/upstart" "${W}/jobs" "${W}"/hang-stop-* "${W}"/fail-start-* "${W}/stop-hung" "${W}/wait-services" "${W}/verso-gone" \
-        "${W}/input-devices"
+        "${W}/input-devices" "${W}/mounts"
     mkdir -p "${R}" "${W}/tmp" "${W}/sysfs" "${W}/upstart"
     for job in ${UPSTART_JOBS}; do
         : >"${W}/upstart/${job}.conf"
@@ -516,7 +516,7 @@ launch() {
             VERSO_STORAGE_ROOT="${R}" VERSO_TMP="${W}/tmp" VERSO_FB="${W}/fb" VERSO_FB_SYSFS="${W}/sysfs" VERSO_LAUNCHER_BIN="${W}/bin" \
             VERSO_UPSTART_DIR="${W}/upstart" VERSO_LAUNCHER_SHELL="${SH}" VERSO_START_TIMEOUT=2 VERSO_REFUSAL_WAIT=0 \
             VERSO_BOOT_ID="${W}/boot-id" VERSO_PRETTYVERSION="${W}/prettyversion" VERSO_INPUT_DEVICES="${W}/input-devices" \
-            setsid ${SH} "${R}/verso/verso.sh" </dev/null >/dev/null 2>&1 &
+            VERSO_MOUNTS="${W}/mounts" setsid ${SH} "${R}/verso/verso.sh" </dev/null >/dev/null 2>&1 &
         wait $!
     ) 2>/dev/null
 }
@@ -726,6 +726,17 @@ launch
 mv "${W}/lipc-get-prop.away" "${W}/bin/lipc-get-prop"
 runs_are "0.1.0"
 logged "no lipc-get-prop (not Amazon's system); not checking that the Kindle is awake"
+
+# Storage mounted noexec (Inkwell): Verso runs from a copy in /tmp, which
+# goes at exit. The original can't run, as on the device.
+begin "noexec storage"
+fresh
+printf '/dev/loop/0 %s vfat rw,noexec,noatime 0 0\n' "${R}" >"${W}/mounts"
+chmod 644 "${R}/verso/verso"
+launch
+runs_are "0.1.0"
+logged "can't run programs (noexec); running Verso from a copy in"
+absent "${W}/tmp/verso-run"
 
 # How much of the framebuffer is saved, for sysfs files as real screens give
 # them: "name|saved bytes|stride|virtual_size|mode|modes". A mode of "none"

@@ -18,7 +18,8 @@
 # and counting file tools, VERSO_PRETTYVERSION replaces
 # /etc/prettyversion.txt (the firmware version) and VERSO_UPSTART_DIR
 # replaces /etc/upstart (the jobs that exist), VERSO_INPUT_DEVICES replaces
-# /proc/bus/input/devices; shared.sh lists its own.
+# /proc/bus/input/devices, VERSO_MOUNTS replaces /proc/mounts; shared.sh
+# lists its own.
 
 export PATH="/usr/sbin:/usr/bin:/sbin:/bin:${PATH}"
 if [ -n "${VERSO_LAUNCHER_BIN}" ]; then
@@ -37,6 +38,7 @@ TMP="${VERSO_TMP:-/tmp}"
 FB="${VERSO_FB:-/dev/fb0}"
 FB_SYSFS="${VERSO_FB_SYSFS:-/sys/class/graphics/fb0}"
 INPUT_DEVICES="${VERSO_INPUT_DEVICES:-/proc/bus/input/devices}"
+MOUNTS="${VERSO_MOUNTS:-/proc/mounts}"
 DEVICE=Kindle
 
 # @include shared.sh
@@ -139,6 +141,7 @@ VOLUMD_STOPPED=no
 PILLOW_DISABLED=no
 TITLE_BAR_HEIGHT=""
 VERSO_PID=""
+BIN_COPY=""
 WATCHER=""
 STOPPER=""
 export VERSO_SYSTEM_ACK="${TMP}/verso-system-$$"
@@ -373,6 +376,8 @@ restore() {
         rm -f "${PIDFILE}"
     fi
     rm -f "${VERSO_SYSTEM_ACK}" "${HUNG}" "${RUNNING}" "${REOPEN}"
+    # After resume_drawing, which may run it to put the framebuffer back.
+    [ -n "${BIN_COPY}" ] && rm -rf "${BIN_COPY%/*}"
     # An update download keeps the Kindle awake and leaves this marker until
     # it turns that off again. If Verso died first, turn it off here.
     if [ -f "${AWAKE_MARKER}" ]; then
@@ -751,6 +756,12 @@ if ! prepare; then
 fi
 
 cd "${APP_DIR}" || exit 1
+# Inkwell unmounts fsp and binds the userstore, mounted noexec, in its place:
+# nothing on it runs, so Verso runs from a copy in TMP (shared.sh's run_verso).
+if awk -v m="${ROOT}" '$2 == m && $4 ~ /(^|,)noexec(,|$)/ { found = 1 } END { exit !found }' "${MOUNTS}" 2>/dev/null; then
+    BIN_COPY="${TMP}/verso-run/verso"
+    log "${ROOT} can't run programs (noexec); running Verso from a copy in ${TMP}"
+fi
 log_env
 run_loop
 exit "${RC}"
