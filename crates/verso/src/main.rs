@@ -388,6 +388,7 @@ fn run() -> Result<i32> {
     // Auto brightness: no sensor check here (the probe hasn't landed yet;
     // the backend gates on it), and off by default.
     platform.set_auto_brightness(settings.auto_brightness);
+    platform.set_sleep_after(Duration::from_secs(u64::from(settings.sleep_after_minutes) * 60));
     let info = platform.info().clone();
     let store = store
         .with_color(info.color)
@@ -398,7 +399,8 @@ fn run() -> Result<i32> {
         .with_eclipse_waveforms(model.eclipse_waveforms)
         .with_accelerometer(model.accelerometer)
         .with_keeps_light(model.keeps_light)
-        .with_page_animation(model.page_animation);
+        .with_page_animation(model.page_animation)
+        .with_own_sleep(platform.has_own_sleep());
     store.set_orientation_shown(orientation);
     // Where people put sleep pictures, over USB or the Files tab.
     if let Err(e) = std::fs::create_dir_all(store.sleep_dir()) {
@@ -572,6 +574,9 @@ fn run() -> Result<i32> {
         }
         if let Some(dark) = app.dark_refresh_request() {
             platform.set_dark_refresh(dark);
+        }
+        if let Some(after) = app.sleep_after_request() {
+            platform.set_sleep_after(after);
         }
         if let Some(on) = app.auto_rotate_request() {
             platform.set_auto_rotate(on);

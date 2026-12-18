@@ -871,6 +871,16 @@ impl Platform for Kindle {
         self.sync_motion();
     }
 
+    fn has_own_sleep(&self) -> bool {
+        self.own_sleep.is_some()
+    }
+
+    fn set_sleep_after(&mut self, after: Duration) {
+        if let Some(own) = &mut self.own_sleep {
+            own.set_idle(after);
+        }
+    }
+
     fn held_orientation(&mut self) -> Option<Orientation> {
         self.motion.held()
     }

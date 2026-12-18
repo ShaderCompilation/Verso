@@ -217,6 +217,9 @@ pub struct Settings {
     /// What shows around and through a sleep cover. Baked into the cover,
     /// so White and Black only; a saved Transparent reads as Black.
     pub sleep_cover_background: SleepBackground,
+    /// Minutes without a touch or a page key before Verso sleeps, where it
+    /// runs sleep itself (a Kindle without powerd). Settings → Display.
+    pub sleep_after_minutes: u16,
     /// The Top Drawer's tiles in drawer order, Settings last. A file without
     /// the key keeps the set from before tiles could be chosen (SSH
     /// included); new installs get `DRAWER_TILES`. Read forgivingly
@@ -360,6 +363,7 @@ impl Default for Settings {
             sleep_cover_fit: SleepFit::Fit,
             sleep_background: SleepBackground::default(),
             sleep_cover_background: SleepBackground::Black,
+            sleep_after_minutes: 15,
             drawer_tiles: DRAWER_TILES.to_vec(),
             daily_reading_goal_mins: 0,
             daily_goal_kind: GoalKind::default(),

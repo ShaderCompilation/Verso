@@ -152,6 +152,8 @@ pub struct App {
     auto_rotate: AutoRotate,
     /// Auto-rotate switched on or off, for the platform.
     auto_rotate_request: Option<bool>,
+    /// Sleep after changed, for the platform.
+    sleep_after_request: Option<std::time::Duration>,
     /// The way the sensor last said the device is held, a turn auto-rotate
     /// doesn't follow included; `None` while auto-rotate is off.
     held: Option<Orientation>,
@@ -246,6 +248,7 @@ impl App {
             swipe: None,
             auto_rotate: AutoRotate::Off,
             auto_rotate_request: None,
+            sleep_after_request: None,
             held: None,
             orientation: Orientation::Portrait,
             orientation_request: None,
@@ -1171,6 +1174,10 @@ impl App {
         self.auto_rotate_request.take()
     }
 
+    pub fn sleep_after_request(&mut self) -> Option<std::time::Duration> {
+        self.sleep_after_request.take()
+    }
+
     /// Auto brightness switched on or off, for the platform (`main.rs`).
     pub fn auto_brightness_request(&mut self) -> Option<bool> {
         self.auto_brightness_request.take()
@@ -1737,6 +1744,7 @@ impl App {
             Action::DarkRefresh(dark) => self.dark_refresh_request = Some(dark),
             Action::PrelayoutChanged => self.update_prelayout(),
             Action::AutoRotate(mode) => self.auto_rotate_changed(mode),
+            Action::SleepAfter(after) => self.sleep_after_request = Some(after),
             Action::UiFont(font) => {
                 self.relayout_blocked = false;
                 self.ui_font_request = Some(font);

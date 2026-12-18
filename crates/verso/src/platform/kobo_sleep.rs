@@ -217,6 +217,11 @@ impl Sleeper {
         self.timeouts
     }
 
+    /// A new idle timeout, counted from the last input as before.
+    pub fn set_sleep(&mut self, sleep: Option<Duration>) {
+        self.timeouts.sleep = sleep;
+    }
+
     pub fn awake(&self) -> bool {
         self.state == State::Awake
     }

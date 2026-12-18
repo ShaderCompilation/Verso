@@ -75,6 +75,8 @@ pub enum Action {
     /// Auto-rotate's mode changed (and was saved): start or stop following
     /// the sensor, or keep another side.
     AutoRotate(crate::store::AutoRotate),
+    /// Sleep after changed (and was saved): the platform's idle timeout.
+    SleepAfter(std::time::Duration),
     /// Apply a saved background prelayout mode to the library under Settings.
     PrelayoutChanged,
     /// Open the Top Drawer (quick settings) over this screen.

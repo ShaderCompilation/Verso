@@ -1,8 +1,9 @@
 //! Sleep on a Kindle without powerd: under a replacement home screen such
 //! as Inkwell no Amazon userspace runs, so Verso runs the Kobo's sleep
 //! machine (`kobo_sleep.rs`) with the Kindle's power button devices
-//! (`input::open_power_keys`), Inkwell's 15-minute idle timeout and a `mem`
-//! suspend, as Inkwell's own apps do.
+//! (`input::open_power_keys`), the idle timeout from Settings → Display
+//! (15 minutes by default, as Inkwell's apps) and a `mem` suspend, as
+//! Inkwell's own apps do.
 //!
 //! Differences from the Kobo: no `state-extended` (the PW4 has none), no
 //! power-off (the home screen owns it; a 2 s hold suspends instead), and
@@ -32,7 +33,7 @@ use crate::platform::eink::input::SystemKey;
 use crate::platform::kindle_profiles::Backlight;
 use crate::platform::kobo_sleep::{Action, OnePress, Sleeper, Timeouts};
 
-/// Inkwell's idle sleep.
+/// Inkwell's idle sleep, until the setting arrives (`set_idle`).
 const IDLE: Duration = Duration::from_secs(15 * 60);
 /// Presses this soon after a resume are the one that woke the Kindle.
 const AFTER_RESUME: Duration = Duration::from_secs(1);
@@ -66,6 +67,14 @@ impl OwnSleep {
             postponed: crate::platform::awake::postponed(),
             ignore_keys_until: None,
             wifi_down: false,
+        }
+    }
+
+    /// Settings → Display → Sleep after.
+    pub fn set_idle(&mut self, after: Duration) {
+        if self.sleeper.timeouts().sleep != Some(after) {
+            log::info!("sleep after {} min without input", after.as_secs() / 60);
+            self.sleeper.set_sleep(Some(after));
         }
     }
 

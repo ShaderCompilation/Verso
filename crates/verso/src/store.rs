@@ -349,6 +349,9 @@ pub struct Store {
     page_animation: bool,
     /// The light's levels are kept in `Settings::light` (`DeviceModel::keeps_light`).
     keeps_light: bool,
+    /// Verso runs sleep itself (a Kindle without powerd), so Settings offers
+    /// Sleep after (`Platform::has_own_sleep`).
+    own_sleep: bool,
     /// A Bluetooth reading found the radio (`App::sync_drawer`), so the
     /// Top Drawer editor lists its tile. Shared by every clone.
     bluetooth: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -418,6 +421,7 @@ impl Store {
             accelerometer: false,
             page_animation: false,
             keeps_light: false,
+            own_sleep: false,
             bluetooth: Default::default(),
             light_sensor: Default::default(),
             shown: std::sync::Arc::new(u8::MAX.into()),
@@ -502,6 +506,13 @@ impl Store {
     pub fn has_page_animation(&self) -> bool {
         self.page_animation
     }
+    pub fn with_own_sleep(mut self, own_sleep: bool) -> Self {
+        self.own_sleep = own_sleep;
+        self
+    }
+    pub fn has_own_sleep(&self) -> bool {
+        self.own_sleep
+    }
     pub fn set_has_bluetooth(&self) {
         self.bluetooth.store(true, std::sync::atomic::Ordering::Relaxed);
     }
@@ -585,6 +596,7 @@ impl Store {
             accelerometer,
             page_animation,
             keeps_light,
+            own_sleep,
             bluetooth,
             light_sensor,
             shown,
@@ -630,6 +642,7 @@ impl Store {
             accelerometer: *accelerometer,
             page_animation: *page_animation,
             keeps_light: *keeps_light,
+            own_sleep: *own_sleep,
             bluetooth: bluetooth.clone(),
             light_sensor: light_sensor.clone(),
             shown: shown.clone(),
@@ -1402,6 +1415,7 @@ impl Store {
             accelerometer: false,
             page_animation: false,
             keeps_light: false,
+            own_sleep: false,
             bluetooth: Default::default(),
             light_sensor: Default::default(),
             shown: std::sync::Arc::new(u8::MAX.into()),

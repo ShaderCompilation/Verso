@@ -652,6 +652,16 @@ pub trait Platform {
     /// turn. Only where `DeviceModel::accelerometer`.
     fn set_auto_rotate(&mut self, _on: bool) {}
 
+    /// Verso runs sleep itself here (a Kindle without powerd), so its idle
+    /// timeout is Verso's setting (`set_sleep_after`), not the firmware's.
+    fn has_own_sleep(&self) -> bool {
+        false
+    }
+
+    /// How long without a touch or a page key before Verso sleeps, where
+    /// `has_own_sleep`.
+    fn set_sleep_after(&mut self, _after: Duration) {}
+
     /// The way the device is held now, for the startup orientation with
     /// auto-rotate on; `None` when the sensor can't tell.
     fn held_orientation(&mut self) -> Option<Orientation> {

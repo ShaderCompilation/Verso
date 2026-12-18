@@ -71,6 +71,9 @@ impl DisplayPage {
     }
 }
 
+/// Sleep after's choices, in minutes (`Settings::sleep_after_minutes`).
+const SLEEP_AFTER_MINUTES: [u16; 5] = [5, 10, 15, 30, 60];
+
 impl Page for DisplayPage {
     fn id(&self) -> PageId {
         PageId::Display
@@ -114,16 +117,26 @@ impl Page for DisplayPage {
                 .note(l10n.t("display-hinting-note"))
                 .keywords(l10n.keywords("display-kw-hinting")),
         );
-        vec![
-            Section::new(orientation),
-            Section::new(refresh),
-            Section::new(vec![
-                super::interface::link(store, "interface", PageId::Interface),
-                Row::link("sleep", PageId::SleepScreen.title(l10n))
-                    .value(PageId::SleepScreen.summary(store))
-                    .opens(PageId::SleepScreen),
-            ]),
-        ]
+        let mut pages = vec![
+            super::interface::link(store, "interface", PageId::Interface),
+            Row::link("sleep", PageId::SleepScreen.title(l10n))
+                .value(PageId::SleepScreen.summary(store))
+                .opens(PageId::SleepScreen),
+        ];
+        if store.has_own_sleep() {
+            let selected = SLEEP_AFTER_MINUTES.iter().position(|&m| m == s.sleep_after_minutes);
+            pages.push(
+                Row::choice(
+                    "sleep_after",
+                    l10n.t("display-sleep-after"),
+                    SLEEP_AFTER_MINUTES.map(|m| l10n.fmt("duration-min", &[("minutes", m.into())])),
+                    selected,
+                )
+                .note(l10n.t("display-sleep-after-note"))
+                .keywords(l10n.keywords("display-kw-sleep-after")),
+            );
+        }
+        vec![Section::new(orientation), Section::new(refresh), Section::new(pages)]
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
@@ -147,6 +160,12 @@ impl Page for DisplayPage {
                     }
                 });
                 return if saved { Action::AutoRotate(mode) } else { Action::None };
+            }
+            ("sleep_after", RowEvent::Choose(i)) => {
+                let minutes = SLEEP_AFTER_MINUTES[i];
+                if save(store, cx, "settings-what-sleep-after", |s| s.sleep_after_minutes = minutes) {
+                    return Action::SleepAfter(std::time::Duration::from_secs(u64::from(minutes) * 60));
+                }
             }
             ("interface", RowEvent::Tap) => {
                 return Action::Push(PageId::Interface.open(cx.theme, cx.screen, &self.env));
