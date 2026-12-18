@@ -22,6 +22,10 @@
 //! - The idle timer doesn't run while the device is kept awake
 //!   (`awake.rs`), and `postpone_sleep` restarts it; the button, the cover
 //!   and the drawer's Sleep tile still put it to sleep.
+//!
+//! A Kindle without powerd (under a replacement home screen such as
+//! Inkwell) runs the same machine (`kindle/own_sleep.rs`), with no
+//! `state-extended`, no power-off of its own and every resume a wake.
 
 use std::time::{Duration, Instant};
 
@@ -36,6 +40,8 @@ pub const RETRY: Duration = Duration::from_secs(2);
 pub const GUARD: Duration = Duration::from_secs(15);
 /// Unexpected wakeups in a row before the guard gives up.
 pub const GUARD_TRIES: u32 = 20;
+/// A press on a second device this soon after the first is the same press.
+pub const SAME_PRESS: Duration = Duration::from_millis(500);
 /// While plugged in on MediaTek, how often to read the cable again.
 pub const PLUGGED_RECHECK: Duration = Duration::from_secs(10);
 
@@ -308,6 +314,21 @@ impl Sleeper {
         self.state = State::GaveUp;
     }
 
+    /// A resume the backend takes as the user's: on a Kindle without powerd
+    /// the press that woke it may be gone with the suspend, so every resume
+    /// wakes, as under its home screen.
+    pub fn woke(&mut self, now: Instant) -> Option<Action> {
+        self.wake(now)
+    }
+
+    /// For `Action::PowerOff` where powering off isn't Verso's to do (a
+    /// Kindle without powerd, whose home screen owns power-off): suspends
+    /// instead, as a short press would.
+    pub fn power_off_unavailable(&mut self, now: Instant) -> Option<Action> {
+        self.state = State::Drawing { power_off: false };
+        self.try_suspend(now)
+    }
+
     /// The next time [`Self::tick`] has something to do. `kept_awake` stops
     /// the idle timer.
     pub fn deadline(&self, kept_awake: bool) -> Option<Instant> {
@@ -385,6 +406,36 @@ impl Sleeper {
             return Some(Action::ReadPlugged);
         }
         Some(Action::Prepare { first: !self.alarm_set })
+    }
+}
+
+/// For a Kindle without powerd (`kindle/own_sleep.rs`): one press of the
+/// PW4's power button comes from two devices (`snvs-powerkey` and
+/// `bd71827-power`), or from either alone. A press from another device
+/// within [`SAME_PRESS`] of the last one is the same press, and is dropped
+/// with its release (Inkwell's rule).
+#[derive(Debug, Default)]
+#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+pub struct OnePress {
+    last: Option<(String, Instant)>,
+    /// Devices whose press was dropped, until their release.
+    dropping: Vec<String>,
+}
+
+#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+impl OnePress {
+    pub fn accept(&mut self, device: &str, down: bool, now: Instant) -> bool {
+        if !down {
+            let Some(i) = self.dropping.iter().position(|d| d == device) else { return true };
+            self.dropping.swap_remove(i);
+            return false;
+        }
+        if self.last.as_ref().is_some_and(|(d, at)| d != device && now.saturating_duration_since(*at) < SAME_PRESS) {
+            self.dropping.push(device.to_owned());
+            return false;
+        }
+        self.last = Some((device.to_owned(), now));
+        true
     }
 }
 
