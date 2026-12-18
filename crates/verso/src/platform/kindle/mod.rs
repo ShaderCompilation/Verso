@@ -14,8 +14,15 @@
 //! Battery and cable state read `/sys/class/power_supply`
 //! directly (<1 ms) with a cached `battStateInfo` `lipc` fallback. Verso
 //! sleeps on its own sleep screen and keeps the display and touchscreen.
+//!
+//! Without powerd ([`without_powerd`]: under a replacement home screen such
+//! as Inkwell, where no Amazon userspace runs) there are no lipc listeners:
+//! `own_sleep.rs` runs sleep from the power button devices, the light is
+//! written to sysfs through the profile's measured table, and a cable is
+//! never a computer (USB is the home screen's network link there).
 
 mod motion;
+mod own_sleep;
 
 use std::collections::VecDeque;
 use std::io;
@@ -77,7 +84,9 @@ pub struct Kindle {
     /// `poll`'s list, kept to reuse its allocation: the touchscreen, `wake_fd`,
     /// then the key devices.
     pfds: Vec<libc::pollfd>,
-    power: Listener,
+    /// powerd's events; `None` without powerd, where `own_sleep` runs sleep.
+    power: Option<Listener>,
+    own_sleep: Option<own_sleep::OwnSleep>,
     power_rx: std::sync::mpsc::Receiver<Event>,
     /// Into `power_rx`: what `request_sleep`'s thread and the light writer
     /// found.
@@ -250,11 +259,13 @@ impl Kindle {
             let (touch, buttons) = input::open(mapping, buttons)?;
             log::debug!("startup stage: kindle input open input_us={}", started.elapsed().as_micros());
             let tap = frame_tap_path.as_deref().and_then(input::open_frame_tap);
-            let held = std::iter::once(touch.path()).chain(buttons.iter().chain(&tap).map(KeySource::path));
+            let power_keys = if without_powerd() { input::open_power_keys() } else { Vec::new() };
+            let held =
+                std::iter::once(touch.path()).chain(buttons.iter().chain(&tap).chain(&power_keys).map(KeySource::path));
             let held = held.map(str::to_owned).collect();
             let (tx, remotes) = std::sync::mpsc::channel();
             start_remotes(held, tx, waker);
-            let keys = buttons.into_iter().chain(tap).collect();
+            let keys = buttons.into_iter().chain(tap).chain(power_keys).collect();
             let motion_axes = motion_probe.axes();
             Ok(Inputs { touch, keys, remotes, gate: Gate::default(), postponed: None, motion_axes })
         })?;
@@ -291,35 +302,45 @@ impl Kindle {
         let t_pw = Instant::now();
         let (tx, power_rx) = std::sync::mpsc::channel();
         let sent_tx = tx.clone();
-        let power = Listener::start(
-            "verso-power",
-            "com.lab126.powerd",
-            super::power::EVENTS,
-            super::power::parse,
-            {
-                let mut trace = super::power::Trace::default();
-                move |line| if trace.shows(line, Instant::now()) { log::Level::Info } else { log::Level::Debug }
-            },
-            // Without power events we cannot safely own the display. Exit via
-            // the launcher rather than leave an unresponsive reader running.
-            (Event::Quit, "power event listener stopped; returning to Kindle UI"),
-            tx,
-            fd_waker(wake_fd.clone()),
-        )?;
+        let standalone = without_powerd();
+        let power = (!standalone)
+            .then(|| {
+                Listener::start(
+                    "verso-power",
+                    "com.lab126.powerd",
+                    super::power::EVENTS,
+                    super::power::parse,
+                    {
+                        let mut trace = super::power::Trace::default();
+                        move |line| if trace.shows(line, Instant::now()) { log::Level::Info } else { log::Level::Debug }
+                    },
+                    // Without power events we cannot safely own the display. Exit via
+                    // the launcher rather than leave an unresponsive reader running.
+                    (Event::Quit, "power event listener stopped; returning to Kindle UI"),
+                    tx,
+                    fd_waker(wake_fd.clone()),
+                )
+            })
+            .transpose()?;
+        let own_sleep = standalone.then(|| own_sleep::OwnSleep::new(lights.backlight, Instant::now()));
         let (hal_tx, hal_rx) = std::sync::mpsc::channel();
-        let hal = Listener::start(
-            "verso-hal",
-            "com.lab126.hal",
-            Hal::EVENTS,
-            |line| Hal::parse(line).map(Some),
-            // `hal_event` logs the ones it uses.
-            |_| log::Level::Debug,
-            (None, "hal listener stopped; asking powerd about cables"),
-            hal_tx,
-            fd_waker(wake_fd.clone()),
-        )
-        .inspect_err(|e| log::warn!("couldn't start the hal listener: {e}"))
-        .ok();
+        let hal = (!standalone)
+            .then(|| {
+                Listener::start(
+                    "verso-hal",
+                    "com.lab126.hal",
+                    Hal::EVENTS,
+                    |line| Hal::parse(line).map(Some),
+                    // `hal_event` logs the ones it uses.
+                    |_| log::Level::Debug,
+                    (None, "hal listener stopped; asking powerd about cables"),
+                    hal_tx,
+                    fd_waker(wake_fd.clone()),
+                )
+                .inspect_err(|e| log::warn!("couldn't start the hal listener: {e}"))
+                .ok()
+            })
+            .flatten();
         let mut cable = super::power::Cable::default();
         // Mass-storage firmware: udev sends usbConfigured itself.
         if hal.is_some()
@@ -328,7 +349,14 @@ impl Kindle {
             cable.use_hal();
         }
         let power_events_us = t_pw.elapsed().as_micros();
-        let frontlight_rx = spawn_frontlight_read(fd_waker(wake_fd.clone()), lights);
+        let frontlight_rx = if standalone {
+            // sysfs answers at once: no thread, and no light sensor to probe.
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _ = tx.send(StartupLight { light: backlight_reading(lights), sensor: false });
+            Some(rx)
+        } else {
+            spawn_frontlight_read(fd_waker(wake_fd.clone()), lights)
+        };
         let t_pf = Instant::now();
         let power_files = super::power::PowerFiles::find(
             std::path::Path::new("/sys/class/power_supply"),
@@ -361,6 +389,7 @@ impl Kindle {
             wake_fd,
             pfds: Vec::new(),
             power,
+            own_sleep,
             power_rx,
             sent_tx,
             _hal: hal,
@@ -591,6 +620,9 @@ impl Platform for Kindle {
     }
 
     fn usb_connected(&mut self) -> Option<bool> {
+        if self.own_sleep.is_some() {
+            return Some(false);
+        }
         // Unlike isCharging, this stays true for a full battery on a cable.
         // usbState is an undocumented enum and does not mean "connected != 0".
         let usb = match self.power_files.as_ref().and_then(|f| f.link()) {
@@ -623,7 +655,9 @@ impl Platform for Kindle {
                 return Err(e);
             }
         };
-        self.power.wait_started()?;
+        if let Some(power) = &mut self.power {
+            power.wait_started()?;
+        }
         inputs.touch.set_orientation(self.display.orientation);
         log::info!("session touch: {}", inputs.touch.summary());
         // Only the Kindle's own so far; remotes log themselves.
@@ -640,6 +674,9 @@ impl Platform for Kindle {
 
     fn prepare_sleep(&mut self) -> Result<()> {
         self.finish_startup()?;
+        if let Some(own) = &mut self.own_sleep {
+            own.sleep_screen_shown();
+        }
         self.inputs_mut().touch.end_wake_trace("sleep");
         self.sleeping = true;
         self.wake_light = None;
@@ -684,6 +721,10 @@ impl Platform for Kindle {
     /// `preventScreenSaver` is set powerd would ignore it, so that's
     /// refused instead. `lipc` runs on a one-shot `verso-sleep` thread.
     fn request_sleep(&mut self) {
+        if let Some(own) = &mut self.own_sleep {
+            own.request(&mut self.queue);
+            return;
+        }
         let (tx, waker) = (self.sent_tx.clone(), self.waker());
         let spawned = std::thread::Builder::new().name("verso-sleep".into()).spawn(move || {
             let refusal = match super::awake::kept_awake() {
@@ -706,6 +747,9 @@ impl Platform for Kindle {
         }
     }
     fn frontlight(&mut self) -> Option<Frontlight> {
+        if self.own_sleep.is_some() {
+            return backlight_reading(self.lights);
+        }
         self.lights.reading(property("flIntensity"), property("currentAmberLevel"))
     }
     fn initial_frontlight(&mut self) -> Option<StartupLight> {
@@ -717,6 +761,9 @@ impl Platform for Kindle {
         self.sync_ambient();
     }
     fn set_auto_level(&mut self, level: u8) {
+        if self.own_sleep.is_some() {
+            return;
+        }
         match self.light_writer() {
             Ok(writer) => writer.set_auto_level(level),
             Err(e) => log::error!("{e:#}"),
@@ -733,11 +780,21 @@ impl Platform for Kindle {
         super::light_trace::log_sleep(known, self.auto_brightness);
     }
     fn log_wake_light(&mut self, known: Option<Frontlight>) {
+        if self.own_sleep.is_some() {
+            return;
+        }
         self.wake_light = super::light_trace::WakeReadings::start(known, property)
             .inspect_err(|e| log::warn!("couldn't start reading the light after the wake: {e}"))
             .ok();
     }
     fn set_frontlight(&mut self, value: Frontlight) -> Result<()> {
+        if self.own_sleep.is_some() {
+            // One sysfs write, well under a millisecond: no writer thread.
+            let b = self.lights.backlight.context("no measured light table for this Kindle")?;
+            let level = self.lights.clamp(value).brightness;
+            std::fs::write(b.path, b.value(level).to_string()).with_context(|| format!("writing {}", b.path))?;
+            return Ok(());
+        }
         self.light_writer()?.set(value);
         Ok(())
     }
@@ -780,6 +837,9 @@ impl Platform for Kindle {
             // Touch, page buttons and the motion sensor's axes are logged
             // by `finish_startup`.
             self.motion.describe(),
+            self.own_sleep
+                .as_ref()
+                .map_or_else(|| "sleep: powerd".to_owned(), |own| format!("sleep: {}", own.describe())),
             format!(
                 "battery: {}, computer: {}",
                 if self.power_files.as_ref().is_some_and(|f| f.battery().is_some()) { "sysfs" } else { "powerd" },
@@ -829,6 +889,7 @@ impl Platform for Kindle {
                 Some(None) => continue,
                 None => {}
             }
+            let sleep_due = self.own_sleep.as_mut().and_then(|own| own.run(Instant::now(), &mut self.queue));
             if let Some(e) = self.queue.pop_front() {
                 return Ok(Some(e));
             }
@@ -851,9 +912,9 @@ impl Platform for Kindle {
             // Poll at least once, even when the deadline has passed (a zero
             // timeout means "anything waiting?").
             let poll_deadline = if self.sleeping {
-                deadline
+                [deadline, sleep_due].into_iter().flatten().min()
             } else {
-                [deadline, Some(self.battery_poll.due()), self.cable.next_due()].into_iter().flatten().min()
+                [deadline, sleep_due, Some(self.battery_poll.due()), self.cable.next_due()].into_iter().flatten().min()
             };
             let wait = wait_ms(poll_deadline);
             use std::os::fd::AsRawFd;
@@ -891,6 +952,17 @@ impl Platform for Kindle {
                     // Read only to drain the devices: touches and presses
                     // while asleep would arm gesture timers for nothing.
                     self.queue.clear();
+                }
+                if let Some(own) = &mut self.own_sleep {
+                    let now = Instant::now();
+                    if !self.queue.is_empty() {
+                        own.activity(now);
+                    }
+                    for source in &mut inputs.keys {
+                        while let Some(key) = source.system.pop_front() {
+                            own.key(source.path(), key, now, &mut self.queue);
+                        }
+                    }
                 }
             }
             if self.queue.is_empty() && deadline.is_some_and(|d| Instant::now() >= d) {
@@ -951,6 +1023,29 @@ fn spawn_frontlight_read(waker: Waker, lights: Lights) -> Option<std::sync::mpsc
         }
     }
 }
+/// No `lipc-wait-event` on `PATH`: Amazon's userspace isn't running (a
+/// replacement home screen such as Inkwell), so neither is powerd. The
+/// launcher skips its awake check by the same rule.
+pub fn without_powerd() -> bool {
+    static WITHOUT: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let without = !std::env::split_paths(&path).any(|dir| dir.join("lipc-wait-event").is_file());
+        if without {
+            log::info!("no lipc-wait-event: running without powerd");
+        }
+        without
+    });
+    *WITHOUT
+}
+
+/// The light from its sysfs file, without powerd: the nearest step of the
+/// measured table. `None` (no light controls) for a model without one.
+fn backlight_reading(lights: Lights) -> Option<Frontlight> {
+    let b = lights.backlight?;
+    let value: u16 = std::fs::read_to_string(b.path).ok()?.trim().parse().ok()?;
+    lights.reading(Some(b.level(value).into()), None)
+}
+
 fn property(name: &str) -> Option<i32> {
     let out = std::process::Command::new("lipc-get-prop").args(["com.lab126.powerd", name]).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().parse().ok()).flatten()

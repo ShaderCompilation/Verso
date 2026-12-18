@@ -95,6 +95,13 @@ fn a_hold_powers_off_after_the_sleep_screen() {
     z.screen_shown(now);
     z.prepared(true, now);
     assert_eq!(z.suspended(Ok(true), now + SETTLE), Some(Action::PowerOff));
+
+    // Where powering off isn't Verso's (a Kindle without powerd), it
+    // suspends instead, and the button still wakes it.
+    assert_eq!(z.power_off_unavailable(now + SETTLE), Some(Action::Prepare { first: false }));
+    let resumed = suspend_once(&mut z, now + SETTLE);
+    z.power(true, resumed);
+    assert_eq!(z.power(false, resumed + s(0.1)), Some(Action::Wake));
 }
 
 #[test]
@@ -179,4 +186,26 @@ fn nickel_timeouts_come_from_power_options() {
     for (conf, want) in cases {
         assert_eq!(Timeouts::from_conf(conf), want, "{conf:?}");
     }
+}
+
+#[test]
+fn one_press_on_two_devices_counts_once() {
+    let now = Instant::now();
+    let ms = Duration::from_millis;
+    let mut p = OnePress::default();
+    // Read one device after the other: a's press and release, then b's.
+    assert!(p.accept("a", true, now));
+    assert!(p.accept("a", false, now));
+    assert!(!p.accept("b", true, now + ms(5)));
+    assert!(!p.accept("b", false, now + ms(5)));
+    // Interleaved, and starting on the other device.
+    let next = now + ms(2000);
+    assert!(p.accept("b", true, next));
+    assert!(!p.accept("a", true, next + ms(1)));
+    assert!(p.accept("b", false, next + ms(100)));
+    assert!(!p.accept("a", false, next + ms(101)));
+    // A second press on the same device is a press.
+    assert!(p.accept("b", true, next + ms(300)));
+    // Another device after the window is a new press too.
+    assert!(p.accept("a", true, next + ms(900)));
 }

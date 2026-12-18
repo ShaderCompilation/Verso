@@ -14,7 +14,8 @@
 //!
 //! A Kobo has no powerd: Verso's own idle timer (`kobo_sleep.rs`) stops
 //! while kept awake and starts over when `postpone_sleep` is called; the
-//! power button and the cover still work.
+//! power button and the cover still work. A Kindle without powerd (under a
+//! replacement home screen such as Inkwell) works the same way.
 use anyhow::Result;
 
 /// Whether the device is currently kept awake.
@@ -32,19 +33,26 @@ pub fn postpone_sleep() -> Result<()> {
     imp::postpone()
 }
 
-/// How many times `postpone_sleep` was called: the Kobo's idle timer starts
-/// over when this changes.
-#[cfg(feature = "kobo")]
+/// How many times `postpone_sleep` was called: Verso's own idle timer (a
+/// Kobo's, or a Kindle's without powerd) starts over when this changes.
+#[cfg(any(feature = "kobo", feature = "kindle"))]
 pub fn postponed() -> u32 {
     imp::postponed()
 }
 
+/// powerd's, or without powerd (under a replacement home screen) the same
+/// state Verso keeps on a Kobo.
 #[cfg(feature = "kindle")]
 mod imp {
+    use super::memory;
+    use crate::platform::kindle::without_powerd;
     use anyhow::{Context, Result, bail, ensure};
     use std::process::Command;
 
     pub fn get() -> Result<bool> {
+        if without_powerd() {
+            return memory::get();
+        }
         let output = Command::new("lipc-get-prop")
             .args(["-i", "com.lab126.powerd", "preventScreenSaver"])
             .output()
@@ -58,6 +66,9 @@ mod imp {
     }
 
     pub fn set(on: bool) -> Result<()> {
+        if without_powerd() {
+            return memory::set(on);
+        }
         let status = Command::new("lipc-set-prop")
             .args(["-i", "com.lab126.powerd", "preventScreenSaver", if on { "1" } else { "0" }])
             .status()
@@ -67,6 +78,9 @@ mod imp {
     }
 
     pub fn postpone() -> Result<()> {
+        if without_powerd() {
+            return memory::postpone();
+        }
         let status = Command::new("lipc-set-prop")
             .args(["-i", "com.lab126.powerd", "touchScreenSaverTimeout", "1"])
             .stdout(std::process::Stdio::null())
@@ -76,13 +90,19 @@ mod imp {
         ensure!(status.success(), "couldn't set touchScreenSaverTimeout");
         Ok(())
     }
+
+    pub fn postponed() -> u32 {
+        memory::postponed()
+    }
 }
 
-/// Verso runs the Kobo's idle timer itself (`kobo_sleep.rs`), which reads
-/// this state and counts the postponements. The simulator has no idle
-/// sleep; the state is only remembered.
 #[cfg(not(feature = "kindle"))]
-mod imp {
+use memory as imp;
+
+/// Verso runs the Kobo's idle timer itself (`kobo_sleep.rs`), which reads
+/// this state and counts the postponements; so does a Kindle without
+/// powerd. The simulator has no idle sleep; the state is only remembered.
+mod memory {
     use anyhow::Result;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -110,7 +130,7 @@ mod imp {
     }
 
     pub fn set(on: bool) -> Result<()> {
-        log::info!("simulator: keep awake {on}");
+        log::info!("keep awake {on}");
         awake(|a| a.store(on, Ordering::Relaxed));
         Ok(())
     }
@@ -120,7 +140,7 @@ mod imp {
         Ok(())
     }
 
-    #[cfg_attr(not(feature = "kobo"), allow(dead_code))]
+    #[cfg_attr(not(any(feature = "kobo", feature = "kindle")), allow(dead_code))]
     pub fn postponed() -> u32 {
         POSTPONED.load(Ordering::Relaxed)
     }

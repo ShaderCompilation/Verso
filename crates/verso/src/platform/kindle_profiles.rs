@@ -49,12 +49,56 @@ pub struct Profile {
     /// it is taken as found.
     pub upright: Option<u32>,
     pub epdc: Epdc,
+    /// The light's sysfs file, for running without powerd (`None`: not
+    /// measured, so no light control there).
+    pub backlight: Option<Backlight>,
 }
+
+/// The light's sysfs file and the value powerd writes there for each
+/// `flIntensity` step, read once in Amazon's UI. Without powerd (under a
+/// replacement home screen such as Inkwell) Verso writes these itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Backlight {
+    pub path: &'static str,
+    pub values: &'static [u16; 25],
+}
+
+impl Backlight {
+    pub fn value(&self, level: u8) -> u16 {
+        self.values[usize::from(level).min(self.values.len() - 1)]
+    }
+
+    /// The step nearest to `value`, which another program may have written.
+    pub fn level(&self, value: u16) -> u8 {
+        (0..self.values.len()).min_by_key(|&i| self.values[i].abs_diff(value)).unwrap_or(0) as u8
+    }
+}
+
+/// Measured on 18 December 2026, firmware 5.18.1, auto brightness off; the
+/// value is there at once, so these are what each step settles to.
+const PW4_BACKLIGHT: Backlight = Backlight {
+    path: "/sys/class/backlight/bl/brightness",
+    values: &[
+        0, 20, 45, 95, 177, 250, 395, 496, 572, 756, 873, 944, 1014, 1084, 1155, 1225, 1295, 1368, 1441, 1515, 1588,
+        1662, 1735, 1809, 1882,
+    ],
+};
 
 const STEPS: LightRange = LightRange { brightness: 24, warmth: 24 };
 
 const fn profile(ids: &'static [u16], model: &'static str, light: Light, epdc: Epdc) -> Profile {
-    Profile { ids, model, tested: false, light, range: STEPS, page_buttons: None, cold_spots: &[], upright: None, epdc }
+    Profile {
+        ids,
+        model,
+        tested: false,
+        light,
+        range: STEPS,
+        page_buttons: None,
+        cold_spots: &[],
+        upright: None,
+        epdc,
+        backlight: None,
+    }
 }
 
 /// `profile` with the framebuffer rotation upright on that model, as reports show.
@@ -136,18 +180,21 @@ pub const PROFILES: &[Profile] = &[
     profile(&[0x12F0, 0x12EE, 0x12F4, 0x11E8, 0x11EA, 0x10A4], "Kindle Scribe 3 (2025)", WhiteWarm, Mtk),
     profile(&[0x13BF, 0x12EF, 0x12F1, 0x11E9, 0x11EB, 0x10D7], "Kindle Scribe Colorsoft (2025)", WhiteWarm, Mtk),
     // i.MX, up to 2019.
-    upright(
-        profile(
-            &[
-                0x2F7, 0x361, 0x362, 0x363, 0x364, 0x365, 0x366, 0x367, 0x372, 0x373, 0x374, 0x375, 0x376, 0x402,
-                0x403, 0x4D8, 0x4D9, 0x4DA, 0x4DB, 0x4DC, 0x4DD,
-            ],
-            "Kindle Paperwhite 4 (2018)",
-            White,
-            Imx,
-        ),
-        3,
-    ),
+    Profile {
+        backlight: Some(PW4_BACKLIGHT),
+        ..upright(
+            profile(
+                &[
+                    0x2F7, 0x361, 0x362, 0x363, 0x364, 0x365, 0x366, 0x367, 0x372, 0x373, 0x374, 0x375, 0x376, 0x402,
+                    0x403, 0x4D8, 0x4D9, 0x4DA, 0x4DB, 0x4DC, 0x4DD,
+                ],
+                "Kindle Paperwhite 4 (2018)",
+                White,
+                Imx,
+            ),
+            3,
+        )
+    },
     upright(profile(&[0x414, 0x3CF, 0x3D0, 0x3D1, 0x3D2, 0x3AB], "Kindle Basic 3 (2019)", White, Imx), 3),
     Profile {
         upright: Some(0),
@@ -231,11 +278,16 @@ pub fn model(profile: Option<&Profile>, id: u16, fbink_name: &str) -> DeviceMode
 pub struct Lights {
     pub kind: Option<Light>,
     pub range: LightRange,
+    pub backlight: Option<Backlight>,
 }
 
 impl Lights {
     pub fn for_profile(profile: Option<&Profile>) -> Self {
-        Self { kind: profile.map(|p| p.light), range: profile.map_or_else(LightRange::default, |p| p.range) }
+        Self {
+            kind: profile.map(|p| p.light),
+            range: profile.map_or_else(LightRange::default, |p| p.range),
+            backlight: profile.and_then(|p| p.backlight),
+        }
     }
 
     /// The light from powerd's `flIntensity` and `currentAmberLevel`
@@ -388,7 +440,8 @@ mod tests {
             pw6.clamp(Frontlight { brightness: 30, warmth: Some(25) }),
             Frontlight { brightness: 24, warmth: Some(24) }
         );
-        let small = Lights { kind: Some(Light::WhiteWarm), range: LightRange { brightness: 10, warmth: 5 } };
+        let small =
+            Lights { kind: Some(Light::WhiteWarm), range: LightRange { brightness: 10, warmth: 5 }, backlight: None };
         assert_eq!(small.reading(Some(12), Some(8)), Some(Frontlight { brightness: 10, warmth: Some(5) }));
         assert_eq!(
             small.clamp(Frontlight { brightness: 12, warmth: Some(8) }),

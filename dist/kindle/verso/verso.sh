@@ -6,7 +6,8 @@
 # again when it asks (Restart to apply).
 #
 # Started from the Kindle library (documents/Verso.sh), KUAL
-# (extensions/verso/menu.json), KPM (its launch.sh) or scripts/deploy.sh; each
+# (extensions/verso/menu.json), KPM (its launch.sh), scripts/deploy.sh or a
+# replacement home screen such as Inkwell (its app list); each
 # passes its name as $1, for the log. Installed at /mnt/us/verso/verso.sh.
 #
 # This is the Kindle part: scripts/stage.sh --launcher kindle adds the part
@@ -686,7 +687,7 @@ case "${2:-}" in
     *) WAITED=" (waited $2 of 50 times for Home)" ;;
 esac
 case "${1:-}" in
-    library | kual | kpm | deploy) log "launched from $1${WAITED}" ;;
+    library | kual | kpm | deploy | inkwell) log "launched from $1${WAITED}" ;;
     *) log "launched from an unknown source" ;;
 esac
 note_last_session
