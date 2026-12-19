@@ -423,6 +423,25 @@ pub fn open(map: Mapping, layout: Option<PageButtons>) -> Result<(TouchInput, Op
     Ok((touch, buttons))
 }
 
+/// The Kindle's power button devices, for running without powerd (under a
+/// replacement home screen such as Inkwell). Not grabbed: the home screen
+/// reads them again after Verso. The PW4 has two, `snvs-powerkey` and
+/// `bd71827-power`.
+#[cfg(feature = "kindle")]
+pub fn open_power_keys() -> Vec<KeySource> {
+    let Ok(paths) = event_paths() else { return Vec::new() };
+    let power = input_scan::Roles { power: true, ..input_scan::Roles::default() };
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            let file = open_device(&path).ok()?;
+            let caps = read_caps(file.as_raw_fd());
+            let roles = caps.roles();
+            (roles.power && !roles.touchscreen).then(|| KeySource::kobo(file, &path, &caps, power, None))
+        })
+        .collect()
+}
+
 /// Scans every `/dev/input/event*` on a Kobo, logging what each device is
 /// for (`input_scan`). Opens the touchscreen, read by the model's
 /// `protocol` (`None`: by its slots), and the devices with page buttons or,
@@ -621,8 +640,8 @@ impl KeySource {
     }
 
     /// A Kobo's own device with page buttons, gyro reports, the power button
-    /// or the sleep cover.
-    #[cfg(feature = "kobo")]
+    /// or the sleep cover; on a Kindle without powerd, its power button.
+    #[cfg(any(feature = "kobo", feature = "kindle"))]
     fn kobo(
         file: File,
         path: &Path,
