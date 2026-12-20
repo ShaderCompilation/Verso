@@ -182,7 +182,7 @@ restore_fb() {
     case "${orig}" in
         '' | *[!0-9]*) ;;
         *)
-            "${APP_DIR}/verso" "$2" "${orig}" >>"${LOG}" 2>&1 || true
+            "${BIN:-${APP_DIR}/verso}" "$2" "${orig}" >>"${LOG}" 2>&1 || true
             log "restored framebuffer $3 to ${orig} after exit"
             ;;
     esac
@@ -569,7 +569,18 @@ run_verso() {
     START_EPOCH="$(date +%s 2>/dev/null || echo 0)"
     log "starting Verso${VER:+ (${VER})}"
     VERSO_LOG_START="$(stat -c %s "${LOG}" 2>/dev/null || echo 0)"
-    ./verso >>"${LOG}" 2>&1 &
+    # Where ROOT can't run programs, the device part sets BIN_COPY, a path in
+    # TMP: Verso runs from a copy made there before each run, as an update
+    # replaces the binary. Named verso, for pidof.
+    BIN=./verso
+    if [ -n "${BIN_COPY:-}" ]; then
+        if mkdir -p "${BIN_COPY%/*}" && cp -f ./verso "${BIN_COPY}" && chmod 755 "${BIN_COPY}"; then
+            BIN="${BIN_COPY}"
+        else
+            log "couldn't copy Verso to ${BIN_COPY%/*}; running it in place"
+        fi
+    fi
+    "${BIN}" >>"${LOG}" 2>&1 &
     VERSO_PID=$!
     if [ "${ON_TRIAL}" = yes ]; then
         watch_start &
