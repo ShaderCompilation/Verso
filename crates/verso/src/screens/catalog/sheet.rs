@@ -379,21 +379,32 @@ impl BookSheet {
         let note_h = gap + t.row + gap;
         let min_text = t.row * 2;
         let room = (c.h - bottom - note_h - min_text).max(step);
+        // *Start stream* and *Stream from page…* share a row, so a
+        // streamable book's choices fit on the first page.
+        let mut rows: Vec<Vec<FormatButton>> = Vec::new();
+        for b in offered {
+            match rows.last_mut() {
+                Some(row) if b.acquisition == STREAM_PICK && row.len() == 1 && row[0].acquisition == STREAM_START => {
+                    row.push(b)
+                }
+                _ => rows.push(vec![b]),
+            }
+        }
         let mut per_page = (room / step).max(1) as usize;
-        if offered.len() > per_page {
+        if rows.len() > per_page {
             per_page = ((room - step) / step).max(1) as usize;
         }
-        let paged = offered.len() > per_page;
-        let pages = if paged { offered.len().div_ceil(per_page).max(1) } else { 1 };
+        let paged = rows.len() > per_page;
+        let pages = if paged { rows.len().div_ceil(per_page).max(1) } else { 1 };
         self.buttons_page = self.buttons_page.min(pages - 1);
-        let shown: &[FormatButton] = if paged {
+        let shown: &[Vec<FormatButton>] = if paged {
             let start = self.buttons_page * per_page;
-            &offered[start..(start + per_page).min(offered.len())]
+            &rows[start..(start + per_page).min(rows.len())]
         } else {
-            &offered
+            &rows
         };
         self.pager_row = None;
-        // The column's height: the shown buttons, plus the pager row.
+        // The column's height: the shown rows, plus the pager row.
         let column_h = if busy_full || in_library {
             t.button_h
         } else {
@@ -407,19 +418,23 @@ impl BookSheet {
         let y = self.buttons_rect.y;
         self.format_buttons.clear();
         if !busy_full && !in_library {
-            for (k, b) in shown.iter().enumerate() {
-                // The first stream button leads when there is one; else
-                // the first full file.
-                let first_full = if self.entry.stream.is_some() {
-                    k == 0 && is_stream_slot(b.acquisition)
-                } else {
-                    !b.sample && shown.iter().all(|x| x.sample || x.acquisition >= b.acquisition)
-                };
-                let kind =
-                    if first_full && self.buttons_page == 0 { ButtonKind::Primary } else { ButtonKind::Secondary };
-                let mut button = Button::new(b.label.clone(), kind);
-                button.place(Rect::new(c.x, y + k as i32 * step, c.w, t.button_h), t);
-                self.format_buttons.push((button, b.acquisition));
+            let all: Vec<&FormatButton> = shown.iter().flatten().collect();
+            for (k, row) in shown.iter().enumerate() {
+                let w = (c.w - gap * (row.len() as i32 - 1)) / row.len() as i32;
+                for (i, b) in row.iter().enumerate() {
+                    // The first stream button leads when there is one;
+                    // else the first full file.
+                    let first_full = if self.entry.stream.is_some() {
+                        k == 0 && i == 0 && is_stream_slot(b.acquisition)
+                    } else {
+                        !b.sample && all.iter().all(|x| x.sample || x.acquisition >= b.acquisition)
+                    };
+                    let kind =
+                        if first_full && self.buttons_page == 0 { ButtonKind::Primary } else { ButtonKind::Secondary };
+                    let mut button = Button::new(b.label.clone(), kind);
+                    button.place(Rect::new(c.x + i as i32 * (w + gap), y + k as i32 * step, w, t.button_h), t);
+                    self.format_buttons.push((button, b.acquisition));
+                }
             }
             if paged {
                 let pager_y = y + shown.len() as i32 * step;

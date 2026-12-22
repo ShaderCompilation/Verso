@@ -116,6 +116,8 @@ pub(super) enum Ask {
         width: u32,
         height: u32,
     },
+    /// A request whose answer is dropped (see [`Service::touch`]).
+    Touch(String),
 }
 
 /// What a fetch thread answers. A cover that fails to fetch, or decodes
@@ -128,6 +130,7 @@ pub(super) enum Got {
     Description(Option<Template>),
     Cover(Option<CoverImage>),
     Page(Box<CoverImage>),
+    Touched,
 }
 
 struct Mailbox {
@@ -217,6 +220,14 @@ impl Service {
         color: ColorMode,
     ) -> Arc<Self> {
         Arc::new(Self { keeper, link, wait, auth, address, color, queue: Mutex::default() })
+    }
+
+    /// Requests `url` and drops the answer, on a mailbox of its own that
+    /// no worker cancels: it still goes out when the screen that asked
+    /// has closed.
+    pub(super) fn touch(self: &Arc<Self>, url: String, waker: Waker) {
+        let mailbox = Arc::new(Mailbox { inner: Mutex::new(Inbox { latest: 1, reply: None }), waker });
+        self.submit(Job { id: 1, ask: Ask::Touch(url), mailbox });
     }
 
     /// Holds Wi-Fi in Automatic mode while the catalogue page is open:
@@ -341,6 +352,10 @@ impl Service {
                     FetchFail::NotImage
                 })?;
                 Ok(Got::Page(Box::new(page)))
+            }
+            Ask::Touch(url) => {
+                client.get(url, PAGE_LIMIT).map_err(FetchFail::from)?;
+                Ok(Got::Touched)
             }
         }
     }

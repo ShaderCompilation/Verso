@@ -18,10 +18,23 @@ fn png() -> Vec<u8> {
 /// A viewer on a server with `pages` pages (404 past them), its stream
 /// claiming far more, as servers that stream on across chapters do.
 fn open(pages: u32, last_read: Option<u32>, start: StreamStart) -> (StreamViewer, Server) {
+    open_logged(pages, last_read, start, Arc::default())
+}
+
+/// `open`, noting each page path the server is asked for, in order.
+fn open_logged(
+    pages: u32,
+    last_read: Option<u32>,
+    start: StreamStart,
+    log: Arc<std::sync::Mutex<Vec<String>>>,
+) -> (StreamViewer, Server) {
     let image = png();
-    let server = Server::answering(move |req| match req.path.strip_prefix("/s/").and_then(|n| n.parse::<u32>().ok()) {
-        Some(n) if n < pages => Http::Ok(image.clone()),
-        _ => Http::Status(404),
+    let server = Server::answering(move |req| {
+        log.lock().unwrap().push(req.path.clone());
+        match req.path.strip_prefix("/s/").and_then(|n| n.parse::<u32>().ok()) {
+            Some(n) if n < pages => Http::Ok(image.clone()),
+            _ => Http::Status(404),
+        }
     });
     let catalog = SavedCatalog {
         id: "c".into(),
@@ -113,4 +126,22 @@ fn landing_past_the_end_goes_back_to_the_last_page() {
     let toast = settle(&mut viewer);
     assert!(toast.is_some(), "the end is shown");
     assert!(viewer.page < 2, "back inside the stream: {}", viewer.page);
+}
+
+#[test]
+fn closing_asks_for_the_page_showing_last() {
+    // Servers keep the place from the last page asked for; the read-ahead
+    // asked for later ones, so closing asks for the showing page again.
+    let log: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let (mut viewer, _server) = open_logged(10, Some(3), StreamStart::Resume, log.clone());
+    settle(&mut viewer);
+    assert!(log.lock().unwrap().iter().any(|p| p == "/s/4"), "read ahead: {:?}", log.lock().unwrap());
+    viewer.on_leave();
+    for _ in 0..400 {
+        if log.lock().unwrap().last().map(String::as_str) == Some("/s/2") && log.lock().unwrap().len() > 3 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(log.lock().unwrap().last().map(String::as_str), Some("/s/2"), "{:?}", log.lock().unwrap());
 }

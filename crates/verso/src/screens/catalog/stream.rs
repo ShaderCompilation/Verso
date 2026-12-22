@@ -9,6 +9,11 @@
 //! turn never waits behind a prefetch. A missing page (404) is the end of
 //! the stream: servers that stream on across chapters give a large
 //! `pse:count` and stop answering where the book runs out.
+//!
+//! Servers record the reading position from the pages requested (Kavita,
+//! Komga, KOReader's progress), so the read-ahead runs the server's place
+//! ahead of the reader's. Closing the viewer requests the page showing
+//! once more, so the last page the server saw is the one being read.
 
 use std::sync::Arc;
 
@@ -55,6 +60,7 @@ pub(super) struct StreamViewer {
     /// Wi-Fi held in Automatic mode while the viewer is open.
     hold: Option<Hold>,
     service: Arc<Service>,
+    waker: Waker,
 }
 
 /// The overlay a tap in the middle opens: back, and a page to go to.
@@ -86,7 +92,8 @@ impl StreamViewer {
             screen,
             title,
             current: Worker::new(service.clone(), waker.clone()),
-            ahead: Worker::new(service.clone(), waker),
+            ahead: Worker::new(service.clone(), waker.clone()),
+            waker,
             page,
             cache: Vec::new(),
             pending: None,
@@ -401,6 +408,14 @@ impl Screen for StreamViewer {
 
     fn busy(&self) -> bool {
         self.pending.is_some()
+    }
+
+    fn on_leave(&mut self) {
+        self.ahead.cancel();
+        self.current.cancel();
+        if self.exists(self.page) {
+            self.service.touch(self.stream.page_url(self.page, self.screen.w as u32), self.waker.clone());
+        }
     }
 
     fn on_sleep(&mut self) {

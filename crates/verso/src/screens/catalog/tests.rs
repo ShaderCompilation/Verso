@@ -737,6 +737,12 @@ fn the_sheet_buttons_follow_the_acquisitions_epub_first() {
     assert_eq!(labels(&streamed), ["Continue from page 7", "Start stream", "Stream from page…"]);
     let sheet = BookSheet::new(&t, SCREEN, &streamed, "home", &status, None, false, l10n);
     assert_eq!(sheet.note, None);
+    // Start and From page share a row, so the choices fit without paging.
+    let rects: Vec<Rect> = sheet.format_buttons.iter().map(|(b, _)| b.rect()).collect();
+    assert_eq!(rects.len(), 3);
+    assert_eq!(rects[1].y, rects[2].y);
+    assert!(rects[1].right() < rects[2].x);
+    assert!(sheet.pager_row.is_none());
 }
 
 /// A cover over the byte cap shows the placeholder: the fetch is refused
