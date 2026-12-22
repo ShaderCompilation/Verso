@@ -656,6 +656,7 @@ fn the_sheet_buttons_follow_the_acquisitions_epub_first() {
         language: Some("en".into()),
         cover: None,
         thumbnail: None,
+        stream: None,
         kind: EntryKind::Publication {
             acquisitions: vec![
                 Acquisition {
@@ -1214,6 +1215,7 @@ fn duplicate_sample_links_get_one_sample_button() {
         language: None,
         cover: None,
         thumbnail: None,
+        stream: None,
         kind: EntryKind::Publication {
             acquisitions: vec![
                 acq("http://x/book.epub", BookFormat::Epub, Access::Free),
@@ -1251,6 +1253,7 @@ fn downloading_a_sample_still_offers_the_full_book() {
         language: None,
         cover: None,
         thumbnail: None,
+        stream: None,
         kind: EntryKind::Publication {
             acquisitions: vec![
                 Acquisition {
@@ -1335,6 +1338,7 @@ fn many_formats_page_within_a_small_screen() {
         language: None,
         cover: None,
         thumbnail: None,
+        stream: None,
         kind: EntryKind::Publication { acquisitions: std::mem::take(&mut acquisitions) },
     };
     let mut sheet = BookSheet::new(&t, small, &entry, "home", &DlStatus::default(), None, false, l10n);
@@ -1384,6 +1388,7 @@ fn the_cover_slot_is_reserved_only_for_a_linked_cover() {
         language: None,
         cover: Some("http://x/cover.png".into()),
         thumbnail: None,
+        stream: None,
         kind: EntryKind::Publication {
             acquisitions: vec![Acquisition {
                 href: "http://x/book.epub".into(),
@@ -1428,6 +1433,7 @@ fn a_missing_summary_never_shows_loading() {
         language: None,
         cover: None,
         thumbnail: None,
+        stream: None,
         kind: EntryKind::Publication {
             acquisitions: vec![Acquisition {
                 href: "http://x/book.epub".into(),
@@ -1862,6 +1868,7 @@ fn the_stack_budget_counts_actual_storage_and_sheds_on_push() {
             language: None,
             cover: None,
             thumbnail: None,
+            stream: None,
             kind: EntryKind::Publication { acquisitions: vec![] },
         }],
         ..Default::default()

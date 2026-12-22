@@ -26,6 +26,8 @@ pub(crate) const DEPTH_LIMIT: usize = 64;
 pub(crate) const NODES_LIMIT: usize = 20_000;
 
 const ACQUISITION: &str = "http://opds-spec.org/acquisition";
+/// OPDS Page Streaming Extension: page images, one per request.
+const PSE_STREAM: &str = "http://vaemendis.net/opds-pse/stream";
 const ACQUISITION_OPEN: &str = "http://opds-spec.org/acquisition/open-access";
 const ACQUISITION_SAMPLE: &str = "http://opds-spec.org/acquisition/sample";
 const ACQUISITION_BUY: &str = "http://opds-spec.org/acquisition/buy";
@@ -99,6 +101,9 @@ struct Link {
     ty: Option<String>,
     title: Option<String>,
     length: Option<u64>,
+    /// `pse:count` and `pse:lastRead`, on a page-stream link.
+    count: Option<u32>,
+    last_read: Option<u32>,
     /// An `opds:indirectAcquisition` child was present. Its `type`
     /// is never read: the link's own (outer) type alone decides.
     indirect: bool,
@@ -124,13 +129,16 @@ struct EntryDraft {
     thumbnail: Option<String>,
     acquisitions: AcquisitionList,
     navigation: Option<String>,
+    stream: Option<Stream>,
 }
 
 impl EntryDraft {
     fn finish(self) -> Entry {
         let kind = if self.acquisitions.is_empty() {
             match self.navigation {
-                Some(href) => EntryKind::Navigation { href },
+                // A page stream makes it a book even without a file.
+                Some(href) if self.stream.is_none() => EntryKind::Navigation { href },
+                Some(_) => EntryKind::Publication { acquisitions: Vec::new() },
                 // No acquisition and no subsection link (a related or
                 // alternate link only): not a section we can open, and
                 // not a book. Keep it as a publication with no files —
@@ -150,6 +158,7 @@ impl EntryDraft {
             cover: self.cover,
             thumbnail: self.thumbnail,
             kind,
+            stream: self.stream,
         }
     }
 }
@@ -891,6 +900,17 @@ impl Walker {
             return Ok(());
         }
 
+        if rel == PSE_STREAM {
+            if draft.stream.is_none()
+                && let Some(count) = link.count.filter(|&c| c > 0)
+                && href.contains("{pageNumber}")
+            {
+                draft.stream = Some(Stream { href, count, last_read: link.last_read });
+                charge(&mut self.urls_retained)?;
+            }
+            return Ok(());
+        }
+
         let access = access_for(rel);
         let is_acquisition_rel = access.is_some() || rel == ACQUISITION;
         // Standard Ebooks' Atom twin uses `rel="enclosure"` for files.
@@ -942,6 +962,8 @@ fn read_link(e: &BytesStart<'_>, decoder: quick_xml::encoding::Decoder) -> Link 
             b"type" => link.ty = Some(decode()),
             b"title" => link.title = Some(decode()),
             b"length" => link.length = decode().trim().parse().ok(),
+            b"count" => link.count = decode().trim().parse().ok(),
+            b"lastRead" => link.last_read = decode().trim().parse().ok(),
             _ => {}
         }
     }

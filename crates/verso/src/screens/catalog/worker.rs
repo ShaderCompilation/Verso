@@ -22,6 +22,8 @@ use crate::store::{Catalog as SavedCatalog, Store};
 pub(super) const COVER_LIMIT: u64 = 2 * 1024 * 1024;
 /// The most pixels a cover may decode to (about 4 MP, as the plan bounds).
 const COVER_PIXELS: u64 = 4 * 1024 * 1024;
+/// The most bytes one streamed page may hold.
+pub(super) const PAGE_LIMIT: u64 = 16 * 1024 * 1024;
 /// Bounds fetch threads, as in `online::worker`.
 const MAX_THREADS: usize = 3;
 /// How long a fetch waits for Automatic Wi-Fi to join a network.
@@ -41,6 +43,8 @@ pub enum FetchFail {
     NotFound,
     Status(u16),
     NotCatalog,
+    /// A streamed page that isn't a picture Verso decodes.
+    NotImage,
 }
 
 impl FetchFail {
@@ -62,6 +66,7 @@ impl FetchFail {
             FetchFail::Forbidden => l10n.t("catalog-test-forbidden").into_owned(),
             FetchFail::NotFound | FetchFail::NotCatalog => l10n.t("catalog-test-not-a-catalog").into_owned(),
             FetchFail::Status(code) => l10n.fmt("online-err-status", &[("code", (*code).into())]),
+            FetchFail::NotImage => l10n.t("stream-err-not-image").into_owned(),
         }
     }
 
@@ -77,6 +82,7 @@ impl FetchFail {
             FetchFail::Forbidden => "403".into(),
             FetchFail::NotFound => "404".into(),
             FetchFail::NotCatalog => "not a catalogue".into(),
+            FetchFail::NotImage => "not an image".into(),
             FetchFail::Status(code) => code.to_string(),
         }
     }
@@ -104,6 +110,12 @@ pub(super) enum Ask {
     Feed(String),
     Description(String),
     Cover(String),
+    /// A streamed page, fitted to `width` × `height` on white.
+    Page {
+        url: String,
+        width: u32,
+        height: u32,
+    },
 }
 
 /// What a fetch thread answers. A cover that fails to fetch, or decodes
@@ -115,6 +127,7 @@ pub(super) enum Got {
     /// The description's template, when it yields one. `None` hides 🔍.
     Description(Option<Template>),
     Cover(Option<CoverImage>),
+    Page(Box<CoverImage>),
 }
 
 struct Mailbox {
@@ -320,6 +333,14 @@ impl Service {
                 // error the sheet must explain: the placeholder stands.
                 let cover = client.get(url, COVER_LIMIT).ok().and_then(|answer| scale_cover(&answer.body, self.color));
                 Ok(Got::Cover(cover))
+            }
+            Ask::Page { url, width, height } => {
+                let answer = client.get(url, PAGE_LIMIT).map_err(FetchFail::from)?;
+                let page = covers::from_bytes(&answer.body, *width, *height, self.color).map_err(|e| {
+                    log::info!("catalogues: streamed page at {}: {e:#}", log_host(url));
+                    FetchFail::NotImage
+                })?;
+                Ok(Got::Page(Box::new(page)))
             }
         }
     }

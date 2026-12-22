@@ -682,6 +682,7 @@ impl Walker {
             cover: None,
             thumbnail: None,
             kind: EntryKind::Navigation { href },
+            stream: None,
         }))
     }
 
@@ -710,6 +711,7 @@ impl Walker {
             cover,
             thumbnail,
             kind: EntryKind::Publication { acquisitions },
+            stream: None,
         }))
     }
 

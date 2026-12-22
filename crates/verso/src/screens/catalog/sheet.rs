@@ -147,7 +147,52 @@ pub(super) fn format_buttons(entry: &Entry, l10n: L10n) -> Vec<FormatButton> {
         let a = &entry.acquisitions()[b.acquisition];
         (format_rank(a.format.unwrap_or(BookFormat::Text)), u8::from(b.sample), b.acquisition)
     });
+    if let Some(stream) = &entry.stream {
+        // Streaming leads: it reads at once, with nothing to store.
+        let mut first = Vec::new();
+        // `pse:lastRead` is the 1-based page last read, as KOReader reads it.
+        if let Some(last) = stream.last_read.filter(|&n| n > 1 && n <= stream.count) {
+            first.push(FormatButton {
+                acquisition: STREAM_RESUME,
+                label: l10n.fmt("stream-resume", &[("page", last.into())]),
+                sample: false,
+            });
+        }
+        first.push(FormatButton {
+            acquisition: STREAM_START,
+            label: l10n.t("stream-start").into_owned(),
+            sample: false,
+        });
+        first.push(FormatButton {
+            acquisition: STREAM_PICK,
+            label: l10n.t("stream-from-page").into_owned(),
+            sample: false,
+        });
+        first.extend(buttons);
+        buttons = first;
+    }
     buttons
+}
+
+/// Format-button slots that stand for the page stream, not a file: past
+/// any real acquisition index.
+pub(super) const STREAM_START: usize = usize::MAX;
+pub(super) const STREAM_RESUME: usize = usize::MAX - 1;
+pub(super) const STREAM_PICK: usize = usize::MAX - 2;
+
+fn is_stream_slot(acquisition: usize) -> bool {
+    acquisition >= STREAM_PICK
+}
+
+/// Where a stream starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StreamStart {
+    /// The first page.
+    First,
+    /// The page the server says was read last.
+    Resume,
+    /// A page the reader picks first.
+    Pick,
 }
 
 /// The book sheet: the cover, the details and the paged summary, and
@@ -363,7 +408,13 @@ impl BookSheet {
         self.format_buttons.clear();
         if !busy_full && !in_library {
             for (k, b) in shown.iter().enumerate() {
-                let first_full = !b.sample && shown.iter().all(|x| x.sample || x.acquisition >= b.acquisition);
+                // The first stream button leads when there is one; else
+                // the first full file.
+                let first_full = if self.entry.stream.is_some() {
+                    k == 0 && is_stream_slot(b.acquisition)
+                } else {
+                    !b.sample && shown.iter().all(|x| x.sample || x.acquisition >= b.acquisition)
+                };
                 let kind =
                     if first_full && self.buttons_page == 0 { ButtonKind::Primary } else { ButtonKind::Secondary };
                 let mut button = Button::new(b.label.clone(), kind);
@@ -488,7 +539,12 @@ impl BookSheet {
         }
         for (button, acquisition) in &mut self.format_buttons {
             if button.on_gesture(g) {
-                return Some(SheetChoice::Download(*acquisition));
+                return Some(match *acquisition {
+                    STREAM_START => SheetChoice::Stream(StreamStart::First),
+                    STREAM_RESUME => SheetChoice::Stream(StreamStart::Resume),
+                    STREAM_PICK => SheetChoice::Stream(StreamStart::Pick),
+                    a => SheetChoice::Download(a),
+                });
             }
         }
         // The format column's pager: taps on its arrows only — a swipe
@@ -542,6 +598,8 @@ impl BookSheet {
 pub(super) enum SheetChoice {
     Close,
     Download(usize),
+    /// Read the page stream, from where it says.
+    Stream(StreamStart),
     Cancel,
     Open,
     /// The format column paged: re-lay the sheet out.

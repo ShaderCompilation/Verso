@@ -44,6 +44,26 @@ impl Acquisition {
     }
 }
 
+/// An OPDS Page Streaming Extension link: the book's pages, one image
+/// per request, instead of a file to download.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stream {
+    /// Absolute URL template with a `{pageNumber}` placeholder (0-based);
+    /// it may also hold `{maxWidth}`.
+    pub href: String,
+    /// The number of pages (`pse:count`).
+    pub count: u32,
+    /// The page the server says was read last (`pse:lastRead`), 0-based.
+    pub last_read: Option<u32>,
+}
+
+impl Stream {
+    /// The URL of page `n` (0-based), for a screen `max_width` pixels wide.
+    pub fn page_url(&self, n: u32, max_width: u32) -> String {
+        self.href.replace("{pageNumber}", &n.to_string()).replace("{maxWidth}", &max_width.to_string())
+    }
+}
+
 /// What an entry leads to: another feed, or a book's files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EntryKind {
@@ -71,6 +91,8 @@ pub struct Entry {
     pub cover: Option<String>,
     pub thumbnail: Option<String>,
     pub kind: EntryKind,
+    /// The book's pages to stream, when the server offers OPDS-PSE.
+    pub stream: Option<Stream>,
 }
 
 impl Entry {
@@ -417,6 +439,7 @@ mod tests {
                     title: None,
                 }],
             },
+            stream: None,
         };
         // A server id stands as it is.
         assert_eq!(book("urn:1", "http://h/a.epub").record_id(), "urn:1");
@@ -460,6 +483,7 @@ mod tests {
             cover: None,
             thumbnail: None,
             kind: EntryKind::Navigation { href: "http://h/section".into() },
+            stream: None,
         };
         assert_eq!(section.record_id(), "href:http://h/section");
         let bare = Entry { kind: EntryKind::Publication { acquisitions: vec![] }, ..book("", "") };
