@@ -725,6 +725,18 @@ fn the_sheet_buttons_follow_the_acquisitions_epub_first() {
     let sheet = BookSheet::new(&t, SCREEN, &none, "home", &status, None, false, l10n);
     assert_eq!(sheet.state, BookState::Available);
     assert_eq!(sheet.note.as_deref(), Some(l10n.t("catalog-not-available").as_ref()));
+
+    // A page stream leads, even with no file Verso reads: Continue only
+    // past the first page, and no Not available note.
+    let mut streamed = none.clone();
+    streamed.stream =
+        Some(crate::opds::feed::Stream { href: "http://x/s/{pageNumber}".into(), count: 20, last_read: Some(1) });
+    let labels = |e: &Entry| format_buttons(e, l10n).into_iter().map(|b| b.label).collect::<Vec<_>>();
+    assert_eq!(labels(&streamed), ["Start stream", "Stream from page…"]);
+    streamed.stream.as_mut().unwrap().last_read = Some(7);
+    assert_eq!(labels(&streamed), ["Continue from page 7", "Start stream", "Stream from page…"]);
+    let sheet = BookSheet::new(&t, SCREEN, &streamed, "home", &status, None, false, l10n);
+    assert_eq!(sheet.note, None);
 }
 
 /// A cover over the byte cap shows the placeholder: the fetch is refused

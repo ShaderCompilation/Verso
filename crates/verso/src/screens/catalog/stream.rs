@@ -411,3 +411,6 @@ impl Screen for StreamViewer {
         self.hold = self.service.hold_wifi();
     }
 }
+
+#[cfg(test)]
+mod tests;
