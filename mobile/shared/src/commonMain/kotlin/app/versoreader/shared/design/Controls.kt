@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -207,7 +208,10 @@ fun VersoChip(
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
-        modifier.then(controlTarget).selectable(selected, enabled, Role.RadioButton, onClick = onClick),
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier.then(controlTarget).semantics { role = Role.RadioButton },
+        enabled = enabled,
         shape = MaterialTheme.shapes.medium,
         color = if (selected) colors.surface else colors.primaryContainer,
         contentColor = if (selected) colors.primary else colors.onSurfaceVariant,
@@ -235,7 +239,9 @@ fun VersoFilterChip(
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
-        modifier.then(controlTarget).selectable(selected, role = Role.RadioButton, onClick = onClick),
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier.then(controlTarget).semantics { role = Role.RadioButton },
         shape = Layout.pill,
         color = if (selected) colors.primary else colors.primaryContainer,
         contentColor = if (selected) colors.onPrimary else colors.onSurfaceVariant,
