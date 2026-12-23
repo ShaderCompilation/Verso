@@ -242,20 +242,30 @@ impl Drop for Worker {
 /// queue requests while the worker is provably busy.
 #[cfg(test)]
 pub(crate) struct TestGate {
-    open: Mutex<bool>,
+    state: Mutex<GateState>,
     ready: Condvar,
     loads: AtomicU64,
 }
 
 #[cfg(test)]
+#[derive(PartialEq)]
+enum GateState {
+    Open,
+    Closed,
+    HoldingBatch,
+}
+
+#[cfg(test)]
 impl TestGate {
     fn new() -> Self {
-        Self { open: Mutex::new(true), ready: Condvar::new(), loads: AtomicU64::new(0) }
+        Self { state: Mutex::new(GateState::Open), ready: Condvar::new(), loads: AtomicU64::new(0) }
     }
     fn wait(&self) {
-        let mut open = self.open.lock_unpoisoned();
-        while !*open {
-            open = self.ready.wait(open).unwrap_or_else(|e| e.into_inner());
+        let mut state = self.state.lock_unpoisoned();
+        if *state == GateState::Closed {
+            *state = GateState::HoldingBatch;
+            self.ready.notify_all();
+            drop(self.ready.wait_while(state, |s| *s != GateState::Open).unwrap_or_else(|e| e.into_inner()));
         }
     }
     fn loaded(&self) {
@@ -263,10 +273,23 @@ impl TestGate {
     }
     /// Holds the worker before it filters and answers its next burst.
     pub(crate) fn close(&self) {
-        *self.open.lock_unpoisoned() = false;
+        *self.state.lock_unpoisoned() = GateState::Closed;
+    }
+    fn wait_for_batch(&self) {
+        let (mut state, _) = self
+            .ready
+            .wait_timeout_while(self.state.lock_unpoisoned(), std::time::Duration::from_secs(10), |s| {
+                *s == GateState::Closed
+            })
+            .unwrap_or_else(|e| e.into_inner());
+        if *state != GateState::HoldingBatch {
+            // Let a late worker exit when the test drops the stats object.
+            *state = GateState::Open;
+            panic!("timed out waiting for the stats worker to take its batch");
+        }
     }
     pub(crate) fn release(&self) {
-        *self.open.lock_unpoisoned() = true;
+        *self.state.lock_unpoisoned() = GateState::Open;
         self.ready.notify_all();
     }
     /// How many times the worker loaded the history.

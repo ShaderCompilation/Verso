@@ -224,6 +224,7 @@ fn a_home_request_is_answered_first_and_superseded_work_is_skipped() {
     // The worker takes the first overview and holds; everything after it
     // queues while the older overview is superseded.
     let old = stats.overview(StatsSpan::Week, 0).unwrap();
+    gate.wait_for_batch();
     let home = stats.home().unwrap();
     let newer = stats.overview(StatsSpan::Month, 0).unwrap();
     let books = stats.books().unwrap();
