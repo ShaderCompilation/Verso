@@ -254,10 +254,9 @@ fn read_pack_file(dir: &Path) -> io::Result<Option<PackFile>> {
 /// it. Runs on the dictionary worker. An update that stopped between
 /// moving the old version aside and moving the new one in gets the old
 /// one back; a removal that stopped is finished; `installed.json` loses
-/// packs that are gone and takes each pack's own version. Returns the
-/// dictionary IDs of any set-aside pack a restart discarded, for the
-/// caller to forget in every set.
-pub fn recover(folder: &Folder) -> Vec<String> {
+/// packs that are gone and takes each pack's own version. A set-aside pack
+/// isn't touched: only a real start settles it ([`discard_set_aside`]).
+pub fn recover(folder: &Folder) {
     if let Ok(entries) = fs::read_dir(folder.root.join(".old")) {
         for entry in entries.flatten() {
             let id = entry.file_name();
@@ -271,14 +270,11 @@ pub fn recover(folder: &Folder) -> Vec<String> {
         }
     }
     remove_all(&folder.root.join(".removing"));
-    // A set-aside pack was only waiting for an Undo; a restart settles it,
-    // and its dictionaries leave every set.
-    let discarded = discard_set_aside(folder);
     let mut installed = match Installed::read_to_edit(folder) {
         Ok(installed) => installed,
         Err(e) => {
             log::warn!("dictionary downloads: {e:#}");
-            return discarded;
+            return;
         }
     };
     let before = installed.clone();
@@ -298,7 +294,6 @@ pub fn recover(folder: &Folder) -> Vec<String> {
     {
         log::warn!("dictionary downloads: {e:#}");
     }
-    discarded
 }
 
 /// Discards any set-aside pack: its files and record are deleted, and the
@@ -626,6 +621,8 @@ pub enum Job {
     SetAside(String),
     /// Putting a set-aside pack back ([Downloads::restore]).
     Restore(String),
+    /// Deleting a set-aside pack's kept files ([Downloads::discard]).
+    Discard(String),
 }
 
 impl Job {
@@ -633,7 +630,7 @@ impl Job {
     pub fn pack(&self) -> Option<&str> {
         match self {
             Job::Catalog | Job::Load => None,
-            Job::Install(id) | Job::Remove(id) | Job::SetAside(id) | Job::Restore(id) => Some(id),
+            Job::Install(id) | Job::Remove(id) | Job::SetAside(id) | Job::Restore(id) | Job::Discard(id) => Some(id),
         }
     }
 }
@@ -660,6 +657,9 @@ pub struct Status {
     pub queued: Vec<Job>,
     /// The last failure of each pack, until it's tried again.
     pub failed: Vec<(String, InstallError)>,
+    /// Counts the set-aside packs discarded. Each one's dictionaries left
+    /// every set, which nothing else here tells.
+    pub discarded: u64,
     /// Changes whenever anything above does.
     pub revision: u64,
 }
@@ -685,6 +685,9 @@ pub(crate) struct Device {
 
 struct State {
     status: Status,
+    /// Set-aside packs waiting to be discarded. Not among `status.queued`:
+    /// no row shows this cleanup, and it must not refuse the pack's next job.
+    discards: Vec<String>,
     /// When `status.catalog` was fetched.
     fetched: Option<Instant>,
     waker: Option<Waker>,
@@ -728,7 +731,13 @@ impl Downloads {
     }
 
     pub(crate) fn with(folder: Folder, source: Source, app: Version, device: Device, service: Arc<Service>) -> Self {
-        let state = State { status: Status::default(), fetched: None, waker: None, pacer: Pacer::default() };
+        let state = State {
+            status: Status::default(),
+            discards: Vec::new(),
+            fetched: None,
+            waker: None,
+            pacer: Pacer::default(),
+        };
         Self {
             folder,
             source,
@@ -806,11 +815,14 @@ impl Downloads {
         }
     }
 
-    /// Deletes a set-aside pack's kept files now, on the dictionary worker
-    /// (which owns them), and forgets its dictionaries in every set; its
-    /// Undo offer went away.
-    pub fn discard(&self, id: &str) -> anyhow::Result<()> {
-        self.service.discard(id)
+    /// Deletes a set-aside pack's kept files in the background and forgets
+    /// its dictionaries in every set; its Undo offer went away. It runs
+    /// after the jobs asked for before it, so the set-aside may still be
+    /// queued. A failure is only logged: the copy then goes with the next
+    /// set-aside or a restart.
+    pub fn discard(self: &Arc<Self>, id: &str, waker: &Waker) {
+        self.lock().discards.push(id.into());
+        self.queue(Job::Discard(id.into()), None, waker);
     }
 
     /// Notes an Undo for pack `id`. A set-aside that hasn't started yet (it
@@ -844,6 +856,10 @@ impl Downloads {
     /// stops at its next step (a download within the idle timeout).
     pub fn cancel(&self, id: &str) {
         let mut state = self.lock();
+        if state.status.queued.contains(&Job::SetAside(id.into())) {
+            // The pack stays, and so must a copy that a later removal keeps.
+            state.discards.retain(|d| d != id);
+        }
         state.status.queued.retain(|q| q.pack() != Some(id));
         if state.status.working.as_ref().is_some_and(|(working, _)| working == id) {
             self.cancel.store(true, Ordering::Relaxed);
@@ -875,6 +891,7 @@ impl Downloads {
             let (tx, rx) = mpsc::channel::<Queued>();
             let this = Arc::downgrade(self);
             let spawned = std::thread::Builder::new().name("verso-dict-download".into()).spawn(move || {
+                let _exit = DiedOnPanic(this.clone());
                 for (job, battery) in rx {
                     let Some(this) = Weak::upgrade(&this) else { break };
                     this.run(&job, battery);
@@ -891,6 +908,7 @@ impl Downloads {
                     match &job {
                         Job::Catalog => state.status.fetching = false,
                         Job::Load => {}
+                        Job::Discard(id) => state.discards.retain(|d| d != id),
                         _ => state.status.queued.retain(|q| q != &job),
                     }
                     state.status.revision += 1;
@@ -901,6 +919,31 @@ impl Downloads {
         if let Some(tx) = jobs.as_ref() {
             let _ = tx.send((job, battery));
         }
+    }
+
+    /// The thread panicked in a job: fails what it did and what waited for
+    /// it, and lets the next request start another.
+    fn thread_died(&self) {
+        // Held throughout, so that no job goes to a new thread before the
+        // dead one's are cleared.
+        let mut jobs = self.jobs.lock_unpoisoned();
+        *jobs = None;
+        let stopped = storage("the download thread stopped");
+        let mut state = self.lock();
+        state.discards.clear();
+        let status = &mut state.status;
+        if std::mem::take(&mut status.fetching) {
+            status.catalog_error = Some(stopped.clone());
+        }
+        let waiting = std::mem::take(&mut status.queued);
+        let ended = status.working.take().map(|(id, _)| id);
+        for id in ended.into_iter().chain(waiting.iter().filter_map(Job::pack).map(str::to_owned)) {
+            status.failed.retain(|(f, _)| *f != id);
+            status.failed.push((id, stopped.clone()));
+        }
+        status.revision += 1;
+        self.cancel.store(false, Ordering::Relaxed);
+        self.wake(state);
     }
 
     fn wake(&self, state: MutexGuard<'_, State>) {
@@ -924,6 +967,7 @@ impl Downloads {
                 state.status.revision += 1;
                 return self.wake(state);
             }
+            Job::Discard(id) => return self.discard_now(id),
             Job::Install(id) | Job::Remove(id) | Job::SetAside(id) | Job::Restore(id) => id,
         };
         {
@@ -1169,6 +1213,41 @@ impl Downloads {
             return Err(InstallError::NotSetAside);
         }
         self.service.restore(id).map_err(storage)
+    }
+
+    fn discard_now(&self, id: &str) {
+        {
+            let mut state = self.lock();
+            // Its set-aside was cancelled while queued.
+            let Some(at) = state.discards.iter().position(|d| d == id) else { return };
+            state.discards.remove(at);
+        }
+        // Nothing to do after a set-aside that failed.
+        if !self.folder.removed(id).is_dir() {
+            return;
+        }
+        if let Err(e) = self.service.discard(id) {
+            return log::warn!("dictionary {id}: discarding the set-aside copy: {e:#}");
+        }
+        let mut state = self.lock();
+        state.status.discarded += 1;
+        state.status.revision += 1;
+        self.wake(state);
+    }
+}
+
+/// Tells [`Downloads`] when a panic ends its thread, once the thread has let
+/// go of its jobs. Only the phone goes on after one: the Kindle and Kobo
+/// builds abort.
+struct DiedOnPanic(Weak<Downloads>);
+
+impl Drop for DiedOnPanic {
+    fn drop(&mut self) {
+        if std::thread::panicking()
+            && let Some(downloads) = self.0.upgrade()
+        {
+            downloads.thread_died();
+        }
     }
 }
 

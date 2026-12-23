@@ -24,8 +24,12 @@ class FakeDictionaries : Dictionaries {
         return ++nextLookupId
     }
 
-    override suspend fun showLookupDictionary(dictionaryId: String) {
+    /** How many of the next shows find the lookup lost with the dictionaries. */
+    var lostShows = 0
+
+    override suspend fun showLookupDictionary(dictionaryId: String): Boolean {
         shownDictionaries += dictionaryId
+        return if (lostShows > 0) false.also { lostShows-- } else true
     }
 
     var lookupCancels = 0

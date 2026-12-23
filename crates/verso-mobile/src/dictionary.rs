@@ -92,6 +92,9 @@ struct State {
     packs: PacksSnapshot,
     packs_revision: u64,
     last_downloads_revision: Option<u64>,
+    /// [`Status::discarded`](verso_core::dictionary::downloads::Status) when
+    /// the lists were last asked for.
+    packs_discarded: u64,
     installed_signature: Vec<(String, String)>,
     managing: Option<Managing>,
     /// Edits waiting for their turn, by request id.
@@ -148,6 +151,7 @@ impl Dictionary {
             packs,
             packs_revision: 0,
             last_downloads_revision: Some(status.revision),
+            packs_discarded: status.discarded,
             installed_signature: packs::installed_signature(&status.installed),
             managing: None,
             edits: VecDeque::new(),
@@ -171,11 +175,13 @@ impl Dictionary {
     }
 
     /// Goes on from `closed`, the object this one replaces: its lists stay
-    /// shown until the core has read them again, and lookups keep the open
-    /// book's set and language.
+    /// shown until the core has read them again, lookups keep the open book's
+    /// set and language, and request ids go on, so that a late reply to an old
+    /// request never matches a new one.
     pub(crate) fn take_over(&self, closed: &Self) {
         let old = closed.state.lock_unpoisoned();
         let mut state = self.state.lock_unpoisoned();
+        state.next_request = old.next_request;
         state.prepared_book_set = old.prepared_book_set.clone();
         state.prepared_language = old.prepared_language.clone();
         state.dictionaries = old.dictionaries.clone();
@@ -364,21 +370,21 @@ impl Dictionary {
 
     /// Shows another dictionary's definition for the latest lookup. The
     /// answer arrives in `drain` as a lookup result with the same request id.
-    /// Does nothing without a lookup, or for a dictionary that didn't match it.
+    /// False without a lookup, as in the object after a lost one: the word must
+    /// be looked up again. Does nothing for a dictionary that didn't match it.
     /// When a dictionary was toggled or a pack installed since the lookup, its
     /// session is gone: the same query runs again (keeping the request id) and
     /// the dictionary opens in the new session.
-    pub fn show(&self, dictionary_id: String) -> Result<(), MobileError> {
+    pub fn show(&self, dictionary_id: String) -> Result<bool, MobileError> {
         self.guarded("Dictionary::show", || {
             let mut state = self.state.lock_unpoisoned();
             let revision = self.lookup.revision();
-            if let Some(active) = state.active_lookup.as_mut() {
-                if active.revision != revision {
-                    self.look_up_again(active);
-                }
-                self.lookup.open(&dictionary_id);
+            let Some(active) = state.active_lookup.as_mut() else { return Ok(false) };
+            if active.revision != revision {
+                self.look_up_again(active);
             }
-            Ok(())
+            self.lookup.open(&dictionary_id);
+            Ok(true)
         })
     }
 
@@ -484,6 +490,11 @@ impl Dictionary {
                     // Reading the saved records the first time is no change.
                     state.catalog_wanted |= state.downloads_loaded;
                 }
+                if status.discarded != state.packs_discarded {
+                    state.packs_discarded = status.discarded;
+                    // Its dictionaries left every set, and nothing else changed.
+                    state.catalog_wanted = true;
+                }
                 // Nothing to tell when the saved files were read for a lookup.
                 let only_loaded = !state.downloads_loaded
                     && !state.page_asked
@@ -582,11 +593,13 @@ impl Dictionary {
         })
     }
 
-    /// Deletes a removed pack's kept files now: its Undo offer went away, so
-    /// the set-aside copy and its dictionaries can go.
+    /// Deletes a removed pack's kept files in the background, after the pack's
+    /// other jobs: its Undo offer went away, so the set-aside copy and its
+    /// dictionaries can go. The lists follow in `drain`.
     pub fn discard_removed_pack(&self, id: String) -> Result<(), MobileError> {
         self.guarded("Dictionary::discard_removed_pack", || {
-            self.downloads.discard(&id).map_err(|e| MobileError::Io { message: format!("{e:#}") })
+            self.downloads.discard(&id, &self.core_waker);
+            Ok(())
         })
     }
 

@@ -24,8 +24,24 @@ internal class AndroidDictionaries(
 ) : Dictionaries {
     private val handle: BridgeObject<RustDictionary> = BridgeObject("dictionary", open) { onLost() }
 
-    /** The lookup without its last answer, by request id, and its text. */
-    private var pendingLookup: Pair<Long, String>? = null
+    /**
+     * The object's latest lookup. It is [waiting] until its last answer, and again from a [show] on
+     * until the definition of the dictionary [shown] came.
+     */
+    private class ActiveLookup(val id: Long, val text: String) {
+        var waiting = true
+        var shown: String? = null
+
+        /** Another dictionary's definition may still come before the one of [shown]. */
+        fun answered(result: LookupResult) {
+            if (result.requestId != id || !result.complete) return
+            val shown = shown
+            waiting = shown != null && result.state == LookupState.Found && result.dictionary?.id != shown &&
+                result.matches.any { it.dictionaryId == shown }
+        }
+    }
+
+    private var lookup: ActiveLookup? = null
 
     /** Rust makes the edits one after another, in the order they were sent. */
     private val operations = Operations<RustDictionary, DictionaryEditResult>(
@@ -45,7 +61,7 @@ internal class AndroidDictionaries(
             val session = if (selected) reader() else null
             handle.use {
                 val id = if (session != null) it.lookupSelection(text, session) else it.lookup(text, null)
-                id.toLong().also { request -> pendingLookup = request to text }
+                id.toLong().also { request -> lookup = ActiveLookup(request, text) }
             }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "lookup failed: $e")
@@ -53,20 +69,26 @@ internal class AndroidDictionaries(
         }
     }
 
-    override suspend fun showLookupDictionary(dictionaryId: String) {
-        dispatcher.call {
-            try {
-                handle.use { it.show(dictionaryId) }
-            } catch (e: MobileException) {
-                VersoLog.e("VersoCore", "show failed: $e")
+    override suspend fun showLookupDictionary(dictionaryId: String): Boolean = dispatcher.call {
+        try {
+            val shown = handle.use { it.show(dictionaryId) } == true
+            if (shown) {
+                lookup?.let {
+                    it.shown = dictionaryId
+                    it.waiting = true
+                }
             }
+            shown
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "show failed: $e")
+            false
         }
-    }
+    } ?: false
 
     override suspend fun cancelLookup() {
         dispatcher.call {
             try {
-                pendingLookup = null
+                lookup = null
                 // Only an existing dictionary has a lookup to cancel.
                 handle.ifOpen { it.cancelLookup() }
             } catch (e: MobileException) {
@@ -79,6 +101,7 @@ internal class AndroidDictionaries(
         dispatcher.call { refresh() }
     }
 
+    /** Reads the lists and the catalog again. Without an object, nothing is under way to show. */
     private fun refresh() {
         try {
             handle.use {
@@ -88,6 +111,9 @@ internal class AndroidDictionaries(
             }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "refresh packs failed: $e")
+        }
+        if (handle.ifOpen {} == null) {
+            packsFlow.value = packsFlow.value?.copy(fetching = false, working = null, queued = emptyList())
         }
     }
 
@@ -205,7 +231,7 @@ internal class AndroidDictionaries(
         when (event) {
             is RustDictionaryEvent.Lookup -> {
                 val result = event.result.toModel()
-                if (result.complete && result.requestId == pendingLookup?.first) pendingLookup = null
+                lookup?.answered(result)
                 publish(result)
             }
             is RustDictionaryEvent.Packs -> packsFlow.value = event.packs.toModel()
@@ -241,14 +267,15 @@ internal class AndroidDictionaries(
         operations.lose()
     }
 
-    /** The dictionary was lost before the lookup's last answer. */
+    /** The object was lost: fails its lookup if that waits for an answer. */
     private fun failLookup() {
-        val (id, text) = pendingLookup ?: return
-        pendingLookup = null
+        val lost = lookup?.takeIf { it.waiting }
+        lookup = null
+        if (lost == null) return
         publish(
             LookupResult(
-                requestId = id,
-                query = text,
+                requestId = lost.id,
+                query = lost.text,
                 state = LookupState.Error,
                 complete = true,
                 preparing = null,

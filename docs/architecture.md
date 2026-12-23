@@ -420,7 +420,8 @@ presentation, sleep, scrolling and gestures differ.
   `dictionary.rs`).
 - **Loss.** A panic or a dead worker (`WorkerGone`) ends most objects. `BridgeObject`
   then runs the adapter's `onLost`, which must settle every waiting caller, and
-  makes another on a later use; its request ids start from 1 again. The library
+  makes another on a later use; its request ids start from 1 again, except the
+  dictionary's, which go on. The library
   object stays and restarts its threads instead. A lost operation may still have
   been saved. Closing settles waiters too. Kindle and Kobo builds abort on a panic.
 - **Settings** are the phone's own `settings.json`. Secrets are kept out of it, as

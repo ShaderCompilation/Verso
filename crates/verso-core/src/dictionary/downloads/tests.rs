@@ -79,7 +79,7 @@ struct Bench {
     server: Server,
     files: Arc<Mutex<HashMap<String, Serve>>>,
     free: Arc<AtomicU64>,
-    downloads: Downloads,
+    downloads: Arc<Downloads>,
 }
 
 impl Bench {
@@ -93,7 +93,7 @@ impl Bench {
         let server =
             Server::answering(move |r| served.lock().unwrap().get(&r.path).cloned().unwrap_or(Serve::Status(404)));
         let free = Arc::new(AtomicU64::new(1 << 40));
-        let downloads = Self::downloads(&store, &server, &free);
+        let downloads = Arc::new(Self::downloads(&store, &server, &free));
         Self { root, _dir: dir, store, server, files, free, downloads }
     }
 
@@ -130,7 +130,7 @@ impl Bench {
     fn run(&self, job: Job, battery: Option<Battery>) -> Option<InstallError> {
         let id = match &job {
             Job::Install(id) | Job::Remove(id) | Job::SetAside(id) | Job::Restore(id) => id,
-            Job::Catalog | Job::Load => unreachable!(),
+            Job::Catalog | Job::Load | Job::Discard(_) => unreachable!(),
         };
         assert!(self.downloads.enqueue(&job));
         self.downloads.run(&job, battery);
@@ -162,6 +162,14 @@ impl Bench {
 }
 
 /// Waits for the complete answer to `id`.
+fn wait_until(done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn answer(worker: &Worker, id: u64) -> Reply {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -428,7 +436,12 @@ fn a_set_aside_pack_keeps_its_place_and_undo_brings_it_back() {
     let before = listed(&b.preferences());
     assert_eq!(before.len(), 2, "the removed dictionary keeps its place");
 
-    // Undo restores the files and the place in the order.
+    // Undo restores the files and the place in the order, also after the
+    // dictionary thread died: only a restart settles it.
+    b.downloads.service.kill_for_test();
+    wait_until(|| b.downloads.service.is_stopped());
+    b.downloads.service.revive(&b.store).unwrap();
+    assert_eq!(define(&worker, "word").as_deref(), Some("second text"));
     assert_eq!(b.run(Job::Restore("en-first".into()), None), None);
     assert!(b.pack_dir("en-first").is_dir());
     assert_eq!(listed(&b.preferences()), before);
@@ -461,21 +474,60 @@ fn a_new_set_aside_forgets_the_older_copys_dictionaries() {
 }
 
 #[test]
-fn discarding_a_set_aside_copy_forgets_its_dictionaries() {
+fn discarding_a_set_aside_copy_waits_for_the_removal_and_forgets_its_dictionaries() {
     let b = Bench::new();
     b.offer(&[&pack("en-first", "en", "1111111111111111", "word", "first text")]);
     assert_eq!(b.install("en-first"), None);
-    assert_eq!(b.run(Job::SetAside("en-first".into()), None), None);
     let id = b.ifo("en-first");
-    assert!(enabled(&b.preferences(), DEFAULT).iter().any(|(d, _)| *d == id), "the Undo keeps its place");
+    let waker = Waker::new(|| {});
 
-    // The Undo offer went away: the kept files are deleted now and the
-    // dictionary forgotten, so installing the pack again starts afresh.
-    b.downloads.service.discard("en-first").unwrap();
+    // The Undo offer went away while the removal was still queued: the kept
+    // files are deleted after it and the dictionary forgotten, so installing
+    // the pack again starts afresh.
+    b.downloads.set_aside("en-first", &waker);
+    b.downloads.discard("en-first", &waker);
+    wait_until(|| b.downloads.status().discarded == 1);
+    assert!(!b.pack_dir("en-first").exists());
     assert!(!b.store.dictionary_downloads_dir().join(".removed").exists());
     assert!(enabled(&b.preferences(), DEFAULT).iter().all(|(d, _)| *d != id));
-    // Discarding again has nothing left to discard.
-    assert!(b.downloads.service.discard("en-first").is_err());
+    assert!(b.downloads.status().failed.is_empty());
+
+    // One whose removal was cancelled doesn't take a later removal's copy.
+    assert_eq!(b.install("en-first"), None);
+    assert!(b.downloads.enqueue(&Job::SetAside("en-first".into())));
+    b.downloads.lock().discards.push("en-first".into());
+    b.downloads.cancel("en-first");
+    assert_eq!(b.run(Job::SetAside("en-first".into()), None), None);
+    b.downloads.run(&Job::Discard("en-first".into()), None);
+    assert_eq!(b.run(Job::Restore("en-first".into()), None), None);
+}
+
+#[test]
+fn a_panic_in_a_job_ends_what_waited_and_the_next_request_starts_again() {
+    let b = Bench::new();
+    let mut downloads = Bench::downloads(&b.store, &b.server, &b.free);
+    // The first job panics once it is let go; later ones run.
+    let (go, held) = mpsc::channel();
+    let held = Mutex::new(held);
+    downloads.device.reach = Box::new(move |_| {
+        assert!(held.lock_unpoisoned().recv().is_err(), "a panic the test asked for");
+        Ok(None)
+    });
+    let downloads = Arc::new(downloads);
+    let waker = Waker::new(|| {});
+    downloads.fetch_catalog(&waker);
+    downloads.install("en-first", None, &waker);
+    go.send(()).unwrap();
+    wait_until(|| !downloads.status().fetching);
+    let status = downloads.status();
+    assert!(matches!(status.catalog_error, Some(InstallError::Storage(_))));
+    assert!(status.working.is_none() && status.queued.is_empty());
+    assert!(matches!(&status.failed[..], [(id, InstallError::Storage(_))] if id == "en-first"));
+
+    drop(go);
+    downloads.fetch_catalog(&waker);
+    wait_until(|| !downloads.status().fetching);
+    assert!(matches!(downloads.status().catalog_error, Some(InstallError::Network(_))), "it asked the server");
 }
 
 #[test]

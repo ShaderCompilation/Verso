@@ -283,7 +283,7 @@ fn a_dead_dictionary_thread_is_reported_and_the_next_object_goes_on() {
 
     app.store.dictionary_service_started().unwrap().kill_for_test();
     dictionary.lookup("a".into(), None).unwrap();
-    dictionary.set_dictionary_enabled("a.ifo".into(), false).unwrap();
+    let lost = dictionary.set_dictionary_enabled("a.ifo".into(), false).unwrap();
     dictionary.refresh().unwrap();
     let events = wait_dictionary(&dictionary, |event| *event == DictionaryEvent::WorkerGone);
     assert!(outcomes(&events).is_empty() && !events.iter().any(|e| matches!(e, DictionaryEvent::Lookup { .. })));
@@ -294,7 +294,10 @@ fn a_dead_dictionary_thread_is_reported_and_the_next_object_goes_on() {
     let shown = reopened.packs().unwrap();
     assert_eq!((shown.dictionaries.len(), shown.sets.len()), (1, 2));
     assert_eq!(reopened.prepared_language_for_test().as_deref(), Some("en"));
+    // The old lookup is gone, and its late reply can't match a new one.
+    assert!(!reopened.show("a.ifo".into()).unwrap());
     let request = reopened.lookup("a".into(), None).unwrap();
+    assert!(request > lost);
     let events = wait_dictionary(
         &reopened,
         |event| matches!(event, DictionaryEvent::Lookup { result } if result.request_id == request && result.complete),
@@ -905,6 +908,14 @@ fn removing_a_pack_offers_undo_that_restores_it_and_its_place() {
         |event| matches!(event, DictionaryEvent::Lookup { result } if result.request_id == request && result.complete),
     );
     assert_eq!(complete_lookup(&events, request).unwrap().dictionary.unwrap().name, "First");
+
+    // Without an Undo it leaves the groups too, and the lists follow.
+    dictionary.remove_pack("en-first".into()).unwrap();
+    dictionary.discard_removed_pack("en-first".into()).unwrap();
+    wait_dictionary(&dictionary, |event| match event {
+        DictionaryEvent::Packs { packs } => packs.sets[0].dictionaries.len() == 1,
+        _ => false,
+    });
 }
 
 #[test]

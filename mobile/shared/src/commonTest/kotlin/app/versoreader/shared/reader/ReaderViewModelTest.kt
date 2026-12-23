@@ -2534,6 +2534,19 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf("Beta"), core.dictionaries.shownDictionaries)
 
+        // The dictionaries stopped since: the word is looked up again, once, and then opened in Beta.
+        core.dictionaries.lostShows = 1
+        viewModel.showLookupDictionary("Beta")
+        advanceUntilIdle()
+        assertEquals(listOf("cat", "dog", "dog"), core.dictionaries.lookups)
+        assertEquals(List(3) { "Beta" }, core.dictionaries.shownDictionaries)
+        assertEquals(LookupState.Found, viewModel.state.value.lookup?.result?.state)
+        core.dictionaries.lostShows = 2
+        viewModel.showLookupDictionary("Beta")
+        advanceUntilIdle()
+        assertEquals(4, core.dictionaries.lookups.size)
+        assertEquals(LookupState.Error, viewModel.state.value.lookup?.result?.state, "not tried for ever")
+
         viewModel.onSystemBack()
         assertNull(viewModel.state.value.lookup)
         assertNull(viewModel.annotations.value.selection, "closing the card clears the selection")

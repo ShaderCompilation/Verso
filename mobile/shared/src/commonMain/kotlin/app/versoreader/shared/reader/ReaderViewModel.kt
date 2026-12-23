@@ -1264,8 +1264,10 @@ class ReaderViewModel(
             val early = earlyLookup
             earlyLookup = null
             if (early != null && early.requestId == id) showLookupResult(early)
-            // An entry returned to opens in the dictionary picked for it.
-            _state.value.lookup?.current?.dictionaryId?.let { openLookupDictionary(it) }
+            // An entry returned to opens in the dictionary picked for it. Not looked up again if that
+            // fails: a dictionary that panics each time would never end.
+            val picked = _state.value.lookup?.current?.dictionaryId ?: return@launch
+            if (!openLookupDictionary(picked) && token == lookupToken) showLookupResult(lookupFailed(query))
         }
     }
 
@@ -1303,17 +1305,21 @@ class ReaderViewModel(
     fun showLookupDictionary(dictionaryId: String) {
         val lookup = _state.value.lookup ?: return
         setLookup(lookup.updateCurrent { it.copy(dictionaryId = dictionaryId) })
-        viewModelScope.launch { openLookupDictionary(dictionaryId) }
+        val token = lookupToken
+        viewModelScope.launch {
+            // The lookup is gone when the dictionaries stopped since: the word is looked up again.
+            if (!openLookupDictionary(dictionaryId) && token == lookupToken) runLookup()
+        }
     }
 
-    private suspend fun openLookupDictionary(dictionaryId: String) {
-        try {
-            core.dictionaries.showLookupDictionary(dictionaryId)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            platform.logDebug("Reader", "showing a dictionary failed: $e")
-        }
+    /** False when there is no lookup to show it for. */
+    private suspend fun openLookupDictionary(dictionaryId: String): Boolean = try {
+        core.dictionaries.showLookupDictionary(dictionaryId)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        platform.logDebug("Reader", "showing a dictionary failed: $e")
+        false
     }
 
     /** What is typed in the shown tab's field; it goes along to the next tab. */

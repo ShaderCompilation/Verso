@@ -844,7 +844,7 @@ impl Service {
     pub(crate) fn new(store: Store) -> Self {
         let signals = Arc::new(Signals::default());
         let folders = store.dictionary_folder_revision.clone();
-        let thread = Self::start(&store, signals.clone()).expect("spawn dictionary worker");
+        let thread = Self::start(&store, signals.clone(), false).expect("spawn dictionary worker");
         Self { thread: Mutex::new(thread), signals, folders }
     }
     /// Whether the thread died. It answers nothing more until [`Self::revive`];
@@ -854,7 +854,8 @@ impl Service {
     }
     /// Starts the thread again if it died, for every client and the downloads.
     /// The dead one is joined first, so two never own the files. Its commands
-    /// and an edit it couldn't save are lost. Only the phone needs this: the
+    /// and an edit it couldn't save are lost. A pack set aside for an Undo
+    /// stays, as the Undo is still offered. Only the phone needs this: the
     /// Kindle and Kobo builds abort on a panic.
     pub fn revive(&self, store: &Store) -> std::io::Result<()> {
         // Held throughout, so that no command goes to the dead thread meanwhile.
@@ -869,7 +870,7 @@ impl Service {
         self.signals.save_failed.store(false, Ordering::SeqCst);
         // Before the start, as the new thread may die at once too.
         self.signals.dead.store(false, Ordering::SeqCst);
-        *thread = Self::start(store, self.signals.clone())
+        *thread = Self::start(store, self.signals.clone(), true)
             .inspect_err(|_| self.signals.dead.store(true, Ordering::SeqCst))?;
         Ok(())
     }
@@ -877,7 +878,7 @@ impl Service {
     pub fn kill_for_test(&self) {
         self.send(Command::Die);
     }
-    fn start(store: &Store, signals: Arc<Signals>) -> std::io::Result<Running> {
+    fn start(store: &Store, signals: Arc<Signals>, revived: bool) -> std::io::Result<Running> {
         let (tx, commands) = mpsc::channel();
         // Do not retain Store's service registry from its own thread.
         let store = store.worker_clone();
@@ -906,9 +907,12 @@ impl Service {
                 prefs_error: None,
                 logged_problems: Vec::new(),
             };
-            let discarded = downloads::recover(&Folder::new(inner.store.dictionary_downloads_dir()));
+            let folder = Folder::new(inner.store.dictionary_downloads_dir());
+            // Only a restart of the app settles an Undo: the set-aside pack
+            // goes and its dictionaries leave every set.
+            let discarded = if revived { Vec::new() } else { downloads::discard_set_aside(&folder) };
+            downloads::recover(&folder);
             inner.load();
-            // A set-aside copy a restart discarded leaves every set.
             inner.forget(discarded);
             for command in std::iter::once(first).chain(commands) {
                 // Only the asking client's newer request (or stopping the

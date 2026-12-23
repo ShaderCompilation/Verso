@@ -7,8 +7,8 @@ import kotlinx.coroutines.flow.StateFlow
  * The installed dictionaries and their groups, the packs to download, and word lookup.
  *
  * An edit of the lists or groups returns its own outcome, or null when it was refused before it
- * was sent and changes nothing. Edits are made in the order they were called, whether or not the
- * caller stays, and [packs] follows them.
+ * was sent and changes nothing. Edits are made in the order they were called, and [packs] follows
+ * them. One whose caller leaves before its turn isn't sent; once sent, it is made all the same.
  */
 interface Dictionaries {
     /** Lookup results as they are drained: progressive replies, then the complete one. */
@@ -23,8 +23,11 @@ interface Dictionaries {
      */
     suspend fun lookupWord(text: String, selected: Boolean = false): Long?
 
-    /** Shows another matching dictionary's definition for the latest lookup. */
-    suspend fun showLookupDictionary(dictionaryId: String)
+    /**
+     * Shows another matching dictionary's definition for the latest lookup. False when it can't, as
+     * the lookup was lost with the dictionaries: the word must be looked up again.
+     */
+    suspend fun showLookupDictionary(dictionaryId: String): Boolean
 
     /** The lookup card closed: the core forgets the lookup and frees its memory. */
     suspend fun cancelLookup()
