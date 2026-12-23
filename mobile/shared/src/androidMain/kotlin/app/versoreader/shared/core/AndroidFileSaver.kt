@@ -8,6 +8,9 @@ import androidx.activity.result.contract.ActivityResultContract
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
@@ -35,6 +38,8 @@ class AndroidFileSaver(context: Context) : FileSaver {
     private var owner: Any? = null
     private var launcher: ((SaveRequest) -> Unit)? = null
     private var pending: CancellableContinuation<Uri?>? = null
+    private val lost = Channel<Unit>(Channel.CONFLATED)
+    override val lostSaves: Flow<Unit> = lost.receiveAsFlow()
 
     /** The activity registers its create-document launcher here before it is started. */
     fun attach(owner: Any, launch: (SaveRequest) -> Unit) {
@@ -49,11 +54,19 @@ class AndroidFileSaver(context: Context) : FileSaver {
         }
     }
 
-    /** The activity forwards the picker's result here; null is a cancelled pick. */
+    /**
+     * The activity forwards the picker's result here; null is a cancelled pick. With no save
+     * waiting (Android may stop the app while the picker is open) the chosen file gets nothing.
+     */
     fun onResult(uri: Uri?) {
         val continuation = pending
         pending = null
-        if (continuation != null && continuation.isActive) continuation.resume(uri)
+        if (continuation != null && continuation.isActive) {
+            continuation.resume(uri)
+        } else if (uri != null) {
+            VersoLog.w("FileSaver", "a file was chosen with no text left to save")
+            lost.trySend(Unit)
+        }
     }
 
     override suspend fun saveText(name: String, mimeType: String, text: String): SaveResult {

@@ -120,8 +120,10 @@ class NotesActions(
     val onOpenBook: (NotesBook) -> Unit,
     /** Opens the reader at the entry's passage (or says why it can't). */
     val onJump: (NoteEntry) -> Unit,
+    val capNote: (String) -> String,
     val onSetNote: (NoteEntry, String?) -> Unit,
-    val onSetStyle: (NoteEntry, HighlightStyle, HighlightColor) -> Unit,
+    /** A null style or colour is one the user didn't touch. */
+    val onSetStyle: (NoteEntry, HighlightStyle?, HighlightColor?) -> Unit,
     val onRemove: (NoteEntry) -> Unit,
     val onCopy: (NoteEntry) -> Unit,
     val onShare: (NoteEntry) -> Unit,
@@ -790,35 +792,28 @@ private fun EntriesList(
             .distinctUntilChanged()
             .collect { onPositionChange(viewKey, it) }
     }
-    // The open menu, note editor and removal confirmation, by the entry's
-    // place and kind: an edit replaces its record (a new id), and the sheet
-    // must stay on the entry it was opened for. An entry that leaves the list
-    // (removed elsewhere) closes them.
-    var menuKey by remember { mutableStateOf<Pair<String, AnnotationKind>?>(null) }
-    var editKey by remember { mutableStateOf<Pair<String, AnnotationKind>?>(null) }
-    var removeKey by remember { mutableStateOf<Pair<String, AnnotationKind>?>(null) }
-    val menuEntry = menuKey?.let { (position, kind) ->
-        list.entries.firstOrNull { it.startPosition == position && it.kind == kind }
-    }
-    val editEntry = editKey?.let { (position, kind) ->
-        list.entries.firstOrNull { it.startPosition == position && it.kind == kind }
-    }
-    val removeEntry = removeKey?.let { (position, kind) ->
-        list.entries.firstOrNull { it.startPosition == position && it.kind == kind }
-    }
+    // An edit replaces the record. Keep its sheet on the same row, even when
+    // another book or highlight has exactly the same start position.
+    var menuKey by remember { mutableStateOf<String?>(null) }
+    var editKey by remember { mutableStateOf<String?>(null) }
+    var removeKey by remember { mutableStateOf<String?>(null) }
+    fun target(key: String?) = key?.let { list.entries.firstOrNull { it.rowKey == key } }
+    val menuEntry = target(menuKey)
+    val editEntry = target(editKey)
+    val removeEntry = target(removeKey)
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = gutter, end = gutter, top = 4.dp, bottom = 22.dp),
     ) {
-        items(list.entries, key = { it.id }) { entry ->
+        items(list.entries, key = { it.rowKey }) { entry ->
             NotesEntryCard(
                 entry = entry,
                 scoped = scoped,
                 coverKey = entry.book.bookId?.let { covers[it] },
                 imageLoader = imageLoader,
                 onOpen = { actions.onJump(entry) },
-                onMenu = { menuKey = entry.startPosition to entry.kind },
+                onMenu = { menuKey = entry.rowKey },
             )
         }
         if (list.failed) {
@@ -843,12 +838,12 @@ private fun EntriesList(
             onDismiss = { menuKey = null },
             onEditNote = {
                 menuKey = null
-                editKey = menuEntry.startPosition to menuEntry.kind
+                editKey = menuEntry.rowKey
             },
             onRemove = {
                 menuKey = null
                 if (menuEntry.kind == AnnotationKind.Bookmark && !menuEntry.note.isNullOrBlank()) {
-                    removeKey = menuEntry.startPosition to menuEntry.kind
+                    removeKey = menuEntry.rowKey
                 } else {
                     actions.onRemove(menuEntry)
                 }
@@ -858,6 +853,7 @@ private fun EntriesList(
     if (editEntry != null) {
         NotesNoteEditorSheet(
             entry = editEntry,
+            capNote = actions.capNote,
             onDismiss = { editKey = null },
             onSave = { note ->
                 editKey = null
@@ -1140,7 +1136,7 @@ private fun NotesEntryMenuSheet(
                 HighlightColorDots(
                     selected = entry.color,
                     labels = { colorLabels.getValue(it) },
-                    onPick = { actions.onSetStyle(entry, entry.style, it) },
+                    onPick = { actions.onSetStyle(entry, null, it) },
                 )
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -1150,7 +1146,7 @@ private fun NotesEntryMenuSheet(
                     HighlightStyle.entries.forEach { style ->
                         FilterChip(
                             selected = entry.style == style,
-                            onClick = { actions.onSetStyle(entry, style, entry.color) },
+                            onClick = { actions.onSetStyle(entry, style, null) },
                             label = { Text(tr(styleLabel(style)), maxLines = 1) },
                         )
                     }
@@ -1194,12 +1190,14 @@ private fun NotesEntryMenuSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NotesNoteEditorSheet(
+    capNote: (String) -> String,
     entry: NoteEntry,
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var text by remember(entry.id) { mutableStateOf(entry.note.orEmpty()) }
+    // Not by the id: an edit still under way gives the entry a new one, and the draft must stay.
+    var text by remember { mutableStateOf(entry.note.orEmpty()) }
     var confirmDiscard by remember { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = { if (text.trim() == entry.note.orEmpty().trim()) onDismiss() else confirmDiscard = true },
@@ -1212,7 +1210,7 @@ private fun NotesNoteEditorSheet(
             Text(tr("reader-note-title"), style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(
                 value = text,
-                onValueChange = { text = it },
+                onValueChange = { text = capNote(it) },
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text(tr("reader-note-placeholder")) },
                 minLines = 3,

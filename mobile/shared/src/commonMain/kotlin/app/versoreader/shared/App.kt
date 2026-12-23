@@ -780,6 +780,7 @@ fun App(
                             onClearFilters = notesViewModel::clearFilters,
                             onOpenBook = { book -> notesViewModel.openScoped(NotesScope.Book(book.key), book) },
                             onJump = openNote,
+                            capNote = notesViewModel::capNote,
                             onSetNote = notesViewModel::setNote,
                             onSetStyle = notesViewModel::setStyle,
                             onRemove = notesViewModel::remove,

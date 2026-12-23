@@ -81,6 +81,7 @@ notes-export-share = Share file
 notes-export-copy = Copy all
 notes-export-saved = Saved { $file }
 notes-export-failed = Couldn't save the file. Try again.
+notes-export-lost = Nothing was saved, because Verso was closed while you chose a place. Export your notes again.
 notes-export-error = The export couldn't be built. Try again.
 notes-export-limited = Too many entries to export at once. The file holds the first { $included } of { $total }.
 home-menu = More options

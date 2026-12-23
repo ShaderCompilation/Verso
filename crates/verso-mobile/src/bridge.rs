@@ -57,12 +57,13 @@ pub(crate) enum Lane {
     Day,
     /// Stats: a book's current (or last) read.
     Read,
-    /// Notes: a query for entries, and the pages of its list after the first.
+    /// Notes: a query for every book's entries.
     NotesEntries,
-    NotesEntriesPage,
-    /// Notes: a query for the books with entries, and its later pages.
+    /// Notes: a query for one book's; separate, so visiting a book doesn't
+    /// drop the other's answer.
+    NotesScoped,
+    /// Notes: a query for the books with entries.
     NotesBooks,
-    NotesBooksPage,
     /// Notes: an export of one query's entries.
     NotesExport,
     Test,

@@ -4,16 +4,19 @@
 //!
 //! - **Off the dispatcher.** Queries and edits run on one background thread
 //!   and come back through `drain`. A new query of a kind supersedes the
-//!   older one and its pages. The list of every book and the list of one
-//!   book are kept apart, so visiting a book leaves the other's later pages.
-//!   A page of a list that isn't kept any more answers `ListGone`.
+//!   older one. The list of every book and the list of one book are kept
+//!   apart, so visiting a book leaves the other's later pages. Every page
+//!   asked for is answered; one of a list that isn't kept any more says
+//!   `ListGone`.
 //! - **Bounded.** Each reply holds at most `MAX_PAGE` entries or books; the
 //!   rest of a list comes from `entries_page` and `books_page`, out of
 //!   the list as it was made, so commits meanwhile neither repeat nor skip
 //!   anything (the page says `outdated`; querying again shows them).
 //! - **One writer per book.** An edit to the book open in the reader goes to
-//!   the reader session, which saves it as its own. Any other edit is made
-//!   here inside `Owners::edit`, which refuses a book a reader holds
+//!   the reader session, which applies it at once and saves it as its own a
+//!   little later (`Edited::saved` is false). While that save runs the reader
+//!   takes no other edit, so the next waits here for it. Any other edit is made
+//!   and committed on the Notes thread inside `Owners::edit`, which refuses a book a reader holds
 //!   (`Busy`), so it can't be lost to a reader that is opening or still
 //!   saving.
 //!
@@ -50,6 +53,13 @@ pub const MAX_PAGE: u32 = 100;
 /// The longest search text, in characters.
 const MAX_TEXT: usize = 200;
 
+/// Why the open reader didn't make an edit.
+pub(crate) enum Refused {
+    /// It is still saving the edit before; try again when that ends.
+    Saving,
+    Failed(NotesEditFailure),
+}
+
 /// The reader session the app has open, for edits to its book.
 pub(crate) type OpenReader = Arc<Mutex<Weak<ReaderSession>>>;
 
@@ -65,7 +75,6 @@ enum Job {
     },
     EntriesPage {
         request_id: u64,
-        generation: u64,
         list: u64,
         offset: u32,
         limit: u32,
@@ -80,7 +89,6 @@ enum Job {
     },
     BooksPage {
         request_id: u64,
-        generation: u64,
         list: u64,
         offset: u32,
         limit: u32,
@@ -93,12 +101,17 @@ enum Job {
         library: Arc<LibraryIndex>,
     },
     Edit {
-        request_id: u64,
-        key: String,
-        id: String,
-        edit: Edit,
+        edit: EntryEdit,
         library: Arc<LibraryIndex>,
     },
+}
+
+/// One accepted edit of entry `id` in book `key`.
+struct EntryEdit {
+    request_id: u64,
+    key: String,
+    id: String,
+    edit: Edit,
 }
 
 /// A list as made, kept for its later pages.
@@ -139,6 +152,9 @@ pub struct Notes {
     reader: OpenReader,
     /// Library ids of books the thread edited, for progress sync to send.
     edited: Arc<Mutex<VecDeque<String>>>,
+    /// Edits for the open reader that wait for its save in flight. The end of
+    /// that save wakes the app, which drains the reader and then this.
+    held: Mutex<VecDeque<EntryEdit>>,
     next_request: AtomicU64,
     closed: AtomicBool,
 }
@@ -161,6 +177,12 @@ fn named(library: &LibraryIndex, key: &str) -> Option<Attribution> {
     let first = found.next()?;
     let book = if first.available { first } else { found.find(|b| b.available).unwrap_or(first) };
     Some(Attribution::of(book))
+}
+
+/// The lane of queries for `scope`: every book's list and one book's are kept
+/// apart.
+fn entries_lane(scope: &NotesScope) -> Lane {
+    if *scope == NotesScope::All { Lane::NotesEntries } else { Lane::NotesScoped }
 }
 
 /// `query` as the core asks it: its scope as a book key, its words bounded,
@@ -269,48 +291,51 @@ impl Notes {
                 scoped: None,
                 books: None,
             };
+            // A query replaced while it waited isn't worked out.
+            let replaced = {
+                let bridge = bridge.clone();
+                move |lane, generation| bridge.generation(lane) != Some(generation)
+            };
             JobWorker::spawn("verso-mobile-notes", bridge.clone(), NotesEvent::WorkerGone, move |job| match job {
                 #[cfg(test)]
                 Job::Die => panic!("notes thread killed by a test"),
                 Job::Entries { request_id, generation, query, limit, library } => {
-                    let entries = lists.entries(query, limit, &library);
-                    bridge.post(Lane::NotesEntries, generation, NotesEvent::Entries { request_id, entries });
-                }
-                Job::EntriesPage { request_id, generation, list, offset, limit } => {
-                    if let Some(made) = lists.entries_list(list) {
-                        let entries = lists.entries_page(made, offset, limit);
-                        bridge.post(Lane::NotesEntriesPage, generation, NotesEvent::Entries { request_id, entries });
-                    } else {
-                        // Off the lane, which a fresh object hasn't issued yet.
-                        bridge.post_always(NotesEvent::ListGone { request_id });
+                    let lane = entries_lane(&query.scope);
+                    if replaced(lane, generation) {
+                        return;
                     }
+                    let entries = lists.entries(query, limit, &library);
+                    bridge.post(lane, generation, NotesEvent::Entries { request_id, entries });
                 }
+                Job::EntriesPage { request_id, list, offset, limit } => {
+                    bridge.post_always(match lists.entries_list(list) {
+                        Some(made) => {
+                            NotesEvent::Entries { request_id, entries: lists.entries_page(made, offset, limit) }
+                        }
+                        None => NotesEvent::ListGone { request_id },
+                    });
+                }
+                Job::Books { generation, .. } if replaced(Lane::NotesBooks, generation) => {}
                 Job::Books { request_id, generation, text, sort, limit, library } => {
                     lists.books(&text, sort, &library);
                     let list = lists.books.as_ref().expect("made above");
                     let books = lists.books_page(list, 0, limit);
                     bridge.post(Lane::NotesBooks, generation, NotesEvent::Books { request_id, books });
                 }
-                Job::BooksPage { request_id, generation, list, offset, limit } => {
-                    if let Some(made) = lists.books.as_ref().filter(|l| l.id == list) {
-                        let books = lists.books_page(made, offset, limit);
-                        bridge.post(Lane::NotesBooksPage, generation, NotesEvent::Books { request_id, books });
-                    } else {
-                        bridge.post_always(NotesEvent::ListGone { request_id });
-                    }
+                Job::BooksPage { request_id, list, offset, limit } => {
+                    bridge.post_always(match lists.books.as_ref().filter(|l| l.id == list) {
+                        Some(made) => NotesEvent::Books { request_id, books: lists.books_page(made, offset, limit) },
+                        None => NotesEvent::ListGone { request_id },
+                    });
                 }
+                Job::Export { generation, .. } if replaced(Lane::NotesExport, generation) => {}
                 Job::Export { request_id, generation, query, format, library } => {
                     lists.loaded.refresh(&lists.store, &library.books);
-                    let export = NotesExport::from(
-                        lists.loaded.export(&core_query(&lists.loaded, query.clone()), format.into()),
-                    );
-                    bridge.post(
-                        Lane::NotesExport,
-                        generation,
-                        NotesEvent::Exported { request_id, query, format, export },
-                    );
+                    let export =
+                        NotesExport::from(lists.loaded.export(&core_query(&lists.loaded, query), format.into()));
+                    bridge.post(Lane::NotesExport, generation, NotesEvent::Exported { request_id, export });
                 }
-                Job::Edit { request_id, key, id, edit, library } => {
+                Job::Edit { edit: EntryEdit { request_id, key, id, edit }, library } => {
                     let name = named(&library, &key);
                     let event = match core::edit(&lists.store, &key, &id, &edit, name) {
                         Ok(Edited::Saved(replacement)) => {
@@ -321,10 +346,10 @@ impl Notes {
                             if let Some(book) = book {
                                 edited.lock_unpoisoned().push_back(book.id.clone());
                             }
-                            NotesEvent::Edited { request_id, key, id, replacement }
+                            NotesEvent::Edited { request_id, key, id, replacement, saved: true }
                         }
                         Ok(Edited::Unchanged) => {
-                            NotesEvent::Edited { request_id, key, replacement: Some(id.clone()), id }
+                            NotesEvent::Edited { request_id, key, replacement: Some(id.clone()), id, saved: true }
                         }
                         Ok(Edited::Missing) => {
                             NotesEvent::EditFailed { request_id, key, id, failure: NotesEditFailure::Missing }
@@ -351,6 +376,7 @@ impl Notes {
             library,
             reader,
             edited,
+            held: Mutex::default(),
             next_request: AtomicU64::new(0),
             closed: AtomicBool::new(false),
         }))
@@ -388,22 +414,44 @@ impl Notes {
         self.library.worker().current_nowait().ok_or(MobileError::NotReady)
     }
 
-    /// Sends `edit` to the open reader when it has book `key`, or to the
-    /// Notes thread. Returns the request id.
     fn edit(&self, key: String, id: String, edit: Edit) -> Result<u64, MobileError> {
         let request_id = self.request_id();
-        let session = self.reader.lock_unpoisoned().upgrade();
-        if let Some(result) = session.and_then(|s| s.notes_edit(&key, &id, &edit)) {
-            let event = match result {
-                Ok(replacement) => NotesEvent::Edited { request_id, key, id, replacement },
-                Err(failure) => NotesEvent::EditFailed { request_id, key, id, failure },
-            };
-            self.bridge.post_always(event);
-            return Ok(request_id);
-        }
-        let library = self.library_index()?;
-        self.jobs.send(Job::Edit { request_id, key, id, edit, library })?;
+        self.make(EntryEdit { request_id, key, id, edit })?;
         Ok(request_id)
+    }
+
+    /// Makes `edit` in the open reader when it has the book, or sends it to
+    /// the Notes thread. Holds it while the reader is still saving.
+    fn make(&self, edit: EntryEdit) -> Result<(), MobileError> {
+        let session = self.reader.lock_unpoisoned().upgrade();
+        match session.and_then(|s| s.notes_edit(&edit.key, &edit.id, &edit.edit)) {
+            Some(Ok(replacement)) => {
+                let EntryEdit { request_id, key, id, .. } = edit;
+                self.bridge.post_always(NotesEvent::Edited { request_id, key, id, replacement, saved: false });
+            }
+            Some(Err(Refused::Saving)) => self.held.lock_unpoisoned().push_back(edit),
+            Some(Err(Refused::Failed(failure))) => {
+                let EntryEdit { request_id, key, id, .. } = edit;
+                self.bridge.post_always(NotesEvent::EditFailed { request_id, key, id, failure });
+            }
+            None => {
+                let library = self.library_index()?;
+                self.jobs.send(Job::Edit { edit, library })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Tries the held edits again; one that can't be made fails.
+    fn make_held(&self) {
+        let held = std::mem::take(&mut *self.held.lock_unpoisoned());
+        for edit in held {
+            let (request_id, key, id) = (edit.request_id, edit.key.clone(), edit.id.clone());
+            if let Err(e) = self.make(edit) {
+                let failure = NotesEditFailure::Failed { detail: e.to_string() };
+                self.bridge.post_always(NotesEvent::EditFailed { request_id, key, id, failure });
+            }
+        }
     }
 }
 
@@ -411,13 +459,13 @@ impl Notes {
 impl Notes {
     /// Starts listing the entries `query` asks for, sorted; the first
     /// `limit` (at most `MAX_PAGE`) arrive as `Entries` with the list's
-    /// total and counts. A newer entries query replaces it and its pages.
+    /// total and counts. A newer query for every book, or for one book,
+    /// replaces the older one of its kind.
     pub fn entries(&self, query: NotesQuery, limit: u32) -> Result<u64, MobileError> {
         self.guarded("Notes::entries", || {
             let library = self.library_index()?;
             let request_id = self.request_id();
-            self.bridge.issue(Lane::NotesEntriesPage);
-            let generation = self.bridge.issue(Lane::NotesEntries);
+            let generation = self.bridge.issue(entries_lane(&query.scope));
             self.jobs.send(Job::Entries { request_id, generation, query, limit, library })?;
             Ok(request_id)
         })
@@ -428,8 +476,7 @@ impl Notes {
     pub fn entries_page(&self, list: u64, offset: u32, limit: u32) -> Result<u64, MobileError> {
         self.guarded("Notes::entries_page", || {
             let request_id = self.request_id();
-            let generation = self.bridge.generation(Lane::NotesEntriesPage).unwrap_or_default();
-            self.jobs.send(Job::EntriesPage { request_id, generation, list, offset, limit })?;
+            self.jobs.send(Job::EntriesPage { request_id, list, offset, limit })?;
             Ok(request_id)
         })
     }
@@ -440,7 +487,6 @@ impl Notes {
         self.guarded("Notes::books", || {
             let library = self.library_index()?;
             let request_id = self.request_id();
-            self.bridge.issue(Lane::NotesBooksPage);
             let generation = self.bridge.issue(Lane::NotesBooks);
             self.jobs.send(Job::Books { request_id, generation, text, sort, limit, library })?;
             Ok(request_id)
@@ -451,8 +497,7 @@ impl Notes {
     pub fn books_page(&self, list: u64, offset: u32, limit: u32) -> Result<u64, MobileError> {
         self.guarded("Notes::books_page", || {
             let request_id = self.request_id();
-            let generation = self.bridge.generation(Lane::NotesBooksPage).unwrap_or_default();
-            self.jobs.send(Job::BooksPage { request_id, generation, list, offset, limit })?;
+            self.jobs.send(Job::BooksPage { request_id, list, offset, limit })?;
             Ok(request_id)
         })
     }
@@ -477,15 +522,17 @@ impl Notes {
         self.guarded("Notes::set_note", || self.edit(key, id, Edit::Note(note)))
     }
 
-    /// Restyles highlight `id` in book `key`.
+    /// Restyles highlight `id` in book `key`; None keeps its style or colour.
     pub fn set_style(
         &self,
         key: String,
         id: String,
-        style: HighlightStyle,
-        color: HighlightColor,
+        style: Option<HighlightStyle>,
+        color: Option<HighlightColor>,
     ) -> Result<u64, MobileError> {
-        self.guarded("Notes::set_style", || self.edit(key, id, Edit::Style(style.into(), color.into())))
+        self.guarded("Notes::set_style", || {
+            self.edit(key, id, Edit::Style(style.map(Into::into), color.map(Into::into)))
+        })
     }
 
     /// Removes entry `id` from book `key`.
@@ -506,6 +553,7 @@ impl Notes {
             for book in edited {
                 self.store.sync().send(SyncJob::Annotated { book });
             }
+            self.make_held();
             let events = self.bridge.drain();
             if events.contains(&NotesEvent::WorkerGone) {
                 self.closed.store(true, Ordering::SeqCst);

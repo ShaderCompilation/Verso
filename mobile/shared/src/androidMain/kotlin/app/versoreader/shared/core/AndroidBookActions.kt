@@ -16,7 +16,7 @@ internal class AndroidBookActions(
 ) : BookActions {
     private val operations = Operations(
         dispatcher,
-        library,
+        { call -> library()?.let(call) },
         BookActionResult(error = BookActionError.Failed("the library stopped before it answered")),
         onEnded,
     )

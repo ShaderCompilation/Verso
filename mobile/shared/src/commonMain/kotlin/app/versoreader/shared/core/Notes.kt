@@ -5,6 +5,9 @@ import kotlinx.coroutines.flow.SharedFlow
 /** The most entries or books one Notes reply holds. */
 const val NOTES_PAGE = 100
 
+/** How many replaced ids are remembered: more than a screen that is behind could still name. */
+internal const val REPLACED_IDS = 256
+
 /** Which entries a Notes list holds. */
 sealed interface NotesScope {
     /** Every book's. */
@@ -117,6 +120,8 @@ data class NoteEntry(
      * page is known.
      */
     val pageLabel: String? = null,
+    /** Stays with this row when an edit replaces its record. */
+    val rowKey: String = "${book.key.length}:${book.key}$id",
 )
 
 /** What tapping a Notes entry does: jump to its passage, or why it can't. */
@@ -187,84 +192,72 @@ sealed interface NotesEditFailure {
 
     /** Saving failed. */
     data class Failed(val detail: String) : NotesEditFailure
+
+    /** Notes stopped before it answered; the edit may be saved all the same. */
+    data object Lost : NotesEditFailure
 }
 
-/** Notes events as the bridge drains them. */
-sealed interface NotesEvent {
-    /** A list of entries, or a further page of one. */
-    data class Entries(val requestId: Long, val entries: NotesEntries) : NotesEvent
-
-    /** The list of books, or a further page of it. */
-    data class Books(val requestId: Long, val books: NotesBooks) : NotesEvent
-
-    /** A further page was asked of a list Rust doesn't keep any more: query again. */
-    data class ListGone(val requestId: Long) : NotesEvent
-
+/** How an edit of an entry ended. */
+sealed interface NotesEditResult {
     /**
-     * An export of a query's entries, ready to show. [query] and [format]
-     * are what it was built for, so the preview takes only the reply for
-     * its current selection.
+     * The edit was made. [id] is the entry's id it found, which an earlier edit may have given it,
+     * and [replacement] its id now (the same when nothing changed), or null when it was removed.
+     * Lists made before are outdated. When not [saved], only the open reader has the edit yet: its
+     * save follows, and lists read before that still hold the old entry.
      */
-    data class Exported(
-        val requestId: Long,
-        val query: NotesQuery,
-        val format: NotesExportFormat,
-        val export: NotesExport,
-    ) : NotesEvent
+    data class Edited(val id: String, val replacement: String?, val saved: Boolean) : NotesEditResult
 
-    /** An edit was saved; lists made before are outdated. */
-    data class Edited(val requestId: Long, val key: String, val id: String, val replacement: String?) : NotesEvent
-
-    data class EditFailed(
-        val requestId: Long,
-        val key: String,
-        val id: String,
-        val failure: NotesEditFailure,
-    ) : NotesEvent
-
-    /** The Notes thread died; the next request opens a new object. */
-    data object WorkerGone : NotesEvent
+    data class Failed(val failure: NotesEditFailure) : NotesEditResult
 }
 
-/** The saved highlights and bookmarks of every book: lists, exports and edits. */
+/** The answer to a further page of a list. */
+sealed interface NotesPage<out T> {
+    data class Loaded<T>(val page: T) : NotesPage<T>
+
+    /** The list isn't kept any more: query again. */
+    data object ListGone : NotesPage<Nothing>
+}
+
+/**
+ * The saved highlights and bookmarks of every book: lists, exports and edits.
+ *
+ * Every book's entries, one book's and the books are separate lists. A query returns its own list,
+ * or null when Notes isn't available, was lost or a newer query of that list took its place.
+ *
+ * Edits of one entry are made one at a time, in the order they were asked for. An edit gives the
+ * entry a new id, so the next goes to that one, even when it names an older one. An edit asked for
+ * is made even if its caller leaves. Null means it was refused and changed nothing.
+ */
 interface Notes {
-    /** Notes events as they are drained; a newer query of a kind supersedes an older one. */
-    val events: SharedFlow<NotesEvent>
+    /** Maximum Unicode scalar count for a note. */
+    val noteLimit: Int
 
-    /**
-     * Starts listing the entries [query] asks for, sorted; the first [limit] (at most
-     * [NOTES_PAGE]) arrive as [NotesEvent.Entries]. Returns the request id, or null when
-     * Notes isn't available. A newer entries query replaces the older one and its pages.
-     */
-    suspend fun requestEntries(query: NotesQuery, limit: Int = NOTES_PAGE): Long?
+    /** How edits ended whose caller had left, for whatever shows the lists now. */
+    val lateEdits: SharedFlow<NotesEditResult?>
 
-    /**
-     * Starts loading entries [offset]… of list [list]; null when Notes isn't available.
-     * [NotesEvent.ListGone] arrives when the list isn't kept any more.
-     */
-    suspend fun requestEntriesPage(list: Long, offset: Int, limit: Int = NOTES_PAGE): Long?
+    /** The entries [query] asks for, sorted: the first [limit] (at most [NOTES_PAGE]). */
+    suspend fun entries(query: NotesQuery, limit: Int = NOTES_PAGE): NotesEntries?
 
-    /** Starts listing the books with entries matching [text], with their counts. */
-    suspend fun requestBooks(text: String, sort: NotesBookSort, limit: Int = NOTES_PAGE): Long?
+    /** Entries [offset]… of list [list]; null when Notes isn't available. */
+    suspend fun entriesPage(list: Long, offset: Int, limit: Int = NOTES_PAGE): NotesPage<NotesEntries>?
 
-    /** Starts loading books [offset]… of list [list], like [requestEntriesPage]. */
-    suspend fun requestBooksPage(list: Long, offset: Int, limit: Int = NOTES_PAGE): Long?
+    /** The books with entries matching [text], with their counts. */
+    suspend fun books(text: String, sort: NotesBookSort, limit: Int = NOTES_PAGE): NotesBooks?
 
-    /**
-     * Starts formatting the entries [query] asks for as an export; the reply arrives as
-     * [NotesEvent.Exported]. Null when Notes isn't available. A newer export replaces the older
-     * one and its reply.
-     */
-    suspend fun requestExport(query: NotesQuery, format: NotesExportFormat): Long?
+    /** Books [offset]… of list [list], like [entriesPage]. */
+    suspend fun booksPage(list: Long, offset: Int, limit: Int = NOTES_PAGE): NotesPage<NotesBooks>?
 
-    /** Replaces entry [id]'s note in book [key] (null or blank removes it); null when unavailable. */
-    suspend fun setNote(key: String, id: String, note: String?): Long?
+    /** The entries [query] asks for as an export. Null as for a list; a newer export replaces it. */
+    suspend fun export(query: NotesQuery, format: NotesExportFormat): NotesExport?
 
-    /** Restyles highlight [id] in book [key]; null when unavailable. */
-    suspend fun setStyle(key: String, id: String, style: HighlightStyle, color: HighlightColor): Long?
+    /** Replaces entry [id]'s note in book [key] (null or blank removes it). */
+    suspend fun setNote(key: String, id: String, note: String?): NotesEditResult?
 
-    /** Removes entry [id] from book [key]; null when unavailable. */
-    suspend fun remove(key: String, id: String): Long?
+    /** Restyles highlight [id] in book [key]; null keeps the style or colour it has by then. */
+    suspend fun setStyle(key: String, id: String, style: HighlightStyle?, color: HighlightColor?): NotesEditResult?
+
+    /** Removes entry [id] from book [key]. */
+    suspend fun remove(key: String, id: String): NotesEditResult?
 
     /** Counts saves of highlights and bookmarks in any book; null when Notes isn't available. */
     suspend fun saves(): Long?

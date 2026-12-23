@@ -190,23 +190,21 @@ pub enum NotesEvent {
     ListGone {
         request_id: u64,
     },
-    /// An export of a query's entries, ready to show. `query` and `format`
-    /// are what it was built for, so the preview takes only the reply for
-    /// its current selection.
+    /// An export of a query's entries, ready to show.
     Exported {
         request_id: u64,
-        query: NotesQuery,
-        format: NotesExportFormat,
         export: NotesExport,
     },
-    /// An edit was saved: `replacement` is the entry's new id (its old one
+    /// An edit was made: `replacement` is the entry's new id (its old one
     /// when nothing changed), None when it was removed. Lists made before
-    /// are outdated.
+    /// are outdated. `saved` is false when the open reader applied it, whose
+    /// save follows: lists read before that still hold the old entry.
     Edited {
         request_id: u64,
         key: String,
         id: String,
         replacement: Option<String>,
+        saved: bool,
     },
     EditFailed {
         request_id: u64,

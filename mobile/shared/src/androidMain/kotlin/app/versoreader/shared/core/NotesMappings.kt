@@ -63,39 +63,6 @@ internal fun RustNotesExport.toModel() = NotesExport(
     truncated = truncated,
 )
 
-internal fun RustNotesQuery.toModel() = NotesQuery(
-    scope = scope.toModel(),
-    show = show.toModel(),
-    color = color?.toModel(),
-    text = text,
-    sort = sort.toModel(),
-)
-
-private fun RustNotesScope.toModel(): NotesScope = when (this) {
-    RustNotesScope.All -> NotesScope.All
-    is RustNotesScope.Book -> NotesScope.Book(key)
-    is RustNotesScope.LibraryBook -> NotesScope.LibraryBook(id)
-}
-
-private fun RustNotesShow.toModel(): NotesShow = when (this) {
-    RustNotesShow.ALL -> NotesShow.All
-    RustNotesShow.NOTES -> NotesShow.Notes
-    RustNotesShow.HIGHLIGHTS -> NotesShow.Highlights
-    RustNotesShow.BOOKMARKS -> NotesShow.Bookmarks
-}
-
-private fun RustNotesSort.toModel(): NotesSort = when (this) {
-    RustNotesSort.NEWEST -> NotesSort.Newest
-    RustNotesSort.OLDEST -> NotesSort.Oldest
-    RustNotesSort.BY_BOOK -> NotesSort.ByBook
-    RustNotesSort.BOOK_ORDER -> NotesSort.BookOrder
-}
-
-internal fun RustNotesExportFormat.toModel(): NotesExportFormat = when (this) {
-    RustNotesExportFormat.MARKDOWN -> NotesExportFormat.Markdown
-    RustNotesExportFormat.TEXT -> NotesExportFormat.Text
-}
-
 internal fun RustNotesEditFailure.toModel(): NotesEditFailure = when (this) {
     RustNotesEditFailure.Missing -> NotesEditFailure.Missing
     RustNotesEditFailure.Busy -> NotesEditFailure.Busy

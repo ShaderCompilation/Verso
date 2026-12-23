@@ -44,31 +44,38 @@ impl ReaderSession {
     /// Applies an edit from Notes when this session has book `key` open:
     /// the reader is then the book's one writer. None when it hasn't, so the
     /// edit can be made elsewhere. Otherwise the replacement id (the old one
-    /// when nothing changed, None for a removal) or why it wasn't made.
+    /// when nothing changed, None for a removal) or why it wasn't made. The
+    /// edit applies at once; its save is only started.
     pub(crate) fn notes_edit(
         &self,
         key: &str,
         id: &str,
         edit: &verso_core::annotations::notes::Edit,
-    ) -> Option<Result<Option<String>, crate::notes::NotesEditFailure>> {
-        use crate::notes::NotesEditFailure;
+    ) -> Option<Result<Option<String>, crate::notes::Refused>> {
+        use crate::notes::{NotesEditFailure, Refused};
         use verso_core::annotations::notes::Edit;
         self.with("ReaderSession::notes_edit", |s| {
             if s.phase == Phase::Ended || s.book.annotation_id != key {
                 return None;
             }
-            if s.phase != Phase::Open || !s.annotations.can_save() {
-                return Some(Err(NotesEditFailure::Busy));
+            if s.phase != Phase::Open || !s.annotations.ready {
+                return Some(Err(Refused::Failed(NotesEditFailure::Busy)));
             }
-            if s.annotations.adjust_index(id).is_none() {
-                return Some(Err(NotesEditFailure::Missing));
+            if s.annotations.pending {
+                return Some(Err(Refused::Saving));
             }
+            let missing = || Refused::Failed(NotesEditFailure::Missing);
+            let Some(index) = s.annotations.adjust_index(id) else { return Some(Err(missing())) };
             let saved = match edit {
                 Edit::Note(note) => s.set_annotation_note(id, note.clone()).map(Some),
-                Edit::Style(style, color) => s.set_highlight_style(id, (*style).into(), (*color).into()).map(Some),
+                Edit::Style(style, color) => {
+                    let record = &s.annotations.collection.records[index];
+                    let (style, color) = (style.unwrap_or(record.style), color.unwrap_or(record.color));
+                    s.set_highlight_style(id, style.into(), color.into()).map(Some)
+                }
                 Edit::Remove => s.delete_annotation(id).then_some(None),
             };
-            Some(saved.ok_or(NotesEditFailure::Missing))
+            Some(saved.ok_or_else(missing))
         })
         .ok()
         .flatten()

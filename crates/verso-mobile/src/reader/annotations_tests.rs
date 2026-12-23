@@ -605,8 +605,8 @@ fn notes_edits_go_through_the_open_reader_and_are_saved_by_notes_once_it_closes(
     let book = entries.book.expect("the scoped book");
     assert_eq!((book.book_id.as_deref(), entries.total), (Some(book_id.as_str()), 1));
 
-    // Open: the reader makes the edit and saves it, as its own.
-    let NotesEvent::Edited { replacement: Some(noted), .. } =
+    // Open: the reader makes the edit and saves it, as its own, a little later.
+    let NotesEvent::Edited { replacement: Some(noted), saved: false, .. } =
         notes_answer(&notes, notes.set_note(book.key.clone(), id.clone(), Some("from Notes".into())).unwrap())
     else {
         panic!("not edited")
@@ -616,6 +616,15 @@ fn notes_edits_go_through_the_open_reader_and_are_saved_by_notes_once_it_closes(
         (snapshot.items[0].id.as_str(), snapshot.items[0].note.as_deref()),
         (noted.as_str(), Some("from Notes"))
     );
+    // Until that save ends the next edit waits, and then changes only its field.
+    let recolour = notes.set_style(book.key.clone(), noted, None, Some(HighlightColor::Blue)).unwrap();
+    assert_eq!(notes.drain().unwrap(), []);
+    wait(&session, |event| matches!(event, ReaderEvent::AnnotationsSaved));
+    let NotesEvent::Edited { replacement: Some(noted), .. } = notes_answer(&notes, recolour) else {
+        panic!("not recoloured")
+    };
+    let item = &session.annotations().unwrap().items[0];
+    assert_eq!((item.note.as_deref(), item.style, item.color), (Some("from Notes"), style.0, HighlightColor::Blue));
     wait(&session, |event| matches!(event, ReaderEvent::AnnotationsSaved));
     let NotesEvent::EditFailed { failure, .. } =
         notes_answer(&notes, notes.remove(book.key.clone(), id.clone()).unwrap())
@@ -693,7 +702,9 @@ fn a_notes_style_edit_repaints_the_open_page() {
     let book = entries.book.expect("the scoped book");
     let NotesEvent::Edited { replacement: Some(edited), .. } = notes_answer(
         &notes,
-        notes.set_style(book.key.clone(), id.clone(), HighlightStyle::Strikethrough, HighlightColor::Green).unwrap(),
+        notes
+            .set_style(book.key.clone(), id.clone(), Some(HighlightStyle::Strikethrough), Some(HighlightColor::Green))
+            .unwrap(),
     ) else {
         panic!("not edited")
     };

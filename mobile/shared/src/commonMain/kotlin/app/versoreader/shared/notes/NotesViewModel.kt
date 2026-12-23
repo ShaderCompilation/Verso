@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.AnnotationKind
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
-import app.versoreader.shared.core.NOTES_PAGE
 import app.versoreader.shared.core.NoteEntry
 import app.versoreader.shared.core.NotesBook
 import app.versoreader.shared.core.NotesBookLine
@@ -15,20 +14,23 @@ import app.versoreader.shared.core.NotesCounts
 import app.versoreader.shared.core.NotesEntries
 import app.versoreader.shared.core.FileSaver
 import app.versoreader.shared.core.NotesEditFailure
-import app.versoreader.shared.core.NotesEvent
+import app.versoreader.shared.core.NotesEditResult
 import app.versoreader.shared.core.NotesExport
 import app.versoreader.shared.core.NotesExportFormat
+import app.versoreader.shared.core.NotesPage
 import app.versoreader.shared.core.NotesQuery
 import app.versoreader.shared.core.NotesScope
 import app.versoreader.shared.core.NotesShow
 import app.versoreader.shared.core.NotesSkipped
 import app.versoreader.shared.core.NotesSort
+import app.versoreader.shared.core.REPLACED_IDS
 import app.versoreader.shared.core.SaveResult
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.i18n.isolateBidi
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -43,6 +45,8 @@ data class NotesEntriesState(
     /** The list's id for its next page. */
     val list: Long = 0,
     val entries: List<NoteEntry> = emptyList(),
+    /** Where the list as it was made goes on; past [entries] once a shown one was removed. */
+    val next: Int = 0,
     val total: Int = 0,
     /** The scope and words' entries before the filters narrow them. */
     val counts: NotesCounts = NotesCounts(),
@@ -140,22 +144,6 @@ data class NotesPosition(val index: Int = 0, val offset: Int = 0)
 
 private enum class NotesView { All, Books, Scoped }
 
-/**
- * One request of the queue. Rust's Notes lanes are shared by the All tab and
- * the scoped view (a newer entries query drops the older's waiting replies),
- * so only one request is in flight at a time; the rest wait in the queue.
- */
-private class NotesJob(
-    val view: NotesView,
-    /** A query that replaces the view's list, rather than a page that adds to it. */
-    val replaces: Boolean,
-    /** A newer query of the same view makes this one's reply useless. */
-    var superseded: Boolean = false,
-    /** The saves counter read before the query was sent, before the list is made. */
-    var savesBefore: Long? = null,
-    val run: suspend () -> Long?,
-)
-
 /** How long Undo waits for the reader's save to commit before asking again. */
 private const val SAVE_WAIT_MS = 25L
 private const val SAVE_WAIT_TRIES = 40
@@ -166,26 +154,28 @@ private const val SAVE_WAIT_TRIES = 40
  */
 private const val EXPORT_FILE_BYTES = 100 * 1024
 
-/** One edit sent to Notes, kept so its answer can be applied to the lists. */
-private class PendingEdit(
-    val key: String,
-    val id: String,
-    val change: NotesEdit,
-    /** A removal of this library book's bookmark can be put back by its open session. */
-    val undoBookId: String? = null,
-)
-
-/** What an edit asked for, for when its answer says it was saved. */
+/** What an edit asked for: the one field the user changed. */
 private sealed interface NotesEdit {
     data class Note(val note: String?) : NotesEdit
-    data class Style(val style: HighlightStyle, val color: HighlightColor) : NotesEdit
+    data class Style(val style: HighlightStyle?, val color: HighlightColor?) : NotesEdit
     data object Remove : NotesEdit
 }
 
+/** An edit as it was made, to apply to the lists. */
+private class MadeEdit(
+    val key: String,
+    val id: String,
+    /** The entry's new id; null when it was removed. */
+    val replacement: String?,
+    val change: NotesEdit,
+    /** A removal of this library book's bookmark can be put back by its open session. */
+    val undoBookId: String?,
+)
+
 /**
  * The Notes tab's state: the All and Books lists, the scoped book view, and
- * their filters, sorts and paging. Replies are matched to the one request in
- * flight; an older reply is dropped, as is a superseded one.
+ * their filters, sorts and paging. Each list has one load at a time: a query
+ * takes the place of the one before it, or of the page being loaded.
  */
 class NotesViewModel(
     private val core: VersoCore,
@@ -198,35 +188,51 @@ class NotesViewModel(
     /** Scroll positions by view key; kept out of state so scrolling doesn't recompose. */
     private val scrollPositions = mutableMapOf<String, NotesPosition>()
 
-    private val queue = ArrayDeque<NotesJob>()
-    private var inFlight: NotesJob? = null
-    private var inFlightId = 0L
-    private var lastAccepted = 0L
+    private val loads = mutableMapOf<NotesView, Job>()
 
     /** The saves counter when each list was last read, to refresh only when it changed. */
+    private var entriesText: String? = null
+    private var booksText: String? = null
     private var entriesSaves = -1L
     private var booksSaves = -1L
     private var scopedSaves = -1L
 
-    /** Edits sent and not yet answered; matched by the entry they name. */
-    private val pendingEdits = ArrayDeque<PendingEdit>()
+    /**
+     * The edits the open reader applied, in order. It saves them a little later, or again later
+     * still when that fails; a list read before that holds the old entries, so it takes these.
+     */
+    private val readerEdits = ArrayDeque<MadeEdit>()
 
     /** The reader's open book the labels belong to, and its labels by start position. */
     private var labelsBookId: String? = null
     private var labelsByPosition: Map<String, String> = emptyMap()
     private var labelsToken = 0L
 
-    /** The newest export reply accepted, so an older one never lands after it. */
-    private var lastExportAccepted = 0L
+    private var exportJob: Job? = null
 
     private var nextNotice = 0L
 
     init {
         viewModelScope.launch {
-            core.notes.events.collect(::onEvent)
+            // An edit made from an earlier screen: its entry may be in these lists.
+            core.notes.lateEdits.collect { result ->
+                reloadShown()
+                if (result !is NotesEditResult.Edited) showNotice("notes-edit-failed")
+            }
         }
         viewModelScope.launch {
-            core.reader.collect { refreshLabels() }
+            fileSaver.lostSaves.collect { showNotice("notes-export-lost") }
+        }
+        viewModelScope.launch {
+            core.reader.collect {
+                if (readerEdits.isNotEmpty()) {
+                    // A failed final flush leaves the save count unchanged. Read what survived.
+                    readerEdits.clear()
+                    entriesSaves = -1
+                    scopedSaves = -1
+                }
+                refreshLabels()
+            }
         }
         viewModelScope.launch {
             core.library.librarySnapshot.collect { snapshot ->
@@ -252,10 +258,10 @@ class NotesViewModel(
             val saves = core.notes.saves()
             val state = _state.value
             when (state.tab) {
-                NotesTab.All -> if (saves == null || !state.entries.loaded || state.entries.outdated || saves != entriesSaves) {
+                NotesTab.All -> if (saves == null || entriesText != state.query || state.entries.outdated || saves != entriesSaves) {
                     requestEntries()
                 }
-                NotesTab.Books -> if (saves == null || !state.books.loaded || state.books.outdated || saves != booksSaves) {
+                NotesTab.Books -> if (saves == null || booksText != state.query || state.books.outdated || saves != booksSaves) {
                     requestBooks()
                 }
             }
@@ -334,14 +340,13 @@ class NotesViewModel(
 
     /** Opens one book's Notes; [book] names it until the replies do. */
     fun openScoped(scope: NotesScope, book: NotesBook? = null) {
-        supersedeQueued(NotesView.Scoped)
         scopedSaves = -1
         _state.update { it.copy(scoped = ScopedNotes(scope = scope, book = book)) }
         requestScoped()
     }
 
     fun closeScoped() {
-        supersedeQueued(NotesView.Scoped)
+        loads.remove(NotesView.Scoped)?.cancel()
         _state.update { it.copy(scoped = null) }
     }
 
@@ -350,57 +355,90 @@ class NotesViewModel(
         updateScoped { it.copy(onTop = false) }
     }
 
-    /** Replaces [entry]'s note (blank removes it); the open reader saves it when it has the book. */
-    fun setNote(entry: NoteEntry, note: String?) {
-        val cleaned = note?.trim()?.takeIf { it.isNotEmpty() }
-        if (cleaned == entry.note) return
-        sendEdit(entry, NotesEdit.Note(cleaned)) { core.notes.setNote(entry.book.key, entry.id, cleaned) }
+    /** Rust counts Unicode scalars. A supplementary character occupies two Kotlin chars. */
+    fun capNote(text: String): String {
+        val limit = core.notes.noteLimit
+        if (text.length <= limit) return text
+        var end = 0
+        repeat(limit) {
+            if (end == text.length) return text
+            if (text[end++].isHighSurrogate() && text.getOrNull(end)?.isLowSurrogate() == true) end++
+        }
+        return text.take(end)
     }
 
-    /** Restyles highlight [entry]; the open reader repaints its pages when it has the book. */
-    fun setStyle(entry: NoteEntry, style: HighlightStyle, color: HighlightColor) {
+    /**
+     * Replaces [entry]'s note (blank removes it); the open reader saves it when it has the book.
+     * Sent even when it equals [entry]'s: an edit still under way may be changing that.
+     */
+    fun setNote(entry: NoteEntry, note: String?) {
+        val cleaned = note?.trim()?.let(::capNote)?.trimEnd()?.takeIf { it.isNotEmpty() }
+        edit(entry, NotesEdit.Note(cleaned)) { core.notes.setNote(entry.book.key, entry.id, cleaned) }
+    }
+
+    /**
+     * Restyles highlight [entry]; null keeps its style or colour. The open reader repaints its
+     * pages when it has the book.
+     */
+    fun setStyle(entry: NoteEntry, style: HighlightStyle?, color: HighlightColor?) {
         if (entry.kind != AnnotationKind.Highlight) return
-        if (entry.style == style && entry.color == color) return
-        sendEdit(entry, NotesEdit.Style(style, color)) { core.notes.setStyle(entry.book.key, entry.id, style, color) }
+        edit(entry, NotesEdit.Style(style, color)) { core.notes.setStyle(entry.book.key, entry.id, style, color) }
     }
 
     /** Removes [entry]; a bookmark of the open book can be put back from the notice. */
     fun remove(entry: NoteEntry) {
-        val undo = entry.book.bookId
+        val undoBookId = entry.book.bookId
             ?.takeIf { it == core.reader.value?.bookId && entry.kind == AnnotationKind.Bookmark }
-            ?.let(::NotesUndo)
-        sendEdit(entry, NotesEdit.Remove, undo) { core.notes.remove(entry.book.key, entry.id) }
+        edit(entry, NotesEdit.Remove, undoBookId) { core.notes.remove(entry.book.key, entry.id) }
     }
 
-    private fun sendEdit(
+    private fun edit(
         entry: NoteEntry,
         change: NotesEdit,
-        undo: NotesUndo? = null,
-        send: suspend () -> Long?,
+        undoBookId: String? = null,
+        send: suspend () -> NotesEditResult?,
     ) {
-        // Registered before the call: the open reader answers in the same
-        // dispatcher turn, so the reply can arrive before the call returns.
-        val pending = PendingEdit(entry.book.key, entry.id, change, undo?.bookId)
-        pendingEdits.addLast(pending)
         viewModelScope.launch {
-            val request = try {
-                send()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                null
+            when (val result = send()) {
+                null -> showNotice("notes-edit-failed")
+                is NotesEditResult.Edited -> {
+                    val made = MadeEdit(entry.book.key, result.id, result.replacement, change, undoBookId)
+                    if (!result.saved && core.reader.value?.bookId == entry.book.bookId) {
+                        // Mirror the adapter's window for resolving old record ids.
+                        if (readerEdits.size == REPLACED_IDS) readerEdits.removeFirst()
+                        readerEdits += made
+                    }
+                    applyEdit(made)
+                    if (made.replacement == null) {
+                        showNotice(NotesNotice(++nextNotice, "notes-entry-removed", undo = undoBookId?.let(::NotesUndo)))
+                    }
+                }
+                is NotesEditResult.Failed -> onEditFailed(result.failure)
             }
-            if (request == null) {
-                pendingEdits.remove(pending)
+        }
+    }
+
+    /** An edit didn't apply; a Busy book is shown as such and never retried in a loop. */
+    private fun onEditFailed(failure: NotesEditFailure) {
+        when (failure) {
+            NotesEditFailure.Busy -> showNotice("notes-edit-busy")
+            NotesEditFailure.Missing -> {
+                reloadShown()
+                showNotice("notes-edit-missing")
+            }
+            is NotesEditFailure.Failed -> showNotice("notes-edit-failed")
+            NotesEditFailure.Lost -> {
+                // It may be saved all the same.
+                reloadShown()
                 showNotice("notes-edit-failed")
             }
         }
     }
 
-    /** Takes the pending edit the answered event names, if it is still waiting. */
-    private fun takePending(key: String, id: String): PendingEdit? {
-        val index = pendingEdits.indexOfFirst { it.key == key && it.id == id }
-        return if (index < 0) null else pendingEdits.removeAt(index)
+    /** Asks again for the lists of entries that are loaded. */
+    private fun reloadShown() {
+        if (_state.value.entries.loaded) load(NotesView.All)
+        if (_state.value.scoped != null) load(NotesView.Scoped)
     }
 
     /** Puts back the last removal the open reader session took, then asks for the list again. */
@@ -420,9 +458,9 @@ class NotesViewModel(
                 // Nothing to put back; the lists stay as they are.
                 return@launch
             }
+            readerEdits.removeAll { it.undoBookId != null }
             awaitNoteSave(saves)
-            if (_state.value.entries.loaded) requestEntries()
-            if (_state.value.scoped != null) requestScoped()
+            reloadShown()
         }
     }
 
@@ -467,6 +505,7 @@ class NotesViewModel(
 
     /** The export preview was closed. */
     fun closeExport() {
+        exportJob?.cancel()
         _state.update { it.copy(export = NotesExportState()) }
     }
 
@@ -524,60 +563,21 @@ class NotesViewModel(
         val state = _state.value
         val scoped = state.scoped
         return when {
-            scoped != null -> NotesQuery(
-                scope = scoped.scope,
-                show = scoped.show,
-                color = scoped.color,
-                text = scoped.query,
-                sort = scoped.sort,
-            )
-            state.tab == NotesTab.All -> NotesQuery(
-                scope = NotesScope.All,
-                show = state.show,
-                color = state.color,
-                text = state.query,
-                sort = state.sort,
-            )
+            scoped != null -> scoped.notesQuery()
+            state.tab == NotesTab.All -> state.allQuery()
             else -> null
         }
     }
 
+    /** Builds the preview for its current selection, in place of the one being built. */
     private fun requestExport(query: NotesQuery, format: NotesExportFormat) {
-        viewModelScope.launch {
-            val id = try {
-                core.notes.requestExport(query, format)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                null
+        exportJob?.cancel()
+        exportJob = viewModelScope.launch {
+            val export = core.notes.export(query, format)
+            _state.update { state ->
+                val sheet = state.export.copy(loading = false, failed = export == null)
+                state.copy(export = if (export == null) sheet else sheet.copy(export = export))
             }
-            if (id == null) failExport()
-        }
-    }
-
-    /**
-     * The export reply arrived: show it only when it was built for the
-     * selection the preview shows. A reply for an older format or scope
-     * (a switch can race its answer) must not land on the new one, and an
-     * older id must not replace a newer reply's text.
-     */
-    private fun onExported(event: NotesEvent.Exported) {
-        val sheet = _state.value.export
-        if (!sheet.open || event.format != sheet.format || event.query != sheet.query) return
-        if (event.requestId <= lastExportAccepted) return
-        lastExportAccepted = event.requestId
-        _state.update { state ->
-            if (!state.export.open) {
-                state
-            } else {
-                state.copy(export = state.export.copy(export = event.export, loading = false, failed = false))
-            }
-        }
-    }
-
-    private fun failExport() {
-        _state.update { state ->
-            if (!state.export.open) state else state.copy(export = state.export.copy(loading = false, failed = true))
         }
     }
 
@@ -694,29 +694,15 @@ class NotesViewModel(
     }
 
     fun loadMoreEntries() {
-        if (!_state.value.entries.hasMore) return
-        enqueue(NotesJob(NotesView.All, replaces = false) {
-            // Read when it runs: the list may have been replaced meanwhile.
-            val list = _state.value.entries
-            core.notes.requestEntriesPage(list.list, list.entries.size, NOTES_PAGE)
-        })
+        if (_state.value.entries.hasMore) loadPage(NotesView.All)
     }
 
     fun loadMoreBooks() {
-        if (!_state.value.books.hasMore) return
-        enqueue(NotesJob(NotesView.Books, replaces = false) {
-            val list = _state.value.books
-            core.notes.requestBooksPage(list.list, list.lines.size, NOTES_PAGE)
-        })
+        if (_state.value.books.hasMore) loadPage(NotesView.Books)
     }
 
     fun loadMoreScoped() {
-        val scoped = _state.value.scoped ?: return
-        if (!scoped.entries.hasMore) return
-        enqueue(NotesJob(NotesView.Scoped, replaces = false) {
-            val list = _state.value.scoped?.entries
-            if (list == null) null else core.notes.requestEntriesPage(list.list, list.entries.size, NOTES_PAGE)
-        })
+        if (_state.value.scoped?.entries?.hasMore == true) loadPage(NotesView.Scoped)
     }
 
     private fun refreshShown() {
@@ -726,127 +712,71 @@ class NotesViewModel(
         }
     }
 
-    private fun requestList(view: NotesView) = when (view) {
-        NotesView.All -> requestEntries()
-        NotesView.Books -> requestBooks()
-        NotesView.Scoped -> requestScoped()
-    }
-
     private fun updateScoped(change: (ScopedNotes) -> ScopedNotes) {
         _state.update { state -> state.scoped?.let { state.copy(scoped = change(it)) } ?: state }
     }
 
-    private fun requestEntries() {
-        enqueue(NotesJob(NotesView.All, replaces = true) {
-            val state = _state.value
-            core.notes.requestEntries(
-                NotesQuery(
-                    scope = NotesScope.All,
-                    show = state.show,
-                    color = state.color,
-                    text = state.query,
-                    sort = state.sort,
-                ),
-                NOTES_PAGE,
-            )
-        })
-    }
+    private fun requestEntries() = load(NotesView.All)
 
-    private fun requestBooks() {
-        enqueue(NotesJob(NotesView.Books, replaces = true) {
-            val state = _state.value
-            core.notes.requestBooks(state.query, state.booksSort, NOTES_PAGE)
-        })
-    }
+    private fun requestBooks() = load(NotesView.Books)
 
-    private fun requestScoped() {
-        val scope = _state.value.scoped?.scope ?: return
-        enqueue(NotesJob(NotesView.Scoped, replaces = true) {
-            val scoped = _state.value.scoped
-            if (scoped == null || scoped.scope != scope) {
-                null
-            } else {
-                core.notes.requestEntries(
-                    NotesQuery(
-                        scope = scoped.scope,
-                        show = scoped.show,
-                        color = scoped.color,
-                        text = scoped.query,
-                        sort = scoped.sort,
-                    ),
-                    NOTES_PAGE,
-                )
-            }
-        })
-    }
+    private fun requestScoped() = load(NotesView.Scoped)
 
-    private fun enqueue(job: NotesJob) {
-        // A new query of a view replaces its queued requests and makes the one
-        // in flight (already sent, so still answered) useless when it lands.
-        if (job.replaces) supersedeQueued(job.view)
-        queue.addLast(job)
-        pump()
-    }
-
-    private fun supersedeQueued(view: NotesView) {
-        queue.removeAll { it.view == view }
-        inFlight?.takeIf { it.view == view }?.let { it.superseded = true }
-    }
-
-    /** Runs the next queued request; only one is in flight, so replies can be matched. */
-    private fun pump() {
-        if (inFlight != null) return
-        val next = queue.removeFirstOrNull() ?: return
-        inFlight = next
-        inFlightId = 0
-        setLoading(next.view, true)
-        viewModelScope.launch {
+    /** Asks for [view]'s list as it is filtered and sorted now, in place of what it is loading. */
+    private fun load(view: NotesView) {
+        loads[view]?.cancel()
+        // Another tab can change the shared search while this request is in flight.
+        if (view == NotesView.All) entriesText = null
+        if (view == NotesView.Books) booksText = null
+        loads[view] = viewModelScope.launch {
+            setLoading(view, true)
             // Before the query: a save landing after this still marks the list
             // outdated, while one landing before it is in the list itself.
-            if (next.replaces) next.savesBefore = core.notes.saves()
-            val id = next.run()
-            if (inFlight !== next) return@launch
-            if (id == null) {
-                inFlight = null
-                fail(next.view)
-                pump()
+            val saves = core.notes.saves()
+            val state = _state.value
+            val loaded = when (view) {
+                NotesView.All -> core.notes.entries(state.allQuery())?.also { applyEntries(view, it) }
+                NotesView.Books -> core.notes.books(state.query, state.booksSort)?.also(::applyBooks)
+                NotesView.Scoped -> state.scoped?.let { core.notes.entries(it.notesQuery()) }?.also { applyEntries(view, it) }
+            }
+            if (loaded == null) {
+                fail(view)
             } else {
-                inFlightId = id
+                if (view == NotesView.All) entriesText = state.query
+                if (view == NotesView.Books) booksText = state.query
+                recordSaves(view, saves)
             }
         }
     }
 
-    private fun onEvent(event: NotesEvent) {
-        when (event) {
-            is NotesEvent.Entries -> accept(event.requestId) { view -> applyEntries(view, event.entries) }
-            is NotesEvent.Books -> accept(event.requestId) { view ->
-                if (view == NotesView.Books) applyBooks(event.books)
+    /** Loads the next page of [view]'s list, unless it is loading: what lands then shows whether to go on. */
+    private fun loadPage(view: NotesView) {
+        if (loads[view]?.isActive == true) return
+        loads[view] = viewModelScope.launch {
+            setLoading(view, true)
+            val state = _state.value
+            val page = when (view) {
+                NotesView.All -> core.notes.entriesPage(state.entries.list, state.entries.next)
+                NotesView.Books -> core.notes.booksPage(state.books.list, state.books.lines.size)
+                NotesView.Scoped -> state.scoped?.entries?.let { core.notes.entriesPage(it.list, it.next) }
             }
-            // Its rows stay until the new list lands.
-            is NotesEvent.ListGone -> accept(event.requestId, ::requestList)
-            is NotesEvent.Edited -> onEdited(event)
-            is NotesEvent.EditFailed -> onEditFailed(event)
-            is NotesEvent.Exported -> onExported(event)
-            NotesEvent.WorkerGone -> onWorkerGone()
+            when (page) {
+                null -> fail(view)
+                is NotesPage.Loaded -> when (val reply = page.page) {
+                    is NotesEntries -> applyEntries(view, reply)
+                    is NotesBooks -> applyBooks(reply)
+                }
+                // Its rows stay until the new list lands.
+                NotesPage.ListGone -> load(view)
+            }
         }
     }
 
-    /** Accepts [requestId] when it is the one request in flight, then runs the next. */
-    private fun accept(requestId: Long, apply: (NotesView) -> Unit) {
-        val job = inFlight ?: return
-        // A reply can come before its own id is noted here; ids only grow, so
-        // anything newer than the last accepted one is this request's.
-        val fresh = if (inFlightId != 0L) requestId == inFlightId else requestId > lastAccepted
-        if (!fresh) return
-        inFlight = null
-        inFlightId = requestId
-        lastAccepted = maxOf(lastAccepted, requestId)
-        if (!job.superseded) {
-            apply(job.view)
-            if (job.replaces) recordSaves(job.view, job.savesBefore)
-        }
-        pump()
-    }
+    private fun NotesUiState.allQuery() =
+        NotesQuery(scope = NotesScope.All, show = show, color = color, text = query, sort = sort)
+
+    private fun ScopedNotes.notesQuery() =
+        NotesQuery(scope = scope, show = show, color = color, text = query, sort = sort)
 
     private fun fail(view: NotesView) {
         _state.update { state ->
@@ -858,15 +788,6 @@ class NotesViewModel(
                 } ?: state
             }
         }
-    }
-
-    private fun onWorkerGone() {
-        val job = inFlight
-        inFlight = null
-        queue.clear()
-        pendingEdits.clear()
-        job?.let { fail(it.view) }
-        failExport()
     }
 
     private fun setLoading(view: NotesView, loading: Boolean) {
@@ -902,74 +823,31 @@ class NotesViewModel(
         _state.update { it.copy(books = it.books.merge(reply)) }
     }
 
-    /** An edit was saved: the shown lists take its replacement (or drop a removal). */
-    private fun onEdited(event: NotesEvent.Edited) {
-        val pending = takePending(event.key, event.id) ?: return
-        val replacement = event.replacement
-        if (replacement == null) {
-            dropEntry(pending)
-            showNotice(NotesNotice(++nextNotice, "notes-entry-removed", undo = pending.undoBookId?.let(::NotesUndo)))
-        } else {
-            replaceEntry(pending, replacement)
-        }
-    }
-
-    /** An edit didn't apply; a Busy book is shown as such and never retried in a loop. */
-    private fun onEditFailed(event: NotesEvent.EditFailed) {
-        val pending = takePending(event.key, event.id) ?: return
-        when (event.failure) {
-            NotesEditFailure.Busy -> showNotice("notes-edit-busy")
-            NotesEditFailure.Missing -> {
-                dropEntry(pending)
-                if (_state.value.entries.loaded) requestEntries()
-                if (_state.value.scoped != null) requestScoped()
-                showNotice("notes-edit-missing")
-            }
-            is NotesEditFailure.Failed -> showNotice("notes-edit-failed")
-        }
-    }
-
-    /** Writes a saved edit onto the entries the lists already show. */
-    private fun replaceEntry(pending: PendingEdit, replacement: String) {
+    /** Writes an edit onto the entries the lists show; those that have it already stay as they are. */
+    private fun applyEdit(edit: MadeEdit) {
         _state.update { state ->
             state.copy(
-                entries = state.entries.withEdit(pending, replacement),
-                scoped = state.scoped?.let { it.copy(entries = it.entries.withEdit(pending, replacement)) },
+                entries = state.entries.withEdit(edit),
+                scoped = state.scoped?.let { it.copy(entries = it.entries.withEdit(edit)) },
             )
         }
     }
 
-    /** Takes a removed entry out of the entries the lists already show. */
-    private fun dropEntry(pending: PendingEdit) {
-        _state.update { state ->
-            state.copy(
-                entries = state.entries.withRemoved(pending),
-                scoped = state.scoped?.let { it.copy(entries = it.entries.withRemoved(pending)) },
-            )
+    private fun NotesEntriesState.withEdit(edit: MadeEdit): NotesEntriesState {
+        val at = entries.indexOfFirst { it.id == edit.id && it.book.key == edit.key }
+        if (at < 0) return this
+        // The total drops with a removed entry; [NotesEntriesState.next] doesn't, as a page comes
+        // from the list as it was made, with the removed record in it.
+        if (edit.replacement == null) {
+            return copy(entries = entries.toMutableList().apply { removeAt(at) }, total = (total - 1).coerceAtLeast(0))
         }
-    }
-
-    private fun NotesEntriesState.withEdit(pending: PendingEdit, replacement: String): NotesEntriesState {
-        val updated = entries.map { entry ->
-            if (entry.id != pending.id || entry.book.key != pending.key) {
-                entry
-            } else {
-                when (val change = pending.change) {
-                    is NotesEdit.Note -> entry.copy(id = replacement, note = change.note)
-                    is NotesEdit.Style -> entry.copy(id = replacement, style = change.style, color = change.color)
-                    NotesEdit.Remove -> entry
-                }
-            }
+        val entry = entries[at].copy(id = edit.replacement)
+        val edited = when (val change = edit.change) {
+            is NotesEdit.Note -> entry.copy(note = change.note)
+            is NotesEdit.Style -> entry.copy(style = change.style ?: entry.style, color = change.color ?: entry.color)
+            NotesEdit.Remove -> entry
         }
-        return if (updated == entries) this else copy(entries = updated)
-    }
-
-    private fun NotesEntriesState.withRemoved(pending: PendingEdit): NotesEntriesState {
-        val updated = entries.filterNot { it.id == pending.id && it.book.key == pending.key }
-        // The total drops with it: a list that lost an entry it showed has no
-        // gap to page for, and a page would come from the list as it was made,
-        // with the removed record in it.
-        return if (updated == entries) this else copy(entries = updated, total = (total - 1).coerceAtLeast(0))
+        return copy(entries = entries.toMutableList().apply { set(at, edited) })
     }
 
     /** The saves counter read before the list was made; a later save makes it stale. */
@@ -983,11 +861,15 @@ class NotesViewModel(
     }
 
     private fun NotesEntriesState.merge(reply: NotesEntries): NotesEntriesState {
-        val merged = if (reply.offset <= entries.size) entries.take(reply.offset) + reply.entries else entries
+        // Apply pending changes only to the incoming page. Earlier pages already have them.
+        var page = NotesEntriesState(entries = reply.entries, total = reply.total)
+        for (edit in readerEdits) page = page.withEdit(edit)
+        val removed = if (reply.offset == 0) 0 else next - entries.size
         return copy(
             list = reply.list,
-            entries = merged,
-            total = reply.total,
+            entries = if (reply.offset == 0) page.entries else entries + page.entries,
+            next = reply.offset + reply.entries.size,
+            total = page.total - removed,
             counts = reply.counts,
             book = reply.book ?: book,
             skipped = reply.skipped,

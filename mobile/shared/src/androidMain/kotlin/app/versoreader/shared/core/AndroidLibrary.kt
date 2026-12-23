@@ -53,17 +53,17 @@ internal class AndroidLibrary(
     val bookActions = AndroidBookActions(dispatcher, { library }) { publish(LibraryEvent.BooksEdited) }
     private val deletes = Operations<LibraryHandle, DeleteResult>(
         dispatcher,
-        { library },
+        { call -> library?.let(call) },
         DeleteResult(errors = listOf("the library stopped before it answered")),
     ) { publish(LibraryEvent.BooksDeleted) }
     private val collectionEdits = Operations<LibraryHandle, CollectionEditResult>(
         dispatcher,
-        { library },
+        { call -> library?.let(call) },
         CollectionEditResult(error = CollectionError.Failed("the library stopped before it answered")),
     ) { publish(LibraryEvent.CollectionsEdited) }
 
-    private val pendingListings = Slots<LibraryQuerySource, LibraryListing>()
-    private val pendingDetails = Slots<DetailsConsumer, BookDetails>()
+    private val pendingListings = Slots<LibraryQuerySource, LibraryListing>(dispatcher)
+    private val pendingDetails = Slots<DetailsConsumer, BookDetails>(dispatcher)
     private val pendingScopeBooks = mutableMapOf<Long, CancellableContinuation<List<BookItem>?>>()
     private val pendingNextBooks = mutableMapOf<Long, CancellableContinuation<NextBook?>>()
     private val pendingCovers = mutableMapOf<Long, CancellableContinuation<ByteArray?>>()
@@ -312,7 +312,7 @@ internal class AndroidLibrary(
     }
 
     override suspend fun libraryListing(query: LibraryQuery, source: LibraryQuerySource): LibraryListing? =
-        latest(pendingListings, source, "request_listing", retry = true) {
+        pendingListings.latest(source, "request_listing", retry = true) {
             library?.requestListing(query.toRust(), source.toRust())
         }
 
@@ -339,35 +339,9 @@ internal class AndroidLibrary(
         }
 
     override suspend fun bookDetails(id: String, consumer: DetailsConsumer): BookDetails? =
-        latest(pendingDetails, consumer, "request_details") {
+        pendingDetails.latest(consumer, "request_details") {
             library?.requestDetails(id, consumer.toRust())
         }
-
-    /**
-     * Sends a query that supersedes [key]'s waiting one; null if it wasn't taken. With [retry], one
-     * lost with the job thread is sent once more.
-     */
-    private suspend fun <K, T : Any> latest(
-        pending: Slots<K, T>,
-        key: K,
-        what: String,
-        retry: Boolean = false,
-        send: () -> ULong?,
-    ): T? = suspendCancellableCoroutine { continuation ->
-        val trySend = {
-            try {
-                send()?.toLong()
-            } catch (t: Throwable) {
-                VersoLog.e("VersoCore", "$what failed: $t")
-                null
-            }
-        }
-        val posted = dispatcher.post {
-            pending.supersede(key)
-            if (continuation.isActive) pending.send(key, continuation, trySend, retry)
-        }
-        if (!posted && continuation.isActive) continuation.resume(null)
-    }
 
     override suspend fun nextBook(bookId: String): NextBook? =
         suspendCancellableCoroutine { continuation ->
@@ -491,60 +465,6 @@ internal class AndroidLibrary(
             ParcelFileDescriptor.adoptFd(fd).close()
         } catch (e: Exception) {
             VersoLog.w("VersoCore", "closing import descriptor $fd failed: $e")
-        }
-    }
-}
-
-/** One waiting query per key: a newer one settles only its own key's older one. */
-private class Slots<K, T : Any> {
-    private class Waiting<T>(
-        val requestId: Long,
-        val continuation: CancellableContinuation<T?>,
-        /** Sends it once more; null when it isn't to be, or was already. */
-        val again: (() -> Long?)?,
-    ) {
-        fun resume(value: T?) {
-            if (continuation.isActive) continuation.resume(value)
-        }
-    }
-
-    private val waiting = mutableMapOf<K, Waiting<T>>()
-
-    fun supersede(key: K) {
-        waiting.remove(key)?.resume(null)
-    }
-
-    /** Waits for the request [send] makes, or answers null when it was refused. */
-    fun send(key: K, continuation: CancellableContinuation<T?>, send: () -> Long?, retry: Boolean) {
-        val requestId = send()
-        if (requestId != null) {
-            waiting[key] = Waiting(requestId, continuation, send.takeIf { retry })
-        } else if (continuation.isActive) {
-            continuation.resume(null)
-        }
-    }
-
-    fun answer(requestId: Long, value: T) {
-        val key = waiting.entries.firstOrNull { it.value.requestId == requestId }?.key ?: return
-        waiting.remove(key)?.resume(value)
-    }
-
-    fun settle() {
-        val all = waiting.values.toList()
-        waiting.clear()
-        all.forEach { it.resume(null) }
-    }
-
-    /** The waiting requests were lost: sends each once more, and settles one lost for the second time. */
-    fun sendAgain() {
-        val all = waiting.toMap()
-        waiting.clear()
-        for ((key, lost) in all) {
-            if (lost.again == null) {
-                lost.resume(null)
-            } else if (lost.continuation.isActive) {
-                send(key, lost.continuation, lost.again, retry = false)
-            }
         }
     }
 }

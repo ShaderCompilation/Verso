@@ -781,8 +781,8 @@ fn export_file_name(title: Option<&str>, format: ExportFormat) -> String {
 pub enum Edit {
     /// None or blank removes the note.
     Note(Option<String>),
-    /// Highlights only.
-    Style(Style, Color),
+    /// Highlights only; None keeps what the record has.
+    Style(Option<Style>, Option<Color>),
     Remove,
 }
 
@@ -820,10 +820,11 @@ pub fn edit(store: &Store, key: &str, id: &str, edit: &Edit, name: Option<Attrib
                 if record.kind != Kind::Highlight {
                     return Ok(Edited::Missing);
                 }
-                if (record.style, record.color) == (*style, *color) {
+                let (style, color) = (style.unwrap_or(record.style), color.unwrap_or(record.color));
+                if (record.style, record.color) == (style, color) {
                     return Ok(Edited::Unchanged);
                 }
-                Some(record.with_style(*style, *color))
+                Some(record.with_style(style, color))
             }
         };
         let replacement = next.as_ref().map(|n| n.id.clone());
@@ -1016,8 +1017,15 @@ mod tests {
         assert_eq!((c.records[0].id.as_str(), c.records[0].note.as_deref()), (id.as_str(), Some("thoughts")));
         assert_eq!(c.manifest.book.as_ref().map(|b| b.title.as_str()), Some("Old name"), "the kept name stays");
         assert_eq!(edit(&store, "book", &id, &note, None)?, Edited::Unchanged);
+        let (style, color) = (c.records[0].style, Color::Blue);
+        let Edited::Saved(Some(id)) = edit(&store, "book", &id, &Edit::Style(None, Some(color)), None)? else {
+            panic!("not saved")
+        };
+        let c = Collection::load(&store, "book")?;
+        let restyled = &c.records[0];
+        assert_eq!((restyled.note.as_deref(), restyled.style, restyled.color), (Some("thoughts"), style, color));
         assert_eq!(edit(&store, "book", "quote", &note, None)?, Edited::Missing, "replaced since");
-        assert_eq!(edit(&store, "book", "mark", &Edit::Style(Style::Underline, Color::Blue), None)?, Edited::Missing);
+        assert_eq!(edit(&store, "book", "mark", &Edit::Style(Some(Style::Underline), None), None)?, Edited::Missing);
         assert_eq!(edit(&store, "book", "mark", &Edit::Remove, name())?, Edited::Saved(None));
         let c = Collection::load(&store, "book")?;
         assert_eq!((c.records.len(), c.manifest.book.unwrap().title.as_str()), (1, "New name"));

@@ -13,9 +13,10 @@ import app.versoreader.shared.core.NotesBooks
 import app.versoreader.shared.core.NotesCounts
 import app.versoreader.shared.core.NotesEntries
 import app.versoreader.shared.core.NotesEditFailure
-import app.versoreader.shared.core.NotesEvent
+import app.versoreader.shared.core.NotesEditResult
 import app.versoreader.shared.core.NotesExport
 import app.versoreader.shared.core.NotesExportFormat
+import app.versoreader.shared.core.NotesPage
 import app.versoreader.shared.core.NotesScope
 import app.versoreader.shared.core.NotesShow
 import app.versoreader.shared.core.NotesSort
@@ -101,62 +102,34 @@ class NotesViewModelTest {
     private fun viewModel(core: FakeVersoCore) = NotesViewModel(core, sharing, fileSaver)
 
     @Test
-    fun staleRepliesAreDroppedWhileTheNewestQueryRuns() = runTest(dispatcher) {
-        val core = FakeVersoCore()
-        val viewModel = viewModel(core)
-        viewModel.onShown()
-        advanceUntilIdle()
-        assertEquals(1, core.notes.entriesRequests.size)
-
-        core.notes.events.emit(NotesEvent.Entries(1, entries(list = 1, total = 2, items = listOf(entry("one"), entry("two")))))
-        advanceUntilIdle()
-        assertEquals(listOf("one", "two"), viewModel.state.value.entries.entries.map { it.id })
-
-        viewModel.setShow(NotesShow.Bookmarks)
-        advanceUntilIdle()
-        assertEquals(2, core.notes.entriesRequests.size)
-
-        // The replaced list's reply, and one never asked for, change nothing.
-        core.notes.events.emit(NotesEvent.Entries(1, entries(list = 9, total = 1, items = listOf(entry("stale")))))
-        core.notes.events.emit(NotesEvent.Entries(99, entries(list = 9, total = 1, items = listOf(entry("unknown")))))
-        advanceUntilIdle()
-        assertEquals(listOf("one", "two"), viewModel.state.value.entries.entries.map { it.id })
-
-        core.notes.events.emit(NotesEvent.Entries(2, entries(list = 2, total = 1, items = listOf(entry("bookmark")))))
-        advanceUntilIdle()
-        assertEquals(listOf("bookmark"), viewModel.state.value.entries.entries.map { it.id })
-        assertEquals(2L, viewModel.state.value.entries.list)
-        viewModel.viewModelScope.cancel()
-    }
-
-    @Test
     fun aChangedFilterCoalescesBehindTheReplyAndOnlyTheNewestListShows() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = viewModel(core)
         viewModel.onShown()
         advanceUntilIdle()
-        core.notes.events.emit(NotesEvent.Entries(1, entries(list = 1, total = 2, items = listOf(entry("one"), entry("two")))))
+        core.notes.answer(1, entries(list = 1, total = 2, items = listOf(entry("one"), entry("two"))))
         advanceUntilIdle()
 
-        // Four changes in a row: one query goes out, the rest wait as one.
+        // A query is out when three more changes come in a row: they send one between them.
         viewModel.setShow(NotesShow.Highlights)
+        advanceUntilIdle()
         viewModel.setColor(HighlightColor.Blue)
         viewModel.setSort(NotesSort.Oldest)
         viewModel.setQuery("sea")
         advanceUntilIdle()
-        assertEquals(2, core.notes.entriesRequests.size)
-
-        // The superseded first query's reply is dropped, and the newest filters run.
-        core.notes.events.emit(NotesEvent.Entries(2, entries(list = 2, total = 2, items = listOf(entry("old")))))
-        advanceUntilIdle()
         assertEquals(3, core.notes.entriesRequests.size)
+
+        // The replaced query's list never shows.
+        core.notes.answer(2, entries(list = 2, total = 2, items = listOf(entry("old"))))
+        advanceUntilIdle()
+        assertEquals(listOf("one", "two"), viewModel.state.value.entries.entries.map { it.id })
         val sent = core.notes.entriesRequests.last()
         assertEquals(NotesShow.Highlights, sent.show)
         assertEquals(HighlightColor.Blue, sent.color)
         assertEquals(NotesSort.Oldest, sent.sort)
         assertEquals("sea", sent.text)
 
-        core.notes.events.emit(NotesEvent.Entries(3, entries(list = 3, total = 1, items = listOf(entry("sea")))))
+        core.notes.answer(3, entries(list = 3, total = 1, items = listOf(entry("sea"))))
         advanceUntilIdle()
         assertEquals(listOf("sea"), viewModel.state.value.entries.entries.map { it.id })
         viewModel.viewModelScope.cancel()
@@ -168,7 +141,7 @@ class NotesViewModelTest {
         val viewModel = viewModel(core)
         viewModel.onShown()
         advanceUntilIdle()
-        core.notes.events.emit(NotesEvent.Entries(1, entries(list = 5, total = 3, items = listOf(entry("a"), entry("b")))))
+        core.notes.answer(1, entries(list = 5, total = 3, items = listOf(entry("a"), entry("b"))))
         advanceUntilIdle()
         assertEquals(true, viewModel.state.value.entries.hasMore)
 
@@ -176,7 +149,7 @@ class NotesViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf(Triple(5L, 2, NOTES_PAGE)), core.notes.entriesPageRequests)
 
-        core.notes.events.emit(NotesEvent.Entries(2, entries(list = 5, offset = 2, total = 3, items = listOf(entry("c")))))
+        core.notes.answer(2, NotesPage.Loaded(entries(list = 5, offset = 2, total = 3, items = listOf(entry("c")))))
         advanceUntilIdle()
         assertEquals(listOf("a", "b", "c"), viewModel.state.value.entries.entries.map { it.id })
         assertEquals(false, viewModel.state.value.entries.hasMore)
@@ -189,17 +162,17 @@ class NotesViewModelTest {
         val viewModel = viewModel(core)
         viewModel.onShown()
         advanceUntilIdle()
-        core.notes.events.emit(NotesEvent.Entries(1, entries(list = 5, total = 2, items = listOf(entry("a")))))
+        core.notes.answer(1, entries(list = 5, total = 2, items = listOf(entry("a"))))
         advanceUntilIdle()
 
         viewModel.loadMoreEntries()
         advanceUntilIdle()
-        core.notes.events.emit(NotesEvent.ListGone(2))
+        core.notes.answer(2, NotesPage.ListGone)
         advanceUntilIdle()
         assertEquals(2, core.notes.entriesRequests.size)
         assertEquals(listOf("a"), viewModel.state.value.entries.entries.map { it.id })
 
-        core.notes.events.emit(NotesEvent.Entries(3, entries(list = 6, total = 2, items = listOf(entry("a")))))
+        core.notes.answer(3, entries(list = 6, total = 2, items = listOf(entry("a"))))
         advanceUntilIdle()
         viewModel.loadMoreEntries()
         advanceUntilIdle()
@@ -213,21 +186,21 @@ class NotesViewModelTest {
         val viewModel = viewModel(core)
         viewModel.onShown()
         advanceUntilIdle()
-        core.notes.events.emit(NotesEvent.Entries(1, entries(list = 1, total = 2, items = listOf(entry("one"), entry("two")))))
+        core.notes.answer(1, entries(list = 1, total = 2, items = listOf(entry("one"), entry("two"))))
         advanceUntilIdle()
         viewModel.rememberPosition("notes:all", NotesPosition(7, 12))
 
         viewModel.setShow(NotesShow.Highlights)
         advanceUntilIdle()
-        core.notes.events.emit(NotesEvent.Entries(2, entries(list = 2, total = 1, items = listOf(entry("one")))))
+        core.notes.answer(2, entries(list = 2, total = 1, items = listOf(entry("one"))))
         advanceUntilIdle()
         viewModel.setColor(HighlightColor.Blue)
         advanceUntilIdle()
-        core.notes.events.emit(NotesEvent.Entries(3, entries(list = 3, total = 1, items = listOf(entry("one")))))
+        core.notes.answer(3, entries(list = 3, total = 1, items = listOf(entry("one"))))
         advanceUntilIdle()
         viewModel.setQuery("sea")
         advanceUntilIdle()
-        core.notes.events.emit(NotesEvent.Entries(4, entries(list = 4, total = 1, items = listOf(entry("one")))))
+        core.notes.answer(4, entries(list = 4, total = 1, items = listOf(entry("one"))))
         advanceUntilIdle()
 
         // The scoped view opens unfiltered, in book order, named by the row that opened it.
@@ -238,9 +211,7 @@ class NotesViewModelTest {
         assertEquals(NotesShow.All, scopedRequest.show)
         assertEquals(null, scopedRequest.color)
         assertEquals(NotesSort.BookOrder, scopedRequest.sort)
-        core.notes.events.emit(
-            NotesEvent.Entries(5, entries(list = 5, total = 1, items = listOf(entry("scoped", waves)), book = waves)),
-        )
+        core.notes.answer(5, entries(list = 5, total = 1, items = listOf(entry("scoped", waves)), book = waves))
         advanceUntilIdle()
         assertEquals(waves, viewModel.state.value.scoped?.book)
 
@@ -264,7 +235,7 @@ class NotesViewModelTest {
         viewModel.onShown()
         advanceUntilIdle()
         assertEquals(1, core.notes.entriesRequests.size)
-        core.notes.events.emit(NotesEvent.Entries(1, entries(list = 1, total = 1, items = listOf(entry("one")))))
+        core.notes.answer(1, entries(list = 1, total = 1, items = listOf(entry("one"))))
         advanceUntilIdle()
 
         // Nothing was saved since the list: showing it again asks for nothing.
@@ -289,18 +260,18 @@ class NotesViewModelTest {
         assertEquals(listOf("" to NotesBookSort.Recent), core.notes.booksRequests)
 
         val dune = NotesBook(key = "dune", bookId = null, available = false, title = "Dune", authors = "Frank Herbert")
-        core.notes.events.emit(
-            NotesEvent.Books(
-                1,
-                books(
-                    list = 3,
-                    lines = listOf(line(waves, 2, 1, 0), line(dune, 1, 1, 1)),
-                ),
-            ),
-        )
+        core.notes.answer(1, books(list = 3, lines = listOf(line(waves, 2, 1, 0), line(dune, 1, 1, 1))))
         advanceUntilIdle()
         assertEquals(listOf("waves", "dune"), viewModel.state.value.books.lines.map { it.book.key })
         assertEquals(true, viewModel.state.value.books.lines[1].book.removed)
+
+        viewModel.setTab(NotesTab.All)
+        viewModel.setQuery("waves")
+        advanceUntilIdle()
+        viewModel.setTab(NotesTab.Books)
+        viewModel.onShown()
+        advanceUntilIdle()
+        assertEquals("waves", core.notes.booksRequests.last().first)
 
         viewModel.setBooksSort(NotesBookSort.Title)
         advanceUntilIdle()
@@ -315,23 +286,14 @@ class NotesViewModelTest {
         val viewModel = viewModel(core)
         viewModel.openScoped(NotesScope.LibraryBook("w1"))
         advanceUntilIdle()
-        core.notes.events.emit(
-            NotesEvent.Entries(1, entries(list = 1, total = 2, items = listOf(entry("one"), entry("two")), book = waves)),
-        )
+        core.notes.answer(1, entries(list = 1, total = 2, items = listOf(entry("one"), entry("two")), book = waves))
         advanceUntilIdle()
 
         viewModel.scopedSetShow(NotesShow.Highlights)
         viewModel.scopedSetColor(HighlightColor.Blue)
         viewModel.scopedSetQuery("sea")
         advanceUntilIdle()
-        // The four changes coalesce into one query; its reply is the second.
-        core.notes.events.emit(
-            NotesEvent.Entries(2, entries(list = 2, total = 1, items = listOf(entry("one")), book = waves)),
-        )
-        advanceUntilIdle()
-        core.notes.events.emit(
-            NotesEvent.Entries(3, entries(list = 3, total = 1, items = listOf(entry("sea")), book = waves)),
-        )
+        core.notes.answer(2, entries(list = 2, total = 1, items = listOf(entry("sea")), book = waves))
         advanceUntilIdle()
         assertEquals(true, viewModel.state.value.scoped?.onTop)
 
@@ -365,31 +327,111 @@ class NotesViewModelTest {
         val viewModel = viewModel(core)
         viewModel.onShown()
         advanceUntilIdle()
-        core.notes.events.emit(NotesEvent.Entries(1, entries(list = 1, total = 1, items = listOf(entry("one")))))
+        core.notes.answer(1, entries(list = 1, total = 1, items = listOf(entry("one"))))
         advanceUntilIdle()
 
         viewModel.setNote(viewModel.state.value.entries.entries.single(), "a thought")
         advanceUntilIdle()
         assertEquals(listOf<Triple<String, String, String?>>(Triple("waves", "one", "a thought")), core.notes.noteChanges)
-        core.notes.events.emit(NotesEvent.Edited(requestId = 1, key = "waves", id = "one", replacement = "one-2"))
+        core.notes.answer(2, NotesEditResult.Edited("one", "one-2", saved = true))
         advanceUntilIdle()
         val edited = viewModel.state.value.entries.entries.single()
         assertEquals("one-2", edited.id)
+        assertEquals(entry("one").rowKey, edited.rowKey)
+        assertTrue(entry("one", waves.copy(key = "another")).rowKey != edited.rowKey)
+        val full = "a".repeat(core.notes.noteLimit - 1) + "🌊"
+        assertEquals(full, viewModel.capNote(full + "x"))
         assertEquals("a thought", edited.note)
 
-        // A restyle answered Busy is shown once; the list keeps its style.
-        viewModel.setStyle(edited, HighlightStyle.Underline, HighlightColor.Green)
+        // Two quick edits from the same row each change their own field, also back to what the row
+        // still shows.
+        viewModel.setStyle(edited, null, HighlightColor.Blue)
+        viewModel.setNote(edited, "a thought")
         advanceUntilIdle()
-        assertEquals(1, core.notes.styleChanges.size)
-        core.notes.events.emit(
-            NotesEvent.EditFailed(requestId = 2, key = "waves", id = "one-2", failure = NotesEditFailure.Busy),
-        )
+        assertEquals(2, core.notes.noteChanges.size)
+        core.notes.answer(3, NotesEditResult.Edited("one-2", "one-3", saved = true))
+        core.notes.answer(4, NotesEditResult.Edited("one-3", "one-4", saved = true))
+        advanceUntilIdle()
+        val recoloured = viewModel.state.value.entries.entries.single()
+        assertEquals(edited.copy(id = "one-4", color = HighlightColor.Blue), recoloured)
+
+        // A restyle answered Busy is shown once; the list keeps its style.
+        viewModel.setStyle(recoloured, HighlightStyle.Underline, null)
+        advanceUntilIdle()
+        assertEquals(2, core.notes.styleChanges.size)
+        core.notes.answer(5, NotesEditResult.Failed(NotesEditFailure.Busy))
         advanceUntilIdle()
         assertEquals("notes-edit-busy", viewModel.state.value.notice?.messageId)
-        assertEquals(1, core.notes.styleChanges.size, "a Busy answer is never retried")
+        assertEquals(2, core.notes.styleChanges.size, "a Busy answer is never retried")
         assertEquals(HighlightStyle.Highlight, viewModel.state.value.entries.entries.single().style)
         viewModel.noticeShown(viewModel.state.value.notice!!.id)
         assertNull(viewModel.state.value.notice)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aListReadBeforeTheOpenReaderSavedKeepsItsEdits() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        core.reader.value = FakeReaderSession(bookId = "w1")
+        val viewModel = viewModel(core)
+        viewModel.onShown()
+        advanceUntilIdle()
+        val asSaved = entries(list = 1, total = 2, items = listOf(entry("one"), entry("two")))
+        core.notes.answer(1, asSaved)
+        advanceUntilIdle()
+        viewModel.setNote(viewModel.state.value.entries.entries[0], "a thought")
+        viewModel.remove(viewModel.state.value.entries.entries[1])
+        advanceUntilIdle()
+        core.notes.answer(2, NotesEditResult.Edited("one", "one-2", saved = false))
+        core.notes.answer(3, NotesEditResult.Edited("two", null, saved = false))
+        advanceUntilIdle()
+
+        viewModel.setSort(NotesSort.Oldest)
+        advanceUntilIdle()
+        core.notes.answer(4, asSaved)
+        advanceUntilIdle()
+        val shown = viewModel.state.value.entries
+        assertEquals(listOf("one-2" to "a thought"), shown.entries.map { it.id to it.note })
+        assertEquals(1, shown.total)
+
+        // Once the reader has closed, the files hold whatever it could save.
+        core.reader.value = null
+        advanceUntilIdle()
+        viewModel.onShown()
+        advanceUntilIdle()
+        core.notes.answer(5, asSaved)
+        advanceUntilIdle()
+        assertEquals(listOf("one", "two"), viewModel.state.value.entries.entries.map { it.id })
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aLostEditAndOneFromAnEarlierScreenAreReportedAndReadAgain() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = viewModel(core)
+        viewModel.onShown()
+        advanceUntilIdle()
+        val made = entries(list = 1, total = 1, items = listOf(entry("one")))
+        core.notes.answer(1, made)
+        advanceUntilIdle()
+
+        // It may be saved all the same: only the files know.
+        viewModel.setNote(viewModel.state.value.entries.entries.single(), "a thought")
+        advanceUntilIdle()
+        core.notes.answer(2, NotesEditResult.Failed(NotesEditFailure.Lost))
+        advanceUntilIdle()
+        assertEquals("notes-edit-failed", viewModel.state.value.notice?.messageId)
+        assertEquals(2, core.notes.entriesRequests.size)
+        core.notes.answer(3, made)
+        viewModel.noticeShown(viewModel.state.value.notice!!.id)
+
+        core.notes.lateEdits.emit(NotesEditResult.Edited("one", "one-2", saved = true))
+        advanceUntilIdle()
+        assertEquals(3, core.notes.entriesRequests.size)
+        assertNull(viewModel.state.value.notice)
+        core.notes.lateEdits.emit(NotesEditResult.Failed(NotesEditFailure.Failed("full")))
+        advanceUntilIdle()
+        assertEquals("notes-edit-failed", viewModel.state.value.notice?.messageId)
         viewModel.viewModelScope.cancel()
     }
 
@@ -404,15 +446,13 @@ class NotesViewModelTest {
         val bookmark = entry("bm").copy(kind = AnnotationKind.Bookmark)
         val other = entry("dune-bm", book = NotesBook("dune", "d2", true, "Dune", "Frank Herbert"))
             .copy(kind = AnnotationKind.Bookmark)
-        core.notes.events.emit(
-            NotesEvent.Entries(1, entries(list = 1, total = 2, items = listOf(bookmark, other), book = waves)),
-        )
+        core.notes.answer(1, entries(list = 1, total = 2, items = listOf(bookmark, other), book = waves))
         advanceUntilIdle()
 
         viewModel.remove(viewModel.state.value.scoped!!.entries.entries.first { it.id == "bm" })
         advanceUntilIdle()
         assertEquals(listOf("waves" to "bm"), core.notes.removals)
-        core.notes.events.emit(NotesEvent.Edited(requestId = 2, key = "waves", id = "bm", replacement = null))
+        core.notes.answer(2, NotesEditResult.Edited("bm", null, saved = false))
         advanceUntilIdle()
         assertEquals(listOf("dune-bm"), viewModel.state.value.scoped!!.entries.entries.map { it.id })
         val notice = viewModel.state.value.notice!!
@@ -429,42 +469,42 @@ class NotesViewModelTest {
         assertEquals(requests + 1, core.notes.entriesRequests.size, "the restored entry is asked for again")
         // The fake's edit requests share its counter: 1 was the scoped load,
         // 2 the removal, so the list asked for after the save is 3.
-        core.notes.events.emit(
-            NotesEvent.Entries(3, entries(list = 2, total = 2, items = listOf(bookmark, other), book = waves)),
-        )
+        core.notes.answer(3, entries(list = 2, total = 2, items = listOf(bookmark, other), book = waves))
         advanceUntilIdle()
         assertEquals(listOf("bm", "dune-bm"), viewModel.state.value.scoped!!.entries.entries.map { it.id })
 
         // A closed book's entry can't be put back, so its notice has no Undo.
         viewModel.remove(viewModel.state.value.scoped!!.entries.entries.first { it.id == "dune-bm" })
         advanceUntilIdle()
-        core.notes.events.emit(NotesEvent.Edited(requestId = 3, key = "dune", id = "dune-bm", replacement = null))
+        core.notes.answer(4, NotesEditResult.Edited("dune-bm", null, saved = true))
         advanceUntilIdle()
         assertNull(viewModel.state.value.notice!!.undo)
         viewModel.viewModelScope.cancel()
     }
 
     @Test
-    fun aRemovedEntryLeavesNoGapToPageFor() = runTest(dispatcher) {
+    fun theNextPageGoesOnFromTheListAsItWasMadeAfterARemoval() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = viewModel(core)
         viewModel.onShown()
         advanceUntilIdle()
-        core.notes.events.emit(
-            NotesEvent.Entries(1, entries(list = 1, total = 3, items = listOf(entry("a"), entry("b"), entry("c")))),
-        )
+        core.notes.answer(1, entries(list = 1, total = 5, items = listOf(entry("a"), entry("b"), entry("c"))))
         advanceUntilIdle()
-        assertEquals(false, viewModel.state.value.entries.hasMore)
 
         viewModel.remove(viewModel.state.value.entries.entries.first { it.id == "b" })
         advanceUntilIdle()
-        core.notes.events.emit(NotesEvent.Edited(requestId = 2, key = "waves", id = "b", replacement = null))
+        core.notes.answer(2, NotesEditResult.Edited("b", null, saved = true))
         advanceUntilIdle()
+        assertEquals(4, viewModel.state.value.entries.total)
 
-        assertEquals(listOf("a", "c"), viewModel.state.value.entries.entries.map { it.id })
-        // The list lost an entry it showed: paging for the count it was made
-        // with would ask that list for the gap the removal left and get the
-        // removed record back out of it.
+        // That list still has the removed entry, so its fourth is the next one.
+        viewModel.loadMoreEntries()
+        advanceUntilIdle()
+        assertEquals(listOf(Triple(1L, 3, NOTES_PAGE)), core.notes.entriesPageRequests)
+        val rest = entries(list = 1, offset = 3, total = 5, items = listOf(entry("d"), entry("e")))
+        core.notes.answer(3, NotesPage.Loaded(rest))
+        advanceUntilIdle()
+        assertEquals(listOf("a", "c", "d", "e"), viewModel.state.value.entries.entries.map { it.id })
         assertEquals(false, viewModel.state.value.entries.hasMore)
         viewModel.viewModelScope.cancel()
     }
@@ -479,9 +519,7 @@ class NotesViewModelTest {
         viewModel.onShown()
         advanceUntilIdle()
         val dune = NotesBook(key = "dune", bookId = "d2", available = true, title = "Dune", authors = "Frank Herbert")
-        core.notes.events.emit(
-            NotesEvent.Entries(1, entries(list = 1, total = 2, items = listOf(entry("one"), entry("two", dune)))),
-        )
+        core.notes.answer(1, entries(list = 1, total = 2, items = listOf(entry("one"), entry("two", dune))))
         advanceUntilIdle()
         assertEquals(listOf("/p[1]"), session.pageLabelRequests.last())
         assertEquals("12", viewModel.state.value.entries.entries[0].pageLabel)
@@ -509,25 +547,17 @@ class NotesViewModelTest {
         truncated: Boolean = false,
     ) = NotesExport(fileName = fileName, text = text, total = total, included = included, truncated = truncated)
 
-    /** The reply event for the export request [core] recorded last. */
-    private fun reply(core: FakeVersoCore, requestId: Long, fileName: String, text: String) = NotesEvent.Exported(
-        requestId = requestId,
-        query = core.notes.exportRequests.last().first,
-        format = core.notes.exportRequests.last().second,
-        export = exported(fileName, text),
-    )
-
     @Test
     fun theExportPreviewUsesTheShownFiltersAndAFormatSwitchRebuildsIt() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = viewModel(core)
         viewModel.onShown()
         advanceUntilIdle()
-        core.notes.events.emit(NotesEvent.Entries(1, entries(list = 1, total = 2, items = listOf(entry("one"), entry("two")))))
+        core.notes.answer(1, entries(list = 1, total = 2, items = listOf(entry("one"), entry("two"))))
         advanceUntilIdle()
         viewModel.setShow(NotesShow.Bookmarks)
         advanceUntilIdle()
-        core.notes.events.emit(NotesEvent.Entries(2, entries(list = 2, total = 1, items = listOf(entry("mark")))))
+        core.notes.answer(2, entries(list = 2, total = 1, items = listOf(entry("mark"))))
         advanceUntilIdle()
 
         viewModel.openExport()
@@ -538,7 +568,7 @@ class NotesViewModelTest {
         assertEquals(NotesExportFormat.Markdown, format)
         assertTrue(viewModel.state.value.export.open)
 
-        core.notes.events.emit(reply(core, 3, "Verso Notes.md", "# Verso Notes\n"))
+        core.notes.answer(3, exported("Verso Notes.md", "# Verso Notes\n"))
         advanceUntilIdle()
         assertEquals("# Verso Notes\n", viewModel.state.value.export.export.text)
         assertEquals("Verso Notes.md", viewModel.state.value.export.export.fileName)
@@ -546,14 +576,16 @@ class NotesViewModelTest {
         viewModel.setExportFormat(NotesExportFormat.Text)
         advanceUntilIdle()
         assertEquals(NotesExportFormat.Text, core.notes.exportRequests.last().second)
-        core.notes.events.emit(reply(core, 4, "Verso Notes.txt", "Dune · Chapter\nquote"))
+        core.notes.answer(4, exported("Verso Notes.txt", "Dune · Chapter\nquote"))
         advanceUntilIdle()
         assertEquals("Dune · Chapter\nquote", viewModel.state.value.export.export.text)
         assertEquals(NotesExportFormat.Text, viewModel.state.value.export.format)
 
         // Closing drops it; a late reply doesn't bring it back.
+        viewModel.setExportFormat(NotesExportFormat.Markdown)
+        advanceUntilIdle()
         viewModel.closeExport()
-        core.notes.events.emit(reply(core, 5, "late.md", "late"))
+        core.notes.answer(5, exported("late.md", "late"))
         advanceUntilIdle()
         assertFalse(viewModel.state.value.export.open)
         assertEquals("", viewModel.state.value.export.export.text)
@@ -566,29 +598,24 @@ class NotesViewModelTest {
         val viewModel = viewModel(core)
         viewModel.onShown()
         advanceUntilIdle()
-        core.notes.events.emit(NotesEvent.Entries(1, entries(list = 1, total = 1, items = listOf(entry("one")))))
+        core.notes.answer(1, entries(list = 1, total = 1, items = listOf(entry("one"))))
         advanceUntilIdle()
 
         viewModel.openExport()
         advanceUntilIdle()
-        val (query, _) = core.notes.exportRequests.last()
 
         // Switching the format starts a new request; the Markdown reply,
         // already on its way, arrives before the Text one.
         viewModel.setExportFormat(NotesExportFormat.Text)
         advanceUntilIdle()
         assertEquals(NotesExportFormat.Text, core.notes.exportRequests.last().second)
-        core.notes.events.emit(
-            NotesEvent.Exported(2, query, NotesExportFormat.Markdown, exported("Verso Notes.md", "# Verso Notes")),
-        )
+        core.notes.answer(2, exported("Verso Notes.md", "# Verso Notes"))
         advanceUntilIdle()
         assertEquals("", viewModel.state.value.export.export.text, "the Markdown reply stays out")
         assertTrue(viewModel.state.value.export.loading)
 
         // The Text reply for the same query is the one shown.
-        core.notes.events.emit(
-            NotesEvent.Exported(3, query, NotesExportFormat.Text, exported("Verso Notes.txt", "plain")),
-        )
+        core.notes.answer(3, exported("Verso Notes.txt", "plain"))
         advanceUntilIdle()
         assertEquals("plain", viewModel.state.value.export.export.text)
         assertEquals("Verso Notes.txt", viewModel.state.value.export.export.fileName)
@@ -596,32 +623,12 @@ class NotesViewModelTest {
     }
 
     @Test
-    fun anExportReplyLandingBeforeItsIdIsNotedStillShows() = runTest(dispatcher) {
-        val core = FakeVersoCore()
-        val viewModel = viewModel(core)
-        viewModel.onShown()
-        advanceUntilIdle()
-        core.notes.events.emit(NotesEvent.Entries(1, entries(list = 1, total = 1, items = listOf(entry("one")))))
-        advanceUntilIdle()
-
-        viewModel.openExport()
-        // The bridge can drain the reply before the request comes back.
-        val query = viewModel.state.value.export.query!!
-        core.notes.events.emit(
-            NotesEvent.Exported(2, query, NotesExportFormat.Markdown, exported("Verso Notes.md", "# Verso Notes")),
-        )
-        advanceUntilIdle()
-        assertEquals("# Verso Notes", viewModel.state.value.export.export.text)
-        assertEquals(1, core.notes.exportRequests.size)
-        viewModel.viewModelScope.cancel()
-    }
-
-    @Test
     fun aFailedExportBuildShowsInThePreview() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        core.notes.exportFails = true
         val viewModel = viewModel(core)
         viewModel.openExport()
+        advanceUntilIdle()
+        core.notes.answer(1, null)
         advanceUntilIdle()
         assertTrue(viewModel.state.value.export.open)
         assertTrue(viewModel.state.value.export.failed)
@@ -633,14 +640,10 @@ class NotesViewModelTest {
     fun saveShareAndCopyUseTheExportAndReportItsOutcome() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = viewModel(core)
-        // Let the event collector subscribe before the first reply.
-        advanceUntilIdle()
-        suspend fun openAndReply(id: Long) {
+        fun openAndReply(id: Int) {
             viewModel.openExport()
-            val query = viewModel.state.value.export.query!!
-            core.notes.events.emit(
-                NotesEvent.Exported(id, query, NotesExportFormat.Markdown, exported("Война и мир.md", "# Война и мир")),
-            )
+            advanceUntilIdle()
+            core.notes.answer(id, exported("Война и мир.md", "# Война и мир"))
         }
 
         openAndReply(1)
@@ -683,6 +686,11 @@ class NotesViewModelTest {
         viewModel.exportSave()
         advanceUntilIdle()
         assertEquals("notes-export-failed", viewModel.state.value.notice?.messageId)
+
+        // A file chosen after Android had stopped the app got nothing.
+        fileSaver.lost.send(Unit)
+        advanceUntilIdle()
+        assertEquals("notes-export-lost", viewModel.state.value.notice?.messageId)
         viewModel.viewModelScope.cancel()
     }
 
@@ -691,12 +699,10 @@ class NotesViewModelTest {
         val core = FakeVersoCore()
         val viewModel = viewModel(core)
         advanceUntilIdle()
-        suspend fun openAndReply(id: Long, text: String) {
+        fun openAndReply(id: Int, text: String) {
             viewModel.openExport()
-            val query = viewModel.state.value.export.query!!
-            core.notes.events.emit(
-                NotesEvent.Exported(id, query, NotesExportFormat.Markdown, exported("Verso Notes.md", text)),
-            )
+            advanceUntilIdle()
+            core.notes.answer(id, exported("Verso Notes.md", text))
         }
 
         // Over 100 KiB: the share goes as a cache file, not an Intent extra.

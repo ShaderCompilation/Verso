@@ -147,10 +147,12 @@ fn replaced_queries_never_arrive_and_pages_of_replaced_lists_say_so() {
     let events = wait(&notes, |e| matches!(e, NotesEvent::Entries { request_id, .. } if *request_id == fresh));
     assert!(events.contains(&NotesEvent::ListGone { request_id: stale }));
 
-    // One book's list leaves the list of every book in place.
+    // One book's query leaves the answer and the list of every book in place.
+    let every = notes.entries(all(NotesSort::Newest), 1).unwrap();
     let scope = NotesScope::Book { key: "gone".into() };
     let request = notes.entries(NotesQuery { scope, ..all(NotesSort::BookOrder) }, 1).unwrap();
-    let scoped = entries_of(&wait(&notes, |_| true), request);
+    let events = wait(&notes, |e| matches!(e, NotesEvent::Entries { request_id, .. } if *request_id == request));
+    let (current, scoped) = (entries_of(&events, every), entries_of(&events, request));
     for list in [current.list, scoped.list] {
         let request = notes.entries_page(list, 1, 1).unwrap();
         assert_eq!(entries_of(&wait(&notes, |_| true), request).list, list);
@@ -200,18 +202,6 @@ fn an_export_walks_the_query_bounded_and_replaced_exports_never_arrive() {
     };
     let request = notes.export(scoped.clone(), NotesExportFormat::Markdown).unwrap();
     let events = wait(&notes, |e| matches!(e, NotesEvent::Exported { request_id, .. } if *request_id == request));
-    // The reply carries the query and format it was built for, so the
-    // preview can take only the reply for its current selection.
-    let (reply_query, reply_format) = events
-        .iter()
-        .find_map(|e| match e {
-            NotesEvent::Exported { request_id, query, format, .. } if *request_id == request => {
-                Some((query.clone(), *format))
-            }
-            _ => None,
-        })
-        .expect("the request's export");
-    assert_eq!((reply_query, reply_format), (scoped.clone(), NotesExportFormat::Markdown));
     let export = export_of(&events, request);
     assert_eq!(export.file_name, "Dune.md");
     assert_eq!((export.total, export.included, export.truncated), (2, 2, false));
