@@ -54,7 +54,7 @@ don't link paths inside it from public files.
 | `cargo kindle-build` | Release build for the Kindle (armv7, cargo-zigbuild) |
 | `cargo kobo-build` | Release build for the Kobo (in progress; output in `target/…/kobo/`) |
 | `scripts/android-dev.sh build\|install\|run\|capture` | Android app on a device or emulator: Gradle debug build (Rust via cargo-ndk + UniFFI bindings), install, run and screenshot; `build` and `install` take `--optimized` for a build to measure speed with |
-| `scripts/android-deploy.sh` | Build the optimized (production, debug-signed) Android app, install it on the phone and launch it |
+| `scripts/android-deploy.sh` | Build the optimized (release code, debug-signed) Android app for the phone's ABI with the quick `mobile-dev` native profile, install it and launch it; `--full` builds the native code as a release does, for measuring speed |
 | `scripts/check-core-android.sh` | Builds the native libraries and `verso-core` for Android, and links the native archives whole into one shared library (needs the NDK) |
 | `scripts/check-core-edges.sh` | Fails when `verso-core` uses an app module or a Kindle message ID, or a normal build enables `test-support` |
 | `scripts/deploy.sh [--no-run]` | Build, install on the Kindle, run through the launcher, stream the log |

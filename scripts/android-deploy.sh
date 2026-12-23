@@ -1,31 +1,35 @@
 #!/usr/bin/env bash
-# Builds Verso's production Android app and installs it on your phone.
+# Builds Verso's optimized Android app and installs it on your phone.
 #
-#   scripts/android-deploy.sh [--no-build] [--no-launch] [--serial <serial>]
+#   scripts/android-deploy.sh [--full] [--no-build] [--no-launch] [--serial <serial>]
 #
 # The app is the `optimized` build type: release code, not debuggable, signed
 # with the debug key, so it installs over the debug app and keeps its data.
-# By default it builds that APK, installs it and launches it.
+# By default it builds that APK, installs it and launches it. The native code
+# is built only for the device's ABI and with the quick mobile-dev profile.
 #
 # Options:
+#   --full             build the native code exactly as a release does (slow);
+#                      use it to measure speed
 #   --no-build         install the last built APK instead of building it
 #   --no-launch        install only; don't start the app
 #   --serial <serial>  install on this device (default: the one phone
 #                      attached; same as setting ANDROID_SERIAL)
 #
 # Needs adb; a build also needs the Android SDK, the NDK and cargo-ndk.
-# The build itself is scripts/android-dev.sh build --optimized.
+# The build itself is scripts/android-dev.sh build --optimized --fast.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEV="$ROOT/scripts/android-dev.sh"
 
 BUILD=1
+FULL=0
 LAUNCH=1
 SERIAL="${ANDROID_SERIAL:-}"
 
 usage() {
-    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -39,6 +43,7 @@ count_lines() {
 
 while [ $# -gt 0 ]; do
     case "$1" in
+        --full) FULL=1; shift ;;
         --no-build) BUILD=0; shift ;;
         --no-launch) LAUNCH=0; shift ;;
         --serial)
@@ -78,8 +83,12 @@ fi
 export ANDROID_SERIAL="$SERIAL"
 
 if [ "$BUILD" -eq 1 ]; then
-    echo "==> Building the optimized APK"
-    "$DEV" build --optimized
+    abi="$(adb -s "$SERIAL" shell getprop ro.product.cpu.abi | tr -d '\r')"
+    [ -n "$abi" ] || die "could not read the ABI of $SERIAL (check: adb devices)"
+    build_args=(--optimized --abi "$abi")
+    [ "$FULL" -eq 1 ] || build_args+=(--fast)
+    echo "==> Building the optimized APK for $abi"
+    "$DEV" build "${build_args[@]}"
 fi
 
 echo "==> Installing on $SERIAL"

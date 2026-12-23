@@ -111,8 +111,6 @@ jobs:
 
       - name: Build debug APK
         if: steps.native.outputs.run == 'true'
-        env:
-          CARGO_PROFILE_MOBILE_CODEGEN_UNITS: '16'
         run: mobile/gradlew -p mobile --no-daemon --no-build-cache :androidApp:assembleDebug
 
   launcher:

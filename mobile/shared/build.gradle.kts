@@ -8,7 +8,10 @@ plugins {
 }
 
 val repoRoot: File = rootProject.projectDir.parentFile
-val rustProfile = "mobile"
+// -Pverso.rustProfile=<cargo profile> and -Pverso.abis=<abi,abi> override what
+// the native builds use; scripts/android-dev.sh passes them.
+val rustProfileOverride = providers.gradleProperty("verso.rustProfile").orNull
+val rustAbis = (providers.gradleProperty("verso.abis").orNull ?: "arm64-v8a,x86_64").split(",")
 val debugJniLibsDir = layout.buildDirectory.dir("generated/jniLibsDebug")
 val releaseJniLibsDir = layout.buildDirectory.dir("generated/jniLibsRelease")
 val bindingsDir = layout.buildDirectory.dir("generated/uniffi")
@@ -16,10 +19,11 @@ val bindingsDir = layout.buildDirectory.dir("generated/uniffi")
 fun registerRustAndroid(
     name: String,
     out: Provider<Directory>,
+    defaultProfile: String,
     features: List<String>,
 ) = tasks.register<Exec>(name) {
     group = "rust"
-    description = "Builds verso-mobile with cargo-ndk for arm64-v8a and x86_64"
+    description = "Builds verso-mobile with cargo-ndk for ${rustAbis.joinToString(" and ")}"
     workingDir = repoRoot
     inputs.dir(repoRoot.resolve("crates"))
     inputs.file(repoRoot.resolve("Cargo.toml"))
@@ -27,15 +31,20 @@ fun registerRustAndroid(
     inputs.file(repoRoot.resolve(".cargo/config.toml"))
     outputs.dir(out)
     outputs.upToDateWhen { false }
-    val args = mutableListOf(
-        "cargo", "ndk",
-        "-t", "arm64-v8a",
-        "-t", "x86_64",
+    // An ABI left from an earlier build would be packaged with its old code.
+    doFirst {
+        out.get().asFile.deleteRecursively()
+    }
+    val args = mutableListOf("cargo", "ndk")
+    for (abi in rustAbis) {
+        args += listOf("-t", abi)
+    }
+    args += listOf(
         "-o", out.get().asFile.absolutePath,
         "build",
         "-p", "verso-mobile",
         "--lib",
-        "--profile", rustProfile,
+        "--profile", rustProfileOverride ?: defaultProfile,
     )
     if (features.isNotEmpty()) {
         args += "--features"
@@ -45,10 +54,10 @@ fun registerRustAndroid(
 }
 
 val buildRustAndroidDebug = registerRustAndroid(
-    "buildRustAndroidDebug", debugJniLibsDir, listOf("fixture-locale"),
+    "buildRustAndroidDebug", debugJniLibsDir, "mobile-dev", listOf("fixture-locale"),
 )
 val buildRustAndroidRelease = registerRustAndroid(
-    "buildRustAndroidRelease", releaseJniLibsDir, emptyList(),
+    "buildRustAndroidRelease", releaseJniLibsDir, "mobile", emptyList(),
 )
 
 val generateUniffiBindings = tasks.register<Exec>("generateUniffiBindings") {

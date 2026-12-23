@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds, installs, runs and captures Verso's Android app on a device or emulator.
 #
-#   scripts/android-dev.sh build [--optimized]
+#   scripts/android-dev.sh build [--optimized [--fast]] [--abi <abi>]
 #   scripts/android-dev.sh install [--optimized]
 #   scripts/android-dev.sh run [options]
 #   scripts/android-dev.sh capture [options] [out]
@@ -9,6 +9,9 @@
 #
 # Build and install options:
 #   --optimized                use the optimized build type (release code, debug key)
+#   --fast                     with --optimized: build the native code with the quick
+#                              mobile-dev profile; don't measure speed with it
+#   --abi <abi>                build native code only for this ABI (default: arm64-v8a and x86_64)
 #
 # Deterministic comparison options (for `run` and `capture`):
 #   --scenario <name>          debug scenario: home (default), empty, single, first-launch, last-pages, folders, stats, normal
@@ -22,8 +25,8 @@
 #   --wait <seconds>           settle delay before capture (default: 2 when launching)
 #   --dry-run                  print adb commands without running them
 #
-# `build` runs Gradle in mobile/, which builds verso-mobile for arm64-v8a and
-# x86_64 with cargo-ndk and generates the UniFFI Kotlin bindings.
+# `build` runs Gradle in mobile/, which builds verso-mobile with cargo-ndk and
+# generates the UniFFI Kotlin bindings.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -45,7 +48,7 @@ WAIT_SECS=""
 HAS_LAUNCH_OPTS=0
 
 usage() {
-    sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -261,16 +264,30 @@ parse_launch_options() {
 case "${1:-}" in
     build)
         shift
+        fast=0
+        gradle_args=()
         while [ $# -gt 0 ]; do
             case "$1" in
                 --optimized) OPTIMIZED=1; shift ;;
+                --fast) fast=1; shift ;;
+                --abi)
+                    [ $# -ge 2 ] || die "--abi requires a value"
+                    case "$2" in
+                        arm64-v8a|x86_64) gradle_args+=("-Pverso.abis=$2") ;;
+                        *) die "unsupported --abi '$2' (expected arm64-v8a or x86_64)" ;;
+                    esac
+                    shift 2
+                    ;;
                 *) die "unknown option for build: $1" ;;
             esac
         done
-        if [ "$OPTIMIZED" -eq 1 ]; then
-            exec "$ROOT/mobile/gradlew" -p "$ROOT/mobile" :androidApp:assembleOptimized
+        if [ "$fast" -eq 1 ]; then
+            [ "$OPTIMIZED" -eq 1 ] || die "--fast needs --optimized (debug builds are always fast)"
+            gradle_args+=("-Pverso.rustProfile=mobile-dev")
         fi
-        exec "$ROOT/mobile/gradlew" -p "$ROOT/mobile" :androidApp:assembleDebug
+        task=:androidApp:assembleDebug
+        [ "$OPTIMIZED" -eq 0 ] || task=:androidApp:assembleOptimized
+        exec "$ROOT/mobile/gradlew" -p "$ROOT/mobile" "$task" "${gradle_args[@]}"
         ;;
     install)
         shift

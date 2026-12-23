@@ -106,3 +106,11 @@ inherits = "kindle-dev"
 [profile.mobile]
 inherits = "release"
 panic = "unwind"
+# Fast Android builds, for debug builds and scripts/android-deploy.sh: parallel
+# codegen, incremental compilation and no LTO. Releases and
+# `android-dev.sh build --optimized` use [profile.mobile].
+[profile.mobile-dev]
+inherits = "mobile"
+lto = "off"
+codegen-units = 16
+incremental = true
