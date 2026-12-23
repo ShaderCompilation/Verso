@@ -688,7 +688,7 @@ fun TapZonePreviewChoices(
     }
 }
 
-private fun DrawScope.drawTapZone(zone: TapZone, base: Color, ink: Color, accent: Color) {
+internal fun DrawScope.drawTapZone(zone: TapZone, base: Color, ink: Color, accent: Color) {
     val sx = size.width / 60f
     val sy = size.height / 76f
     val stroke = Stroke(width = 1.8f * sx)

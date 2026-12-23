@@ -585,7 +585,7 @@ internal fun animationsFromSettingValue(value: String): Animations? = when (valu
     else -> null
 }
 
-private fun Animations.nameKey(): String = when (this) {
+internal fun Animations.nameKey(): String = when (this) {
     Animations.FollowPhone -> "settings-animations-follow-phone"
     Animations.Off -> "settings-animations-off"
 }
@@ -614,7 +614,7 @@ internal fun Theme.nameKey(): String = when (this) {
     Theme.TokyoNight -> "reader-theme-tokyo-night"
 }
 
-private fun AppearanceMode.nameKey(): String = when (this) {
+internal fun AppearanceMode.nameKey(): String = when (this) {
     AppearanceMode.System -> "settings-mode-system"
     AppearanceMode.Light -> "settings-mode-light"
     AppearanceMode.Dark -> "settings-mode-dark"
@@ -865,7 +865,7 @@ private fun paragraphStyleNameKey(value: String): String = when (value) {
     else -> "settings-paragraphs-book"
 }
 
-private fun TapZone.noteKey(): String = when (this) {
+internal fun TapZone.noteKey(): String = when (this) {
     TapZone.Standard -> "settings-tap-zones-edges-note"
     TapZone.Mirrored -> "settings-tap-zones-left-handed-note"
     TapZone.Halves -> "settings-tap-zones-halves-note"

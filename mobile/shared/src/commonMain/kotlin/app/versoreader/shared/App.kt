@@ -86,6 +86,7 @@ import app.versoreader.shared.discovery.DiscoveryNotice
 import app.versoreader.shared.discovery.DiscoveryViewModel
 import app.versoreader.shared.design.VersoConfirmation
 import app.versoreader.shared.core.FirstLaunchStep
+import app.versoreader.shared.firstlaunch.FirstLaunchChoices
 import app.versoreader.shared.firstlaunch.FirstLaunchPage
 import app.versoreader.shared.firstlaunch.FirstLaunchScreen
 import app.versoreader.shared.firstlaunch.FirstLaunchViewModel
@@ -893,8 +894,26 @@ fun App(
                     when {
                         firstLaunchShow == true && !importing &&
                             firstLaunchState.step != FirstLaunchStep.Welcome -> {
+                            val books by core.library.librarySnapshot.collectAsState()
+                            LaunchedEffect(Unit) { settingsViewModel.store.refreshFonts() }
                             FirstLaunchPage(
                                 step = firstLaunchState.step,
+                                settings = phoneSettings,
+                                appDark = dark,
+                                fonts = availableFonts,
+                                limits = textLimits,
+                                booksFound = books?.books?.size,
+                                choices = FirstLaunchChoices(
+                                    onMode = settingsViewModel::setAppMode,
+                                    onTheme = { theme ->
+                                        if (dark) settingsViewModel.setThemeDark(theme)
+                                        else settingsViewModel.setTheme(theme)
+                                    },
+                                    onFont = settingsViewModel::setFont,
+                                    onFontSizeStep = settingsViewModel::stepFontSize,
+                                    onVolumeButtons = settingsViewModel::setVolumeButtons,
+                                    onAnimations = settingsViewModel::setAnimations,
+                                ),
                                 onNext = firstLaunchViewModel::next,
                                 onSkip = firstLaunchViewModel::skip,
                             )

@@ -123,7 +123,7 @@ internal fun QuickSheet(
             else -> {
                 val text: @Composable () -> Unit = { TextRows(settings, limits, actions) }
                 val look: @Composable () -> Unit = {
-                    TypefaceRow(settings, fonts, publisherFonts, limits, actions)
+                    TypefaceRow(settings, fonts, publisherFonts, limits, actions.onFont, actions.onTypefaces)
                     ThemeRows(settings.readingTheme(appDark), actions)
                     QuickBrightness(settings, limits, actions.onBrightnessChange, actions.onBrightnessPreview)
                 }
@@ -200,12 +200,13 @@ private fun TextRows(settings: PhoneSettings, limits: TextSettingsLimits, action
 
 /** The typefaces side by side, each in its own face, with the full page at the end. */
 @Composable
-private fun TypefaceRow(
+internal fun TypefaceRow(
     settings: PhoneSettings,
     fonts: List<BookFont>,
     publisherFonts: Boolean,
     limits: TextSettingsLimits,
-    actions: QuickSheetActions,
+    onFont: (String) -> Unit,
+    onTypefaces: (() -> Unit)? = null,
 ) {
     val saved = typefaceName(settings.typography.font)
     val active = effectiveTypeface(settings.typography.font, publisherFonts, limits.defaultFont)
@@ -224,10 +225,12 @@ private fun TypefaceRow(
             modifier = Modifier.weight(1f).selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
-            items(choices, key = { it.name }) { font -> TypefaceChoice(font, font.name == active, actions.onFont) }
+            items(choices, key = { it.name }) { font -> TypefaceChoice(font, font.name == active, onFont) }
         }
-        IconButton(onClick = actions.onTypefaces, modifier = Modifier.size(Layout.touchTarget)) {
-            Icon(VersoIcons.Typeface, contentDescription = tr("reader-settings-typefaces"))
+        if (onTypefaces != null) {
+            IconButton(onClick = onTypefaces, modifier = Modifier.size(Layout.touchTarget)) {
+                Icon(VersoIcons.Typeface, contentDescription = tr("reader-settings-typefaces"))
+            }
         }
     }
 }
