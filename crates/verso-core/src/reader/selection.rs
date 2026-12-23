@@ -40,6 +40,8 @@ pub struct Selecting {
     /// dictionary match (`fit`): its reply keeps the text and context. With
     /// it, the range, text and anchor to restore if the engine finds nothing.
     fitting: Option<(u64, Fitted)>,
+    /// The `adjust` request: the passage it answers with is what extends next.
+    adjusting: Option<u64>,
 }
 
 /// What an engine reply did (`Selecting::receive`).
@@ -214,6 +216,7 @@ impl Selecting {
         self.queued = None;
         self.released = false;
         self.request(context, query, worker);
+        self.adjusting = self.pending.map(|p| p.id);
     }
 
     /// Extends the active selection across a page turn toward `focus` on the
@@ -317,6 +320,7 @@ impl Selecting {
             s.text = previous.text.clone();
             self.anchor = previous.anchor.clone();
         }
+        let adjusted = self.adjusting.take() == Some(request.id);
         let received = match result {
             Ok(Some(mut selection)) => {
                 if fitted.is_some()
@@ -328,10 +332,9 @@ impl Selecting {
                 if selection.text.is_empty() {
                     selection.text = self.selected.as_ref().map(|s| s.text.clone()).unwrap_or_default();
                 }
-                // The initial word remains fixed while extending in either direction.
-                if self.anchor.is_none()
-                    || (self.edited && !self.dragging && self.queued.is_none() && !self.needs_quote)
-                {
+                // The initial word remains fixed while extending in either direction,
+                // so that a nearer touch makes the passage shorter again.
+                if self.anchor.is_none() || adjusted {
                     self.anchor = Some(selection.range.clone());
                 }
                 self.selected = Some(selection);
@@ -407,6 +410,37 @@ mod tests {
         assert!(matches!(query, SelectionQuery::Range(_)));
         state.receive(quote, Ok(Some(selected("passage"))), Some(CONTEXT), &worker);
         assert!(!state.busy());
+    }
+
+    #[test]
+    fn a_nearer_touch_shortens_an_extended_passage() {
+        let at = |start: &str, end: &str| TextRange { start: Position(start.into()), end: Position(end.into()) };
+        let passage = |range: &TextRange| Selection { range: range.clone(), ..selected("text") };
+        let (worker, commands) = Worker::recording_stub();
+        let mut state = Selecting::default();
+        let word = at("b", "c");
+        state.word(Point::new(120, 110), CONTEXT, &worker);
+        state.receive(next(&commands).0, Ok(Some(passage(&word))), Some(CONTEXT), &worker);
+        state.release(None, CONTEXT, &worker);
+        state.extend();
+        // Too far, with the reply to the lift and the quotation after it.
+        let far = at("b", "z");
+        state.drag_from(Point::new(300, 400), CONTEXT, &worker);
+        state.release(None, CONTEXT, &worker);
+        for _ in 0..2 {
+            state.receive(next(&commands).0, Ok(Some(passage(&far))), Some(CONTEXT), &worker);
+        }
+        state.drag_from(Point::new(200, 200), CONTEXT, &worker);
+        let (near, query) = next(&commands);
+        assert!(matches!(query, SelectionQuery::Extend { anchor, .. } if anchor == word));
+        state.receive(near, Ok(Some(passage(&at("b", "m")))), Some(CONTEXT), &worker);
+        // A step by a word is what the next touch extends.
+        state.release(None, CONTEXT, &worker);
+        state.receive(next(&commands).0, Ok(Some(passage(&at("b", "m")))), Some(CONTEXT), &worker);
+        let longer = at("b", "n");
+        state.adjust(SelectionQuery::ExtendWord(at("b", "m")), CONTEXT, &worker);
+        state.receive(next(&commands).0, Ok(Some(passage(&longer))), Some(CONTEXT), &worker);
+        assert_eq!(state.anchor(), Some(&longer));
     }
 
     #[test]
