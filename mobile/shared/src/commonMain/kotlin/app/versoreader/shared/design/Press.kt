@@ -177,12 +177,13 @@ internal fun FilledTonalButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: Shape = ButtonDefaults.filledTonalShape,
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     content: @Composable RowScope.() -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
     MaterialFilledTonalButton(
         onClick, modifier, enabled, shape, ButtonDefaults.filledTonalButtonColors().pressed(source),
-        interactionSource = source, content = content,
+        contentPadding = contentPadding, interactionSource = source, content = content,
     )
 }
 

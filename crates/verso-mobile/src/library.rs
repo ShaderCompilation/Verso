@@ -359,9 +359,7 @@ impl Library {
         })
     }
 
-    /// Reads Home and the opened order again and rebuilds Home: a closed book
-    /// may have changed them, or a failed drain lost the last
-    /// [`LibraryEvent::Home`]. The next drains bring it.
+    /// Names the folders Rust labels in the interface language `code` from the next listing on.
     pub fn set_language(&self, code: String) -> Result<(), MobileError> {
         self.guarded("Library::set_language", || {
             *self.language.lock_unpoisoned() = code;
@@ -369,6 +367,9 @@ impl Library {
         })
     }
 
+    /// Reads Home and the opened order again and rebuilds Home: a closed book
+    /// may have changed them, or a failed drain lost the last
+    /// [`LibraryEvent::Home`]. The next drains bring it.
     pub fn reload_home(&self) -> Result<(), MobileError> {
         self.guarded("Library::reload_home", || self.jobs.send(LibraryJob::LoadHome { rebuild: true }))
     }
