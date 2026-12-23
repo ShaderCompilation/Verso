@@ -14,6 +14,8 @@ import app.versoreader.shared.core.SelectionAdjust
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.Sharing
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +25,9 @@ import kotlin.math.abs
 
 /** How far a long press may move and still select a single word. */
 internal const val SELECTION_DRAG_SLOP_DP = 12
+
+/** How soon after a step a tap still counts as one meant for the menu. */
+private const val STEP_HOLD_MS = 700L
 
 /** What a note editor saves: a new highlight from a selection, or an existing annotation's note. */
 sealed interface ReaderNoteTarget {
@@ -125,6 +130,7 @@ internal class ReaderAnnotationsController(
     private var touchActive = false
     private var showMenuOnRelease = false
     private var touchStart: Pair<Int, Int>? = null
+    private var stepHold: Job? = null
     private var dragged = false
     /** The selection lands after the touch ended: open the card for it instead of the menu. */
     private var lookupOnRelease = false
@@ -316,23 +322,26 @@ internal class ReaderAnnotationsController(
         active.continueSelectionPage(forward)
     }
 
-    /** Applies a precise adjustment action on the active selection. */
+    /** Applies a precise adjustment action on the active selection, whose menu stays for the next one. */
     fun adjustSelection(action: SelectionAdjust) {
         val active = session ?: return
         onSelectionMoved()
-        when (action) {
-            SelectionAdjust.ShowStart, SelectionAdjust.ShowEnd, SelectionAdjust.ContinueNextPage -> {
-                showMenuOnRelease = true
-                lookupOnRelease = false
-                _ui.update { it.copy(selectionMenu = false) }
-            }
-            SelectionAdjust.ExtendWord, SelectionAdjust.ShortenWord, SelectionAdjust.SelectSentence -> {
-                showMenuOnRelease = false
-                lookupOnRelease = false
-                _ui.update { it.copy(selectionMenu = true) }
-            }
-        }
+        showMenuOnRelease = false
+        lookupOnRelease = false
+        _ui.update { it.copy(selectionMenu = true) }
         active.adjustSelection(action)
+        holdForNextStep()
+    }
+
+    /** Until this ends, a touch on the page is taken for a tap on a step whose menu just moved away. */
+    private fun holdForNextStep() {
+        stepHold?.cancel()
+        stepHold = scope.launch { delay(STEP_HOLD_MS) }
+    }
+
+    /** A touch on the page outside the selection's handles. */
+    fun onTouchOutside() {
+        if (stepHold?.isActive == true && _ui.value.selection != null) holdForNextStep() else dismissSelection()
     }
 
     /** Selects the [index]-th word on the page (More → Select text), opening lookup just like hold-and-lift. */
@@ -364,7 +373,7 @@ internal class ReaderAnnotationsController(
         }
     }
 
-    /** Shows the selection's menu again after a sheet over it closed. */
+    /** Shows the selection's menu, after a sheet or card over it closed too. */
     fun restoreSelectionMenu() {
         _ui.update { if (it.selection != null) it.copy(selectionMenu = true) else it }
     }

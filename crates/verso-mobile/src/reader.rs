@@ -808,7 +808,8 @@ impl ReaderSession {
     }
 
     /// Applies a precise adjustment (`ExtendWord`, `ShortenWord`, `SelectSentence`,
-    /// `ShowStart`, `ShowEnd`, `ContinueNextPage`) to the active selection.
+    /// `ShowStart`, `ShowEnd`, `ContinueNextPage`) to the active selection,
+    /// after the ones still on their way.
     pub fn adjust_selection(&self, action: SelectionAdjust) -> Result<bool, MobileError> {
         self.with("ReaderSession::adjust_selection", |s| s.adjust_selection(action))
     }

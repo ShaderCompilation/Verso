@@ -91,9 +91,7 @@ import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReaderPageWords
-import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.ReadingDirection
-import app.versoreader.shared.core.SelectionAdjust
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.design.VersoControlLabel
@@ -147,7 +145,6 @@ internal fun ReaderSheetsHost(
     onSharePageText: () -> Unit = {},
     onOpenSelectText: () -> Unit = {},
     onSelectPageWord: (Int) -> Unit = {},
-    onAdjustSelection: (SelectionAdjust) -> Unit = {},
     onPaletteStyle: (HighlightStyle) -> Unit = {},
     onPaletteColor: (HighlightColor) -> Unit = {},
     onPaletteSave: () -> Unit = {},
@@ -288,12 +285,6 @@ internal fun ReaderSheetsHost(
                     onShare = onSharePageText,
                     onDismiss = onDismiss,
                 )
-                ReaderSheet.AdjustSelection -> AdjustSelectionSheet(
-                    selection = annotations.selection,
-                    pages = state.layout?.pages ?: 0,
-                    onAdjust = onAdjustSelection,
-                    onDismiss = onDismiss,
-                )
                 ReaderSheet.SelectText -> SelectTextSheet(
                     page = state.page?.page,
                     pageWords = state.pageWords,
@@ -317,7 +308,7 @@ internal fun ReaderSheetsHost(
 /** The sheet's page as it sits in the stack: a page opened from another is one deeper. */
 private fun sheetPageDepth(sheet: ReaderSheet): Int = when (sheet) {
     ReaderSheet.GoTo, ReaderSheet.Direction, ReaderSheet.PageText,
-    ReaderSheet.SelectText, ReaderSheet.AdjustSelection -> 1
+    ReaderSheet.SelectText -> 1
     else -> 0
 }
 
@@ -1107,63 +1098,6 @@ private fun MoreSheet(
             icon = DesignIcons.Settings,
             onClick = onAppSettings,
         )
-    }
-}
-
-@Composable
-private fun AdjustSelectionSheet(
-    selection: ReaderSelection?,
-    pages: Int,
-    onAdjust: (SelectionAdjust) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp)
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        SheetHeader(tr("reader-selection-adjust-title"), onDismiss)
-        if (selection == null) return@Column
-        if (selection.startPage == selection.endPage) {
-            VersoRow(
-                title = tr("reader-selection-select-sentence"),
-                showArrow = false,
-                onClick = { onAdjust(SelectionAdjust.SelectSentence) },
-            )
-        } else {
-            VersoRow(
-                title = tr("reader-selection-show-start"),
-                showArrow = false,
-                onClick = { onAdjust(SelectionAdjust.ShowStart) },
-            )
-            VersoRow(
-                title = tr("reader-selection-show-end"),
-                showArrow = false,
-                onClick = { onAdjust(SelectionAdjust.ShowEnd) },
-            )
-        }
-        VersoRow(
-            title = tr("reader-selection-extend-word"),
-            showArrow = false,
-            onClick = { onAdjust(SelectionAdjust.ExtendWord) },
-        )
-        if (selection.canShorten) {
-            VersoRow(
-                title = tr("reader-selection-shorten-word"),
-                showArrow = false,
-                onClick = { onAdjust(SelectionAdjust.ShortenWord) },
-            )
-        }
-        if (selection.endPage + 1 < pages) {
-            VersoRow(
-                title = tr("reader-selection-continue-next"),
-                showArrow = false,
-                onClick = { onAdjust(SelectionAdjust.ContinueNextPage) },
-            )
-        }
     }
 }
 

@@ -446,6 +446,27 @@ fn adjust_extend_shorten_sentence_and_select_page_word() {
     assert_eq!(shortened.text, single.text);
     assert!(!shortened.can_shorten);
 
+    // Two taps before the first reply extend by two words, and only the last
+    // answer can be saved.
+    assert!(session.adjust_selection(SelectionAdjust::ExtendWord).unwrap());
+    assert!(session.adjust_selection(SelectionAdjust::ExtendWord).unwrap());
+    let events = wait(&session, |e| matches!(e, ReaderEvent::Selection { selection: Some(s) } if s.can_save));
+    let twice = events
+        .into_iter()
+        .rev()
+        .find_map(|e| match e {
+            ReaderEvent::Selection { selection: Some(s) } => Some(s),
+            _ => None,
+        })
+        .expect("twice extended selection");
+    assert_eq!(twice.text.split_whitespace().count(), 3, "{}", twice.text);
+    assert!(session.adjust_selection(SelectionAdjust::ShortenWord).unwrap());
+    assert!(session.adjust_selection(SelectionAdjust::ShortenWord).unwrap());
+    wait(
+        &session,
+        |e| matches!(e, ReaderEvent::Selection { selection: Some(s) } if s.can_save && s.text == single.text),
+    );
+
     // Select sentence expands outward to include surrounding sentence text.
     assert!(session.adjust_selection(SelectionAdjust::SelectSentence).unwrap());
     let events = wait(

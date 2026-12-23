@@ -180,42 +180,66 @@ class ReaderSelectionTest {
     }
 
     @Test
-    fun backFromAdjustSelectionKeepsSelectionActive() = runTest(dispatcher) {
+    fun theCardsAdjustClosesItAndShowsTheStepsOnTheKeptSelection() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
         val session = openReader(core, viewModel)
         session.showSelection(selection("one two", canShorten = true))
         advanceUntilIdle()
+        viewModel.lookupSelection()
+        assertNotNull(viewModel.state.value.lookup)
+        assertFalse(viewModel.annotations.value.selectionMenu)
 
-        viewModel.openAdjustSelection()
-        assertEquals(ReaderSheet.AdjustSelection, viewModel.state.value.sheet)
-        viewModel.onSystemBack()
-        assertNull(viewModel.state.value.sheet)
+        viewModel.openSelectionSteps()
+        assertNull(viewModel.state.value.lookup)
+        assertEquals("one two", viewModel.annotations.value.selection?.text)
+        assertTrue(viewModel.annotations.value.selectionMenu)
+        assertFalse(viewModel.state.value.barsVisible, "the steps must not open the controls")
+
+        // A page jump keeps the menu for the next step too.
+        viewModel.adjustSelection(SelectionAdjust.ShowStart)
+        assertTrue(viewModel.annotations.value.selectionMenu)
+
+        // The menu may move away between two fast taps: the second one, on the page, keeps the selection.
+        viewModel.dismissSelection()
         assertNotNull(viewModel.annotations.value.selection)
+        advanceUntilIdle()
+        viewModel.dismissSelection()
+        assertNull(viewModel.annotations.value.selection)
         viewModel.viewModelScope.cancel()
     }
 
     @Test
-    fun adjustSheetReturnsToTheSelectionMenuWithoutTheControls() = runTest(dispatcher) {
-        val core = FakeVersoCore()
-        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
-        val session = openReader(core, viewModel)
-        session.showSelection(selection("one two", canShorten = true))
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.barsVisible)
+    fun theStepsShownAreTheOnesThatApply() {
+        val sentence = SelectionAdjust.SelectSentence
+        val start = SelectionAdjust.ShowStart
+        val end = SelectionAdjust.ShowEnd
+        val next = SelectionAdjust.ContinueNextPage
+        assertEquals(listOf(sentence, next), selectionSteps(selection(), pages = 5))
+        assertEquals(listOf(sentence), selectionSteps(selection(page = 4, startPage = 4, endPage = 4), pages = 5))
+        assertEquals(listOf(start, next), selectionSteps(selection(page = 2, endPage = 2), pages = 5))
+        assertEquals(listOf(end), selectionSteps(selection(page = 0, endPage = 2), pages = 5))
+        assertEquals(listOf(start, end), selectionSteps(selection(page = 1, endPage = 2), pages = 5))
+    }
 
-        viewModel.openAdjustSelection()
-        assertFalse(viewModel.annotations.value.selectionMenu)
-        viewModel.dismissSheet()
-        assertTrue(viewModel.annotations.value.selectionMenu)
-        assertFalse(viewModel.state.value.barsVisible, "the sheet must not open the controls")
-
-        // Already on the start's page: the session repeats the selection, and the menu returns.
-        viewModel.openAdjustSelection()
-        viewModel.adjustSelection(SelectionAdjust.ShowStart)
-        advanceUntilIdle()
-        assertTrue(viewModel.annotations.value.selectionMenu)
-        viewModel.viewModelScope.cancel()
+    @Test
+    fun theMenuStaysUntilTheSelectionGoesUnderIt() {
+        fun top(from: Float, to: Float, kept: Float? = null, height: Float = 100f) =
+            selectionMenuTop(from, to, height, top = 10f, bottom = 800f, gap = 8f, kept = kept)
+        // At first below the selection, or above it where there is no room.
+        assertEquals(208f, top(100f, 200f))
+        assertEquals(592f, top(700f, 780f))
+        // It stays while the selection shrinks or grows without reaching it.
+        assertEquals(208f, top(100f, 150f, kept = 208f))
+        assertEquals(592f, top(700f, 790f, kept = 592f))
+        // Reached, it goes above, or as far below as it can.
+        assertEquals(192f, top(300f, 420f, kept = 408f))
+        assertEquals(700f, top(100f, 230f, kept = 208f))
+        // Taller than before, it no longer fits over the selection.
+        assertEquals(550f, top(200f, 230f, kept = 90f, height = 250f))
+        // Nowhere free: the roomier end at first, then no more moving.
+        assertEquals(700f, top(20f, 760f))
+        assertEquals(10f, top(20f, 790f, kept = 10f))
     }
 
     @Test

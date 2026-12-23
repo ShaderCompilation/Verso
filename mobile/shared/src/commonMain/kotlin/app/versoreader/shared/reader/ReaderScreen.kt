@@ -193,6 +193,7 @@ data class ReaderActions(
     val onSelectionEnd: () -> Unit,
     val onSelectionCancel: () -> Unit = {},
     val onSelectionContinuePage: (forward: Boolean) -> Unit = {},
+    /** Shows the selection's menu with its steps, closing the card over it. */
     val onSelectionAdjustMenu: () -> Unit = {},
     val onSelectionAdjust: (SelectionAdjust) -> Unit = {},
     val onSelectText: () -> Unit = {},
@@ -1091,6 +1092,7 @@ private fun ReaderScreenBody(
             ui = annotations,
             viewport = viewport,
             currentPage = state.page?.page,
+            pages = state.layout?.pages ?: 0,
             actions = actions,
         )
         Box(modifier = Modifier.fillMaxSize().readerContentActive(!contentExcluded)) {
@@ -1195,7 +1197,6 @@ private fun ReaderScreenBody(
                 onSharePageText = actions.onSharePageText,
                 onOpenSelectText = actions.onSelectText,
                 onSelectPageWord = actions.onSelectPageWord,
-                onAdjustSelection = actions.onSelectionAdjust,
                 onPaletteStyle = actions.onPaletteStyle,
                 onPaletteColor = actions.onPaletteColor,
                 onPaletteSave = actions.onPaletteSave,

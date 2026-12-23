@@ -143,7 +143,7 @@ enum class ReaderExclusionError { RefusedLast, Unavailable }
 /** A bottom sheet over the reader page. Annotations opens Contents on its highlights tab. */
 enum class ReaderSheet {
     Contents, Annotations, GoTo, Settings, View, More, Direction, PageText,
-    AdjustSelection, SelectText, HighlightPalette,
+    SelectText, HighlightPalette,
 }
 
 /** A book footnote over its page, with the tapped marker point in page pixels. */
@@ -977,17 +977,15 @@ class ReaderViewModel(
     /** Turns one page forward or backward while keeping the selection anchor. */
     fun continueSelectionPage(forward: Boolean) = annotationController.continueSelectionPage(forward)
 
-    /** Opens the Adjust selection sheet for the active selection. */
-    fun openAdjustSelection() {
+    /** Shows the selection's menu with its steps, closing the card over it; the selection stays. */
+    fun openSelectionSteps() {
         if (annotationController.ui.value.selection == null) return
-        openSheet(ReaderSheet.AdjustSelection)
+        if (_state.value.lookup != null) closeLookupCard()
+        annotationController.restoreSelectionMenu()
     }
 
-    /** Applies a precise adjustment action and closes the adjust sheet. */
-    fun adjustSelection(action: SelectionAdjust) {
-        if (_state.value.sheet == ReaderSheet.AdjustSelection) dismissSheet()
-        annotationController.adjustSelection(action)
-    }
+    /** Applies a precise adjustment action to the active selection. */
+    fun adjustSelection(action: SelectionAdjust) = annotationController.adjustSelection(action)
 
     /** Opens More → Select text and requests real selectable words for the current page. */
     fun openSelectText() {
@@ -1005,8 +1003,8 @@ class ReaderViewModel(
     /** Starts dragging [handle] of the active selection. */
     fun beginHandleDrag(handle: SelectionHandle) = annotationController.beginHandleDrag(handle)
 
-    /** Clears the active selection. */
-    fun dismissSelection() = annotationController.dismissSelection()
+    /** A touch on the page beside the selection clears it, unless it was meant for the menu that just moved. */
+    fun dismissSelection() = annotationController.onTouchOutside()
 
     fun highlightSelection() = annotationController.highlightSelection()
 
@@ -1857,8 +1855,6 @@ class ReaderViewModel(
         if (current.sheet == null) return
         _state.update { it.copy(sheet = null) }
         when (current.sheet) {
-            // Adjust selection goes back to the passage and its menu.
-            ReaderSheet.AdjustSelection -> if (current.lookup == null) annotationController.restoreSelectionMenu()
             ReaderSheet.HighlightPalette -> {
                 annotationController.closeHighlightPalette()
                 // Opened from the card, it goes back to the card.
@@ -2098,9 +2094,8 @@ class ReaderViewModel(
         _state.update {
             it.copy(
                 sheet = sheet,
-                // Adjust selection and the palette go back to the passage and its menu, not to the controls.
-                barsVisible = it.barsVisible ||
-                    (sheet != ReaderSheet.AdjustSelection && sheet != ReaderSheet.HighlightPalette),
+                // The palette goes back to the passage and its menu, not to the controls.
+                barsVisible = it.barsVisible || sheet != ReaderSheet.HighlightPalette,
                 contentsExpanded = initialContentsExpanded(current.contents, current.page?.page),
                 exclusionError = null,
             )

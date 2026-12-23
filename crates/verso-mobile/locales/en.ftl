@@ -447,10 +447,15 @@ reader-selection-lookup = Look up
 reader-selection-search = Search in book
 reader-selection-copied = Copied
 reader-selection-adjust = Adjust
-reader-selection-adjust-title = Adjust selection
 reader-selection-extend-word = Extend one word
 reader-selection-shorten-word = Shorten one word
 reader-selection-select-sentence = Select sentence
+# Short button labels: make the selection one word shorter or longer.
+reader-selection-word-less = − word
+reader-selection-word-more = + word
+reader-selection-sentence = Sentence
+# Spoken by TalkBack when the selection changes.
+reader-selection-selected = Selected: { $text }
 reader-selection-show-start = Show start
 reader-selection-show-end = Show end
 reader-selection-continue-next = Continue on next page

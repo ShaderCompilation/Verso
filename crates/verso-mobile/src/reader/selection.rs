@@ -6,6 +6,8 @@
 //! `Selecting::fit` leaves "not while a touch holds the selection" to the app:
 //! `SelectionState::touch_holds` records that for it.
 
+use std::collections::VecDeque;
+
 use unicode_script::{Script, UnicodeScript};
 use verso_core::document::thread::{Command, PageWordsRequest, SelectionRequest};
 use verso_core::document::{Position, Selection, SelectionQuery, TextRange};
@@ -53,6 +55,9 @@ pub(super) struct SelectionState {
     pending_show_page: Option<usize>,
     /// Follow the selection's `end_page` when the next adjustment reply lands.
     follow_end_on_reply: bool,
+    /// Steps tapped while an earlier one was still on its way, run in order
+    /// once it is done, so each starts from the range the last one made.
+    steps: VecDeque<SelectionAdjust>,
     /// Monotonic id for on-demand `PageWords` requests.
     next_words_id: u64,
     pending_words_id: Option<u64>,
@@ -93,9 +98,14 @@ impl SelectionState {
         self.held.is_some() || self.selecting.dragging()
     }
 
-    /// The range is still changing: a touch holds it or a reply is due.
+    /// The range is still changing: a touch holds it, a reply is due or steps wait.
     pub(super) fn unsettled(&self) -> bool {
-        self.busy() || self.touch_holds()
+        self.busy() || self.touch_holds() || !self.steps.is_empty()
+    }
+
+    /// A step has to wait: a reply, a page or a layout is still on its way.
+    fn step_waits(&self) -> bool {
+        self.busy() || self.has_pending_turn() || self.has_pending_restore()
     }
 
     fn clear(&mut self) {
@@ -112,6 +122,7 @@ impl SelectionState {
         self.pending_fallback_edge = None;
         self.pending_show_page = None;
         self.follow_end_on_reply = false;
+        self.steps.clear();
     }
 }
 
@@ -209,8 +220,7 @@ impl Session {
         let rects = selection.rects.iter().map(|r| SelectionRect { x: r.x, y: r.y, width: r.w, height: r.h }).collect();
         let can_save = self.phase == Phase::Open
             && self.annotations.can_save()
-            && !self.selection.busy()
-            && !self.selection.touch_holds()
+            && !self.selection.unsettled()
             && !selection.text.is_empty()
             && !selection.range.start.0.is_empty()
             && !selection.range.end.0.is_empty();
@@ -292,6 +302,7 @@ impl Session {
         let selecting = &mut self.selection.selecting;
         let thread = &self.thread;
         thread.with_worker(|worker| selecting.word(Point::new(x, y), context, worker));
+        self.selection.steps.clear();
         self.selection.generation = None;
         self.selection.page = None;
         self.selection.held = None;
@@ -320,6 +331,7 @@ impl Session {
         let before = self.selection_snapshot();
         let index = if handle == SelectionHandle::Start { 0 } else { 1 };
         self.selection.selecting.grab(index);
+        self.selection.steps.clear();
         self.selection.held = Some(handle);
         self.selection.drag_origin = self.drag_origin(Some(origin_range));
         if self.selection_snapshot() != before {
@@ -416,6 +428,7 @@ impl Session {
         self.selection.pending_show_page = None;
         self.selection.follow_end_on_reply = false;
         self.selection.fallback_on_reply = false;
+        self.selection.steps.clear();
         let current_page = self.shown.as_ref().map(|p| p.number);
         if self.laying_out || origin.generation != self.cache.generation {
             // Dropped to one page since: `origin.page` counts spreads.
@@ -512,8 +525,17 @@ impl Session {
         true
     }
 
-    /// Runs a precise adjustment action on the active selection.
+    /// Runs a precise adjustment action on the active selection, after the
+    /// ones still on their way.
     pub(super) fn adjust_selection(&mut self, action: SelectionAdjust) -> bool {
+        if self.selection.step_waits() {
+            self.selection.steps.push_back(action);
+            return true;
+        }
+        self.run_step(action)
+    }
+
+    fn run_step(&mut self, action: SelectionAdjust) -> bool {
         let Some(context) = self.selection_context() else {
             return false;
         };
@@ -620,6 +642,7 @@ impl Session {
         let selecting = &mut self.selection.selecting;
         let thread = &self.thread;
         thread.with_worker(|worker| selecting.page_word(index as usize, context, worker));
+        self.selection.steps.clear();
         self.selection.generation = None;
         self.selection.page = None;
         self.selection.held = None;
@@ -656,6 +679,7 @@ impl Session {
         if context.page != page {
             return false;
         }
+        self.selection.steps.clear();
         self.selection.selecting.seed(range, text, page);
         self.selection.selecting.extend();
         self.selection.generation = None;
@@ -802,6 +826,14 @@ impl Session {
             self.selection.fallback = false;
             if self.phase == Phase::Open && self.two_pages() != self.layout_two_pages {
                 self.relayout();
+            }
+        }
+        while !self.selection.step_waits()
+            && let Some(step) = self.selection.steps.pop_front()
+        {
+            // The last one leaves the range settled, so it can be saved again.
+            if !self.run_step(step) && self.selection.steps.is_empty() {
+                self.emit_selection();
             }
         }
     }

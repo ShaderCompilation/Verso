@@ -1,17 +1,17 @@
 package app.versoreader.shared.reader
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,9 +27,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -37,9 +37,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -54,6 +51,7 @@ import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.SelectionHandleGeometry
 import app.versoreader.shared.design.HighlightColorDots
+import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.i18n.tr
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -207,8 +205,12 @@ internal fun ReaderAnnotationOverlays(
     ui: ReaderAnnotationUi,
     viewport: ReaderViewport,
     currentPage: ReaderPage?,
+    /** The book's pages, for a selection to go on to. */
+    pages: Int,
     actions: ReaderActions,
 ) {
+    // A selection's menu hides under a finger or another surface and is placed anew after it.
+    val place = remember(ui.selectionMenu) { MenuPlace() }
     if (ui.noteEditor != null) return
     val selection = ui.selection
     if (ui.selectionMenu && selection != null &&
@@ -223,8 +225,12 @@ internal fun ReaderAnnotationOverlays(
             gap = with(density) { HANDLE_GAP.toPx() },
             dotRadius = with(density) { HANDLE_DOT_RADIUS.toPx() },
         )
-        PositionedMenu(anchor = anchor, viewport = viewport) {
-            if (ui.adjusting != null) AdjustMenuContent(selection, actions) else SelectionMenuContent(selection, actions)
+        PositionedMenu(anchor = anchor, viewport = viewport, place = place) {
+            if (ui.adjusting != null) {
+                AdjustMenuContent(selection, pages, actions)
+            } else {
+                SelectionMenuContent(selection, pages, actions)
+            }
         }
     }
     val highlightMenu = ui.highlightMenu
@@ -234,7 +240,8 @@ internal fun ReaderAnnotationOverlays(
         val halfLine = with(density) { 24.dp.toPx() }
         val x = (viewport.left + highlightMenu.anchorX).toFloat()
         val y = (viewport.top + highlightMenu.anchorY).toFloat()
-        PositionedMenu(anchor = MenuAnchor(x, y - halfLine, x, y + halfLine), viewport = viewport) {
+        val anchor = MenuAnchor(x, y - halfLine, x, y + halfLine)
+        PositionedMenu(anchor = anchor, viewport = viewport, place = remember(anchor) { MenuPlace() }) {
             HighlightMenuContent(item, actions)
         }
     }
@@ -276,11 +283,12 @@ private fun selectionAnchor(
     return MenuAnchor(left, top, right, bottom)
 }
 
-/** Places [content] near [anchor] without covering it, clamped to the page area. */
+/** Places [content] near [anchor] without covering it, clamped to the page area, and keeps it at [place]. */
 @Composable
 private fun PositionedMenu(
     anchor: MenuAnchor,
     viewport: ReaderViewport,
+    place: MenuPlace,
     content: @Composable () -> Unit,
 ) {
     val gapPx = with(LocalDensity.current) { 8.dp.toPx() }
@@ -296,94 +304,72 @@ private fun PositionedMenu(
         val w = placeable.width.toFloat()
         val h = placeable.height.toFloat()
         val centerX = (anchor.left + anchor.right) / 2f
-        val x = (centerX - w / 2f).coerceIn(left, max(left, right - w))
-        val below = anchor.bottom + gapPx
-        val above = anchor.top - gapPx - h
-        val y = when {
-            below + h <= bottom -> below
-            above >= top -> above
-            bottom - anchor.bottom >= anchor.top - top ->
-                (bottom - h).coerceIn(top, max(top, bottom - h))
-            else -> top.coerceIn(top, max(top, bottom - h))
-        }
+        val x = (place.left ?: (centerX - w / 2f)).coerceIn(left, max(left, right - w))
+        val y = selectionMenuTop(anchor.top, anchor.bottom, h, top, bottom, gapPx, place.top)
+        place.left = x
+        place.top = y
         layout(constraints.maxWidth, constraints.maxHeight) {
             placeable.place(x.roundToInt(), y.roundToInt())
         }
     }
 }
 
-/** The menu while a saved highlight's range is adjusted: adjust, cancel or save it. */
-@OptIn(ExperimentalLayoutApi::class)
+/** The surface of both selection menus: as wide as fits, so that it stays put while its buttons change. */
 @Composable
-private fun AdjustMenuContent(selection: ReaderSelection, actions: ReaderActions) {
+private fun SelectionMenuSurface(content: @Composable ColumnScope.() -> Unit) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
+        shape = SELECTION_MENU_SHAPE,
+        // Untinted, so that the buttons' fill shows; the line parts it from a dark page.
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 3.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shadowElevation = 6.dp,
     ) {
         Column(
-            modifier = Modifier.blockPointerInput().padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = tr("reader-highlight-adjusting"),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // Large text in a low window is taller than the page.
+            modifier = Modifier.blockPointerInput().verticalScroll(rememberScrollState()).padding(6.dp),
+            content = content,
+        )
+    }
+}
+
+/** The menu while a saved highlight's range is adjusted: change, cancel or save it. */
+@Composable
+private fun AdjustMenuContent(selection: ReaderSelection, pages: Int, actions: ReaderActions) {
+    SelectionMenuSurface {
+        Text(
+            text = tr("reader-highlight-adjusting"),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        SelectionStrip(selection, pages, actions.onSelectionAdjust, Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            MenuTextButton(label = tr("common-cancel"), onClick = actions.onHighlightAdjustCancel)
+            MenuTextButton(
+                label = tr("reader-highlight-save-range"),
+                enabled = selection.canSave,
+                color = if (selection.canSave) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                onClick = actions.onHighlightAdjustSave,
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                MenuTextButton(label = tr("reader-selection-adjust"), onClick = actions.onSelectionAdjustMenu)
-                MenuTextButton(label = tr("common-cancel"), onClick = actions.onHighlightAdjustCancel)
-                MenuTextButton(
-                    label = tr("reader-highlight-save-range"),
-                    enabled = selection.canSave,
-                    color = if (selection.canSave) MaterialTheme.colorScheme.primary else Color.Unspecified,
-                    onClick = actions.onHighlightAdjustSave,
-                )
-            }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SelectionMenuContent(selection: ReaderSelection, actions: ReaderActions) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 3.dp,
-        shadowElevation = 6.dp,
-    ) {
-        // Six actions don't fit one phone width, so the row wraps.
-        FlowRow(
-            modifier = Modifier.blockPointerInput().padding(horizontal = 4.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            MenuTextButton(label = tr("reader-selection-lookup"), onClick = actions.onSelectionLookup)
-            MenuTextButton(
-                label = tr("reader-selection-highlight"),
-                enabled = selection.canSave,
-                onClick = actions.onSelectionHighlight,
-                onLongClick = actions.onSelectionHighlightHold,
-                onLongClickLabel = tr("reader-selection-highlight-hold"),
-            )
-            MenuTextButton(
-                label = tr("reader-selection-note"),
-                enabled = selection.canSave,
-                onClick = actions.onSelectionNote,
-            )
-            MenuTextButton(
-                label = tr("reader-selection-adjust"),
-                onClick = actions.onSelectionAdjustMenu,
-            )
-            MenuTextButton(label = tr("reader-action-copy"), onClick = actions.onSelectionCopy)
-            MenuTextButton(label = tr("reader-selection-search"), onClick = actions.onSelectionSearch)
-            MenuTextButton(label = tr("reader-action-share"), onClick = actions.onSelectionShare)
-        }
+private fun SelectionMenuContent(selection: ReaderSelection, pages: Int, actions: ReaderActions) {
+    SelectionMenuSurface {
+        SelectionActionRow(
+            first = SelectionAction(tr("reader-selection-lookup"), VersoIcons.BookA, onClick = actions.onSelectionLookup),
+            canSave = selection.canSave,
+            onHighlight = actions.onSelectionHighlight,
+            onHighlightHold = actions.onSelectionHighlightHold,
+            onNote = actions.onSelectionNote,
+            onCopy = actions.onSelectionCopy,
+            onSearch = actions.onSelectionSearch,
+            onShare = actions.onSelectionShare,
+        )
+        SelectionStrip(selection, pages, actions.onSelectionAdjust, Modifier.fillMaxWidth())
     }
 }
 
@@ -442,47 +428,20 @@ private fun MenuTextButton(
     onClick: () -> Unit,
     enabled: Boolean = true,
     color: Color = Color.Unspecified,
-    onLongClick: (() -> Unit)? = null,
-    onLongClickLabel: String? = null,
 ) {
-    if (onLongClick == null) {
-        TextButton(
-            onClick = onClick,
-            enabled = enabled,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-        ) {
-            MenuTextButtonLabel(label, color)
-        }
-        return
-    }
-    // Holding it offers the palette; a tap saves with the remembered choice.
-    Box(
-        modifier = Modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .combinedClickable(
-                enabled = enabled,
-                role = Role.Button,
-                onClick = onClick,
-                onLongClickLabel = onLongClickLabel,
-                onLongClick = onLongClick,
-            )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
     ) {
-        MenuTextButtonLabel(label, color)
+        Text(
+            text = label,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = if (color == Color.Unspecified) MaterialTheme.colorScheme.primary else color,
+            style = MaterialTheme.typography.labelLarge,
+        )
     }
-}
-
-@Composable
-private fun MenuTextButtonLabel(label: String, color: Color) {
-    Text(
-        text = label,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        color = if (color == Color.Unspecified) MaterialTheme.colorScheme.primary else color,
-        style = MaterialTheme.typography.labelLarge,
-    )
 }
 
 /** The note editor over the page; its window keeps the field above the keyboard. */

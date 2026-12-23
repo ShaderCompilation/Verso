@@ -593,7 +593,7 @@ fun App(
                             onSelectionEnd = readerViewModel::endSelectionTouch,
                             onSelectionCancel = readerViewModel::cancelSelectionTouch,
                             onSelectionContinuePage = readerViewModel::continueSelectionPage,
-                            onSelectionAdjustMenu = readerViewModel::openAdjustSelection,
+                            onSelectionAdjustMenu = readerViewModel::openSelectionSteps,
                             onSelectionAdjust = readerViewModel::adjustSelection,
                             onSelectText = readerViewModel::openSelectText,
                             onSelectPageWord = readerViewModel::selectPageWord,
