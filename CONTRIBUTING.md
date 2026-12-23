@@ -226,12 +226,13 @@ bookmark corner setting: `rg -i 'bookmark[_-]?corner' crates/verso-mobile mobile
    these are missing.
 2. **Reset.** If *Reset reading settings* should cover it, add it to
    `ReadingSettings`, its `of` and `restore`, and `apply_reading_defaults`.
-3. **Kotlin model.** Add it to `PhoneSettings` in `commonMain`, and to
-   `ReadingSettings` if a reset covers it. Then add it to the settings
-   conversions in `androidMain`, in both directions.
-4. **Fake.** If a reset covers it, add it to the fake's reset and Undo.
-   If new users start with something other than the Kotlin default, set it in the
-   fake's defaults too.
+3. **Kotlin model.** Add it to `PhoneSettings` in `core/Settings.kt`, and to
+   `ReadingSettings` there if a reset covers it. Then add it to the conversions
+   in `SettingsMappings.kt`, in both directions, and to `AndroidSettingsTest`,
+   which checks that every setting survives them.
+4. **Fake.** If a reset covers it, add it to the reset and Undo in
+   `FakeSettings.kt`. If new users start with something other than the Kotlin
+   default, set it in that file's defaults too.
 5. **Screen.** Add an id to `SettingIds`, a row in `SettingsPages.kt` and, for a
    switch, a case in `SettingsViewModel.onToggle`. Search finds the row by
    itself.
@@ -247,13 +248,14 @@ bookmark corner setting: `rg -i 'bookmark[_-]?corner' crates/verso-mobile mobile
    `cargo test -p verso-mobile` and the Gradle command in section 2.
 
 A password or key never goes in the settings, because they are backed up. It
-goes through `crates/verso-mobile/src/credentials.rs`.
+goes through `crates/verso-mobile/src/credentials.rs`, which Kotlin reaches as
+`core.credentials`.
 
 ### Working on the Kotlin bridge
 
 Each feature has an interface in `commonMain`'s `core/` (`Library`,
-`BookActions`, `Notes`, `Stats`, `Dictionaries`, `ProgressSync`,
-`OnlineLookups`), an `Android…` adapter in `androidMain` and a `Fake…` in
+`BookActions`, `Notes`, `Stats`, `Dictionaries`, `Settings`, `Credentials`,
+`ProgressSync`, `OnlineLookups`), an `Android…` adapter in `androidMain` and a `Fake…` in
 `commonTest`. Conversions between Rust and Kotlin types are in a
 `…Mappings.kt` file, or in the adapter when there are few. View models see only
 the interface.
