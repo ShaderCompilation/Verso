@@ -224,10 +224,10 @@ class AndroidVersoCore(
     private val statsFlow = MutableSharedFlow<StatsEvent>(extraBufferCapacity = 32)
     override val statsEvents: SharedFlow<StatsEvent> = statsFlow.asSharedFlow()
     private val credentials: BridgeObject<RustCredentials> =
-        BridgeObject("credentials", { app?.openCredentials(secretsDir, secretCipher) }) {
-            if (savedDeepLKey.value == null) savedDeepLKey.value = SavedDeepLKey(DeepLTier.Unknown)
-            failDeepLKeys()
-        }
+        BridgeObject("credentials", { app?.openCredentials(secretsDir, secretCipher) }) { onCredentialsLost() }
+
+    /** Whether the saved logins were read, which sync waits for. */
+    private var secretsLoaded = false
     private val savedDeepLKey = MutableStateFlow<SavedDeepLKey?>(null)
     override val deepLKey: StateFlow<SavedDeepLKey?> = savedDeepLKey.asStateFlow()
     private val pendingDeepLKeys = mutableMapOf<Long, CancellableContinuation<DeepLKeyResult>>()
@@ -1706,6 +1706,7 @@ class AndroidVersoCore(
     private fun drainCredentials() = credentials.drain({ it.drain() }) { event ->
         when (event) {
             is RustCredentialsEvent.Loaded -> {
+                secretsLoaded = true
                 savedDeepLKey.value = SavedDeepLKey(event.deepl?.toModel())
                 progressSync.start()
             }
@@ -1716,6 +1717,18 @@ class AndroidVersoCore(
                 }
             }
             RustCredentialsEvent.WorkerGone -> credentials.lose()
+        }
+    }
+
+    private fun onCredentialsLost() {
+        if (savedDeepLKey.value == null) savedDeepLKey.value = SavedDeepLKey(DeepLTier.Unknown)
+        failDeepLKeys()
+        if (secretsLoaded) return
+        // Only a DeepL change would open them again, and sync can't start without them.
+        try {
+            credentials.use {}
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "open_credentials failed: $e")
         }
     }
 

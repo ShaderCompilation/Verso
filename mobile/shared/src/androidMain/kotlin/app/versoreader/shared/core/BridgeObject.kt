@@ -8,6 +8,8 @@ import uniffi.verso_mobile.MobileException
  * A panic in Rust closes such an object for good, and a dead worker ends it. [onLost] then
  * settles what it will never answer, once, and the next use makes another. The new object
  * numbers its requests from 1 again, so nothing may go on waiting for an id of the old one.
+ * After a failure in Kotlin alone, Rust hands out the same object: its ids go on, and late
+ * answers to settled requests may still come.
  * A feature that keeps failing is made again at most once per [REST_NANOS].
  */
 internal class BridgeObject<T : AutoCloseable>(
@@ -33,7 +35,11 @@ internal class BridgeObject<T : AutoCloseable>(
     fun <E> drain(take: (T) -> List<E>, deliver: (E) -> Unit) {
         val current = handle ?: return
         try {
-            take(current).forEach(deliver)
+            for (event in take(current)) {
+                // [onLost] may have made another already; the rest aren't its answers.
+                if (handle !== current) break
+                deliver(event)
+            }
         } catch (t: Throwable) {
             VersoLog.e("VersoCore", "$name drain failed: $t")
             // Its worker may have been reported as gone before the failure.

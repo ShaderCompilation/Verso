@@ -45,6 +45,17 @@ class BridgeObjectTest {
     }
 
     @Test
+    fun onLostMayMakeAnotherWhichGetsNoneOfTheOldAnswers() {
+        lateinit var eager: BridgeObject<Fake>
+        eager = BridgeObject("eager", { Fake(made.size + 1).also { made += it } }, { now }) { eager.use {} }
+        eager.use {}
+        val delivered = mutableListOf<String>()
+        eager.drain({ listOf("gone", "late") }) { if (it == "gone") eager.lose() else delivered += it }
+        assertEquals(emptyList(), delivered)
+        assertEquals(2, eager.ifOpen { it.number })
+    }
+
+    @Test
     fun anyFailureOfADrainSettles() {
         feature.use {}
         feature.drain<Unit>({ throw IllegalStateException("an answer that can't be read") }) {}
