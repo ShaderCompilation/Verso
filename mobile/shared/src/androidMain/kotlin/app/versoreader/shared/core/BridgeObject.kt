@@ -8,8 +8,8 @@ import uniffi.verso_mobile.MobileException
  * A panic in Rust closes such an object for good, and a dead worker ends it. [onLost] then
  * settles what it will never answer, once, and the next use makes another. The new object
  * numbers its requests from 1 again, so nothing may go on waiting for an id of the old one.
- * After a failure in Kotlin alone, Rust hands out the same object: its ids go on, and late
- * answers to settled requests may still come.
+ * After a failure in Kotlin alone, Rust hands out the same object, except for credentials: its
+ * ids go on, and late answers to settled requests may still come.
  * A feature that keeps failing is made again at most once per [REST_NANOS].
  */
 internal class BridgeObject<T : AutoCloseable>(

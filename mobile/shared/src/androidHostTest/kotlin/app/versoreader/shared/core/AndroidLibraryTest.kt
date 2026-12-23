@@ -11,11 +11,13 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import uniffi.verso_mobile.BookAction as RustBookAction
 import uniffi.verso_mobile.LibraryEvent as RustLibraryEvent
 import uniffi.verso_mobile.LibraryHandle
 import uniffi.verso_mobile.LibraryListing as RustLibraryListing
@@ -32,9 +34,17 @@ class AndroidLibraryTest {
 
         override fun requestListing(query: RustLibraryQuery, source: RustLibraryQuerySource): ULong = ++requests
         override fun requestDetails(id: String): ULong = ++requests
+        override fun requestScopeBooks(query: RustLibraryQuery): ULong = ++requests
+        override fun requestNextBook(finishedId: String): ULong = ++requests
+        override fun requestCover(key: String, small: Boolean): ULong = ++requests
         override fun requestCollections(): ULong = ++requests
+        override fun requestCollectionsHolding(ids: List<String>): ULong = ++requests
+        override fun applyBookAction(action: RustBookAction, ids: List<String>): ULong = ++requests
         override fun `import`(fd: Int, displayName: String, mimeType: String?): ULong = ++requests
         override fun addLinkedFolder(folder: RustLinkedFolder): ULong = ++requests
+        override fun unlinkFolder(uri: String): ULong = ++requests
+        override fun linkedBookFor(authority: String, documentId: String): ULong = ++requests
+        override fun checkLinkedBook(bookId: String): ULong = ++requests
         override fun createLinkedFolder(parent: String, name: String): ULong = ++requests
         override fun drain(): List<RustLibraryEvent> = take()
     }
@@ -76,27 +86,37 @@ class AndroidLibraryTest {
         job = listOf(
             ask { library.libraryListing(LibraryQuery()) },
             ask { library.bookDetails("a") },
+            ask { library.scopeBooks(LibraryQuery()) },
+            ask { library.nextBook("a") },
+            ask { library.requestCover("a", small = true) },
             ask { library.collections() },
+            ask { library.collectionsHolding(listOf("a")) },
+            ask { library.bookActions.applyBookAction(BookAction.Pin, listOf("a")) },
         ),
         import = listOf(
             ask { library.importBook(-1, "a.epub", null) },
             ask { library.linkedFolders.saveLinkedFolder(LinkedFolder("uri", "authority", "Books")) },
+            ask { library.linkedFolders.unlinkLinkedFolder("uri") },
+            ask { library.linkedFolders.linkedBook("authority", "document") },
+            ask { library.linkedFolders.checkLinkedBook("a") },
             ask { library.linkedFolders.createLinkedFolder("Books", "New") },
         ),
     )
 
     private suspend fun assertJobsFailed(waiters: Waiters) {
-        val (listing, details, collections) = waiters.job.map { it.await() }
-        assertNull(listing)
-        assertNull(details)
-        assertTrue(collections is CollectionResult.Failed)
+        val answers = waiters.job.map { it.await() }
+        assertEquals(List(5) { null }, answers.take(5))
+        assertTrue(answers.subList(5, 7).all { it is CollectionResult.Failed })
+        assertTrue((answers.last() as BookActionResult).error is BookActionError.Failed)
     }
 
     private suspend fun assertImportsFailed(waiters: Waiters) {
-        val (imported, saved, created) = waiters.import.map { it.await() }
-        assertEquals(ImportResult.Failed(ImportError.WorkerGone), imported)
-        assertEquals(false, saved)
-        assertTrue((created as LinkedFileResult).error is LinkedFileError.Failed)
+        val answers = waiters.import.map { it.await() }
+        assertEquals(
+            listOf(ImportResult.Failed(ImportError.WorkerGone), false, false, null, LinkedBookCheck.Open),
+            answers.dropLast(1),
+        )
+        assertTrue((answers.last() as LinkedFileResult).error is LinkedFileError.Failed)
     }
 
     private suspend fun assertWaiting(requests: List<Deferred<Any?>>, message: String) {
@@ -123,7 +143,7 @@ class AndroidLibraryTest {
     @Test
     fun aFailedDrainFailsEveryRequestAndReportsEveryThread() = test {
         val waiters = askEach()
-        val events = ask { library.libraryEvents.take(LibraryWorker.entries.size).toList() }
+        val events = ask { library.libraryEvents.filterIsInstance<LibraryEvent.WorkerGone>().take(LibraryWorker.entries.size).toList() }
         drain { throw IllegalStateException("an answer that can't be read") }
         assertJobsFailed(waiters)
         assertImportsFailed(waiters)

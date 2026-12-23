@@ -9,7 +9,7 @@ import uniffi.verso_mobile.LibraryHandle
 
 /**
  * [BookActions] over the library's UniFFI object, which is only touched on the bridge dispatcher.
- * [AndroidVersoCore] owns and drains it, and hands the answers to [answer]. [onEnded] lets other
+ * [AndroidLibrary] owns and drains it, and hands the answers to [answer]. [onEnded] lets other
  * screens refresh: it runs after the caller has its answer, and also when the caller has left.
  */
 internal class AndroidBookActions(
