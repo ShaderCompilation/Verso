@@ -260,7 +260,18 @@ internal fun ReaderLookupCard(
             when (lookup.tab) {
                 LookupTool.Dictionary -> LookupDefinition(lookup, definition, large, lookupActions)
                 LookupTool.Wikipedia -> if (wikipedia != null) {
-                    ReaderWikipediaTab(wikipedia, pages, large, lookupActions.wikipedia, lookupActions.onDraft, onAdjust)
+                    ReaderWikipediaTab(
+                        wikipedia,
+                        pages,
+                        large,
+                        lookupActions.wikipedia,
+                        editing = lookup.editing,
+                        draft = lookup.draft,
+                        full = lookup.full,
+                        onEdit = lookupActions.onEdit,
+                        onDraft = lookupActions.onDraft,
+                        onAdjustSelection = onAdjust,
+                    )
                 }
                 LookupTool.Translate -> if (translation != null) {
                     ReaderTranslationTab(translation, translated, large, lookupActions.translation, onAdjust)

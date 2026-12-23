@@ -2,8 +2,18 @@ package app.versoreader.shared.reader
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
+import app.versoreader.shared.design.VersoIcons as DesignIcons
+import app.versoreader.shared.design.Space
+import app.versoreader.shared.ui.VersoIcons
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -25,7 +35,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,7 +57,6 @@ import app.versoreader.shared.design.Layout as Sizes
 import app.versoreader.shared.design.readingFont
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
-import kotlinx.coroutines.launch
 
 /** What the Wikipedia tab asks of the reader. */
 class WikipediaActions(
@@ -70,6 +78,11 @@ internal fun ReaderWikipediaTab(
     places: HashMap<Long, LazyListState>,
     large: Boolean,
     actions: WikipediaActions,
+    /** The title is being typed over, with [draft] in the field so far. */
+    editing: Boolean,
+    draft: String?,
+    full: Boolean,
+    onEdit: (Boolean) -> Unit,
     onDraft: (String) -> Unit,
     onAdjustSelection: (() -> Unit)?,
 ) {
@@ -85,36 +98,51 @@ internal fun ReaderWikipediaTab(
         ),
         large,
     )
-    val scope = rememberCoroutineScope()
+    val result = visit.result
+    val article = (result as? WikipediaResult.Article)?.article
+    // What the line names and editing starts from: the article, or what was asked for.
+    val title = article?.title ?: when (val page = visit.page) {
+        is WikipediaPage.Search -> wikipedia.query
+        is WikipediaPage.Article -> page.title
+    }
+    val search = { text: String ->
+        onEdit(false)
+        actions.onSearch(text)
+    }
+    val openArticle = { name: String ->
+        onEdit(false)
+        actions.onArticle(name)
+    }
     LazyColumn(state = place, modifier = Modifier.fillMaxWidth()) {
-        item(key = "field") {
-            LookupField(
-                wikipedia.query,
-                actions.onSearch,
-                onDraft,
-                Modifier.fillMaxWidth(),
-                label = tr("wikipedia-search"),
-            )
-        }
-        item(key = "language") {
-            val name = wikipedia.editions.firstOrNull { it.code == wikipedia.edition }?.name
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(tr("wikipedia-language"), style = MaterialTheme.typography.labelLarge)
-                FilledTonalButton(shape = Sizes.controlShape, onClick = { choosing = true }, enabled = name != null) {
-                    Text(name ?: "…")
+        item(key = "line") {
+            if (editing) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // An answer still on its way can't replace what is being typed.
+                    val opened = rememberSaveable { draft ?: title }
+                    LookupField(
+                        opened,
+                        search,
+                        onDraft,
+                        Modifier.weight(1f),
+                        focused = true,
+                        label = tr("wikipedia-search"),
+                    )
+                    IconButton(onClick = { onEdit(false) }) {
+                        Icon(VersoIcons.Close, contentDescription = tr("common-cancel"))
+                    }
                 }
+            } else {
+                ArticleLine(
+                    title = title,
+                    language = wikipedia.editions.firstOrNull { it.code == wikipedia.edition }?.name,
+                    full = full,
+                    onBack = actions.onBack.takeIf { wikipedia.visits.size > 1 },
+                    onEdit = { onEdit(true) },
+                    onOpenInBrowser = article?.let { shown -> { actions.onOpenInBrowser(shown.url) } },
+                    onLanguage = { choosing = true },
+                )
             }
         }
-        if (wikipedia.visits.size > 1) {
-            item(key = "previous") {
-                TextButton(shape = Sizes.controlShape, onClick = actions.onBack) { Text(tr("wikipedia-previous")) }
-            }
-        }
-        val result = visit.result
         val isArticle = visit.page is WikipediaPage.Article
         when {
             visit.unavailable -> item { OnlineProblem(tr("wikipedia-unavailable"), actions.onRetry) }
@@ -122,31 +150,20 @@ internal fun ReaderWikipediaTab(
                 OnlineProgress(tr(if (isArticle) "wikipedia-loading" else "wikipedia-searching"))
             }
             result is WikipediaResult.Article -> {
-                articleItems(
-                    result.article,
-                    others = result.others.size,
-                    style = style,
-                    onShowOthers = {
-                        // The heading, the hits and the source line end the list.
-                        scope.launch {
-                            place.animateScrollToItem(place.layoutInfo.totalItemsCount - result.others.size - 2)
-                        }
-                    },
-                    onOpenInBrowser = actions.onOpenInBrowser,
-                )
-                if (result.others.isNotEmpty()) hitItems("wikipedia-others", result.others, actions.onArticle)
+                articleItems(result.article, style)
+                if (result.others.isNotEmpty()) hitItems("wikipedia-others", result.others, openArticle)
                 sourceItem()
             }
             result is WikipediaResult.Matches -> {
-                suggestionItem(result.suggestion, actions.onSearch)
-                hitItems("wikipedia-matches", result.hits, actions.onArticle)
+                suggestionItem(result.suggestion, search)
+                hitItems("wikipedia-matches", result.hits, openArticle)
                 sourceItem()
             }
             result is WikipediaResult.NoResult -> {
                 item {
                     OnlineMessage(tr("wikipedia-none", mapOf("query" to isolateBidi(wikipedia.query))))
                 }
-                suggestionItem(result.suggestion, actions.onSearch)
+                suggestionItem(result.suggestion, search)
             }
             result is WikipediaResult.Failed -> item {
                 val error = result.error
@@ -179,39 +196,100 @@ internal fun ReaderWikipediaTab(
     }
 }
 
-/** The article's title and text, one lazy item per block. */
-private fun LazyListScope.articleItems(
-    article: WikiArticle,
-    others: Int,
-    style: TextStyle,
-    onShowOthers: () -> Unit,
-    onOpenInBrowser: (String) -> Unit,
+/**
+ * The title, which a tap turns into the search field, with the browser and the
+ * language beside it. Large text gives the title a line of its own.
+ */
+@Composable
+private fun ArticleLine(
+    title: String,
+    language: String?,
+    full: Boolean,
+    onBack: (() -> Unit)?,
+    onEdit: () -> Unit,
+    onOpenInBrowser: (() -> Unit)?,
+    onLanguage: () -> Unit,
 ) {
+    val label = tr("lookup-edit", mapOf("query" to isolateBidi(title)))
+    val large = LocalDensity.current.fontScale > 1.3f
+    val heading: @Composable (Modifier) -> Unit = { modifier ->
+        Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+            if (onBack != null) {
+                IconButton(onClick = onBack) {
+                    Icon(DesignIcons.Back, contentDescription = tr("wikipedia-previous"))
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .heightIn(min = Sizes.touchTarget)
+                    .clip(Sizes.itemShape)
+                    .clickable(onClickLabel = label, role = Role.Button, onClick = onEdit),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.s),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontFamily = readingFont(),
+                        fontWeight = FontWeight.SemiBold,
+                        // Tracking breaks up joined scripts such as Arabic.
+                        letterSpacing = 0.sp,
+                        textDirection = TextDirection.Content,
+                    ),
+                    maxLines = if (full) 4 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).semantics { heading() },
+                )
+                Icon(
+                    DesignIcons.Pencil,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+    val tools: @Composable () -> Unit = {
+        if (onOpenInBrowser != null) {
+            IconButton(onClick = onOpenInBrowser) {
+                Icon(DesignIcons.ExternalLink, contentDescription = tr("wikipedia-open"))
+            }
+        }
+        val name = language ?: "…"
+        val languageLabel = tr("wikipedia-language")
+        FilledTonalButton(
+            onClick = onLanguage,
+            enabled = language != null,
+            shape = Sizes.controlShape,
+            contentPadding = PaddingValues(horizontal = Space.s),
+            modifier = Modifier.semantics {
+                contentDescription = languageLabel
+                stateDescription = name
+            },
+        ) { Text(name, maxLines = 1) }
+    }
+    if (large) {
+        Column {
+            heading(Modifier.fillMaxWidth())
+            Row(verticalAlignment = Alignment.CenterVertically) { tools() }
+        }
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            heading(Modifier.weight(1f))
+            tools()
+        }
+    }
+}
+
+/** The article's notes and text, one lazy item per block. */
+private fun LazyListScope.articleItems(article: WikiArticle, style: TextStyle) {
     item {
-        Column(Modifier.padding(top = 12.dp)) {
-            Text(
-                text = article.title,
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontFamily = readingFont(),
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.sp,
-                    textDirection = TextDirection.Content,
-                ),
-                modifier = Modifier.fillMaxWidth().semantics { heading() },
-            )
+        Column {
             article.redirectedFrom?.let {
                 WikipediaNote(tr("wikipedia-redirected", mapOf("title" to isolateBidi(it))))
             }
             if (article.disambiguation) WikipediaNote(tr("wikipedia-disambiguation"))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(shape = Sizes.controlShape, onClick = { onOpenInBrowser(article.url) }) { Text(tr("wikipedia-open")) }
-                // They follow the text, which can be long.
-                if (others > 0) {
-                    TextButton(shape = Sizes.controlShape, onClick = onShowOthers) {
-                        Text(tr("wikipedia-others-count", others.toLong()))
-                    }
-                }
-            }
         }
     }
     items(article.blocks) { block ->

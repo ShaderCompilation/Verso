@@ -687,6 +687,7 @@ private fun TranslationSettings(
             hint = languages.firstOrNull { it.code == target }?.name,
             showArrow = true,
         ) { picking = true }
+        Note(tr("dictionaries-translation-sends"))
         val deepL = state.deepL
         when {
             // Still loading: treat it as no DeepL and don't offer Add yet.

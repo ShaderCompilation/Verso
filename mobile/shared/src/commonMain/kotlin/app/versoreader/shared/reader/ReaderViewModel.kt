@@ -334,7 +334,12 @@ class ReaderViewModel(
     /** The lookup card's Wikipedia tab; null until it is first shown. */
     val wikipedia: StateFlow<WikipediaUi?> = wikipediaController.ui
 
-    private val translationController = ReaderTranslationController(core, viewModelScope, settingsStore) {
+    private val translationController = ReaderTranslationController(
+        core,
+        viewModelScope,
+        settingsStore,
+        shown = { _state.value.lookup?.tab == LookupTool.Translate },
+    ) {
         platform.logDebug("Reader", it)
     }
 
@@ -1187,7 +1192,10 @@ class ReaderViewModel(
     fun lookupBack() {
         val lookup = _state.value.lookup ?: return
         val mark = lookupMark(lookup.tab)
-        if (lookup.tab != LookupTool.Wikipedia || !onWikipedia { back() }) {
+        if (lookup.tab == LookupTool.Wikipedia && onWikipedia { back() }) {
+            // A field opened on the page left would keep its title.
+            editLookup(false)
+        } else {
             val previous = lookup.back() ?: return dismissLookup()
             setLookup(previous)
             if (previous.visits !== lookup.visits) runLookup()
@@ -1221,6 +1229,8 @@ class ReaderViewModel(
     /** The Dictionaries page opens over the reader; the card waits and looks its word up again on return. */
     fun manageDictionaries() {
         managingDictionaries = _state.value.lookup != null
+        // What is chosen there mustn't send by itself.
+        if (_state.value.lookup?.tab == LookupTool.Translate) translationController.dropPending()
         setAppScreenCovered(true)
     }
 
@@ -1327,7 +1337,7 @@ class ReaderViewModel(
 
     /**
      * Shows another tab of the card, which takes over what was typed on the
-     * others since. Wikipedia is asked only now, and Translate not even now.
+     * others since. Neither online tool is asked before its tab is shown.
      */
     fun showLookupTab(tab: LookupTool, appLanguage: String) {
         val lookup = _state.value.lookup ?: return
@@ -1348,10 +1358,12 @@ class ReaderViewModel(
             } else if (text != null) {
                 wikipediaController.search(text)
             }
-            LookupTool.Translate -> if (translation.value == null) {
-                translationController.open(text ?: lookup.query, lookup.opening, session, appLanguage)
-            } else if (text != null) {
-                translationController.take(text)
+            LookupTool.Translate -> when {
+                translation.value == null ->
+                    translationController.open(text ?: lookup.query, lookup.opening, session, appLanguage)
+                text != null -> translationController.take(text)
+                // The tab was left before it could send.
+                else -> translationController.sendPending()
             }
         }
         _state.value.lookup?.let { setLookup(it.copy(carry = carry.enter(tab, lookupMark(tab)))) }

@@ -1,8 +1,18 @@
 package app.versoreader.shared.reader
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.stateDescription
+import app.versoreader.shared.design.VersoIcons as DesignIcons
+import app.versoreader.shared.design.Space
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -10,10 +20,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -68,8 +75,8 @@ class TranslationActions(
 
 private enum class Picking { Source, Target }
 
-/** The answer's place in the list, after the languages, the text and the button. */
-private const val ANSWER_ITEM = 3
+/** The answer's place in the list, after the languages and the text. */
+private const val ANSWER_ITEM = 2
 
 /** The card's Translate tab: the languages, the text to send and the answer. */
 @Composable
@@ -96,47 +103,58 @@ internal fun ReaderTranslationTab(
         focusManager.clearFocus()
         actions.onTranslate()
     }
-    // At the normal height a new answer would be below the fold.
+    // At the normal height a new answer can be below the fold.
     val reducedMotion = LocalReducedMotion.current
     val result = translation.asked?.result
     val seen = remember { result }
     LaunchedEffect(result) {
         if (result == null || result === seen) return@LaunchedEffect
+        // Once laid out: an answer that fits leaves the languages and the text in place.
+        withFrameNanos {}
+        val layout = list.layoutInfo
+        val answer = layout.visibleItemsInfo.firstOrNull { it.index == ANSWER_ITEM }
+        if (answer != null && answer.offset + answer.size <= layout.viewportEndOffset) return@LaunchedEffect
         if (reducedMotion) list.scrollToItem(ANSWER_ITEM) else list.animateScrollToItem(ANSWER_ITEM)
     }
     LazyColumn(state = list, modifier = Modifier.fillMaxWidth()) {
-        item(key = "languages") { LanguageButtons(translation) { picking = it } }
+        item(key = "languages") { LanguageLine(translation) { picking = it } }
         item(key = "text") {
-            var value by remember(translation.replaced) {
-                mutableStateOf(TextFieldValue(translation.text, TextRange(translation.text.length)))
-            }
-            val label = tr("translate-text")
-            OutlinedTextField(
-                value = value,
-                onValueChange = {
-                    value = it
-                    actions.onText(it.text)
-                },
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp).semantics { contentDescription = label },
-                // A passage scrolls inside, leaving room for the answer.
-                maxLines = 5,
-                shape = MaterialTheme.shapes.medium,
-                textStyle = style,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { send() }),
-            )
-        }
-        item(key = "send") {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (translation.text != translation.selected) {
-                    TextButton(shape = Sizes.controlShape, onClick = actions.onRestore) { Text(tr("lookup-restore")) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                var value by remember(translation.replaced) {
+                    mutableStateOf(TextFieldValue(translation.text, TextRange(translation.text.length)))
                 }
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                    Button(shape = Sizes.controlShape, onClick = send, enabled = translation.canTranslate) { Text(tr("translate-go")) }
+                val label = tr("translate-text")
+                BasicTextField(
+                    value = value,
+                    onValueChange = {
+                        value = it
+                        actions.onText(it.text)
+                    },
+                    modifier = Modifier.weight(1f).padding(vertical = Space.xs).semantics { contentDescription = label },
+                    // A passage scrolls inside, leaving room for the answer.
+                    maxLines = 5,
+                    textStyle = style.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { send() }),
+                )
+                if (translation.text != translation.selected) {
+                    IconButton(onClick = actions.onRestore) {
+                        Icon(
+                            DesignIcons.Undo,
+                            contentDescription = tr("lookup-restore"),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                if (translation.offersSend) {
+                    IconButton(onClick = send) {
+                        Icon(
+                            DesignIcons.ArrowRight,
+                            contentDescription = tr("translate-go"),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
         }
@@ -181,7 +199,7 @@ internal fun ReaderTranslationTab(
                 val labels = TranslationProvider.entries.associateWith { providerName(it) }
                 VersoControlLabel(
                     tr("dictionaries-translation-service"),
-                    Modifier.padding(top = 16.dp, bottom = 8.dp),
+                    Modifier.padding(top = Space.s, bottom = Space.xs),
                 )
                 VersoChoices(
                     options = TranslationProvider.entries,
@@ -192,7 +210,7 @@ internal fun ReaderTranslationTab(
             }
         }
         item(key = "settings") {
-            TextButton(shape = Sizes.controlShape, onClick = actions.onSettings, modifier = Modifier.padding(top = 8.dp)) {
+            TextButton(shape = Sizes.controlShape, onClick = actions.onSettings, modifier = Modifier.padding(top = Space.xs)) {
                 Text(tr("translate-settings"))
             }
         }
@@ -229,10 +247,9 @@ internal fun ReaderTranslationTab(
     }
 }
 
-/** From and Into, side by side unless large text needs a line each. */
-@OptIn(ExperimentalLayoutApi::class)
+/** `English → Russian`: each name opens its picker. A name too long wraps to a second line. */
 @Composable
-private fun LanguageButtons(translation: TranslationUi, onPick: (Picking) -> Unit) {
+private fun LanguageLine(translation: TranslationUi, onPick: (Picking) -> Unit) {
     val detected = translation.asked?.takeIf { it.source == null && translation.source == null }
         ?.let { (it.result as? TranslationResult.Done)?.translation?.detected }
         ?.let(translation::languageName)
@@ -241,28 +258,28 @@ private fun LanguageButtons(translation: TranslationUi, onPick: (Picking) -> Uni
         ?: tr("translate-auto")
     val into = translation.target?.let { translation.languageName(it) ?: it } ?: "…"
     val loaded = translation.languages.isNotEmpty()
-    val large = LocalDensity.current.fontScale > 1.3f
     FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.xs),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        val share = if (large) Modifier.fillMaxWidth() else Modifier.weight(1f)
-        listOf(
-            Triple(tr("translate-from"), from, Picking.Source),
-            Triple(tr("translate-into"), into, Picking.Target),
-        ).forEach { (label, value, which) ->
-            Column(share) {
-                Text(label, style = MaterialTheme.typography.labelLarge)
-                FilledTonalButton(
-                    shape = Sizes.controlShape,
-                    onClick = { onPick(which) },
-                    enabled = loaded,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(value) }
-            }
-        }
+        LanguageButton(tr("translate-from"), from, loaded) { onPick(Picking.Source) }
+        Icon(DesignIcons.ArrowRight, contentDescription = null, modifier = Modifier.size(16.dp))
+        LanguageButton(tr("translate-into"), into, loaded) { onPick(Picking.Target) }
     }
+}
+
+@Composable
+private fun LanguageButton(label: String, value: String, enabled: Boolean, onClick: () -> Unit) {
+    FilledTonalButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = Sizes.controlShape,
+        contentPadding = PaddingValues(horizontal = Space.s),
+        modifier = Modifier.semantics {
+            contentDescription = label
+            stateDescription = value
+        },
+    ) { Text(value) }
 }
 
 /** The translation, the service that made it and why it wasn't the one chosen. */
@@ -273,7 +290,7 @@ private fun Answer(
     modifier: Modifier,
     style: TextStyle,
 ) {
-    Column(modifier.padding(top = 8.dp)) {
+    Column(modifier.padding(top = Space.xs)) {
         if (answer.alreadyInTarget) {
             val target = translation.target.orEmpty()
             val language = translation.languageName(target) ?: target
@@ -286,7 +303,7 @@ private fun Answer(
                 Text(
                     answer.text,
                     style = style.copy(color = MaterialTheme.colorScheme.onSurface),
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(Space.s),
                 )
             }
         }

@@ -56,6 +56,14 @@ data class TranslationUi(
     val hasKey: Boolean = false,
     val asked: TranslationAsked? = null,
 ) {
+    /** Whether to offer sending by hand: [canTranslate], and no answer or button for this text covers it. */
+    val offersSend: Boolean
+        get() {
+            val result = asked?.result
+            val refused = result is TranslationResult.Failed && !result.retryable && result.error !is OnlineError.TooLong
+            return canTranslate && (asked == null || stale || refused)
+        }
+
     /** Whether Translate would send something new. */
     val canTranslate: Boolean
         get() = target != null && text.isNotBlank() &&
@@ -68,14 +76,18 @@ data class TranslationUi(
 }
 
 /**
- * The Translate tab of the lookup card. Text is sent only by [translate],
- * [translateShortened] and [retry], and again when a language or the service is
- * chosen for a text already sent.
+ * The Translate tab of the lookup card. A text that arrives in the field (the
+ * tab opening, [take], [restore]) is sent once, when the languages and settings
+ * are loaded and [shown] says the tab is still there. Typed text is sent only by
+ * [translate]. [translateShortened] and [retry] send too, as does choosing a
+ * language or the service for a text already sent.
  */
 internal class ReaderTranslationController(
     private val core: VersoCore,
     private val scope: CoroutineScope,
     private val settings: SettingsStore,
+    /** Whether the reader has the tab in front of them. */
+    private val shown: () -> Boolean,
     logDebug: (String) -> Unit,
 ) {
     private val _ui = MutableStateFlow<TranslationUi?>(null)
@@ -90,6 +102,10 @@ internal class ReaderTranslationController(
     /** Own choices still being saved, which the settings don't show yet. */
     private var saving = 0
 
+    /** The text in the field arrived by itself and hasn't been sent. */
+    private var pending = false
+    private var languagesLoaded = false
+
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             core.online.events.collect {
@@ -97,13 +113,22 @@ internal class ReaderTranslationController(
             }
         }
         scope.launch { core.credentials.deepLKey.collect { key -> onKey(key?.tier != null) } }
-        scope.launch { settings.settings.collect { if (it != null && saving == 0) adopt(it) } }
+        scope.launch {
+            settings.settings.collect {
+                if (it != null && saving == 0) {
+                    adopt(it)
+                    sendPending()
+                }
+            }
+        }
     }
 
-    /** First shows the tab, with [text] in the field; nothing is sent. */
+    /** First shows the tab, with [text] in the field, and sends it once it can. */
     fun open(text: String, selected: String, session: ReaderSession, appLanguage: String) {
         if (_ui.value != null) return
         this.appLanguage = appLanguage
+        pending = true
+        languagesLoaded = false
         _ui.value = TranslationUi(text, selected, hasKey = core.credentials.deepLKey.value?.tier != null)
         scope.launch {
             requests.attempt("reading the languages") {
@@ -111,7 +136,9 @@ internal class ReaderTranslationController(
                 val languages = core.online.translationLanguages()
                 val saved = settings.load()
                 _ui.update { it?.copy(languages = languages, bookLanguage = book) }
+                languagesLoaded = true
                 if (saved != null) adopt(saved)
+                sendPending()
             }
         }
     }
@@ -119,12 +146,28 @@ internal class ReaderTranslationController(
     fun edit(text: String) {
         val ui = _ui.value ?: return
         if (ui.text == text) return
+        pending = false
         _ui.value = ui.copy(text = text, whole = text)
     }
 
-    /** Puts a text typed on another tab in the field, for the reader to send. */
+    /** Puts a text typed on another tab in the field and sends it. */
     fun take(text: String) {
         _ui.update { it?.copy(text = text, whole = text, replaced = it.replaced + 1) }
+        pending = true
+        sendPending()
+    }
+
+    /** Sends a text that arrived and still waits, if the tab is there to show the answer. */
+    fun sendPending() {
+        val ui = _ui.value ?: return
+        if (!pending || !shown() || !languagesLoaded || settings.settings.value == null || ui.target == null) return
+        pending = false
+        if (ui.canTranslate) send(ui.text)
+    }
+
+    /** Drops the send still waiting; the reader can send by hand. */
+    fun dropPending() {
+        pending = false
     }
 
     fun translate() {
@@ -145,11 +188,9 @@ internal class ReaderTranslationController(
         send(shortened)
     }
 
-    /** Puts the selected text back, for the reader to send. */
+    /** Puts the selected text back and sends it. */
     fun restore() {
-        val ui = _ui.value ?: return
-        drop()
-        take(ui.selected)
+        take(_ui.value?.selected ?: return)
     }
 
     fun chooseSource(code: String?) = choose { it.copy(source = code) }
@@ -220,6 +261,7 @@ internal class ReaderTranslationController(
     private fun send(text: String) {
         val ui = _ui.value ?: return
         val target = ui.target ?: return
+        pending = false
         _ui.value = ui.copy(asked = TranslationAsked(text, ui.source))
         requests.send(
             ask = { core.online.translate(text, ui.source, target, ui.provider) },

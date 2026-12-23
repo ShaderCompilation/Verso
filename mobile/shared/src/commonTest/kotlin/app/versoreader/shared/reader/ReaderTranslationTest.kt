@@ -12,6 +12,7 @@ import app.versoreader.shared.core.OnlineTranslation
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.TranslationProvider
 import app.versoreader.shared.core.TranslationResult
+import app.versoreader.shared.settings.SettingsStore
 import app.versoreader.shared.test.FakeOnlineLookups.Translation
 import app.versoreader.shared.test.FakePageDecoder
 import app.versoreader.shared.test.FakeReaderSession
@@ -24,6 +25,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -40,6 +42,7 @@ class ReaderTranslationTest {
     private val core = FakeVersoCore()
     private lateinit var viewModel: ReaderViewModel
     private lateinit var session: FakeReaderSession
+    private val settings = SettingsStore(core)
 
     @BeforeTest
     fun setUp() {
@@ -56,7 +59,7 @@ class ReaderTranslationTest {
     private val tool get() = viewModel.translation.value!!
 
     private fun TestScope.openCard(text: String) {
-        viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing(), settingsStore = settings)
         viewModel.open("book", ReaderScreen(400, 600, 160))
         advanceUntilIdle()
         session = core.reader.value as FakeReaderSession
@@ -109,7 +112,29 @@ class ReaderTranslationTest {
     }
 
     @Test
-    fun nothingIsSentOnOpeningAndAChangedTextGoesThroughTheTabs() = runTest(dispatcher) {
+    fun theTextIsSentOnceWhenItsTabOpensAndNeverWhileTyping() = runTest(dispatcher) {
+        openCard("boats")
+        viewModel.showLookupTab(LookupTool.Translate, "fr")
+        show(LookupTool.Dictionary)
+        assertEquals(emptyList(), online.translations, "left before the languages were read")
+        openTranslation()
+        assertEquals(listOf("boats"), online.translations.map { it.text })
+        show(LookupTool.Dictionary)
+        openTranslation()
+        viewModel.editTranslation("ship")
+        advanceUntilIdle()
+        assertEquals(1, online.translations.size)
+        assertTrue(tool.offersSend)
+
+        settings.edit { it.copy(translateLanguage = "en") }
+        advanceUntilIdle()
+        assertNull(tool.asked, "the answer was in the old language")
+        assertEquals(1, online.translations.size)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aTextFromAnotherTabAndARestoredOneAreSent() = runTest(dispatcher) {
         openCard("boats")
         viewModel.lookupText("boat")
         advanceUntilIdle()
@@ -123,12 +148,13 @@ class ReaderTranslationTest {
         assertEquals("sail", tool.text)
 
         viewModel.restoreTranslationText()
-        assertEquals("boats", tool.text)
+        advanceUntilIdle()
+        assertEquals(listOf("boat", "sail", "boats"), online.translations.map { it.text })
+        assertFalse(tool.offersSend)
         show(LookupTool.Dictionary)
         assertEquals("boats", viewModel.state.value.lookup?.query)
         assertEquals(1, viewModel.state.value.lookup?.visits?.size, "the selected text again, not a new entry")
         assertEquals("boats", viewModel.annotations.value.selection?.text)
-        assertEquals(emptyList(), online.translations)
         viewModel.viewModelScope.cancel()
     }
 
@@ -145,7 +171,6 @@ class ReaderTranslationTest {
         assertEquals(listOf("gave up" to "en"), online.searches)
         openTranslation()
         assertEquals("gave up", tool.text)
-        translate()
         assertEquals("gave up", online.translations.single().text)
         viewModel.editTranslation("give")
         viewModel.restoreTranslationText()
@@ -182,18 +207,16 @@ class ReaderTranslationTest {
         viewModel.chooseTranslationSource("fr")
         viewModel.chooseTranslationTarget("en")
         advanceUntilIdle()
-        assertEquals(emptyList(), online.translations, "choosing before asking sends nothing")
-        translate()
         viewModel.chooseTranslationProvider(TranslationProvider.DeepL)
         advanceUntilIdle()
         assertEquals(
-            listOf(TranslationProvider.Google, TranslationProvider.DeepL),
+            List(2) { TranslationProvider.Google } + TranslationProvider.DeepL,
             online.translations.map { it.provider },
         )
         viewModel.editTranslation("boat")
         viewModel.chooseTranslationProvider(TranslationProvider.Google)
         advanceUntilIdle()
-        assertEquals(2, online.translations.size, "a text still being written isn't sent")
+        assertEquals(3, online.translations.size, "a text still being written isn't sent")
 
         show(LookupTool.Dictionary)
         openTranslation()
@@ -210,7 +233,6 @@ class ReaderTranslationTest {
     fun onlyTheNewestRequestIsAnsweredAndNoneAfterClosing() = runTest(dispatcher) {
         openCard("boats")
         openTranslation()
-        translate()
         viewModel.chooseTranslationSource("en")
         advanceUntilIdle()
         answer(1, done("old"))
@@ -232,7 +254,6 @@ class ReaderTranslationTest {
         openCard("boats")
         openTranslation()
         assertEquals(true, tool.hasKey)
-        translate()
         answer(1, failed(OnlineError.KeyRejected))
         core.credentials.removeDeepLKey()
         advanceUntilIdle()
@@ -254,7 +275,6 @@ class ReaderTranslationTest {
         openCard("a passage. and more of it")
         online.shortened = "a passage."
         openTranslation()
-        translate()
         answer(1, failed(OnlineError.TooLong(4001, 4000)))
         assertEquals("a passage.", tool.asked?.shortened)
         assertEquals(1, online.translations.size)
