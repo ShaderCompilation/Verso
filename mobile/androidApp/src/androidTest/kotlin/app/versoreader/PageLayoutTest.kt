@@ -22,10 +22,19 @@ import org.junit.runner.RunWith
 class PageLayoutTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
-    private fun findNode(label: String, clickable: Boolean): AccessibilityNodeInfo? {
+    /**
+     * The footer's chapter time. The minutes are estimated from the pages left,
+     * so they depend on the screen, the margins and the font.
+     */
+    private val chapterTime = Regex("""\d+ min left""")
+
+    private fun findNode(label: String, clickable: Boolean): AccessibilityNodeInfo? =
+        findNode(Regex.fromLiteral(label), clickable)
+
+    private fun findNode(label: Regex, clickable: Boolean): AccessibilityNodeInfo? {
         fun walk(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
             node ?: return null
-            if (node.text?.toString() == label) {
+            if (node.text?.let(label::matches) == true) {
                 if (!clickable) return node
                 var parent: AccessibilityNodeInfo? = node
                 while (parent != null) {
@@ -33,7 +42,7 @@ class PageLayoutTest {
                     parent = parent.parent
                 }
             }
-            if (node.contentDescription?.toString() == label) {
+            if (node.contentDescription?.let(label::matches) == true) {
                 if (!clickable) return node
                 var parent: AccessibilityNodeInfo? = node
                 while (parent != null) {
@@ -52,7 +61,9 @@ class PageLayoutTest {
         return null
     }
 
-    private fun waitFor(label: String) {
+    private fun waitFor(label: String) = waitFor(Regex.fromLiteral(label))
+
+    private fun waitFor(label: Regex) {
         checkNotNull(findNode(label, clickable = false)) { "Missing control or text: $label" }
     }
 
@@ -61,7 +72,9 @@ class PageLayoutTest {
         assertTrue(label, node.performAction(ACTION_CLICK))
     }
 
-    private fun fullBounds(label: String): Rect {
+    private fun fullBounds(label: String): Rect = fullBounds(Regex.fromLiteral(label))
+
+    private fun fullBounds(label: Regex): Rect {
         val node = checkNotNull(findNode(label, clickable = false)) { "Control unavailable: $label" }
         return Rect().also { node.getBoundsInScreen(it) }
     }
@@ -95,7 +108,7 @@ class PageLayoutTest {
                 val density = context.resources.displayMetrics.density
                 val touchTarget = (48f * density).roundToInt()
                 val leftBounds = fullBounds("Chapter 1")
-                val rightBounds = fullBounds("2 min left")
+                val rightBounds = fullBounds(chapterTime)
                 assertTrue("footer left is 48 dp", leftBounds.height() >= touchTarget)
                 assertTrue("footer right is 48 dp", rightBounds.height() >= touchTarget)
                 waitFor("Show controls")
@@ -116,13 +129,13 @@ class PageLayoutTest {
                 // Back returns to the reader with the right field hidden.
                 instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                 waitFor("Chapter 1")
-                check(findNode("2 min left", clickable = false) == null) {
+                check(findNode(chapterTime, clickable = false) == null) {
                     "Hidden footer right is still shown in the reader"
                 }
 
                 // Tapping the remaining footer field cycles Chapter to Chapter time.
                 touch(fullBounds("Chapter 1"))
-                waitFor("2 min left")
+                waitFor(chapterTime)
                 check(findNode("Chapter 1", clickable = false) == null) {
                     "Chapter title stayed after cycling the footer field"
                 }
