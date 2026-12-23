@@ -1031,6 +1031,7 @@ fn id_less_entries_record_under_their_own_links_not_one_shared_key() {
         language: None,
         cover: None,
         thumbnail: None,
+        stream: None,
         kind: EntryKind::Publication { acquisitions: vec![job.acquisition.clone()] },
     };
     let first_job = Download::from_entry("cat1", &entry_of(&first), &first.acquisition);
@@ -1093,6 +1094,7 @@ fn oversized_entry_keys_are_compacted_at_derivation_and_round_trip() {
         language: None,
         cover: None,
         thumbnail: None,
+        stream: None,
         kind: EntryKind::Publication { acquisitions: vec![acquisition(href, Some(BookFormat::Epub))] },
     };
     let b = Bench::new();

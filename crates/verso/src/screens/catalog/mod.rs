@@ -24,6 +24,7 @@
 //! Turning the screen goes back to the Library: the page is not in
 //! `RelayoutState`.
 mod sheet;
+mod stream;
 mod worker;
 
 use std::sync::Arc;
@@ -689,6 +690,20 @@ impl Catalog {
                 Action::None
             }
             SheetChoice::Open => self.open_downloaded(cx),
+            SheetChoice::Stream(start) => {
+                let Some(sheet) = &self.sheet else { return Action::None };
+                let Some(stream) = sheet.entry.stream.clone() else { return Action::None };
+                let viewer = stream::StreamViewer::new(
+                    cx.theme,
+                    cx.screen,
+                    sheet.entry.title.clone(),
+                    stream,
+                    start,
+                    self.service.clone(),
+                    self.waker.clone(),
+                );
+                Action::Push(Box::new(viewer))
+            }
         }
     }
 

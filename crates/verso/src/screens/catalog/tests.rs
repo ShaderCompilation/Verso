@@ -656,6 +656,7 @@ fn the_sheet_buttons_follow_the_acquisitions_epub_first() {
         language: Some("en".into()),
         cover: None,
         thumbnail: None,
+        stream: None,
         kind: EntryKind::Publication {
             acquisitions: vec![
                 Acquisition {
@@ -724,6 +725,24 @@ fn the_sheet_buttons_follow_the_acquisitions_epub_first() {
     let sheet = BookSheet::new(&t, SCREEN, &none, "home", &status, None, false, l10n);
     assert_eq!(sheet.state, BookState::Available);
     assert_eq!(sheet.note.as_deref(), Some(l10n.t("catalog-not-available").as_ref()));
+
+    // A page stream leads, even with no file Verso reads: Continue only
+    // past the first page, and no Not available note.
+    let mut streamed = none.clone();
+    streamed.stream =
+        Some(crate::opds::feed::Stream { href: "http://x/s/{pageNumber}".into(), count: 20, last_read: Some(1) });
+    let labels = |e: &Entry| format_buttons(e, l10n).into_iter().map(|b| b.label).collect::<Vec<_>>();
+    assert_eq!(labels(&streamed), ["Start stream", "Stream from page…"]);
+    streamed.stream.as_mut().unwrap().last_read = Some(7);
+    assert_eq!(labels(&streamed), ["Continue from page 7", "Start stream", "Stream from page…"]);
+    let sheet = BookSheet::new(&t, SCREEN, &streamed, "home", &status, None, false, l10n);
+    assert_eq!(sheet.note, None);
+    // Start and From page share a row, so the choices fit without paging.
+    let rects: Vec<Rect> = sheet.format_buttons.iter().map(|(b, _)| b.rect()).collect();
+    assert_eq!(rects.len(), 3);
+    assert_eq!(rects[1].y, rects[2].y);
+    assert!(rects[1].right() < rects[2].x);
+    assert!(sheet.pager_row.is_none());
 }
 
 /// A cover over the byte cap shows the placeholder: the fetch is refused
@@ -1214,6 +1233,7 @@ fn duplicate_sample_links_get_one_sample_button() {
         language: None,
         cover: None,
         thumbnail: None,
+        stream: None,
         kind: EntryKind::Publication {
             acquisitions: vec![
                 acq("http://x/book.epub", BookFormat::Epub, Access::Free),
@@ -1251,6 +1271,7 @@ fn downloading_a_sample_still_offers_the_full_book() {
         language: None,
         cover: None,
         thumbnail: None,
+        stream: None,
         kind: EntryKind::Publication {
             acquisitions: vec![
                 Acquisition {
@@ -1335,6 +1356,7 @@ fn many_formats_page_within_a_small_screen() {
         language: None,
         cover: None,
         thumbnail: None,
+        stream: None,
         kind: EntryKind::Publication { acquisitions: std::mem::take(&mut acquisitions) },
     };
     let mut sheet = BookSheet::new(&t, small, &entry, "home", &DlStatus::default(), None, false, l10n);
@@ -1384,6 +1406,7 @@ fn the_cover_slot_is_reserved_only_for_a_linked_cover() {
         language: None,
         cover: Some("http://x/cover.png".into()),
         thumbnail: None,
+        stream: None,
         kind: EntryKind::Publication {
             acquisitions: vec![Acquisition {
                 href: "http://x/book.epub".into(),
@@ -1428,6 +1451,7 @@ fn a_missing_summary_never_shows_loading() {
         language: None,
         cover: None,
         thumbnail: None,
+        stream: None,
         kind: EntryKind::Publication {
             acquisitions: vec![Acquisition {
                 href: "http://x/book.epub".into(),
@@ -1862,6 +1886,7 @@ fn the_stack_budget_counts_actual_storage_and_sheds_on_push() {
             language: None,
             cover: None,
             thumbnail: None,
+            stream: None,
             kind: EntryKind::Publication { acquisitions: vec![] },
         }],
         ..Default::default()

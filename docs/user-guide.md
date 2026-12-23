@@ -397,6 +397,16 @@ Tap a book for its details. Choose **Download** or tap the format you want.
 but the book's details still offer the full book's formats. Verso can
 download freely available files. It cannot buy or borrow books for you.
 
+Comic servers such as Kavita and Komga can also stream a book's pages,
+so you can read without downloading anything. Such a book's details offer
+**Start stream** and **Stream from page…**, and **Continue from page N** when
+the server remembers where you stopped. Each page is fetched as you turn
+to it and fills the screen. Tap the right or left side of the page, swipe,
+or use the page-turn buttons to turn pages. Tap the middle for the page
+picker and **Close**. A streamed book isn't added to your library, and
+Verso doesn't keep your place in it: the server does, if it supports that.
+Streaming needs Wi-Fi the whole time.
+
 Downloads run one at a time. You can leave the catalogue and read while
 they finish. A cancelled or failed download starts from the beginning
 when you try again. A text or Markdown download that turns out to be a web

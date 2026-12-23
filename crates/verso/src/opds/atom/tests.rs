@@ -587,3 +587,23 @@ fn http_charset_wins_over_the_declaration() {
     let feed = parse(&bytes, BASE, Some("windows-1251")).unwrap();
     assert_eq!(feed.title, "Каталог");
 }
+
+#[test]
+fn a_page_stream_link_makes_a_streamable_book() {
+    // Komga, Kavita and KOReader-style servers: the template survives
+    // URL resolution, and a stream-only entry with a subsection link
+    // is a book, not a section.
+    let feed = parse_str(&feed_with(
+        r#"<entry><id>1</id><title>Chapter</title><link xmlns:pse="http://vaemendis.net/opds-pse/ns" rel="http://vaemendis.net/opds-pse/stream" type="image/jpeg" pse:count="23" pse:lastRead="7" href="/opds/stream/1/{pageNumber}?w={maxWidth}"/><link rel="http://opds-spec.org/acquisition" type="application/vnd.comicbook+zip" href="/opds/cbz/1"/></entry><entry><id>2</id><title>Stream only</title><link rel="subsection" type="application/atom+xml" href="/more"/><link xmlns:pse="http://vaemendis.net/opds-pse/ns" rel="http://vaemendis.net/opds-pse/stream" pse:count="5" href="/s/2/{pageNumber}"/></entry><entry><id>3</id><title>No count</title><link rel="http://vaemendis.net/opds-pse/stream" href="/s/3/{pageNumber}"/><link rel="subsection" type="application/atom+xml" href="/nav"/></entry>"#,
+    ));
+    let by_id: std::collections::HashMap<&str, &Entry> = feed.entries.iter().map(|e| (e.id.as_str(), e)).collect();
+    let stream = by_id["1"].stream.as_ref().expect("stream");
+    assert_eq!((stream.count, stream.last_read), (23, Some(7)));
+    assert_eq!(stream.page_url(4, 1264), "http://192.168.1.20:8080/opds/stream/1/4?w=1264");
+    assert_eq!(by_id["1"].acquisitions().len(), 1);
+    assert!(matches!(by_id["2"].kind, EntryKind::Publication { .. }));
+    assert_eq!(by_id["2"].stream.as_ref().map(|s| s.count), Some(5));
+    // Without a page count there is nothing to page through.
+    assert!(by_id["3"].stream.is_none());
+    assert!(matches!(by_id["3"].kind, EntryKind::Navigation { .. }));
+}
