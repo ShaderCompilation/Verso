@@ -842,7 +842,7 @@ mod tests {
         assert_eq!((store.book("1").finished, store.book("1").status_at), (true, day));
 
         // Marked unfinished in Verso: a re-run leaves both alone.
-        let (changed, error) = store.set_finished(&["0".into(), "1".into()], false, &|_| None);
+        let (changed, error) = store.set_finished(&["0".into(), "1".into()], false, store.book_saves(), &|_| None);
         assert_eq!((changed.len(), error.is_none()), (2, true));
         let again = run_scan(&store, &index, history, None);
         let p = &again.preview;

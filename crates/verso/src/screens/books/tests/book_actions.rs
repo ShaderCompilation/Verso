@@ -108,13 +108,13 @@ fn details_reset_asks_then_clears_the_books_stats_off_the_ui_thread() -> anyhow:
     books.navigation.folder = Some("/books/Fiction/Nested".into());
     books.refresh(&t);
     with_cx(&t, screen, |cx| {
-        books.book_menu_chosen("0".into(), BookAction::Details, cx);
+        books.book_menu_chosen("0".into(), BookAction::Details, store.book_saves(), cx);
         let reset = books.details().unwrap().reset.as_ref().unwrap().1.rect().center();
         tap(&mut books, reset, cx);
         let cancel = books.confirm().expect("asks first").cancel.rect().center();
         tap(&mut books, cancel, cx);
         assert!(books.confirm().is_none() && books.stats_reset.is_none(), "Cancel keeps everything");
-        books.book_menu_chosen("0".into(), BookAction::Details, cx);
+        books.book_menu_chosen("0".into(), BookAction::Details, store.book_saves(), cx);
         tap(&mut books, reset, cx);
         let accept = books.confirm().unwrap().delete.rect().center();
         tap(&mut books, accept, cx);
@@ -127,7 +127,7 @@ fn details_reset_asks_then_clears_the_books_stats_off_the_ui_thread() -> anyhow:
     let left: Year = serde_json::from_slice(&std::fs::read(&year)?)?;
     assert_eq!(left.sessions.iter().map(|s| s.book_id.as_str()).collect::<Vec<_>>(), ["1"]);
     // Without time recorded, Details has no Reset.
-    with_cx(&t, screen, |cx| books.book_menu_chosen("0".into(), BookAction::Details, cx));
+    with_cx(&t, screen, |cx| books.book_menu_chosen("0".into(), BookAction::Details, store.book_saves(), cx));
     assert!(books.details().unwrap().reset.is_none());
     Ok(())
 }
@@ -786,11 +786,18 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
     let label = |books: &Books| books.menu().unwrap().items[3].1.clone();
     with_cx(&t, screen, |cx| {
         // A partly finished folder offers "Mark all finished"; the book menu follows each book.
-        books.mark_book(&ids[0], true, cx);
+        books.mark_book(&ids[0], true, store.book_saves(), cx);
         assert!(store.book(&ids[0]).finished && books.is_finished(&ids[0]));
         assert!(store.book(&ids[0]).status_at > 0, "Mark finished dates the book");
         assert!(status(&store.book(&ids[0]), L10n::default()).starts_with("Finished · "), "Details shows the date");
         assert!(verso_core::stats::store::read_books(&store.root()).books[&ids[0]].finished, "and the statistics");
+        // Marked again from a menu older than the finish: one finish, and still a toast.
+        books.set_book_state(ids[0].clone(), BookState::default());
+        cx.toast.take();
+        books.mark_book(&ids[0], true, store.book_saves(), cx);
+        assert_eq!(verso_core::stats::store::read_books(&store.root()).books[&ids[0]].finished_dates.len(), 1);
+        assert!(books.is_finished(&ids[0]), "the cache takes the saved record");
+        assert_eq!(cx.toast.as_ref().map(|t| t.text.as_str()), Some("Marked finished"));
         books.open_menu(ids[0].clone(), Point::new(200, 600), &t);
         assert_eq!(books.menu().unwrap().items[2].1, "Mark unfinished");
         books.open_menu(ids[1].clone(), Point::new(200, 600), &t);
@@ -832,7 +839,7 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         // Unmarking one book turns the folder back to "Mark all finished"; positions stay.
         let before = store.book(&ids[3]).position.clone();
         store.save_book(&ids[3], &BookState { status_at: 1, rereading: true, ..store.book(&ids[3]) }).unwrap();
-        books.mark_book(&ids[3], false, cx);
+        books.mark_book(&ids[3], false, store.book_saves(), cx);
         let unmarked = store.book(&ids[3]);
         assert!(!unmarked.finished && !unmarked.rereading && unmarked.status_at > 1);
         assert_eq!(store.book(&ids[3]).position, before);
@@ -973,40 +980,53 @@ fn pinning_books_respects_limit_and_status_rules() -> anyhow::Result<()> {
     with_cx(&t, screen, |cx| {
         // Pin four books from Library (including an unopened one).
         for id in ["0", "1", "2", "3"] {
-            books.set_pinned(id, true, cx);
+            books.set_pinned(id, true, store.book_saves(), cx);
             assert!(store.book(id).pinned(), "book {id} should be pinned");
         }
         assert_eq!(books.pinned_count(), 4);
         // A fifth pin is rejected.
-        books.set_pinned("4", true, cx);
+        books.set_pinned("4", true, store.book_saves(), cx);
         assert!(!store.book("4").pinned(), "5th pin must be blocked by the cap");
         // Marking finished keeps the pin.
-        books.mark_book("1", true, cx);
+        books.mark_book("1", true, store.book_saves(), cx);
         assert!(store.book("1").finished && store.book("1").pinned());
         // Marking did-not-finish clears the pin and frees a slot.
-        books.mark_did_not_finish("2", cx);
+        books.mark_did_not_finish("2", store.book_saves(), cx);
         assert!(store.book("2").did_not_finish && store.book("2").pinned_at == 0);
         assert_eq!(books.pinned_count(), 3);
         // A did-not-finish book isn't offered a pin, and pinning it changes nothing.
         books.open_menu("2".into(), Point::new(600, 600), &t);
         assert!(!books.menu().unwrap().items.iter().any(|(_, l)| l.contains("Pin")));
         books.overlay = None;
-        books.set_pinned("2", true, cx);
+        books.set_pinned("2", true, store.book_saves(), cx);
         assert!(store.book("2").did_not_finish && store.book("2").pinned_at == 0);
-        books.set_pinned("4", true, cx);
+        books.set_pinned("4", true, store.book_saves(), cx);
         assert!(store.book("4").pinned());
         // Remove from Home clears the pin.
-        books.hide_from_continue("3", cx);
+        // Its record has a newer place than the screen's cache: the edit keeps it.
+        let place = verso_core::document::Position("newer".into());
+        store.save_book("3", &BookState { position: place.clone(), ..store.book("3") }).unwrap();
+        books.hide_from_continue("3", store.book_saves(), cx);
         assert!(store.book("3").hidden_from_continue && store.book("3").pinned_at == 0);
+        assert_eq!((&store.book("3").position, &books.states["3"].position), (&place, &place));
         // Unpinning clears the pin and updates the menu label.
         books.open_menu("0".into(), Point::new(600, 600), &t);
         assert!(books.menu().unwrap().items.iter().any(|(_, l)| l == "Unpin from Home"));
         books.overlay = None;
-        books.set_pinned("0", false, cx);
+        books.set_pinned("0", false, store.book_saves(), cx);
         assert!(!store.book("0").pinned());
         books.open_menu("0".into(), Point::new(600, 600), &t);
         assert!(books.menu().unwrap().items.iter().any(|(_, l)| l == "Pin to Home"));
         books.overlay = None;
+        // A book deleted while its menu is open doesn't get its record back.
+        books.open_menu("5".into(), Point::new(600, 600), &t);
+        let menu = books.menu().unwrap();
+        let pin = menu.items.iter().position(|(_, l)| l == "Pin to Home").unwrap();
+        let at = menu.item_rects(&t)[pin].center();
+        store.remove_book("5").unwrap();
+        tap(&mut books, at, cx);
+        assert!(!store.root().join("books/5.json").exists());
+        assert_eq!(cx.toast.as_ref().map(|t| t.text.as_str()), Some("This book is no longer in the library"));
         // With Recent books off a pin would show nowhere, so none is offered.
         books.home_recent_books = false;
         books.open_menu("0".into(), Point::new(600, 600), &t);

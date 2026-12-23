@@ -173,7 +173,7 @@ pub struct FinishUndo {
     pub reread_since: Option<u64>,
 }
 /// A menu edit to one book's status or Home visibility, applied in one durable
-/// batch by [`Store::edit_books`].
+/// batch by [`Store::edit_books_since`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BookEdit {
     /// Finished or unfinished at this time (Unix seconds).
@@ -197,15 +197,13 @@ pub struct BookEditRequest<'a> {
     pub edit: BookEdit,
     pub book: Option<&'a crate::library::Book>,
 }
-/// One changed book's status fields before and after its edit.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One changed book: its status fields before the edit and the whole state saved.
+#[derive(Clone, Debug)]
 pub struct BookEditOutcome {
     pub id: String,
     pub before: StatusFields,
-    pub after: StatusFields,
+    pub state: BookState,
 }
-/// One saved edit: its book id, new state and status fields before and after.
-type EditedBook = (String, BookState, StatusFields, StatusFields);
 
 /// Applies one edit to a book state in memory. False when it changed nothing.
 fn apply_edit(state: &mut BookState, edit: &BookEdit) -> bool {
@@ -614,8 +612,11 @@ impl Store {
     pub fn book_saves(&self) -> u64 {
         self.book_saves.load(std::sync::atomic::Ordering::Acquire)
     }
-    /// Writes `books/<id>.json` and updates Home (an external write: the
-    /// position writer re-reads the record before its next save).
+    /// Test-only: writes `books/<id>.json` and updates Home (an external write:
+    /// the position writer re-reads the record before its next save). The app
+    /// changes the current record instead (`edit_books_since`), so nothing it
+    /// decided from an older read can replace a newer position.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn save_book(&self, id: &str, s: &BookState) -> Result<()> {
         let lock = self.lock_books();
         self.write_book(&lock, id, s)?;
@@ -648,13 +649,15 @@ impl Store {
         }
     }
     /// Sets the finished flag of many books, skipping those that already have
-    /// it (see `BookState::mark_finished`). Home is updated once, for the books it shows, rather than per
+    /// it (see `BookState::mark_finished`) and those removed after `since` (see
+    /// `edit_books_since`). Home is updated once, for the books it shows, rather than per
     /// book, and so are the statistics' finished dates, naming books by `title`.
     /// Returns the saved states, and the error that stopped the rest.
     pub fn set_finished(
         &self,
         ids: &[String],
         finished: bool,
+        since: u64,
         title: &dyn Fn(&str) -> Option<crate::stats::Title>,
     ) -> (Vec<(String, BookState)>, Option<anyhow::Error>) {
         let saved = (!finished).then(|| self.saved_book_ids());
@@ -663,59 +666,39 @@ impl Store {
             .iter()
             .filter(|id| saved.as_ref().is_none_or(|saved| saved.contains(id.as_str())))
             .map(|id| (id.as_str(), BookEdit::Finished { finished, at: now }, None));
-        let (rows, error) = self.apply_book_edits(entries, None, title);
-        let changed = rows.into_iter().map(|(id, state, _, _)| (id, state)).collect();
-        (changed, error)
+        let (outcomes, error) = self.apply_book_edits(entries, since, title);
+        (outcomes.into_iter().map(|outcome| (outcome.id, outcome.state)).collect(), error)
     }
-    /// Applies menu edits to many books in one durable batch. Writes every
-    /// changed `books/<id>.json` under the book lock, then updates Home and the
-    /// finish history once. Returns the changed books' fields and the error
-    /// that stopped the rest.
-    pub fn edit_books(
-        &self,
-        edits: &[BookEditRequest<'_>],
-        title: &dyn Fn(&str) -> Option<crate::stats::Title>,
-    ) -> (Vec<BookEditOutcome>, Option<anyhow::Error>) {
-        self.edit_books_guarded(edits, None, title)
-    }
-    /// Like [`Self::edit_books`], skipping books whose record was removed after
-    /// `since` (the `book_saves` count when the request was made). The check
-    /// runs under the book lock so a delete can't have its state written back.
+    /// Applies menu edits to one or many books in one durable batch. Reads and
+    /// writes every changed `books/<id>.json` under the book lock, then updates
+    /// Home and the finish history once. Returns the books it changed and the
+    /// error that stopped the rest. Skips books whose record was removed after
+    /// `since` (the `book_saves` count when the request was made), checked under
+    /// the lock so a delete can't have its state written back.
     pub fn edit_books_since(
         &self,
         edits: &[BookEditRequest<'_>],
         since: u64,
         title: &dyn Fn(&str) -> Option<crate::stats::Title>,
     ) -> (Vec<BookEditOutcome>, Option<anyhow::Error>) {
-        self.edit_books_guarded(edits, Some(since), title)
-    }
-    fn edit_books_guarded(
-        &self,
-        edits: &[BookEditRequest<'_>],
-        since: Option<u64>,
-        title: &dyn Fn(&str) -> Option<crate::stats::Title>,
-    ) -> (Vec<BookEditOutcome>, Option<anyhow::Error>) {
         let entries = edits.iter().map(|request| (request.id, request.edit, request.book));
-        let (rows, error) = self.apply_book_edits(entries, since, title);
-        let outcomes =
-            rows.into_iter().map(|(id, _state, before, after)| BookEditOutcome { id, before, after }).collect();
-        (outcomes, error)
+        self.apply_book_edits(entries, since, title)
     }
     fn apply_book_edits<'a>(
         &self,
         entries: impl IntoIterator<Item = (&'a str, BookEdit, Option<&'a crate::library::Book>)>,
-        since: Option<u64>,
+        since: u64,
         title: &dyn Fn(&str) -> Option<crate::stats::Title>,
-    ) -> (Vec<EditedBook>, Option<anyhow::Error>) {
+    ) -> (Vec<BookEditOutcome>, Option<anyhow::Error>) {
         let mut changed = Vec::new();
-        let mut fields = Vec::new();
+        let mut before = Vec::new();
         let mut files = Vec::new();
         let mut finishes = Vec::new();
         let mut staged = std::collections::HashMap::new();
         let mut error = None;
         let lock = self.lock_books();
         for (id, edit, book) in entries {
-            if since.is_some_and(|since| self.book_removed_since(id, since)) {
+            if self.book_removed_since(id, since) {
                 continue;
             }
             if let Some(book) = book {
@@ -729,11 +712,9 @@ impl Store {
                 }
             };
             let old = state.clone();
-            let before = old.status_fields();
             if !apply_edit(&mut state, &edit) {
                 continue;
             }
-            let after = state.status_fields();
             match serde_json::to_vec(&state) {
                 Ok(bytes) => files.push((format!("{id}.json"), bytes)),
                 Err(e) => {
@@ -746,7 +727,7 @@ impl Store {
                     .map(|f| (f, title(id))),
             );
             changed.push((id.to_owned(), state));
-            fields.push((before, after));
+            before.push(old.status_fields());
         }
         // One data sync for them all; a failure keeps those renamed before it.
         let (written, failed) = atomic_batch(self.paths.sync_storage, &self.paths.data.join("books"), &files);
@@ -754,7 +735,7 @@ impl Store {
             error = Some(e);
         }
         changed.truncate(written);
-        fields.truncate(written);
+        before.truncate(written);
         finishes.truncate(written);
         if !changed.is_empty() {
             self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
@@ -769,9 +750,12 @@ impl Store {
         if let Err(e) = shown {
             log::warn!("updating Home summary: {e:#}");
         }
-        let rows =
-            changed.into_iter().zip(fields).map(|((id, state), (before, after))| (id, state, before, after)).collect();
-        (rows, error)
+        let outcomes = changed
+            .into_iter()
+            .zip(before)
+            .map(|((id, state), before)| BookEditOutcome { id, before, state })
+            .collect();
+        (outcomes, error)
     }
     /// `write_books` under its own lock.
     #[cfg(any(test, feature = "test-support"))]
@@ -1851,7 +1835,7 @@ mod tests {
         store.save_book("saved", &BookState { finished: true, ..Default::default() })?;
         let ids: Vec<String> = ["missing-1", "saved", "missing-2", "missing-3"].map(str::to_owned).into();
         let before = BOOK_EDIT_READS.with(std::cell::Cell::get);
-        let (changed, err) = store.set_finished(&ids, false, &|_| None);
+        let (changed, err) = store.set_finished(&ids, false, store.book_saves(), &|_| None);
         assert!(err.is_none());
         assert_eq!(BOOK_EDIT_READS.with(std::cell::Cell::get) - before, 1, "only saved book read");
         assert_eq!(changed.len(), 1);
@@ -1865,6 +1849,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let store = Store::at(dir.path().to_path_buf());
         store.save_book("gone", &BookState::default())?;
+        store.save_book("kept", &BookState::default())?;
         let since = store.book_saves();
         store.remove_books(["gone"])?;
         let path = dir.path().join("books/gone.json");
@@ -1878,6 +1863,10 @@ mod tests {
         let (outcomes, error) = store.edit_books_since(&[restore], since, &|_| None);
         assert!(error.is_none() && outcomes.is_empty());
         assert!(!path.exists(), "undo during a delete must not write the state back");
+        let (changed, error) = store.set_finished(&["gone".into(), "kept".into()], true, since, &|_| None);
+        assert!(error.is_none());
+        assert_eq!(changed.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["kept"]);
+        assert!(!path.exists(), "a batch queued before a delete must not write the state back");
         Ok(())
     }
 

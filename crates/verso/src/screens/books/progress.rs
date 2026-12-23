@@ -8,6 +8,7 @@ use crate::app_store::{ProgressStyle, Settings};
 use crate::ui::theme::{INK, INK3, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use verso_core::geom::Rect;
+use verso_core::library::groups::ReadingStatus;
 use verso_core::library::home::Status;
 use verso_core::store::BookState;
 
@@ -60,7 +61,7 @@ impl Fill {
     /// Home's recents, from the summary's status. An unopened book draws no
     /// track even by length: Start reading lists only those.
     pub(super) fn on_home(status: &Status) -> Option<Self> {
-        if status.finished && !status.rereading {
+        if ReadingStatus::of_home(status) == ReadingStatus::Finished {
             Some(Self::Done)
         } else {
             status.has_position.then_some(Self::Read(status.progress.min(10000)))

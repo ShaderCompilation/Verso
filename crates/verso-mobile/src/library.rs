@@ -439,18 +439,6 @@ fn start_book(store: &Store, index: &LibraryIndex) -> Option<(Book, BookState)> 
     None
 }
 
-fn reading_status_of_home(status: &verso_core::library::home::Status) -> ReadingStatus {
-    if status.finished && !status.rereading {
-        ReadingStatus::Finished
-    } else if status.did_not_finish {
-        ReadingStatus::DidNotFinish
-    } else if status.finished || status.has_position || status.last_opened > 0 {
-        ReadingStatus::Reading
-    } else {
-        ReadingStatus::Unread
-    }
-}
-
 fn home_book_of_start(book: &Book, state: &BookState) -> HomeBook {
     let status: BookStatus = ReadingStatus::of(state).into();
     let progress = state.progress.min(10_000);
@@ -461,13 +449,13 @@ fn home_book_of_start(book: &Book, state: &BookState) -> HomeBook {
         progress,
         last_opened: state.last_opened,
         pinned,
-        finished: state.finished && !state.rereading,
+        finished: status == BookStatus::Finished,
         started: !state.position.0.is_empty() || state.last_opened > 0,
     }
 }
 
 fn home_book_of(entry: &verso_core::library::home::Entry) -> HomeBook {
-    let status: BookStatus = reading_status_of_home(&entry.status).into();
+    let status: BookStatus = ReadingStatus::of_home(&entry.status).into();
     let progress = entry.status.progress.min(10_000);
     let pinned = entry.is_pinned();
     let hidden = entry.status.hidden_from_continue;
@@ -476,7 +464,7 @@ fn home_book_of(entry: &verso_core::library::home::Entry) -> HomeBook {
         progress,
         last_opened: entry.status.last_opened,
         pinned,
-        finished: entry.status.finished && !entry.status.rereading,
+        finished: status == BookStatus::Finished,
         started: entry.status.has_position || entry.status.last_opened > 0,
     }
 }
@@ -2257,7 +2245,7 @@ fn apply_requests(
     let changed = outcomes.iter().map(|outcome| outcome.id.clone()).collect();
     let undo = outcomes
         .into_iter()
-        .map(|outcome| UndoEntry { id: outcome.id, before: outcome.before, after: outcome.after })
+        .map(|outcome| UndoEntry { id: outcome.id, before: outcome.before, after: outcome.state.status_fields() })
         .collect();
     ActionRun { changed, undo, error: error.map(|error| BookActionError::Failed { message: format!("{error:#}") }) }
 }

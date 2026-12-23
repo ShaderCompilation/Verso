@@ -121,11 +121,20 @@ impl ReadingStatus {
         [ReadingStatus::Reading, ReadingStatus::Unread, ReadingStatus::Finished, ReadingStatus::DidNotFinish];
     /// Reading: opened and not finished or did-not-finish, or re-read; Unread: never opened.
     pub fn of(state: &crate::store::BookState) -> Self {
-        if state.done() {
-            ReadingStatus::Finished
-        } else if state.did_not_finish {
+        let started = !state.position.0.is_empty() || state.last_opened > 0;
+        Self::classify(state.finished, state.rereading, state.did_not_finish, started)
+    }
+    /// Like [`Self::of`], from a book's Home summary.
+    pub fn of_home(status: &super::home::Status) -> Self {
+        let started = status.has_position || status.last_opened > 0;
+        Self::classify(status.finished, status.rereading, status.did_not_finish, started)
+    }
+    fn classify(finished: bool, rereading: bool, did_not_finish: bool, started: bool) -> Self {
+        if finished {
+            if rereading { ReadingStatus::Reading } else { ReadingStatus::Finished }
+        } else if did_not_finish {
             ReadingStatus::DidNotFinish
-        } else if state.finished || !state.position.0.is_empty() || state.last_opened > 0 {
+        } else if started {
             ReadingStatus::Reading
         } else {
             ReadingStatus::Unread
@@ -711,6 +720,9 @@ mod tests {
             BookState { last_opened: 3, ..Default::default() },
             dnf,
         ];
+        for state in &states {
+            assert_eq!(ReadingStatus::of_home(&state.into()), ReadingStatus::of(state), "Home agrees: {state:?}");
+        }
         let groups = Groups::status(&[0, 1, 2, 3, 4, 5, 6], |i| ReadingStatus::of(&states[i]));
         let shown: Vec<(&str, &[usize])> = groups.iter().map(|g| (g.key.as_str(), g.books.as_slice())).collect();
         let expected: [(&str, &[usize]); 4] =

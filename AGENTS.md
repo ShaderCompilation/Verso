@@ -70,8 +70,11 @@ don't link paths inside it from public files.
   `worker_clone`, which has no services (no self-cycles). Table:
   architecture.md §3.
 - **Position writes.** A page enters `verso-position` only from
-  `Reader::after_present()`, after it reached the screen. Every write about a
-  book (position, status, language, seen) goes through that one FIFO.
+  `Reader::after_present()`, after it reached the screen. Every write an open
+  reader makes about its book (position, status, language, seen) goes through
+  that one FIFO. Edits from elsewhere (`Store::edit_books_since`) read and
+  change the saved record under the book lock, never a cached state, and update
+  Home after unlocking.
   `books/<id>.json` is authoritative; `home.json` and `opened.json` are derived.
   Close, sleep, relayout and quit send `Flush`. Details: architecture.md §5.
 - **Durable writes** go through `store::atomic_bytes`. Annotation records are

@@ -103,6 +103,8 @@ pub struct MarkFinishedRequest {
     pub name: String,
     pub ids: Vec<String>,
     pub finished: bool,
+    /// `Store::book_saves` when the batch was queued: books deleted since are skipped.
+    pub since: u64,
     pub titles: HashMap<String, crate::stats::Title>,
 }
 

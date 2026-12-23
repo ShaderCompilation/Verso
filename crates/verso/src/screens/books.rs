@@ -200,7 +200,9 @@ enum GroupAction {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum MenuTarget {
-    Book(String, Vec<BookAction>),
+    /// The book, and `Store::book_saves` when its menu opened: an edit chosen
+    /// from it must not bring back a book deleted since.
+    Book(String, u64, Vec<BookAction>),
     Folder(PathBuf, Vec<FolderAction>),
     Group(String, Option<String>, Vec<GroupAction>),
 }

@@ -542,9 +542,9 @@ impl Books {
                 self.overlay = None;
                 if let MenuEvent::Chosen(i) = event {
                     match target {
-                        MenuTarget::Book(id, actions) => {
+                        MenuTarget::Book(id, since, actions) => {
                             if let Some(&action) = actions.get(i) {
-                                self.book_menu_chosen(id, action, cx);
+                                self.book_menu_chosen(id, action, since, cx);
                             }
                         }
                         MenuTarget::Folder(path, actions) => {

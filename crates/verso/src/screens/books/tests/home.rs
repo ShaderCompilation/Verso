@@ -829,7 +829,7 @@ fn home_book_opens_from_its_summary_without_library_json() -> anyhow::Result<()>
     store.save_library(&index)?;
     let mut books =
         Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
-    with_cx(&t, screen, |cx| books.book_menu_chosen(id.clone(), BookAction::Details, cx));
+    with_cx(&t, screen, |cx| books.book_menu_chosen(id.clone(), BookAction::Details, store.book_saves(), cx));
     assert!(!books.browsing_ready);
     assert!(books.details().unwrap().content.contains("Mistborn"));
     drop(books);

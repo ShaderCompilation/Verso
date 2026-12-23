@@ -6,8 +6,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-/// Maximum number of books a reader can pin to Home's Recent books row.
-pub const MAX_PINNED: usize = 4;
 /// Five recent candidates allow four recents even when the featured book is one
 /// of them. One additional eligible resume candidate handles older unfinished books.
 pub const RECENT_CANDIDATES: usize = 5;

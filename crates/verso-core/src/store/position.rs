@@ -2030,10 +2030,11 @@ mod tests {
         assert_eq!((first.page, first.position.0.as_str(), first.progress), (1, "page-1", 1234));
 
         let request = BookEditRequest { id: "book", edit: BookEdit::Pinned { pinned: true, at: 60 }, book: None };
-        let (outcomes, error) = store.edit_books(&[request], &|_| None);
+        let (outcomes, error) = store.edit_books_since(&[request], store.book_saves(), &|_| None);
         assert!(error.is_none());
         assert_eq!(outcomes.len(), 1);
-        assert!(outcomes[0].before.pinned_at == 0 && outcomes[0].after.pinned_at == 60);
+        let (before, after) = (outcomes[0].before, outcomes[0].state.status_fields());
+        assert_eq!((before.pinned_at, after.pinned_at, outcomes[0].state.page), (0, 60, 1));
         assert!(store.book("book").pinned());
 
         let mut second = presented(2);
@@ -2047,6 +2048,11 @@ mod tests {
             (2, "page-2", 4321),
             "the position save survived the menu edit"
         );
+
+        let undo = BookEditRequest { id: "book", edit: BookEdit::Restore { before, after }, book: None };
+        let (outcomes, error) = store.edit_books_since(&[undo], store.book_saves(), &|_| None);
+        assert!(error.is_none() && !outcomes[0].state.pinned());
+        assert_eq!(store.book("book").position.0, "page-2", "Undo keeps the newer position");
         drop(writer);
         Ok(())
     }

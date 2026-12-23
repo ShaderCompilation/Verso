@@ -415,9 +415,10 @@ embeds every `dist/release-notes/*.txt`, so What’s new works offline.
    failed save and acknowledges only after durable disk commit.
 5. **External cache coherence:** `StoreBackend` tags its cached `BookState` with
    `Store::book_saves` so routine page turns skip FUSE re-reads yet pick up
-   external writes (`set_finished`, bulk import, etc.). Every writer of a book
-   record holds `Store::lock_books` and bumps the counter before releasing it,
-   so a page-turn write can't overwrite an external save.
+   external writes (`edit_books_since`, `set_finished`, bulk import, etc.). Every
+   writer of a book record holds `Store::lock_books` and bumps the counter before
+   releasing it, so a page-turn write can't overwrite an external save. A menu
+   edit reads the record under that lock too, so it can't undo a page turn.
 
 ### Freezing writes for live-data restart
 

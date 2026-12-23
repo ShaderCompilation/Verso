@@ -257,8 +257,8 @@ impl Background {
 
     /// Reads and writes the whole batch here; the UI only absorbs its reply.
     fn mark_finished(&self, request: MarkFinishedRequest) {
-        let MarkFinishedRequest { seq, name, ids, finished, titles } = request;
-        let (changed, error) = self.store.set_finished(&ids, finished, &|id| titles.get(id).cloned());
+        let MarkFinishedRequest { seq, name, ids, finished, since, titles } = request;
+        let (changed, error) = self.store.set_finished(&ids, finished, since, &|id| titles.get(id).cloned());
         self.channel.mark_finished(MarkFinishedResult { seq, name, finished, changed, error });
     }
 

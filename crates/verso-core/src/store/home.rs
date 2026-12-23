@@ -491,7 +491,7 @@ mod tests {
         }
         store.rebuild_home_summary(&index)?;
         let before = crate::store::batch_sync_count();
-        let (changed, error) = store.set_finished(&ids, true, &|_| None);
+        let (changed, error) = store.set_finished(&ids, true, store.book_saves(), &|_| None);
         assert_eq!((changed.len(), error.is_none()), (3, true));
         assert_eq!(crate::store::batch_sync_count(), before + 1, "one data sync for the three");
         assert!(ids.iter().all(|id| store.book(id).finished));
@@ -554,7 +554,7 @@ mod tests {
         // Mark finished ends the re-read; Mark unfinished brings it back. Each
         // status change is followed by the background reselection.
         let resume_after = |finished| -> Result<String> {
-            let (changed, error) = store.set_finished(&["11".into()], finished, &|_| None);
+            let (changed, error) = store.set_finished(&["11".into()], finished, store.book_saves(), &|_| None);
             assert!(error.is_none() && changed.len() == 1);
             store.rebuild_home_summary(&index)?;
             Ok(store.home_summary().unwrap().resume().unwrap().book.id.clone())
