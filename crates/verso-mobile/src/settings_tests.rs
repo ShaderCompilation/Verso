@@ -8,8 +8,8 @@ use verso_core::page_layout::ProgressLine;
 use verso_core::stats::goal::GoalKind;
 
 use crate::settings::{
-    AppearanceMode, AppearancePalette, CollectionPreviews, DefinitionPosition, PageNumberSource, ProgressScope,
-    Rotation, SavedSettings, SettingsFile, TapZone, Theme,
+    AppearanceMode, AppearancePalette, CollectionPreviews, PageNumberSource, ProgressScope, Rotation, SavedSettings,
+    SettingsFile, TapZone, Theme,
 };
 
 fn phone_test_paths(root: &std::path::Path) -> Arc<CorePaths> {
@@ -325,7 +325,7 @@ fn library_preview_and_badge_settings_round_trip() {
     assert_eq!(default.collection_previews, CollectionPreviews::Mosaics);
     assert!(default.series_badges && default.format_badges);
     assert!(default.bookmark_corner && default.page_animation);
-    assert_eq!((default.definition_position, default.large_definitions), (DefinitionPosition::Automatic, false));
+    assert!(!default.large_definitions);
 
     saved
         .update(|file| {
@@ -335,7 +335,6 @@ fn library_preview_and_badge_settings_round_trip() {
             file.format_badges = false;
             file.bookmark_corner = false;
             file.page_animation = false;
-            file.definition_position = DefinitionPosition::Above;
             file.large_definitions = true;
         })
         .unwrap();
@@ -352,9 +351,17 @@ fn library_preview_and_badge_settings_round_trip() {
     assert_eq!(raw["format_badges"], false);
     assert_eq!(raw["bookmark_corner"], false);
     assert_eq!(raw["page_animation"], false);
-    assert_eq!(raw["definition_position"], "above");
     assert_eq!(raw["large_definitions"], true);
-    assert_eq!(SavedSettings::load(paths).get(), updated);
+    assert_eq!(SavedSettings::load(paths.clone()).get(), updated);
+
+    // A file from before the card's position setting was removed loses it.
+    let mut old = raw.clone();
+    old["definition_position"] = "above".into();
+    let path = paths.data.join("settings.json");
+    std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+    SavedSettings::load(paths).update(|file| file.large_definitions = false).unwrap();
+    let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(raw.get("definition_position").is_none());
 }
 
 #[test]

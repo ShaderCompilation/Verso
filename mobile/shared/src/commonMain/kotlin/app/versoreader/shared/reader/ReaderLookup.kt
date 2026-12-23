@@ -1,14 +1,9 @@
 package app.versoreader.shared.reader
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,30 +19,26 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -78,9 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.versoreader.shared.core.DefinitionPosition
 import app.versoreader.shared.core.DictionaryLanguage
-import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.LookupBlock
 import app.versoreader.shared.core.LookupBlockKind
 import app.versoreader.shared.core.LookupDictionary
@@ -90,8 +79,9 @@ import app.versoreader.shared.core.LookupResult
 import app.versoreader.shared.core.LookupSet
 import app.versoreader.shared.core.LookupState
 import app.versoreader.shared.design.VersoFilterChip
+import app.versoreader.shared.design.Layout as Sizes
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoRow
-import app.versoreader.shared.design.highlightSwatch
 import app.versoreader.shared.design.readingFont
 import app.versoreader.shared.dictionaries.BookGroupDialog
 import app.versoreader.shared.dictionaries.BookGroupOption
@@ -234,9 +224,7 @@ internal fun ReaderLookupCard(
     lookup: ReaderLookupUi,
     annotations: ReaderAnnotationUi,
     viewport: ReaderViewport,
-    position: DefinitionPosition,
     large: Boolean,
-    highlightColor: HighlightColor,
     lookupActions: LookupActions,
     actions: ReaderActions,
     wikipedia: WikipediaUi?,
@@ -245,15 +233,15 @@ internal fun ReaderLookupCard(
     val density = LocalDensity.current
     val height = viewport.top + viewport.screen.height + viewport.bottom
     // A new layout drops the selection; the card stays where it was.
-    var span by remember { mutableStateOf(viewport.top to viewport.top) }
+    var bottom by remember { mutableIntStateOf(viewport.top) }
     annotations.selection?.rects?.takeIf { it.isNotEmpty() }?.let { rects ->
-        span = viewport.top + rects.minOf { it.y } to viewport.top + rects.maxOf { it.y + it.height }
+        bottom = viewport.top + rects.maxOf { it.y + it.height }
     }
-    val place = with(density) {
+    val limit = with(density) {
         // The handles' lines and dots reach past the text.
         val handles = (HANDLE_GAP + HANDLE_DOT_RADIUS * 2).roundToPx()
         val least = (300 * density.fontScale.coerceIn(1f, 1.5f)).dp.roundToPx()
-        lookupPlace(position, span.first - handles, span.second + handles, height, least)
+        lookupLimit(bottom + handles, height, least)
     }
     // Kept here, so a tab returned to is where it was left.
     val definition = lookupListState(lookup)
@@ -261,13 +249,13 @@ internal fun ReaderLookupCard(
     val translated = rememberLazyListState()
     val onAdjust = actions.onSelectionAdjustMenu.takeIf { annotations.selection != null }
     LookupSurface(
-        place = place,
+        limit = limit,
         viewport = viewport,
         title = tr(lookup.tab.label),
         full = lookup.full,
         keepsHeight = wikipedia != null || translation != null,
         onFull = lookupActions.onFull,
-        top = { LookupTabs(lookup.tab, lookup.full, place.above, lookupActions.onTab, lookupActions) },
+        top = { LookupTabs(lookup.tab, lookupActions.onTab, lookupActions) },
         body = {
             when (lookup.tab) {
                 LookupTool.Dictionary -> LookupDefinition(lookup, definition, large, lookupActions)
@@ -279,7 +267,7 @@ internal fun ReaderLookupCard(
                 }
             }
         },
-        bottom = { SelectionActions(annotations, highlightColor, actions) },
+        bottom = { SelectionActions(annotations, actions) },
     )
 }
 
@@ -305,7 +293,7 @@ private fun LookupDefinition(lookup: ReaderLookupUi, list: LazyListState, large:
         }
         if (lookup.full) {
             if (lookup.visits.size > 1) {
-                TextButton(onClick = actions.onBack) {
+                TextButton(onClick = actions.onBack, shape = Sizes.controlShape) {
                     Icon(DesignIcons.Back, contentDescription = null, modifier = Modifier.size(18.dp))
                     Text(tr("lookup-previous"), Modifier.padding(start = 8.dp))
                 }
@@ -412,52 +400,25 @@ private fun LookupDictionaries(lookup: ReaderLookupUi, onDictionary: (String) ->
 }
 
 /** What can be done with the text selected on the page, under every tab. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SelectionActions(annotations: ReaderAnnotationUi, highlightColor: HighlightColor, actions: ReaderActions) {
-    val canSave = annotations.selection?.canSave == true
-    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        // Sharing the width would cut large text off, so there each takes its own.
-        val share = if (LocalDensity.current.fontScale > 1.3f) Modifier else Modifier.weight(1f)
-        LookupAction(
-            label = tr("reader-selection-highlight"),
-            enabled = canSave,
-            onClick = actions.onLookupHighlight,
-            onLongClick = actions.onSelectionHighlightHold,
-            onLongClickLabel = tr("reader-selection-highlight-hold"),
-            modifier = share,
-            filled = true,
-        ) {
-            Box(Modifier.size(16.dp).background(highlightSwatch(highlightColor), CircleShape))
-        }
-        LookupAction(
-            label = tr("reader-selection-note"),
-            enabled = canSave,
-            onClick = actions.onLookupNote,
-            modifier = share,
-            filled = true,
-        ) {
-            Icon(DesignIcons.Pencil, contentDescription = null, modifier = Modifier.size(18.dp))
-        }
-        IconButton(onClick = actions.onSelectionAdjustMenu, enabled = annotations.selection != null) {
-            Icon(DesignIcons.More, contentDescription = tr("reader-selection-adjust"))
-        }
-    }
-    // Large text scrolls sideways instead of taking another line from the body.
-    val large = LocalDensity.current.fontScale > 1.3f
-    Row(
-        if (large) Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()) else Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceAround,
-    ) {
-        LookupAction(tr("reader-action-copy"), actions.onSelectionCopy)
-        LookupAction(tr("reader-selection-search"), actions.onSelectionSearch)
-        LookupAction(tr("reader-action-share"), actions.onSelectionShare)
-    }
+private fun SelectionActions(annotations: ReaderAnnotationUi, actions: ReaderActions) {
+    HorizontalDivider(Modifier.padding(top = Space.xs), color = MaterialTheme.colorScheme.outlineVariant)
+    SelectionActionRow(
+        first = SelectionAction(
+            label = tr("reader-selection-select-more"),
+            icon = DesignIcons.TextSelect,
+            enabled = annotations.selection != null,
+            onClick = actions.onSelectionAdjustMenu,
+        ),
+        canSave = annotations.selection?.canSave == true,
+        onHighlight = actions.onLookupHighlight,
+        onHighlightHold = actions.onSelectionHighlightHold,
+        onNote = actions.onLookupNote,
+        onCopy = actions.onSelectionCopy,
+        onSearch = actions.onSelectionSearch,
+        onShare = actions.onSelectionShare,
+        modifier = Modifier.fillMaxWidth().padding(top = Space.xs),
+    )
 }
 
 /** The word, which opens for typing, the way back to the selected text, and how many dictionaries have it. */
@@ -471,7 +432,7 @@ private fun LookupHeader(lookup: ReaderLookupUi, actions: LookupActions) {
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(Sizes.itemShape)
                     .clickable(onClickLabel = label, role = Role.Button) { actions.onEdit(true) },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -507,9 +468,9 @@ private fun LookupHeader(lookup: ReaderLookupUi, actions: LookupActions) {
             }
         }
         val matches = lookup.result?.matches?.size ?: 0
-        // Large text needs the room for the word; the height button does the same.
+        // Large text needs the room for the word; a drag does the same.
         if (matches > 1 && !lookup.full && LocalDensity.current.fontScale <= 1.3f) {
-            TextButton(onClick = { actions.onFull(true) }) { Text(tr("lookup-details-count", matches.toLong())) }
+            TextButton(onClick = { actions.onFull(true) }, shape = Sizes.controlShape) { Text(tr("lookup-details-count", matches.toLong())) }
         }
     }
 }
@@ -553,48 +514,6 @@ internal fun LookupField(
         },
     )
     if (focused) LaunchedEffect(focus) { focus.requestFocus() }
-}
-
-/** One action on the selected text; holding it does [onLongClick] when there is one. */
-@Composable
-private fun LookupAction(
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    filled: Boolean = false,
-    onLongClick: (() -> Unit)? = null,
-    onLongClickLabel: String? = null,
-    color: Color = MaterialTheme.colorScheme.primary,
-    icon: (@Composable () -> Unit)? = null,
-) {
-    val accent = color
-    Row(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(if (filled) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-            .combinedClickable(
-                enabled = enabled,
-                role = Role.Button,
-                onClick = onClick,
-                onLongClick = onLongClick,
-                onLongClickLabel = onLongClickLabel,
-            )
-            .alpha(if (enabled) 1f else 0.38f)
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
-    ) {
-        if (icon != null) CompositionLocalProvider(LocalContentColor provides accent, content = icon)
-        Text(
-            label,
-            style = MaterialTheme.typography.labelLarge,
-            color = accent,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
 }
 
 /** A fresh scroll position for each entry shown. */
@@ -682,14 +601,14 @@ private fun LookupMiss(
             },
         )
         if (missing != null) {
-            TextButton(onClick = { onGetDictionaries(missing) }) {
+            TextButton(onClick = { onGetDictionaries(missing) }, shape = Sizes.controlShape) {
                 Text(tr("lookup-get-language-dictionary", language))
             }
         } else if (onOpenDictionaries != null) {
             val label =
                 if (result.state == LookupState.NoDictionaries) "lookup-download-dictionary"
                 else "lookup-manage-dictionaries"
-            TextButton(onClick = onOpenDictionaries) { Text(tr(label)) }
+            TextButton(onClick = onOpenDictionaries, shape = Sizes.controlShape) { Text(tr(label)) }
         }
     }
 }

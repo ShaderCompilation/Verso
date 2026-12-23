@@ -168,15 +168,31 @@ private fun ActionCell(action: SelectionAction) {
 }
 
 /**
- * Cells of one width: all in one row where the widest fits, else over two, or
- * two to a row.
+ * All cells in one row where they fit: of one width, or, when only the widest
+ * is too wide for that, each its own width plus an equal share of what is left.
+ * Else cells of one width over two rows, or two to a row.
  */
 @Composable
 private fun EvenRows(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Layout(content, modifier) { measurables, constraints ->
         val count = measurables.size
         val width = constraints.maxWidth
-        val widest = measurables.maxOf { it.maxIntrinsicWidth(Constraints.Infinity) }
+        val widths = measurables.map { it.maxIntrinsicWidth(Constraints.Infinity) }
+        val widest = widths.max()
+        val own = widths.map { maxOf(it, Sizes.touchTarget.roundToPx()) }
+        val spare = width - own.sum()
+        if (widest * count > width && spare >= 0) {
+            val cells = own.map { it + spare / count }
+            val height = measurables.zip(cells).maxOf { (cell, wide) -> cell.maxIntrinsicHeight(wide) }
+            val placeables = measurables.zip(cells).map { (cell, wide) -> cell.measure(Constraints.fixed(wide, height)) }
+            return@Layout layout(width, height) {
+                var x = spare % count / 2
+                for (placeable in placeables) {
+                    placeable.placeRelative(x, 0)
+                    x += placeable.width
+                }
+            }
+        }
         val columns = listOf(count, (count + 1) / 2, 2).firstOrNull { widest * it <= width } ?: 1
         val cell = width / columns
         val height = measurables.maxOf { it.maxIntrinsicHeight(cell) }

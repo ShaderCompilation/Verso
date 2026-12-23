@@ -57,9 +57,6 @@ object Layout {
     val itemShape = RoundedCornerShape(itemCorner)
     val controlShape = RoundedCornerShape(controlCorner)
     val cardShape = RoundedCornerShape(cardCorner)
-    /** For screens not yet on the three sizes; don't use them in new code. */
-    val pill = RoundedCornerShape(50)
-    val hero = RoundedCornerShape(25.dp)
     /** What Material components take by default: a field and a chip are controls, a dialog and a sheet cards. */
     val shapes = Shapes(
         extraSmall = itemShape,

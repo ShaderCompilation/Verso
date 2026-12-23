@@ -1,6 +1,5 @@
 package app.versoreader.shared.reader
 
-import app.versoreader.shared.core.DefinitionPosition
 import app.versoreader.shared.core.LookupBaseForms
 import app.versoreader.shared.core.LookupDictionary
 import app.versoreader.shared.core.LookupEntry
@@ -47,45 +46,36 @@ class ReaderLookupTest {
     }
 
     @Test
-    fun theCardTakesTheRoomierSideUnlessOneIsChosen() {
-        fun place(position: DefinitionPosition, top: Int, bottom: Int) = lookupPlace(position, top, bottom, 1000, 250)
-        val automatic = DefinitionPosition.Automatic
-        assertEquals(LookupPlace(above = false, maxHeight = 600), place(automatic, 100, 140))
-        assertEquals(LookupPlace(above = true, maxHeight = 520), place(automatic, 520, 560), "stops at the selection")
-        assertEquals(LookupPlace(above = false, maxHeight = 440), place(DefinitionPosition.Below, 520, 560))
-        assertEquals(LookupPlace(above = true, maxHeight = 300), place(DefinitionPosition.Above, 300, 340))
-        assertEquals(LookupPlace(above = false, maxHeight = 600), place(DefinitionPosition.Above, 100, 140), "no room above")
-        assertEquals(LookupPlace(above = false, maxHeight = 250), place(automatic, 0, 1000), "a whole page selected")
+    fun theCardStopsAtTheSelectionUnlessThatLeavesTooLittle() {
+        fun limit(bottom: Int) = lookupLimit(bottom, height = 1000, minHeight = 250)
+        assertEquals(600, limit(140), "at most 3/5 of the page")
+        assertEquals(440, limit(560), "stops at the selection")
+        assertEquals(250, limit(900), "covers a low selection")
     }
 
     @Test
-    fun aDragAndAFollowedEntryKeepTheHeightOnEitherSide() = runTest {
-        for (above in listOf(true, false)) {
-            val top = if (above) 700 else 100
-            val place = lookupPlace(DefinitionPosition.Automatic, top, top + 40, 1000, 250)
-            assertEquals(above, place.above)
-            val height = LookupHeight(full = false)
-            fun range() = height.range(place.maxHeight, 1000, keeps = false)
-            assertEquals(0..600, range())
-            height.measured(300)
+    fun aDragAndAFollowedEntryKeepTheHeight() = runTest {
+        val height = LookupHeight(full = false)
+        fun range() = height.range(600, 1000, keeps = false)
+        assertEquals(0..600, range())
+        height.measured(300)
 
-            height.drag(100f)
-            assertEquals(400..600, range(), "the edge follows the finger")
-            assertFalse(height.endsFull(velocity = 0f, fling = 1000f))
-            assertTrue(height.endsFull(velocity = 1000f, fling = 1000f))
-            height.drag(450f)
-            assertEquals(850..850, range())
-            assertTrue(height.endsFull(velocity = 0f, fling = 1000f))
-            height.settle(full = true, durationMs = 0)
-            assertEquals(1000..1000, range())
-            height.measured(1000)
+        height.drag(100f)
+        assertEquals(400..600, range(), "the edge follows the finger")
+        assertFalse(height.endsFull(velocity = 0f, fling = 1000f))
+        assertTrue(height.endsFull(velocity = 1000f, fling = 1000f))
+        height.drag(450f)
+        assertEquals(850..850, range())
+        assertTrue(height.endsFull(velocity = 0f, fling = 1000f))
+        height.settle(full = true, durationMs = 0)
+        assertEquals(1000..1000, range())
+        height.measured(1000)
 
-            val followed = ReaderLookupUi(listOf(LookupVisit("cat")), full = true).visit("dog")
-            assertTrue(followed.full)
-            assertEquals(1000..1000, range(), "a shorter entry changes nothing")
-            height.settle(full = false, durationMs = 0)
-            assertEquals(0..600, range())
-        }
+        val followed = ReaderLookupUi(listOf(LookupVisit("cat")), full = true).visit("dog")
+        assertTrue(followed.full)
+        assertEquals(1000..1000, range(), "a shorter entry changes nothing")
+        height.settle(full = false, durationMs = 0)
+        assertEquals(0..600, range())
     }
 
     @Test

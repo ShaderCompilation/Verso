@@ -108,17 +108,6 @@ pub enum CollectionPreviews {
     Stacks,
 }
 
-/// Where the definition card sits: on the side of the selection with more
-/// room, or always above or below it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
-#[serde(rename_all = "snake_case")]
-pub enum DefinitionPosition {
-    #[default]
-    Automatic,
-    Above,
-    Below,
-}
-
 /// The app interface's light or dark appearance.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "snake_case")]
@@ -699,8 +688,6 @@ pub struct PhoneSettings {
     pub fixed_view: FixedPageView,
     /// What a new highlight saves with; the reader's palette changes it too.
     pub highlight: HighlightMark,
-    /// Where the reader's definition card sits.
-    pub definition_position: DefinitionPosition,
     /// Show definitions in larger text.
     pub large_definitions: bool,
     /// The language to translate into; None until the reader chooses one.
@@ -981,7 +968,6 @@ pub(crate) struct SettingsFile {
     pub daily_reading_goal_pages: u32,
     /// What a new highlight saves with; the phone's `Settings::highlight`.
     pub highlight: Mark,
-    pub definition_position: DefinitionPosition,
     pub large_definitions: bool,
     /// The language to translate into, unset until the reader chooses one, and
     /// the service to ask; the Kindle's key names.
@@ -1071,7 +1057,6 @@ impl Default for SettingsFile {
             daily_reading_goal_mins: 0,
             daily_reading_goal_pages: 0,
             highlight: Mark::default(),
-            definition_position: DefinitionPosition::default(),
             large_definitions: false,
             translate_language: None,
             translate_provider: Provider::default(),
@@ -1167,7 +1152,6 @@ impl From<&SettingsFile> for PhoneSettings {
             brightness: settings.brightness,
             fixed_view: settings.fixed_view,
             highlight: HighlightMark::from_core(settings.highlight),
-            definition_position: settings.definition_position,
             large_definitions: settings.large_definitions,
             translate_language: settings.translate_language.clone(),
             translate_provider: settings.translate_provider.into(),
@@ -1211,7 +1195,6 @@ impl SettingsFile {
         self.brightness = settings.brightness;
         self.fixed_view = settings.fixed_view;
         self.highlight = settings.highlight.to_core();
-        self.definition_position = settings.definition_position;
         self.large_definitions = settings.large_definitions;
         self.translate_language = settings.translate_language.clone();
         self.translate_provider = settings.translate_provider.into();
@@ -1227,7 +1210,7 @@ const MAX_PAGE_CHARS: u32 = 5_000;
 const BRIGHTNESS: Steps = Steps::new(25, 100, 1);
 const MAX_BRIGHTNESS: u32 = BRIGHTNESS.max as u32;
 
-const KNOWN_KEYS: [&str; 37] = [
+const KNOWN_KEYS: [&str; 36] = [
     "typography",
     "page_layout",
     "brightness",
@@ -1261,7 +1244,6 @@ const KNOWN_KEYS: [&str; 37] = [
     "daily_reading_goal_mins",
     "daily_reading_goal_pages",
     "highlight",
-    "definition_position",
     "large_definitions",
     "translate_language",
     "translate_provider",
@@ -1273,12 +1255,14 @@ const KNOWN_KEYS: [&str; 37] = [
 /// Reads settings field by field when the whole file doesn't parse, keeping
 /// unknown top-level keys so a newer phone's settings survive a rollback.
 pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFile> {
-    let Some(fields) = read_to_edit::<Map<String, Value>>(path)? else {
+    let Some(mut fields) = read_to_edit::<Map<String, Value>>(path)? else {
         // A broken file was set aside just now or earlier, or stays in a
         // frozen data folder; the books of a restored backup count too.
         let before = installed_before(path.parent().unwrap_or(path))?;
         return Ok(if before { SettingsFile::default() } else { SettingsFile::new_install() });
     };
+    // The card's removed position setting, which would otherwise be kept in `extra`.
+    fields.remove("definition_position");
     let has_secrets = holds_secrets(&fields);
     let has_theme = fields.contains_key("theme");
     let has_theme_dark = fields.contains_key("theme_dark");
@@ -1364,9 +1348,6 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                         serde_json::from_value(value.clone()).map(|v| settings.progress_sync = v).is_ok()
                     }
                     "highlight" => serde_json::from_value(value.clone()).map(|v| settings.highlight = v).is_ok(),
-                    "definition_position" => {
-                        serde_json::from_value(value.clone()).map(|v| settings.definition_position = v).is_ok()
-                    }
                     "large_definitions" => {
                         serde_json::from_value(value.clone()).map(|v| settings.large_definitions = v).is_ok()
                     }

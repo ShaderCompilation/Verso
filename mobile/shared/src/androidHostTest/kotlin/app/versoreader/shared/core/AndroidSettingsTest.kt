@@ -102,7 +102,6 @@ class AndroidSettingsTest {
             brightness = number(),
             fixedView = fixedView,
             highlight = highlight,
-            definitionPosition = pick(DefinitionPosition.entries),
             largeDefinitions = flag(),
             translateLanguage = pick(listOf(null, "de")),
             translateProvider = pick(TranslationProvider.entries),

@@ -5,7 +5,6 @@ import uniffi.verso_mobile.AppearancePalette as RustAppearancePalette
 import uniffi.verso_mobile.BarItem as RustBarItem
 import uniffi.verso_mobile.BarSettings as RustBarSettings
 import uniffi.verso_mobile.CollectionPreviews as RustCollectionPreviews
-import uniffi.verso_mobile.DefinitionPosition as RustDefinitionPosition
 import uniffi.verso_mobile.FixedCrop as RustFixedCrop
 import uniffi.verso_mobile.FixedFit as RustFixedFit
 import uniffi.verso_mobile.FixedLayout as RustFixedLayout
@@ -55,7 +54,6 @@ internal fun RustPhoneSettings.toModel() = PhoneSettings(
     brightness = brightness.toInt(),
     fixedView = fixedView.toModel(),
     highlight = highlight.toModel(),
-    definitionPosition = definitionPosition.toModel(),
     largeDefinitions = largeDefinitions,
     translateLanguage = translateLanguage,
     translateProvider = translateProvider.toModel(),
@@ -89,7 +87,6 @@ internal fun PhoneSettings.toRust() = RustPhoneSettings(
     brightness = brightness.coerceAtLeast(0).toUInt(),
     fixedView = fixedView.toRust(),
     highlight = highlight.toRust(),
-    definitionPosition = definitionPosition.toRust(),
     largeDefinitions = largeDefinitions,
     translateLanguage = translateLanguage,
     translateProvider = translateProvider.toRust(),
@@ -379,18 +376,6 @@ private fun AppearancePalette.toRust(): RustAppearancePalette = when (this) {
     AppearancePalette.Dracula -> RustAppearancePalette.DRACULA
     AppearancePalette.GitHub -> RustAppearancePalette.GITHUB
     AppearancePalette.TokyoNight -> RustAppearancePalette.TOKYO_NIGHT
-}
-
-private fun RustDefinitionPosition.toModel(): DefinitionPosition = when (this) {
-    RustDefinitionPosition.AUTOMATIC -> DefinitionPosition.Automatic
-    RustDefinitionPosition.ABOVE -> DefinitionPosition.Above
-    RustDefinitionPosition.BELOW -> DefinitionPosition.Below
-}
-
-private fun DefinitionPosition.toRust(): RustDefinitionPosition = when (this) {
-    DefinitionPosition.Automatic -> RustDefinitionPosition.AUTOMATIC
-    DefinitionPosition.Above -> RustDefinitionPosition.ABOVE
-    DefinitionPosition.Below -> RustDefinitionPosition.BELOW
 }
 
 private fun RustCollectionPreviews.toModel(): CollectionPreviews = when (this) {

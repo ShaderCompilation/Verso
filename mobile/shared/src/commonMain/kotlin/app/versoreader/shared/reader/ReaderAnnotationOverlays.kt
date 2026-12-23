@@ -17,10 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -51,6 +49,7 @@ import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.SelectionHandleGeometry
 import app.versoreader.shared.design.HighlightColorDots
+import app.versoreader.shared.design.VersoFilterChip
 import app.versoreader.shared.design.Layout as Sizes
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.i18n.tr
@@ -379,9 +378,10 @@ private fun SelectionMenuContent(selection: ReaderSelection, pages: Int, actions
 private fun HighlightMenuContent(item: AnnotationItem, actions: ReaderActions) {
     val colorLabels = HighlightColor.entries.associateWith { tr(colorLabel(it)) }
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = Sizes.cardShape,
+        // Untinted like the selection menu: a tinted surface swallows the chips' fill.
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 3.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shadowElevation = 6.dp,
     ) {
         Column(
@@ -393,11 +393,9 @@ private fun HighlightMenuContent(item: AnnotationItem, actions: ReaderActions) {
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 HighlightStyle.entries.forEach { style ->
-                    FilterChip(
-                        selected = item.style == style,
-                        onClick = { actions.onHighlightStyle(style) },
-                        label = { Text(tr(styleLabel(style)), maxLines = 1) },
-                    )
+                    VersoFilterChip(tr(styleLabel(style)), selected = item.style == style) {
+                        actions.onHighlightStyle(style)
+                    }
                 }
             }
             HighlightColorDots(
@@ -433,6 +431,7 @@ private fun MenuTextButton(
     TextButton(
         onClick = onClick,
         enabled = enabled,
+        shape = Sizes.controlShape,
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
     ) {
         Text(
@@ -498,8 +497,8 @@ internal fun ReaderNoteEditorDialog(
         )
     }
     val buttons: @Composable () -> Unit = {
-        TextButton(onClick = onCancel, enabled = !editor.saving) { Text(tr("common-cancel")) }
-        Button(onClick = onSave, enabled = !editor.saving) { Text(tr("common-done")) }
+        TextButton(onClick = onCancel, enabled = !editor.saving, shape = Sizes.controlShape) { Text(tr("common-cancel")) }
+        Button(onClick = onSave, enabled = !editor.saving, shape = Sizes.controlShape) { Text(tr("common-done")) }
     }
     val error: @Composable () -> Unit = {
         editor.error?.let { message ->
@@ -525,7 +524,7 @@ internal fun ReaderNoteEditorDialog(
         ) {
             Surface(
                 modifier = Modifier.widthIn(max = if (short) 720.dp else 560.dp).fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = Sizes.cardShape,
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 3.dp,
                 shadowElevation = 8.dp,

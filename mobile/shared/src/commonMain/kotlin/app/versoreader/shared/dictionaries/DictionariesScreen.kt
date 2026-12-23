@@ -60,7 +60,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.DeepLKeyResult
 import app.versoreader.shared.core.DeepLTier
-import app.versoreader.shared.core.DefinitionPosition
 import app.versoreader.shared.core.OnlineLanguage
 import app.versoreader.shared.core.PackCategory
 import app.versoreader.shared.core.PackError
@@ -111,7 +110,6 @@ class DictionariesActions(
     val onSetGroupLanguage: (String, String, Boolean) -> Unit,
     val onMoveGroup: (String, String, Int) -> Unit,
     val onResetGroupOrder: (String) -> Unit,
-    val onDefinitionPosition: (DefinitionPosition) -> Unit,
     val onLargeDefinitions: (Boolean) -> Unit,
     /** The language translation goes into; the core validates it on the way to the service. */
     val onTranslateLanguage: (String) -> Unit,
@@ -126,7 +124,7 @@ class DictionariesActions(
 )
 
 /** How the reader's definition card looks, a phone setting. */
-data class DefinitionOptions(val position: DefinitionPosition, val large: Boolean)
+data class DefinitionOptions(val large: Boolean)
 
 /** The translation choices the page shows, and the app's own language for the default target. */
 data class TranslationOptions(
@@ -653,26 +651,10 @@ private fun DownloadSearchField(query: String, onQuery: (String) -> Unit) {
 
 @Composable
 private fun DefinitionSettings(options: DefinitionOptions, actions: DictionariesActions) {
-    val positions = DefinitionPosition.entries.associateWith {
-        tr(
-            when (it) {
-                DefinitionPosition.Automatic -> "dictionaries-definition-automatic"
-                DefinitionPosition.Above -> "dictionaries-definition-above"
-                DefinitionPosition.Below -> "dictionaries-definition-below"
-            },
-        )
-    }
     val standard = tr("dictionaries-definition-standard")
     val large = tr("dictionaries-definition-large")
     Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-        VersoControlLabel(tr("dictionaries-definition-position"))
-        VersoChoices(
-            options = DefinitionPosition.entries,
-            selected = options.position,
-            label = { positions.getValue(it) },
-            onSelect = actions.onDefinitionPosition,
-        )
-        VersoControlLabel(tr("dictionaries-definition-size"), Modifier.padding(top = Space.xs))
+        VersoControlLabel(tr("dictionaries-definition-size"))
         VersoChoices(
             options = listOf(false, true),
             selected = options.large,

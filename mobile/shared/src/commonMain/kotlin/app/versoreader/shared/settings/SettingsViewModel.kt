@@ -7,7 +7,6 @@ import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.CollectionPreviews
-import app.versoreader.shared.core.DefinitionPosition
 import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.FOLLOW_PHONE
 import app.versoreader.shared.core.FixedCrop
@@ -491,8 +490,6 @@ class SettingsViewModel(
     fun setSyncAuto(value: Boolean) = edit { it.withSyncAuto(value) }
 
     fun setCollectionPreviews(value: CollectionPreviews) = edit { it.copy(collectionPreviews = value) }
-
-    fun setDefinitionPosition(value: DefinitionPosition) = edit { it.copy(definitionPosition = value) }
 
     fun setLargeDefinitions(value: Boolean) = edit { it.copy(largeDefinitions = value) }
 

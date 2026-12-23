@@ -47,7 +47,6 @@ import app.versoreader.shared.core.BatteryMonitor
 import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.CollectionPreviews
-import app.versoreader.shared.core.DefinitionPosition
 import app.versoreader.shared.core.TranslationProvider
 import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.FileSaver
@@ -940,7 +939,6 @@ fun App(
                                         onSetGroupLanguage = dictionariesViewModel::setGroupLanguage,
                                         onMoveGroup = dictionariesViewModel::moveGroupDictionary,
                                         onResetGroupOrder = dictionariesViewModel::resetGroupOrder,
-                                        onDefinitionPosition = settingsViewModel::setDefinitionPosition,
                                         onLargeDefinitions = settingsViewModel::setLargeDefinitions,
                                         onTranslateLanguage = settingsViewModel::setTranslateLanguage,
                                         onTranslateProvider = settingsViewModel::setTranslateProvider,
@@ -1081,7 +1079,6 @@ fun App(
                                         DictionariesScreen(
                                             state = dictionariesState,
                                             definitions = DefinitionOptions(
-                                                phoneSettings?.definitionPosition ?: DefinitionPosition.Automatic,
                                                 phoneSettings?.largeDefinitions == true,
                                             ),
                                             translation = TranslationOptions(

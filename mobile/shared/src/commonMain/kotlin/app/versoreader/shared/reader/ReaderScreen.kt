@@ -73,7 +73,6 @@ import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.SHORT_MS
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
-import app.versoreader.shared.core.DefinitionPosition
 import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
@@ -1151,9 +1150,7 @@ private fun ReaderScreenBody(
                 lookup = lookup,
                 annotations = annotations,
                 viewport = viewport,
-                position = state.settings?.definitionPosition ?: DefinitionPosition.Automatic,
                 large = state.settings?.largeDefinitions == true,
-                highlightColor = state.settings?.highlight?.color ?: HighlightColor.Yellow,
                 lookupActions = actions.lookup,
                 actions = actions,
                 wikipedia = wikipedia,
