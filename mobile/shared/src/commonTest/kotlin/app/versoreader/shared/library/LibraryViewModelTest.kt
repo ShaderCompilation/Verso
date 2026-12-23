@@ -994,9 +994,15 @@ class LibraryViewModelTest {
         model.onFolderUnlinked("/verso-linked/store/other")
         assertEquals(listOf(a), model.state.value.path.map { it.key })
 
+        // Unlinked from the folder link of a book's Details, which was itself opened from the folder.
+        model.openBook(book("a", "Linked").copy(linked = true))
+        advanceUntilIdle()
+        model.openFromDetails(LibraryBrowse.Folders, listOf(LibrarySegment(a, "A")))
+        advanceUntilIdle()
         linked = false
         model.onFolderUnlinked(root)
         advanceUntilIdle()
+        assertFalse(model.leaveLibrary(), "Back doesn't return into the folder")
         assertTrue(model.state.value.path.isEmpty())
         assertNull(model.state.value.currentFolder)
         assertTrue(model.state.value.groups.isEmpty())

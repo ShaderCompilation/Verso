@@ -297,7 +297,7 @@ fun VersoActionChip(
 ) {
     val colors = MaterialTheme.colorScheme
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-        Surface(
+        PressSurface(
             onClick = onClick,
             modifier = modifier.then(controlTarget).padding(vertical = Layout.controlInset).semantics {
                 role = Role.Button

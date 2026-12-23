@@ -1,11 +1,14 @@
 package app.versoreader.shared.reader
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.design.PressIndication
 import app.versoreader.shared.design.paperPreviewColors
 
 /**
@@ -23,5 +26,8 @@ internal fun readerColorScheme(theme: Theme, chrome: ColorScheme): ColorScheme {
 @Composable
 fun ReadingPaper(theme: Theme, content: @Composable () -> Unit) {
     val chrome = MaterialTheme.colorScheme
-    MaterialTheme(colorScheme = remember(theme, chrome) { readerColorScheme(theme, chrome) }, content = content)
+    MaterialTheme(colorScheme = remember(theme, chrome) { readerColorScheme(theme, chrome) }) {
+        // Every MaterialTheme brings its own ripple back, which shows no press with animations off.
+        CompositionLocalProvider(LocalIndication provides PressIndication, content = content)
+    }
 }

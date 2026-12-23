@@ -63,6 +63,18 @@ class DiscoveryViewModelTest {
     )
 
     @Test
+    fun aFolderLinkedByFirstLaunchIsKnownOnceItsScanStarts() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = DiscoveryViewModel(core, FakeImporter())
+        advanceUntilIdle()
+        core.linked.linkedFoldersList += folder
+        core.linked.linkedScan.value = LinkedScan(running = true)
+        advanceUntilIdle()
+        assertEquals(listOf(folder), viewModel.state.value.roots.values.toList())
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun foldersAndOriginalAndCopyCountsFollowTheCore() = runTest(dispatcher) {
         val core = FakeVersoCore().apply {
             linked.linkedFoldersList += folder

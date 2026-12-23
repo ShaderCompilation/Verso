@@ -85,7 +85,8 @@ class DiscoveryViewModel(
                 val wasRunning = _state.value.settings.scan.running
                 onScan(next)
                 edit { it.copy(settings = it.settings.copy(scan = next)) }
-                if (wasRunning && !next.running) refreshFolders()
+                // First launch links a folder without this model, so it is read when its scan starts too.
+                if (wasRunning != next.running) refreshFolders()
             }
         }
         viewModelScope.launch {

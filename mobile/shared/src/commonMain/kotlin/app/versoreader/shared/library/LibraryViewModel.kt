@@ -698,6 +698,10 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     /** An unlinked folder's path is gone, so Folders goes back to the top from inside it. */
     fun onFolderUnlinked(root: String) {
         fun inside(path: List<LibrarySegment>) = path.any { it.key == root || it.key.startsWith("$root/") }
+        // Back from a Details link would restore a view of the folder.
+        if (drill?.origin?.view?.let { inside(it.path) || inside(it.paths[LibraryBrowse.Folders].orEmpty()) } == true) {
+            dismissDrill()
+        }
         _state.update { current ->
             val folders = if (current.browse == LibraryBrowse.Folders) {
                 current.path
