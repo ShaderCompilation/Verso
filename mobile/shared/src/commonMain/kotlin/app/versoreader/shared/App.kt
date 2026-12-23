@@ -874,13 +874,13 @@ fun App(
                     LaunchedEffect(annotationState.annotations) {
                         notesViewModel.onReaderAnnotations()
                     }
-                    LaunchedEffect(firstLaunchShow, importing) {
-                        if (firstLaunchShow == true && importing) firstLaunchViewModel.importStarted()
+                    LaunchedEffect(firstLaunchShow, importState.broughtBook) {
+                        if (firstLaunchShow == true && importState.broughtBook) firstLaunchViewModel.bookImported()
                     }
                     LaunchedEffect(importState.openBook?.id) {
                         val book = importState.openBook ?: return@LaunchedEffect
                         // A quick import can be over before first launch knows it shows.
-                        firstLaunchViewModel.importStarted()
+                        firstLaunchViewModel.bookImported()
                         tab = tab.returnTab(importState.externalEntry)
                         if (importState.externalEntry) {
                             dictionariesViewModel.close()
@@ -914,6 +914,7 @@ fun App(
                                     onVolumeButtons = settingsViewModel::setVolumeButtons,
                                     onAnimations = settingsViewModel::setAnimations,
                                 ),
+                                onBack = firstLaunchViewModel::back,
                                 onNext = firstLaunchViewModel::next,
                                 onSkip = firstLaunchViewModel::skip,
                             )

@@ -26,7 +26,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -75,6 +77,7 @@ class FirstLaunchChoices(
 )
 
 /** A screen after the welcome one: Skip, its choices, the books found and the button that moves on. */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun FirstLaunchPage(
     step: FirstLaunchStep,
@@ -84,11 +87,13 @@ fun FirstLaunchPage(
     limits: TextSettingsLimits?,
     booksFound: Int?,
     choices: FirstLaunchChoices,
+    onBack: () -> Unit,
     onNext: () -> Unit,
     onSkip: () -> Unit,
 ) {
     // The welcome screen is [FirstLaunchScreen].
     if (step == FirstLaunchStep.Welcome) return
+    BackHandler(enabled = step != FirstLaunchStep.Look, onBack = onBack)
     val short = LocalWindowInfo.current.containerDpSize.height < 480.dp
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)

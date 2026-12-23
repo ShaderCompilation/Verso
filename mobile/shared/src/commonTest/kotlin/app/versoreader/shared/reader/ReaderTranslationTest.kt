@@ -134,6 +134,19 @@ class ReaderTranslationTest {
     }
 
     @Test
+    fun openingTranslationSettingsDropsASendStillWaiting() = runTest(dispatcher) {
+        openCard("boats")
+        viewModel.showLookupTab(LookupTool.Translate, "fr")
+        viewModel.manageDictionaries()
+        advanceUntilIdle()
+        viewModel.setAppScreenCovered(false)
+        advanceUntilIdle()
+        assertEquals(emptyList(), online.translations)
+        assertTrue(tool.offersSend)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun aTextFromAnotherTabAndARestoredOneAreSent() = runTest(dispatcher) {
         openCard("boats")
         viewModel.lookupText("boat")

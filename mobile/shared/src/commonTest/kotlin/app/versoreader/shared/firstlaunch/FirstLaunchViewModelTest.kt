@@ -6,6 +6,8 @@ import app.versoreader.shared.core.FirstLaunchStep
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.imports.FolderPick
+import app.versoreader.shared.imports.ImportSummary
+import app.versoreader.shared.imports.ImportUiState
 import app.versoreader.shared.settings.SettingsStore
 import app.versoreader.shared.test.FakeImporter
 import app.versoreader.shared.test.FakeVersoCore
@@ -96,8 +98,28 @@ class FirstLaunchViewModelTest {
     }
 
     @Test
+    fun backGoesToThePageBeforeAndStopsAtTheFirst() = runTest(dispatcher) {
+        val core = newInstall(FirstLaunchStep.Guide)
+        val viewModel = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
+        advanceUntilIdle()
+        for (step in listOf(FirstLaunchStep.Reading, FirstLaunchStep.Look, FirstLaunchStep.Look)) {
+            viewModel.back()
+            advanceUntilIdle()
+            assertEquals(step, viewModel.state.value.step)
+            assertEquals(step, core.settings.phoneSettings.firstLaunchStep)
+        }
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun onlyAnImportThatBroughtABookCountsAsOne() {
+        assertFalse(ImportUiState(summary = ImportSummary(imported = 0, total = 1, failures = emptyList())).broughtBook)
+        assertEquals(true, ImportUiState(summary = ImportSummary(imported = 1, total = 2, failures = emptyList())).broughtBook)
+    }
+
+    @Test
     fun skipOrABookFromAnotherAppEndsItOnAnyStep() = runTest(dispatcher) {
-        for (leave in listOf(FirstLaunchViewModel::skip, FirstLaunchViewModel::importStarted)) {
+        for (leave in listOf(FirstLaunchViewModel::skip, FirstLaunchViewModel::bookImported)) {
             for (step in FirstLaunchStep.entries) {
                 val core = newInstall(step)
                 val viewModel = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))

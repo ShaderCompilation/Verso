@@ -68,7 +68,10 @@ data class ImportUiState(
     /** Set after a single successful import (or duplicate) so the UI opens the book. */
     val openBook: BookItem? = null,
     val externalEntry: Boolean = false,
-)
+) {
+    /** Whether the finished batch brought a book; a file that failed or was cancelled didn't. */
+    val broughtBook: Boolean get() = openBook != null || (summary?.imported ?: 0) > 0
+}
 
 /**
  * Imports picked, shared and opened files one at a time through the core,

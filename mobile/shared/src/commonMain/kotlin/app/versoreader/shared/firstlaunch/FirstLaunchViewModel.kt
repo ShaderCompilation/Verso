@@ -73,6 +73,13 @@ class FirstLaunchViewModel(
         viewModelScope.launch { if (step == null) complete() else goTo(step) }
     }
 
+    /** Returns to the page before; the folder is behind [FirstLaunchStep.Look], so nothing is before that. */
+    fun back() {
+        val current = _state.value
+        if (current.show != true || current.step <= FirstLaunchStep.Look) return
+        viewModelScope.launch { goTo(FirstLaunchStep.entries[current.step.ordinal - 1]) }
+    }
+
     /** Ends first launch and keeps it ended. */
     fun skip() {
         viewModelScope.launch { complete() }
@@ -83,8 +90,8 @@ class FirstLaunchViewModel(
         viewModelScope.launch { complete() }
     }
 
-    /** A file arrived from another app; opening it leaves the welcome screen. */
-    fun importStarted() {
+    /** A book was opened or imported, also from another app; it ends first launch on any step. */
+    fun bookImported() {
         viewModelScope.launch { complete() }
     }
 
