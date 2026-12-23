@@ -391,7 +391,7 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         val state = _state.value
         requestOverview(state.span, state.anchor)
         requestBooks()
-        // An open years sheet keeps its list: asking for it would drop the overview's request.
+        // A missing list on the open sheet loads after the overview on the same lane.
         _state.update { if (it.sheet == StatsSheet.Years) it else it.copy(years = null) }
         // Only what has been shown is asked again; nothing is fetched for a closed tab.
         // The tab's calendar and day sheet share a lane with the book page's in the
@@ -516,17 +516,17 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
     /** Opens the jump-to-year sheet; its years come from the one AllTime overview answer. */
     fun openYears() {
         _state.update { it.copy(sheet = StatsSheet.Years) }
-        if (_state.value.years != null) return
-        // Asked again on each opening: a newer overview request drops one still waiting.
-        overviewJob?.cancel()
-        overviewJob = viewModelScope.launch {
-            val overview = core.stats.overview(StatsSpan.AllTime, 0) ?: return@launch loadFailed()
-            val first = CivilDay.parse(overview.firstDay)?.year
-            val last = CivilDay.parse(overview.todayDay)?.year
-            if (first != null && last != null && last >= first) {
-                _state.update { it.copy(years = (last downTo first).toList()) }
-            }
-            if (_state.value.span == StatsSpan.AllTime) showOverview(overview)
+        // An in-flight overview will also load the years. Replacing it could leave the tab empty.
+        if (_state.value.years == null && overviewJob?.isActive != true) {
+            requestOverview(StatsSpan.AllTime, null)
+        }
+    }
+
+    private fun showYears(overview: StatsOverview) {
+        val first = CivilDay.parse(overview.firstDay)?.year
+        val last = CivilDay.parse(overview.todayDay)?.year
+        if (first != null && last != null && last >= first) {
+            _state.update { it.copy(years = (last downTo first).toList()) }
         }
     }
 
@@ -948,6 +948,11 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         overviewJob = viewModelScope.launch {
             val overview = if (anchor == null) core.stats.overview(span, 0) else core.stats.overviewOf(span, anchor)
             if (overview == null) loadFailed() else if (overview.span == _state.value.span) showOverview(overview)
+            val state = _state.value
+            if (state.sheet == StatsSheet.Years && state.years == null) {
+                val history = if (span == StatsSpan.AllTime) overview else core.stats.overview(StatsSpan.AllTime, 0)
+                if (history == null) loadFailed() else showYears(history)
+            }
         }
     }
 

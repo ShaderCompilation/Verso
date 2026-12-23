@@ -510,7 +510,12 @@ class StatsViewModelTest {
             core.stats.overviewRequests,
             "one AllTime overview answers the years",
         )
+        // Returning to the app while the years are loading refreshes both views on one lane.
+        viewModel.returned()
         advanceUntilIdle()
+        core.stats.overviews.answer(overview(StatsSpan.Week, todayDay = "2026-12-23"))
+        advanceUntilIdle()
+        assertEquals(StatsSpan.AllTime, core.stats.overviewRequests.last().first)
         core.stats.overviews.answer(overview(StatsSpan.AllTime, "2025-09-01", "2026-12-31", todayDay = "2026-12-23"))
         advanceUntilIdle()
         assertEquals(listOf(2026, 2025), viewModel.state.value.years)
@@ -540,7 +545,10 @@ class StatsViewModelTest {
         advanceUntilIdle()
         viewModel.openYears()
         advanceUntilIdle()
-        assertEquals(2, core.stats.overviewRequests.size, "open's week and the years' AllTime")
+        assertEquals(1, core.stats.overviewRequests.size, "opening the sheet lets the week finish first")
+        core.stats.overviews.answer(overview(StatsSpan.Week))
+        advanceUntilIdle()
+        assertEquals(StatsSpan.AllTime, core.stats.overviewRequests.last().first)
 
         core.stats.lose()
         advanceUntilIdle()
