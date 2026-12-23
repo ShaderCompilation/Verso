@@ -6,13 +6,13 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.versoreader.shared.core.BookAction
+import app.versoreader.shared.core.BookActionResult
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,8 +41,18 @@ class HomeBridgeTest {
                     val target = initial.others.first().book
                     assertNotEquals(initial.current?.book?.id, target.id)
 
-                    val pinRequest = runBlocking { core.applyBookAction(BookAction.Pin, listOf(target.id)) }
-                        ?: error("pin request")
+                    fun apply(action: BookAction): BookActionResult = runBlocking {
+                        withTimeout(15_000) { core.bookActions.applyBookAction(action, listOf(target.id)) }
+                    } ?: error("$action was refused")
+
+                    fun undo(result: BookActionResult) {
+                        val undone = runBlocking {
+                            withTimeout(15_000) { core.bookActions.undoBookAction(result.undo!!) }
+                        }
+                        assertEquals(BookActionResult(listOf(target.id)), undone)
+                    }
+
+                    assertEquals(listOf(target.id), apply(BookAction.Pin).changed)
                     val pinned = runBlocking {
                         withTimeout(15_000) {
                             core.homeSnapshot.filterNotNull().first { home ->
@@ -52,9 +62,7 @@ class HomeBridgeTest {
                     }
                     assertEquals(1, pinned.others.count { it.book.id == target.id })
 
-                    val finishRequest = runBlocking {
-                        core.applyBookAction(BookAction.MarkFinished, listOf(target.id))
-                    } ?: error("finish request")
+                    val finish = apply(BookAction.MarkFinished)
                     runBlocking {
                         withTimeout(15_000) {
                             core.homeSnapshot.filterNotNull().first { home ->
@@ -63,8 +71,7 @@ class HomeBridgeTest {
                         }
                     }
 
-                    val undoRequest = runBlocking { core.undoBookAction(finishRequest) } ?: error("undo request")
-                    assertNotNull(undoRequest)
+                    undo(finish)
                     runBlocking {
                         withTimeout(15_000) {
                             core.homeSnapshot.filterNotNull().first { home ->
@@ -73,9 +80,7 @@ class HomeBridgeTest {
                         }
                     }
 
-                    val hideRequest = runBlocking {
-                        core.applyBookAction(BookAction.HideFromHome, listOf(target.id))
-                    } ?: error("hide request")
+                    val hide = apply(BookAction.HideFromHome)
                     runBlocking {
                         withTimeout(15_000) {
                             core.homeSnapshot.filterNotNull().first { home ->
@@ -85,8 +90,7 @@ class HomeBridgeTest {
                         }
                     }
 
-                    val undoHideRequest = runBlocking { core.undoBookAction(hideRequest) } ?: error("undo hide request")
-                    assertNotNull(undoHideRequest)
+                    undo(hide)
                     runBlocking {
                         withTimeout(15_000) {
                             core.homeSnapshot.filterNotNull().first { home ->

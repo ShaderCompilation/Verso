@@ -1,7 +1,6 @@
 package app.versoreader.shared.library
 
 import androidx.lifecycle.viewModelScope
-import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookDetails
 import app.versoreader.shared.core.BookFolder
 import app.versoreader.shared.core.BookItem
@@ -115,14 +114,7 @@ class LibraryViewModelTest {
 
         core.detailsById["a"] =
             BookDetails(first, BookStatus.Finished, progress = 10_000, lastOpened = 0, finished = true)
-        core.libraryEvents.tryEmit(
-            LibraryEvent.Action(
-                requestId = 1,
-                action = BookAction.MarkFinished,
-                changed = listOf("a"),
-                error = null,
-            ),
-        )
+        core.libraryEvents.tryEmit(LibraryEvent.BooksEdited)
         advanceUntilIdle()
         assertEquals(true, viewModel.state.value.details?.finished)
         viewModel.viewModelScope.cancel()

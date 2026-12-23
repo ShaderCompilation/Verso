@@ -1,7 +1,6 @@
 package app.versoreader.shared.home
 
 import androidx.lifecycle.viewModelScope
-import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.HomeBook
 import app.versoreader.shared.core.HomeSnapshot
@@ -104,19 +103,6 @@ class HomeViewModelTest {
         advanceUntilIdle()
         assertEquals("b", viewModel.state.value.current?.book?.id)
         assertEquals(emptyList(), viewModel.state.value.others)
-        viewModel.viewModelScope.cancel()
-    }
-
-    @Test
-    fun bookActionsAndUndoGoThroughTheCore() = runTest(dispatcher) {
-        val core = FakeVersoCore()
-        val viewModel = HomeViewModel(core)
-        viewModel.applyBookAction(BookAction.Pin, listOf("a", "b"))
-        viewModel.applyBookAction(BookAction.HideFromHome, emptyList())
-        viewModel.undoBookAction(77L)
-        advanceUntilIdle()
-        assertEquals(listOf(BookAction.Pin to listOf("a", "b")), core.bookActions)
-        assertEquals(listOf(77L), core.undoRequests)
         viewModel.viewModelScope.cancel()
     }
 
@@ -329,14 +315,7 @@ class HomeViewModelTest {
 
         // A book action event refreshes active Home search even for books not in HomeSnapshot.
         currentBooks = listOf(book("b1", "Dune Updated"))
-        core.libraryEvents.emit(
-            LibraryEvent.Action(
-                requestId = 1L,
-                action = BookAction.MarkFinished,
-                changed = listOf("b1"),
-                error = null,
-            ),
-        )
+        core.libraryEvents.emit(LibraryEvent.BooksEdited)
         advanceUntilIdle()
         assertEquals(listOf("Dune Updated"), model.state.value.search.books?.map { it.title })
 

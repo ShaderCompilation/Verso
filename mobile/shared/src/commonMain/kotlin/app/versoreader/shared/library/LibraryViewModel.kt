@@ -1085,7 +1085,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 // Reading moves the progress shown by the details under the reader.
                 _state.value.details?.let { reloadDetails(it.book.id) }
             }
-            is LibraryEvent.Action, is LibraryEvent.Undo -> {
+            LibraryEvent.BooksEdited -> {
                 libraryChanged()
                 _state.value.detailsBook?.let { reloadDetails(it.id) }
             }

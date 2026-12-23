@@ -50,12 +50,13 @@ internal class LinkReplies<T : Any>(private val lost: T) {
         synchronized(lock) { waiting.remove(request) }
     }
 
-    /** Nothing will answer any more, the running [send] included. */
-    fun failAll() {
+    /** Nothing will answer any more, the running [send] included. Returns whether any was waiting. */
+    fun failAll(): Boolean {
         val all = synchronized(lock) {
             failed = true
             waiting.values.toList().also { waiting.clear() }
         }
         all.forEach { it(lost) }
+        return all.isNotEmpty()
     }
 }

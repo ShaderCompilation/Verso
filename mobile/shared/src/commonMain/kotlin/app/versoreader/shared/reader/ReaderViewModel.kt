@@ -299,7 +299,7 @@ class ReaderViewModel(
 
     /**
      * A finish the closed book was left with before its finish screen was asked for, so that Home
-     * can say it was marked and offer [undoFinish]. Set once the finish is on disk.
+     * can say it was marked and offer to take it back. Set once the finish is on disk.
      */
     val finishNotice: StateFlow<FinishUndo?> = _finishNotice.asStateFlow()
 
@@ -2498,28 +2498,13 @@ class ReaderViewModel(
         finishJump()
     }
 
-    /**
-     * Takes back the book's latest finish: the open book's, and after it closed the one in
-     * [finishNotice]. The open book goes back to its last page.
-     */
+    /** Takes back the open book's latest finish and goes back to its last page. */
     fun undoFinish() {
-        val session = bound
-        if (session != null) {
-            closeFinish()
-            viewModelScope.launch {
-                if (session.undoFinish() && bound === session) showNotice(ReaderMessage.FinishUndone)
-            }
-            return
+        val session = bound ?: return
+        closeFinish()
+        viewModelScope.launch {
+            if (session.undoFinish() && bound === session) showNotice(ReaderMessage.FinishUndone)
         }
-        val undo = _finishNotice.value ?: return
-        _finishNotice.value = null
-        viewModelScope.launch { core.undoFinish(undo) }
-    }
-
-    /** Takes back the finish a closed book was left with, as Home's notice offered it. */
-    fun undoFinishNotice(undo: FinishUndo) {
-        if (_finishNotice.value == undo) _finishNotice.value = null
-        viewModelScope.launch { core.undoFinish(undo) }
     }
 
     /** Home's notice about [finishNotice] was shown and is gone. */

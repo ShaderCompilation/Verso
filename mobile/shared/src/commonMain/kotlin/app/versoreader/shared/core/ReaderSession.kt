@@ -45,7 +45,7 @@ interface ReaderSession {
 
     /**
      * Takes back the book's latest finish, keeping earlier reads, sessions, the pin and the place.
-     * False when it isn't finished or the book is closed ([VersoCore.undoFinish] then).
+     * False when it isn't finished or the book is closed ([BookActions.undoFinish] then).
      */
     suspend fun undoFinish(): Boolean
 

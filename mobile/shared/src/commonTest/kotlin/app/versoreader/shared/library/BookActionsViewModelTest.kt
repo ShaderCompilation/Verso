@@ -9,6 +9,7 @@ import app.versoreader.shared.core.CollectionAction
 import app.versoreader.shared.core.CollectionChange
 import app.versoreader.shared.core.CollectionError
 import app.versoreader.shared.core.CollectionSummary
+import app.versoreader.shared.core.FinishUndo
 import app.versoreader.shared.core.HomeBook
 import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.LibraryBrowse
@@ -199,49 +200,69 @@ class BookActionsViewModelTest {
         // Applying batch MarkFinished sends the deduplicated ids and exposes Undo.
         viewModel.applyBookAction(BookAction.MarkFinished, sheet.books.map { it.id })
         advanceUntilIdle()
-        assertEquals(listOf(BookAction.MarkFinished to listOf("d1", "d2", "s1")), core.bookActions)
-        val req = core.lastActionRequest!!
-        core.libraryEvents.tryEmit(
-            LibraryEvent.Action(
-                requestId = req,
-                action = BookAction.MarkFinished,
-                changed = listOf("d1", "d2"),
-                error = null,
-            ),
-        )
+        assertEquals(listOf(BookAction.MarkFinished to listOf("d1", "d2", "s1")), core.bookActions.applied)
+        core.bookActions.answer("d1", "d2")
         advanceUntilIdle()
 
         val notice = viewModel.state.value.notice!!
         assertEquals("action-marked-finished", notice.messageId)
-        val undo = assertIs<UndoKind.Book>(notice.undo)
-        assertEquals(req, undo.requestId)
-
-        viewModel.undo(undo)
+        viewModel.undo(notice.undo!!)
         advanceUntilIdle()
-        assertEquals(listOf(req), core.undoRequests)
+        assertEquals(listOf(notice.undo), core.bookActions.undone.map(UndoKind::Book))
         viewModel.viewModelScope.cancel()
     }
 
     @Test
-    fun pinLimitErrorShowsNoticeWithoutUndo() = runTest(dispatcher) {
+    fun aFailedOrRefusedActionSaysWhyWithoutUndo() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = BookActionsViewModel(core)
+        fun expect(messageId: String) {
+            val notice = viewModel.state.value.notice!!
+            assertEquals(messageId, notice.messageId)
+            assertNull(notice.undo)
+            viewModel.noticeShown(notice.id)
+        }
+
         viewModel.applyBookAction(BookAction.Pin, listOf("b4"))
         advanceUntilIdle()
-        val req = core.lastActionRequest!!
-        core.libraryEvents.tryEmit(
-            LibraryEvent.Action(
-                requestId = req,
-                action = BookAction.Pin,
-                changed = emptyList(),
-                error = BookActionError.PinLimit,
-            ),
-        )
+        core.bookActions.answer(error = BookActionError.PinLimit)
         advanceUntilIdle()
+        expect("action-pin-limit")
 
-        val notice = viewModel.state.value.notice!!
-        assertEquals("action-pin-limit", notice.messageId)
-        assertNull(notice.undo)
+        viewModel.applyBookAction(BookAction.MarkFinished, listOf("b4", "b5"))
+        advanceUntilIdle()
+        core.bookActions.answer("b4", error = BookActionError.Failed("disk full"))
+        advanceUntilIdle()
+        expect("action-failed")
+
+        core.bookActions.available = false
+        viewModel.applyBookAction(BookAction.MarkFinished, listOf("b4"))
+        advanceUntilIdle()
+        expect("action-failed")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun undoOfAFinishLeftByTheReaderRefreshesOrSaysItFailed() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        var refreshes = 0
+        val viewModel = BookActionsViewModel(core, onAfterMutation = { refreshes++ })
+        val finish = FinishUndo("b1", finishedAt = 200)
+
+        viewModel.undo(UndoKind.Finish(finish))
+        advanceUntilIdle()
+        core.bookActions.answer("b1")
+        advanceUntilIdle()
+        assertEquals(listOf(finish), core.bookActions.undoneFinishes)
+        assertEquals(1, refreshes)
+        assertNull(viewModel.state.value.notice)
+
+        viewModel.undo(UndoKind.Finish(finish))
+        advanceUntilIdle()
+        core.bookActions.answer(error = BookActionError.Failed("disk full"))
+        advanceUntilIdle()
+        assertEquals(1, refreshes)
+        assertEquals("action-failed", viewModel.state.value.notice?.messageId)
         viewModel.viewModelScope.cancel()
     }
 

@@ -2,7 +2,6 @@ package app.versoreader.shared.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.HomeBook
 import app.versoreader.shared.core.LibraryBrowse
@@ -86,8 +85,7 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             core.libraryEvents.collect { event ->
                 when (event) {
-                    is LibraryEvent.Action,
-                    is LibraryEvent.Undo,
+                    LibraryEvent.BooksEdited,
                     is LibraryEvent.Deleted,
                     -> if (_state.value.search.active) refreshSearch()
                     else -> {}
@@ -121,21 +119,6 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
         viewModelScope.launch {
             val id = core.requestStatsHome() ?: return@launch
             latestReadingRequest = maxOf(latestReadingRequest, id)
-        }
-    }
-
-    /** Applies one shared status, pin or hide action through the core. */
-    fun applyBookAction(action: BookAction, ids: List<String>) {
-        if (ids.isEmpty()) return
-        viewModelScope.launch {
-            core.applyBookAction(action, ids)
-        }
-    }
-
-    /** Undoes the action request through the core; an older request does nothing. */
-    fun undoBookAction(actionRequestId: Long) {
-        viewModelScope.launch {
-            core.undoBookAction(actionRequestId)
         }
     }
 

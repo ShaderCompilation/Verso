@@ -33,8 +33,6 @@ import uniffi.verso_mobile.AppearanceMode as RustAppearanceMode
 import uniffi.verso_mobile.AppearancePalette as RustAppearancePalette
 import uniffi.verso_mobile.BarItem as RustBarItem
 import uniffi.verso_mobile.BarSettings as RustBarSettings
-import uniffi.verso_mobile.BookAction as RustBookAction
-import uniffi.verso_mobile.BookActionError as RustBookActionError
 import uniffi.verso_mobile.BookDetails as RustBookDetails
 import uniffi.verso_mobile.BookFont as RustBookFont
 import uniffi.verso_mobile.BookFolder as RustBookFolder
@@ -338,6 +336,9 @@ class AndroidVersoCore(
     }
 
     private val dispatcher = BridgeDispatcher(::drain)
+    private val bookEdits =
+        AndroidBookActions(dispatcher, { library }) { publish(LibraryEvent.BooksEdited) }
+    override val bookActions: BookActions get() = bookEdits
     private val lookupsOnline = AndroidOnline(dispatcher) { app }
     override val online: OnlineLookups get() = lookupsOnline
     private val progressSync = AndroidProgressSync(dispatcher) { app }
@@ -706,33 +707,6 @@ class AndroidVersoCore(
             library?.delete(ids)?.toLong()
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "delete failed: $e")
-            null
-        }
-    }
-
-    override suspend fun applyBookAction(action: BookAction, ids: List<String>): Long? = onDispatcher {
-        try {
-            library?.applyBookAction(action.toRust(), ids)?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "apply_book_action failed: $e")
-            null
-        }
-    }
-
-    override suspend fun undoBookAction(actionRequestId: Long): Long? = onDispatcher {
-        try {
-            library?.undoBookAction(actionRequestId.coerceAtLeast(0L).toULong())?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "undo_book_action failed: $e")
-            null
-        }
-    }
-
-    override suspend fun undoFinish(undo: FinishUndo): Long? = onDispatcher {
-        try {
-            library?.undoFinish(undo.toRust())?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "undo_finish failed: $e")
             null
         }
     }
@@ -1874,6 +1848,8 @@ class AndroidVersoCore(
                     if (it.isActive) it.resume(event.next.toModel())
                 }
             }
+            is RustLibraryEvent.BookAction -> bookEdits.answer(event)
+            is RustLibraryEvent.Undo -> bookEdits.answer(event)
             else -> publish(event.toModel())
         }
     }
@@ -1887,6 +1863,7 @@ class AndroidVersoCore(
         settle(pendingCovers, null)
         settle(pendingCollections, collectionUnavailable(why))
         settle(pendingCollectionsHolding, collectionUnavailable(why))
+        bookEdits.lose()
     }
 
     /** Fails every request the import thread will never answer. */
@@ -2630,31 +2607,6 @@ private fun RustHomeSnapshot.toModel() = HomeSnapshot(
     others = others.map { it.toModel() },
 )
 
-private fun BookAction.toRust(): RustBookAction = when (this) {
-    BookAction.MarkFinished -> RustBookAction.MARK_FINISHED
-    BookAction.MarkUnfinished -> RustBookAction.MARK_UNFINISHED
-    BookAction.MarkDidNotFinish -> RustBookAction.MARK_DID_NOT_FINISH
-    BookAction.Pin -> RustBookAction.PIN
-    BookAction.Unpin -> RustBookAction.UNPIN
-    BookAction.HideFromHome -> RustBookAction.HIDE_FROM_HOME
-    BookAction.ShowOnHome -> RustBookAction.SHOW_ON_HOME
-}
-
-private fun RustBookAction.toModel(): BookAction = when (this) {
-    RustBookAction.MARK_FINISHED -> BookAction.MarkFinished
-    RustBookAction.MARK_UNFINISHED -> BookAction.MarkUnfinished
-    RustBookAction.MARK_DID_NOT_FINISH -> BookAction.MarkDidNotFinish
-    RustBookAction.PIN -> BookAction.Pin
-    RustBookAction.UNPIN -> BookAction.Unpin
-    RustBookAction.HIDE_FROM_HOME -> BookAction.HideFromHome
-    RustBookAction.SHOW_ON_HOME -> BookAction.ShowOnHome
-}
-
-private fun RustBookActionError.toModel(): BookActionError = when (this) {
-    is RustBookActionError.PinLimit -> BookActionError.PinLimit
-    is RustBookActionError.Failed -> BookActionError.Failed(message)
-}
-
 private fun RustCollectionAction.toModel(): CollectionAction = when (this) {
     RustCollectionAction.CREATE -> CollectionAction.Create
     RustCollectionAction.RENAME -> CollectionAction.Rename
@@ -2782,22 +2734,12 @@ private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
     -> error("import replies are handled directly")
     is RustLibraryEvent.Cover -> error("cover replies are handled directly")
     is RustLibraryEvent.NextBook -> error("next book replies are handled directly")
+    is RustLibraryEvent.BookAction, is RustLibraryEvent.Undo -> error("book action replies are handled directly")
     is RustLibraryEvent.Deleted -> LibraryEvent.Deleted(
         requestId = requestId.toLong(),
         deleted = deleted.toLong(),
         removedBooks = removedBooks,
         errors = errors,
-    )
-    is RustLibraryEvent.BookAction -> LibraryEvent.Action(
-        requestId = requestId.toLong(),
-        action = action.toModel(),
-        changed = changed,
-        error = error?.toModel(),
-    )
-    is RustLibraryEvent.Undo -> LibraryEvent.Undo(
-        requestId = requestId.toLong(),
-        changed = changed,
-        error = error?.toModel(),
     )
     is RustLibraryEvent.Collections -> LibraryEvent.Collections(
         requestId = requestId.toLong(),

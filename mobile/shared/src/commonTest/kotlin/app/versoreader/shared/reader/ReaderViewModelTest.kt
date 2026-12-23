@@ -3270,10 +3270,7 @@ class ReaderViewModelTest {
         viewModel.leave()
         advanceUntilIdle()
         assertEquals(undo, viewModel.finishNotice.value)
-        viewModel.undoFinish()
-        advanceUntilIdle()
-        assertEquals(listOf(undo), core.finishUndos)
-        assertNull(viewModel.finishNotice.value)
+        viewModel.dismissFinishNotice()
 
         // While the book is open its session takes the finish back, and nothing is left to offer.
         val again = open(core, viewModel)
@@ -3283,7 +3280,6 @@ class ReaderViewModelTest {
         viewModel.leave()
         advanceUntilIdle()
         assertEquals(1, again.finishUndos)
-        assertEquals(1, core.finishUndos.size)
         assertNull(viewModel.finishNotice.value)
         viewModel.viewModelScope.cancel()
     }

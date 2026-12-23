@@ -4,12 +4,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookActionError
+import app.versoreader.shared.core.BookActionResult
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.CollectionAction
 import app.versoreader.shared.core.CollectionError
 import app.versoreader.shared.core.CollectionResult
 import app.versoreader.shared.core.CollectionSummary
+import app.versoreader.shared.core.FinishUndo
 import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryEvent
@@ -96,7 +98,11 @@ sealed interface SelectionTitle {
 }
 
 sealed interface UndoKind {
-    data class Book(val requestId: Long) : UndoKind
+    /** [undo] is the action's [BookActionResult.undo]. */
+    data class Book(val undo: Long) : UndoKind
+
+    /** A finish the reader left a closed book with. */
+    data class Finish(val undo: FinishUndo) : UndoKind
     data class Collection(val requestId: Long) : UndoKind
     data class File(val requestId: Long) : UndoKind
 }
@@ -299,7 +305,6 @@ class BookActionsViewModel(
     private var noticeSeq = 0L
     private var fileSheetSeq = 0L
     private var moveLoadSeq = 0L
-    private val pendingBookActions = mutableMapOf<Long, BookAction>()
     private val pendingCollectionEdits = mutableMapOf<Long, CollectionAction>()
 
     private enum class LinkedEditKind { Create, Rename, Move }
@@ -1032,11 +1037,14 @@ class BookActionsViewModel(
         if (bookIds.isEmpty()) return
         dismissSheet()
         viewModelScope.launch {
-            val requestId = core.applyBookAction(action, bookIds.distinct())
-            if (requestId == null) {
-                postNotice("action-failed")
-            } else {
-                pendingBookActions[requestId] = action
+            val result = core.bookActions.applyBookAction(action, bookIds.distinct())
+            when {
+                result?.error == BookActionError.PinLimit -> postNotice("action-pin-limit")
+                result == null || result.error != null -> postNotice("action-failed")
+                else -> {
+                    onAfterMutation(null)
+                    result.undo?.let { postNotice(bookActionMessageId(action), undo = UndoKind.Book(it)) }
+                }
             }
         }
     }
@@ -1044,7 +1052,14 @@ class BookActionsViewModel(
     fun undo(kind: UndoKind) {
         viewModelScope.launch {
             val requestId = when (kind) {
-                is UndoKind.Book -> core.undoBookAction(kind.requestId)
+                is UndoKind.Book -> {
+                    onBooksUndone(core.bookActions.undoBookAction(kind.undo))
+                    return@launch
+                }
+                is UndoKind.Finish -> {
+                    onBooksUndone(core.bookActions.undoFinish(kind.undo))
+                    return@launch
+                }
                 is UndoKind.Collection -> core.undoCollectionAction(kind.requestId)
                 is UndoKind.File -> {
                     onFileUndone(core.undoLinkedFileAction(kind.requestId) ?: UNAVAILABLE)
@@ -1085,29 +1100,6 @@ class BookActionsViewModel(
 
     private fun onLibraryEvent(event: LibraryEvent) {
         when (event) {
-            is LibraryEvent.Action -> {
-                val action = pendingBookActions.remove(event.requestId) ?: return
-                when (event.error) {
-                    BookActionError.PinLimit -> postNotice("action-pin-limit")
-                    is BookActionError.Failed -> postNotice("action-failed")
-                    null -> {
-                        onAfterMutation(null)
-                        if (event.changed.isNotEmpty()) {
-                            postNotice(
-                                messageId = bookActionMessageId(action),
-                                undo = UndoKind.Book(event.requestId),
-                            )
-                        }
-                    }
-                }
-            }
-            is LibraryEvent.Undo -> {
-                if (event.error != null) {
-                    postNotice("action-failed")
-                } else {
-                    onAfterMutation(null)
-                }
-            }
             is LibraryEvent.CollectionEdited -> {
                 val action = pendingCollectionEdits.remove(event.requestId) ?: return
                 if (event.error != null) {
@@ -1141,6 +1133,10 @@ class BookActionsViewModel(
             }
             else -> {}
         }
+    }
+
+    private fun onBooksUndone(result: BookActionResult?) {
+        if (result == null || result.error != null) postNotice("action-failed") else onAfterMutation(null)
     }
 
     private fun onFileUndone(result: LinkedFileResult) {

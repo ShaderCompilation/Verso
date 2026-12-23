@@ -5,7 +5,6 @@ import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BarItem
 import app.versoreader.shared.core.BarSettings
 import app.versoreader.shared.core.BatteryReading
-import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookDetails
 import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.BookItem
@@ -26,7 +25,6 @@ import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.CollectionError
 import app.versoreader.shared.core.CollectionResult
 import app.versoreader.shared.core.CollectionSummary
-import app.versoreader.shared.core.FinishUndo
 import app.versoreader.shared.core.FixedPageLimits
 import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.HomeSnapshot
@@ -107,9 +105,6 @@ class FakeVersoCore : VersoCore {
     val listingQueries = mutableListOf<LibraryQuery>()
     val listingSources = mutableListOf<LibraryQuerySource>()
     val deletedBatches = mutableListOf<List<String>>()
-    val bookActions = mutableListOf<Pair<BookAction, List<String>>>()
-    val undoRequests = mutableListOf<Long>()
-    val finishUndos = mutableListOf<FinishUndo>()
     var collectionList: List<CollectionSummary> = emptyList()
     var collectionError: CollectionError? = null
     var collectionsHoldingResult: List<String> = emptyList()
@@ -123,8 +118,6 @@ class FakeVersoCore : VersoCore {
     val collectionMoves = mutableListOf<Triple<String, String, List<String>>>()
     val collectionUndoRequests = mutableListOf<Long>()
     var lastDeleteRequest: Long? = null
-    var lastActionRequest: Long? = null
-    var lastUndoRequest: Long? = null
     var lastCollectionRequest: Long? = null
     val importCalls = mutableListOf<ImportCall>()
     var importStarts = true
@@ -438,25 +431,6 @@ class FakeVersoCore : VersoCore {
         return request
     }
 
-    override suspend fun applyBookAction(action: BookAction, ids: List<String>): Long? {
-        bookActions += action to ids
-        val request = ++nextRequest
-        lastActionRequest = request
-        return request
-    }
-
-    override suspend fun undoBookAction(actionRequestId: Long): Long? {
-        undoRequests += actionRequestId
-        val request = ++nextRequest
-        lastUndoRequest = request
-        return request
-    }
-
-    override suspend fun undoFinish(undo: FinishUndo): Long? {
-        finishUndos += undo
-        return ++nextRequest
-    }
-
     override suspend fun collections(): CollectionResult<List<CollectionSummary>> =
         collectionError?.let { CollectionResult.Failed(it) }
             ?: CollectionResult.Loaded(collectionList.toList())
@@ -718,6 +692,7 @@ class FakeVersoCore : VersoCore {
         return goal
     }
 
+    override val bookActions = FakeBookActions { libraryEvents.tryEmit(LibraryEvent.BooksEdited) }
     override val online = FakeOnlineLookups()
     override val sync = FakeProgressSync()
     override val deepLKey = MutableStateFlow<SavedDeepLKey?>(SavedDeepLKey(null))

@@ -101,6 +101,7 @@ import app.versoreader.shared.library.LibraryScreen
 import app.versoreader.shared.library.LibraryUiState
 import app.versoreader.shared.library.LibraryViewModel
 import app.versoreader.shared.library.LocalNewerPlaces
+import app.versoreader.shared.library.UndoKind
 import app.versoreader.shared.library.isLinkedFolderPath
 import app.versoreader.shared.library.newerPlaces
 import app.versoreader.shared.notes.NotesActions
@@ -698,7 +699,7 @@ fun App(
                             currentStrings.fmt("finish-marked-finished", mapOf("title" to isolateBidi(title)))
                         }
                         if (actionSnackbar.showUndo(message, currentStrings.t("common-undo"))) {
-                            readerViewModel.undoFinishNotice(undo)
+                            bookActionsViewModel.undo(UndoKind.Finish(undo))
                         }
                         readerViewModel.dismissFinishNotice()
                     }

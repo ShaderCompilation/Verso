@@ -127,18 +127,6 @@ interface VersoCore {
     /** Deletes books by id through the library worker; returns the request id. */
     suspend fun deleteBooks(ids: List<String>): Long?
 
-    /** Applies a shared status, pin or hide action to [ids]; returns the request id. */
-    suspend fun applyBookAction(action: BookAction, ids: List<String>): Long?
-
-    /** Undoes the action request, doing nothing if a newer action is latest; returns the request id. */
-    suspend fun undoBookAction(actionRequestId: Long): Long?
-
-    /**
-     * Takes back a finish made in the reader, once its book is closed ([ReaderSession.undoFinish]
-     * while it is open). Does nothing if the book's status changed since; returns the request id.
-     */
-    suspend fun undoFinish(undo: FinishUndo): Long?
-
     /** Lists user collections with current available counts and ready cover keys, or why it failed. */
     suspend fun collections(): CollectionResult<List<CollectionSummary>>
 
@@ -388,6 +376,9 @@ interface VersoCore {
     /** Removes the saved DeepL key; false when that failed and the key stays. */
     suspend fun removeDeepLKey(): Boolean
 
+    /** Status, pin and Home actions on books, with their Undo. */
+    val bookActions: BookActions
+
     /** Wikipedia and translation. */
     val online: OnlineLookups
 
@@ -589,18 +580,6 @@ data class HomeSnapshot(
     val others: List<HomeBook> = emptyList(),
 )
 
-/** A shared book menu action, applied by the same rules on Home, Library and search. */
-enum class BookAction {
-    MarkFinished, MarkUnfinished, MarkDidNotFinish, Pin, Unpin, HideFromHome, ShowOnHome,
-}
-
-/** Why a shared book action or its Undo didn't apply. */
-sealed interface BookActionError {
-    /** All three pins are already used. */
-    data object PinLimit : BookActionError
-    data class Failed(val message: String) : BookActionError
-}
-
 /** One edit of a user collection, for the event that reports it. */
 enum class CollectionAction { Create, Rename, Delete, AddBooks, RemoveBooks, MoveBooks, Undo }
 
@@ -740,17 +719,8 @@ sealed interface LibraryEvent {
         val removedBooks: List<String>,
         val errors: List<String>,
     ) : LibraryEvent
-    data class Action(
-        val requestId: Long,
-        val action: BookAction,
-        val changed: List<String>,
-        val error: BookActionError?,
-    ) : LibraryEvent
-    data class Undo(
-        val requestId: Long,
-        val changed: List<String>,
-        val error: BookActionError?,
-    ) : LibraryEvent
+    /** A book action or its Undo ended: some of its books may show an old status, pin or place on Home. */
+    data object BooksEdited : LibraryEvent
     /** A collection list reply; [error] when the file couldn't be read. */
     data class Collections(
         val requestId: Long,
