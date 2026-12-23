@@ -491,9 +491,10 @@ fn undoing_a_rereads_finish_keeps_everything_before_it() {
     let mut state = verso_core::store::BookState { pinned_at: 5, ..Default::default() };
     let unread = state.clone();
     assert!(state.mark_finished(true, earlier));
-    shelf.app.store.save_book(&id, &state).unwrap();
     let finish = Finish::between(&id, &unread, &state, verso_core::clock::utc_offset).unwrap();
+    // Recorded first: the scan running now adds the finishes it finds in the states.
     shelf.app.store.record_finished(&[(finish, None)]);
+    shelf.app.store.save_book(&id, &state).unwrap();
     let dates = || read_books(&shelf.app.store.paths().data).books[&id].finished_dates.clone();
     let first_read = dates();
     assert_eq!(first_read.len(), 1);
