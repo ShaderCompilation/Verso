@@ -615,3 +615,46 @@ fn yield_point_cancels_in_progress_scan_when_roots_change() {
     assert!(worker.set_show_store_books(true));
     assert!(channel.yield_point(), "so does showing or hiding store books");
 }
+#[test]
+fn a_dead_worker_starts_again_for_every_clone_without_its_queued_deletes() -> Result<()> {
+    struct Dies;
+    impl app_work::AppWork for Dies {
+        fn job(&self, _book: &Book) {}
+        fn pass(
+            &mut self,
+            _interrupted: &dyn Fn() -> bool,
+            _publish: &mut dyn FnMut(app_work::Pictures),
+        ) -> app_work::Outcome {
+            panic!("the worker died")
+        }
+        fn prepared(&self) -> usize {
+            0
+        }
+    }
+    let dir = tempfile::tempdir()?;
+    let (books, data) = (dir.path().join("books"), dir.path().join("data"));
+    std::fs::create_dir_all(&books)?;
+    fixture(&books.join("one.epub"), "<package/>", &[])?;
+    let store = Store::at(data);
+    let (woken, wakes) = std::sync::mpsc::channel();
+    let waker = Waker::new(move || {
+        let _ = woken.send(());
+    });
+    let worker = Worker::with_app(store.clone(), vec![books.clone()], Some(Box::new(Dies)), waker.clone());
+    // The death itself wakes the app: nothing else was published yet.
+    wakes.recv_timeout(Duration::from_secs(5))?;
+    assert!(worker.is_stopped());
+    let clone = worker.clone();
+    worker.delete_files(DeleteRequest { seq: 1, operation: DeleteOperation::Folder(books.clone()) });
+
+    assert!(worker.revive(store.clone(), waker.clone()));
+    assert!(!worker.revive(store, waker), "a running worker isn't started again");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while clone.scanned().is_none() {
+        assert!(Instant::now() < deadline, "the revived worker never scanned");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(clone.current().books.len(), 1);
+    assert!(books.join("one.epub").is_file() && clone.take_delete().is_none());
+    Ok(())
+}

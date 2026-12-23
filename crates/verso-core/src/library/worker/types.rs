@@ -181,7 +181,6 @@ pub(super) struct Shared {
     /// A new text-file rule from Settings, used from the next pass.
     pub(super) text_files: Option<TextFiles>,
     /// The rule last asked for (at start or by `set_text_files`).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) wanted_text_files: TextFiles,
     /// A new store-books setting from Settings, used from the next pass,
     /// and the one last asked for (at start or by `set_show_store_books`).

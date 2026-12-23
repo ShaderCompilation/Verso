@@ -31,8 +31,9 @@ impl Library {
                 }
                 items.push(DeleteItem::book(book));
             }
+            let worker = self.core()?;
             let seq = self.next_request();
-            self.worker.delete_files(DeleteRequest { seq, operation: DeleteOperation::Selection(items) });
+            worker.delete_files(DeleteRequest { seq, operation: DeleteOperation::Selection(items) });
             Ok(seq)
         })
     }
@@ -44,8 +45,9 @@ impl Library {
             if path == self.books_dir || !path.starts_with(&self.books_dir) {
                 return Err(MobileError::InvalidInput { message: "cannot delete an external folder".into() });
             }
+            let worker = self.core()?;
             let seq = self.next_request();
-            self.worker.delete_files(DeleteRequest { seq, operation: DeleteOperation::Folder(path) });
+            worker.delete_files(DeleteRequest { seq, operation: DeleteOperation::Folder(path) });
             Ok(seq)
         })
     }

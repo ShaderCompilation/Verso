@@ -25,7 +25,7 @@ use super::home::{load_home, post_home_update};
 use super::listing::{build_listing, build_scope_books};
 use super::{
     BookAction, BookDetails, BookItem, BookStatus, CollectionAction, HomeSnapshot, Library, LibraryBrowse,
-    LibraryEvent, LibraryQuery, NextBook, NextBookKind,
+    LibraryEvent, LibraryQuery, LibraryWorker, NextBook, NextBookKind,
 };
 use crate::bridge::{Bridge, Lane};
 use crate::error::MobileError;
@@ -36,13 +36,41 @@ use crate::source::{Discovery, FileAction, LinkedFolder, LinkedListing, Links};
 
 pub(super) enum ImportJob {
     Restore,
-    Import { request_id: u64, file: File, display_name: String, mime_type: Option<String> },
-    Link { request_id: u64, listings: Vec<LinkedListing>, retry: bool, stops: u64 },
-    Unlink { request_id: u64, uri: String },
-    LinkedBook { request_id: u64, authority: String, document_id: String },
-    CheckLinkedBook { request_id: u64, book_id: String },
-    AddLinkedFolder { request_id: u64, folder: LinkedFolder },
-    FileAction { request_id: u64, action: FileAction },
+    Import {
+        request_id: u64,
+        file: File,
+        display_name: String,
+        mime_type: Option<String>,
+    },
+    Link {
+        request_id: u64,
+        listings: Vec<LinkedListing>,
+        retry: bool,
+        stops: u64,
+    },
+    Unlink {
+        request_id: u64,
+        uri: String,
+    },
+    LinkedBook {
+        request_id: u64,
+        authority: String,
+        document_id: String,
+    },
+    CheckLinkedBook {
+        request_id: u64,
+        book_id: String,
+    },
+    AddLinkedFolder {
+        request_id: u64,
+        folder: LinkedFolder,
+    },
+    FileAction {
+        request_id: u64,
+        action: FileAction,
+    },
+    #[cfg(test)]
+    Die,
 }
 
 pub(super) enum LibraryJob {
@@ -120,6 +148,8 @@ pub(super) enum LibraryJob {
         request_id: u64,
         action_request_id: u64,
     },
+    #[cfg(test)]
+    Die,
 }
 
 impl Library {
@@ -145,7 +175,10 @@ impl Library {
             let mut last_action: Option<(u64, Vec<UndoEntry>, u64)> = None;
             let mut last_collection_action: Option<CollectionUndoRecord> = None;
             let worker = worker.clone();
-            JobWorker::spawn("verso-mobile-library", bridge.clone(), LibraryEvent::WorkerGone, move |job| match job {
+            let gone = LibraryEvent::WorkerGone { worker: LibraryWorker::Job };
+            JobWorker::spawn("verso-mobile-library", bridge.clone(), gone, move |job| match job {
+                #[cfg(test)]
+                LibraryJob::Die => panic!("the job thread died"),
                 LibraryJob::Cover { request_id, key, small } => {
                     if !covers.lock_unpoisoned().contains(&request_id) {
                         return;
@@ -500,12 +533,14 @@ impl Library {
             let links = links.clone();
             let (store, worker, bridge, books_dir) =
                 (store.clone(), worker.clone(), bridge.clone(), books_dir.to_path_buf());
-            let gone = LibraryEvent::WorkerGone;
+            let gone = LibraryEvent::WorkerGone { worker: LibraryWorker::Import };
             let posts = bridge.clone();
             let text_files = store.config().text_files;
             let mut discovery =
                 Discovery::new(links.clone(), worker.clone(), text_files, move |event| posts.post_always(event));
             JobWorker::spawn_with_idle("verso-mobile-import", bridge.clone(), gone, move |job| match job {
+                #[cfg(test)]
+                Some(ImportJob::Die) => panic!("the import thread died"),
                 None => discovery.read_next(),
                 Some(ImportJob::Import { request_id, file, display_name, mime_type }) => {
                     let event = match import::import_book(

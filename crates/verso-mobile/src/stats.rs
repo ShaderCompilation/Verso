@@ -445,8 +445,9 @@ impl Stats {
             return Err(MobileError::Closed);
         }
         let result = bridge::call(what, f);
-        // A dead job thread never recovers, so the app opens a fresh object.
-        if matches!(result, Err(MobileError::Panicked { .. } | MobileError::WorkerGone)) {
+        // A dead thread closes the object only once `drain` handed over its last
+        // answers and `WorkerGone`; the app then opens a fresh one.
+        if matches!(result, Err(MobileError::Panicked { .. })) {
             self.closed.store(true, Ordering::SeqCst);
         }
         result

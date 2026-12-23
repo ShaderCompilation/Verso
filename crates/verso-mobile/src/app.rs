@@ -353,12 +353,11 @@ impl App {
         self.guarded("App::strings", || Ok(Strings::new(self.settings.get().language)))
     }
 
-    /// The library object for this app: one per `App`, reopened only after
-    /// a panic closed it.
+    /// The library object for this app: one per `App`, never replaced.
     pub fn library(&self) -> Result<Arc<Library>, MobileError> {
         self.guarded("App::library", || {
             let mut slot = self.library.lock_unpoisoned();
-            if let Some(library) = slot.as_ref().filter(|library| !library.is_closed()) {
+            if let Some(library) = slot.as_ref() {
                 return Ok(library.clone());
             }
             let library =

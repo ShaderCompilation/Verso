@@ -12,6 +12,7 @@ import app.versoreader.shared.core.LibraryGroupSort
 import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySort
+import app.versoreader.shared.core.LibraryWorker
 import app.versoreader.shared.core.LinkedFileChange
 import app.versoreader.shared.core.LinkedFileEdit
 import app.versoreader.shared.core.LinkedFileTarget
@@ -1065,6 +1066,16 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 }
                 if (failedTitle != null) _state.update { it.copy(deleteFailedTitle = failedTitle) }
                 if (restore) {
+                    staleTabs += LibraryBrowse.entries
+                    refreshListing()
+                }
+            }
+            is LibraryEvent.WorkerGone -> if (event.worker == LibraryWorker.Core) {
+                // These deletes are never answered. One without an id wasn't taken yet.
+                val lost = pendingDeletes.filterValues { it.requestId != null }
+                if (lost.isNotEmpty()) {
+                    pendingDeletes.keys.removeAll(lost.keys)
+                    _state.update { it.copy(deleteFailedTitle = lost.values.first().title) }
                     staleTabs += LibraryBrowse.entries
                     refreshListing()
                 }

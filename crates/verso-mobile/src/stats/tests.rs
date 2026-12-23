@@ -164,8 +164,16 @@ fn the_anchored_overview_request_shows_any_period_and_refuses_a_bad_day() {
 fn a_dead_stats_thread_is_replaced_by_a_working_object() {
     let (_dir, app) = test_app(TestWaker::new());
     let first = app.stats().unwrap();
+    let home = first.home().unwrap();
     first.kill_for_test();
-    wait_stats(&first, |event| matches!(event, StatsEvent::WorkerGone));
+    // A request that finds the thread dead doesn't lose the answers before it.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !matches!(first.books(), Err(MobileError::WorkerGone)) {
+        assert!(Instant::now() < deadline, "a dead thread went on taking requests");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let events = wait_stats(&first, |event| matches!(event, StatsEvent::WorkerGone));
+    assert!(answered(&events).contains(&("home", home)));
     assert!(first.is_closed());
     assert!(matches!(first.overview(StatsSpan::Week, 0), Err(MobileError::Closed)));
     let fresh = app.stats().unwrap();

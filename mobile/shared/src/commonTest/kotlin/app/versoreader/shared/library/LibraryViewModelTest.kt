@@ -20,6 +20,7 @@ import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibrarySort
+import app.versoreader.shared.core.LibraryWorker
 import app.versoreader.shared.core.LinkedFileChange
 import app.versoreader.shared.core.LinkedFileEdit
 import app.versoreader.shared.core.LinkedFileTarget
@@ -1258,6 +1259,29 @@ class LibraryViewModelTest {
         assertTrue(model.state.value.books!!.isEmpty())
         assertTrue(model.state.value.tabListing(LibraryBrowse.AllBooks).books!!.isEmpty())
         assertTrue(model.state.value.tabListing(LibraryBrowse.Folders).books!!.isEmpty())
+        model.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aDeleteLostWithItsWorkerBringsTheBookBack() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val books = listOf(book("a", "Alpha"), book("b", "Beta"))
+        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = books)
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+        model.deleteBook("a")
+        advanceUntilIdle()
+
+        for (other in listOf(LibraryWorker.Job, LibraryWorker.Import)) {
+            core.libraryEvents.tryEmit(LibraryEvent.WorkerGone(other))
+        }
+        advanceUntilIdle()
+        assertEquals(listOf("b"), model.state.value.books?.map { it.id }, "the delete is still on its way")
+
+        core.libraryEvents.tryEmit(LibraryEvent.WorkerGone(LibraryWorker.Core))
+        advanceUntilIdle()
+        assertEquals(listOf("a", "b"), model.state.value.books?.map { it.id })
+        assertEquals("Alpha", model.state.value.deleteFailedTitle)
         model.viewModelScope.cancel()
     }
 

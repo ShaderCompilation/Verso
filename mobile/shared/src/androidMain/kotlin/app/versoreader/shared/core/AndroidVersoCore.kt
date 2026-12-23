@@ -76,6 +76,7 @@ import uniffi.verso_mobile.LibraryQuerySource as RustLibraryQuerySource
 import uniffi.verso_mobile.LibrarySnapshot as RustLibrarySnapshot
 import uniffi.verso_mobile.LibrarySort as RustLibrarySort
 import uniffi.verso_mobile.LibraryStatus as RustLibraryStatus
+import uniffi.verso_mobile.LibraryWorker as RustLibraryWorker
 import uniffi.verso_mobile.LinkFailure as RustLinkFailure
 import uniffi.verso_mobile.LinkedBookCheck as RustLinkedBookCheck
 import uniffi.verso_mobile.LinkedDocument as RustLinkedDocument
@@ -213,15 +214,27 @@ class AndroidVersoCore(
     private var app: App? = null
     @Volatile
     private var library: LibraryHandle? = null
-    private var dictionary: RustDictionary? = null
-    private var stats: RustStats? = null
+
+    /** The features' objects and their waiting requests; on the dispatcher. */
+    private val dictionary: BridgeObject<RustDictionary> =
+        BridgeObject("dictionary", { app?.dictionary() }) { failLookup() }
+
+    /** The lookup without its last answer, by request id, and its text. */
+    private var pendingLookup: Pair<Long, String>? = null
+    private val stats: BridgeObject<RustStats> =
+        BridgeObject("stats", { app?.stats() }) { publish(StatsEvent.WorkerGone) }
     private val statsFlow = MutableSharedFlow<StatsEvent>(extraBufferCapacity = 32)
     override val statsEvents: SharedFlow<StatsEvent> = statsFlow.asSharedFlow()
-    private var credentials: RustCredentials? = null
+    private val credentials: BridgeObject<RustCredentials> =
+        BridgeObject("credentials", { app?.openCredentials(secretsDir, secretCipher) }) {
+            if (savedDeepLKey.value == null) savedDeepLKey.value = SavedDeepLKey(DeepLTier.Unknown)
+            failDeepLKeys()
+        }
     private val savedDeepLKey = MutableStateFlow<SavedDeepLKey?>(null)
     override val deepLKey: StateFlow<SavedDeepLKey?> = savedDeepLKey.asStateFlow()
     private val pendingDeepLKeys = mutableMapOf<Long, CancellableContinuation<DeepLKeyResult>>()
-    private var notes: RustNotes? = null
+    private val notes: BridgeObject<RustNotes> =
+        BridgeObject("notes", { app?.notes() }) { publish(NotesEvent.WorkerGone) }
     private val notesFlow = MutableSharedFlow<NotesEvent>(extraBufferCapacity = 32)
     override val notesEvents: SharedFlow<NotesEvent> = notesFlow.asSharedFlow()
     private val lookups = MutableSharedFlow<LookupResult>(extraBufferCapacity = 32)
@@ -981,12 +994,10 @@ class AndroidVersoCore(
 
     override suspend fun lookupWord(text: String, selected: Boolean): Long? = onDispatcher {
         try {
-            val dictionary = dictionaryObject()
             val reader = if (selected) activeReader.value?.rustSession else null
-            if (reader != null) {
-                dictionary?.lookupSelection(text, reader)?.toLong()
-            } else {
-                dictionary?.lookup(text, null)?.toLong()
+            dictionary.use {
+                val id = if (reader != null) it.lookupSelection(text, reader) else it.lookup(text, null)
+                id.toLong().also { request -> pendingLookup = request to text }
             }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "lookup failed: $e")
@@ -997,7 +1008,7 @@ class AndroidVersoCore(
     override suspend fun showLookupDictionary(dictionaryId: String) {
         onDispatcher {
             try {
-                dictionaryObject()?.show(dictionaryId)
+                dictionary.use { it.show(dictionaryId) }
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "show failed: $e")
             }
@@ -1007,8 +1018,9 @@ class AndroidVersoCore(
     override suspend fun cancelLookup() {
         onDispatcher {
             try {
+                pendingLookup = null
                 // Only an existing dictionary has a lookup to cancel.
-                dictionary?.cancelLookup()
+                dictionary.ifOpen { it.cancelLookup() }
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "cancel lookup failed: $e")
             }
@@ -1018,10 +1030,11 @@ class AndroidVersoCore(
     override suspend fun refreshPacks() {
         onDispatcher {
             try {
-                val dictionary = dictionaryObject() ?: return@onDispatcher
-                // The snapshot shows what is saved before the fresh catalog arrives.
-                packsFlow.value = dictionary.packs().toModel()
-                dictionary.refresh()
+                dictionary.use {
+                    // The snapshot shows what is saved before the fresh catalog arrives.
+                    packsFlow.value = it.packs().toModel()
+                    it.refresh()
+                }
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "refresh packs failed: $e")
             }
@@ -1031,7 +1044,7 @@ class AndroidVersoCore(
     override suspend fun installPack(id: String, battery: BatteryReading) {
         onDispatcher {
             try {
-                dictionaryObject()?.installPack(id, RustBatteryReading(battery.percent.coerceIn(0, 100).toUByte(), battery.charging))
+                dictionary.use { it.installPack(id, RustBatteryReading(battery.percent.coerceIn(0, 100).toUByte(), battery.charging)) }
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "install_pack failed: $e")
             }
@@ -1041,7 +1054,7 @@ class AndroidVersoCore(
     override suspend fun cancelPack(id: String) {
         onDispatcher {
             try {
-                dictionaryObject()?.cancelPack(id)
+                dictionary.use { it.cancelPack(id) }
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "cancel_pack failed: $e")
             }
@@ -1051,7 +1064,7 @@ class AndroidVersoCore(
     override suspend fun removePack(id: String) {
         onDispatcher {
             try {
-                dictionaryObject()?.removePack(id)
+                dictionary.use { it.removePack(id) }
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "remove_pack failed: $e")
             }
@@ -1061,7 +1074,7 @@ class AndroidVersoCore(
     override suspend fun undoRemovePack(id: String) {
         onDispatcher {
             try {
-                dictionaryObject()?.undoRemovePack(id)
+                dictionary.use { it.undoRemovePack(id) }
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "undo_remove_pack failed: $e")
             }
@@ -1071,7 +1084,7 @@ class AndroidVersoCore(
     override suspend fun discardRemovedPack(id: String) {
         onDispatcher {
             try {
-                dictionaryObject()?.discardRemovedPack(id)
+                dictionary.use { it.discardRemovedPack(id) }
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "discard_removed_pack failed: $e")
             }
@@ -1081,7 +1094,7 @@ class AndroidVersoCore(
     override suspend fun setDictionaryEnabled(dictionaryId: String, enabled: Boolean) {
         onDispatcher {
             try {
-                dictionaryObject()?.setDictionaryEnabled(dictionaryId, enabled)
+                dictionary.use { it.setDictionaryEnabled(dictionaryId, enabled) }
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "set_dictionary_enabled failed: $e")
             }
@@ -1091,7 +1104,7 @@ class AndroidVersoCore(
     override suspend fun moveDictionary(dictionaryId: String, position: Int) {
         onDispatcher {
             try {
-                dictionaryObject()?.moveDictionary(dictionaryId, position.coerceAtLeast(0).toUInt())
+                dictionary.use { it.moveDictionary(dictionaryId, position.coerceAtLeast(0).toUInt()) }
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "move_dictionary failed: $e")
             }
@@ -1100,7 +1113,7 @@ class AndroidVersoCore(
 
     override suspend fun createDictionarySet(name: String): String? = onDispatcher {
         try {
-            dictionaryObject()?.createDictionarySet(name)
+            dictionary.use { it.createDictionarySet(name) }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "create_dictionary_set failed: $e")
             null
@@ -1110,7 +1123,7 @@ class AndroidVersoCore(
     override suspend fun renameDictionarySet(id: String, name: String) {
         onDispatcher {
             try {
-                dictionaryObject()?.renameDictionarySet(id, name)
+                dictionary.use { it.renameDictionarySet(id, name) }
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "rename_dictionary_set failed: $e")
             }
@@ -1120,7 +1133,7 @@ class AndroidVersoCore(
     override suspend fun deleteDictionarySet(id: String) {
         onDispatcher {
             try {
-                dictionaryObject()?.deleteDictionarySet(id)
+                dictionary.use { it.deleteDictionarySet(id) }
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "delete_dictionary_set failed: $e")
             }
@@ -1134,7 +1147,7 @@ class AndroidVersoCore(
     override suspend fun setDictionarySetLanguage(id: String, code: String, chosen: Boolean) {
         onDispatcher {
             try {
-                dictionaryObject()?.setDictionarySetLanguage(id, code, chosen)
+                dictionary.use { it.setDictionarySetLanguage(id, code, chosen) }
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "set_dictionary_set_language failed: $e")
             }
@@ -1144,7 +1157,7 @@ class AndroidVersoCore(
     override suspend fun setGroupDictionaryEnabled(setId: String, dictionaryId: String, enabled: Boolean) {
         onDispatcher {
             try {
-                dictionaryObject()?.setGroupDictionaryEnabled(setId, dictionaryId, enabled)
+                dictionary.use { it.setGroupDictionaryEnabled(setId, dictionaryId, enabled) }
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "set_group_dictionary_enabled failed: $e")
             }
@@ -1154,7 +1167,7 @@ class AndroidVersoCore(
     override suspend fun moveGroupDictionary(setId: String, dictionaryId: String, position: Int) {
         onDispatcher {
             try {
-                dictionaryObject()?.moveGroupDictionary(setId, dictionaryId, position.coerceAtLeast(0).toUInt())
+                dictionary.use { it.moveGroupDictionary(setId, dictionaryId, position.coerceAtLeast(0).toUInt()) }
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "move_group_dictionary failed: $e")
             }
@@ -1164,7 +1177,7 @@ class AndroidVersoCore(
     override suspend fun resetDictionarySetOrder(setId: String) {
         onDispatcher {
             try {
-                dictionaryObject()?.resetDictionarySetOrder(setId)
+                dictionary.use { it.resetDictionarySetOrder(setId) }
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "reset_dictionary_set_order failed: $e")
             }
@@ -1173,7 +1186,7 @@ class AndroidVersoCore(
 
     override suspend fun requestStatsOverview(span: StatsSpan, periodsBack: Int): Long? = onDispatcher {
         try {
-            statsObject()?.overview(span.toRust(), periodsBack.coerceAtLeast(0).toUInt())?.toLong()
+            stats.use { it.overview(span.toRust(), periodsBack.coerceAtLeast(0).toUInt()).toLong() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "stats overview failed: $e")
             null
@@ -1182,7 +1195,7 @@ class AndroidVersoCore(
 
     override suspend fun requestStatsOverviewOf(span: StatsSpan, day: String): Long? = onDispatcher {
         try {
-            statsObject()?.overviewOf(span.toRust(), day)?.toLong()
+            stats.use { it.overviewOf(span.toRust(), day).toLong() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "stats overview_of failed: $e")
             null
@@ -1191,7 +1204,7 @@ class AndroidVersoCore(
 
     override suspend fun requestStatsBooks(): Long? = onDispatcher {
         try {
-            statsObject()?.books()?.toLong()
+            stats.use { it.books().toLong() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "stats books failed: $e")
             null
@@ -1200,7 +1213,7 @@ class AndroidVersoCore(
 
     override suspend fun requestStatsBook(bookId: String): Long? = onDispatcher {
         try {
-            statsObject()?.book(bookId)?.toLong()
+            stats.use { it.book(bookId).toLong() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "stats book failed: $e")
             null
@@ -1210,7 +1223,7 @@ class AndroidVersoCore(
     override suspend fun requestStatsCalendar(kind: StatsCalendarKind, day: String, bookId: String?): Long? =
         onDispatcher {
             try {
-                statsObject()?.calendar(kind.toRust(), day, bookId)?.toLong()
+                stats.use { it.calendar(kind.toRust(), day, bookId).toLong() }
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "stats calendar failed: $e")
                 null
@@ -1219,7 +1232,7 @@ class AndroidVersoCore(
 
     override suspend fun requestStatsDay(day: String, bookId: String?): Long? = onDispatcher {
         try {
-            statsObject()?.day(day, bookId)?.toLong()
+            stats.use { it.day(day, bookId).toLong() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "stats day failed: $e")
             null
@@ -1228,7 +1241,7 @@ class AndroidVersoCore(
 
     override suspend fun requestStatsThisRead(bookId: String): Long? = onDispatcher {
         try {
-            statsObject()?.thisRead(bookId)?.toLong()
+            stats.use { it.thisRead(bookId).toLong() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "stats this_read failed: $e")
             null
@@ -1237,7 +1250,7 @@ class AndroidVersoCore(
 
     override suspend fun resetStats(bookId: String?): Long? = onDispatcher {
         try {
-            statsObject()?.reset(bookId)?.toLong()
+            stats.use { it.reset(bookId).toLong() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "stats reset failed: $e")
             null
@@ -1246,7 +1259,7 @@ class AndroidVersoCore(
 
     override suspend fun requestStatsHome(): Long? = onDispatcher {
         try {
-            statsObject()?.home()?.toLong()
+            stats.use { it.home().toLong() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "stats home failed: $e")
             null
@@ -1255,7 +1268,7 @@ class AndroidVersoCore(
 
     override suspend fun statsGoal(): StatsGoal? = onDispatcher {
         try {
-            statsObject()?.goal()?.toModel()
+            stats.use { it.goal().toModel() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "stats goal failed: $e")
             null
@@ -1264,7 +1277,7 @@ class AndroidVersoCore(
 
     override suspend fun setStatsGoal(goal: StatsGoal): StatsGoal? = onDispatcher {
         try {
-            statsObject()?.setGoal(goal.toRust())?.toModel()
+            stats.use { it.setGoal(goal.toRust()).toModel() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "set_goal failed: $e")
             null
@@ -1282,9 +1295,11 @@ class AndroidVersoCore(
                 if (!continuation.isActive) return@post
                 var refused = DeepLKeyResult.Failed
                 val request = try {
-                    credentialsObject()?.let(change)?.toLong()
+                    credentials.use(change)?.toLong()
                 } catch (e: DeepLKeyException) {
                     refused = e.toModel()
+                    // It doesn't tell a panic, which the drain then finds.
+                    if (e is DeepLKeyException.Unavailable) drainCredentials()
                     null
                 } catch (e: Exception) {
                     VersoLog.e("VersoCore", "changing the DeepL key failed: $e")
@@ -1302,7 +1317,7 @@ class AndroidVersoCore(
 
     override suspend fun requestNotesEntries(query: NotesQuery, limit: Int): Long? = onDispatcher {
         try {
-            notesObject()?.entries(query.toRust(), limit.coerceIn(1, NOTES_PAGE).toUInt())?.toLong()
+            notes.use { it.entries(query.toRust(), limit.coerceIn(1, NOTES_PAGE).toUInt()).toLong() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "notes entries failed: $e")
             null
@@ -1311,9 +1326,7 @@ class AndroidVersoCore(
 
     override suspend fun requestNotesEntriesPage(list: Long, offset: Int, limit: Int): Long? = onDispatcher {
         try {
-            notesObject()
-                ?.entriesPage(list.toULong(), offset.coerceAtLeast(0).toUInt(), limit.coerceIn(1, NOTES_PAGE).toUInt())
-                ?.toLong()
+            notes.use { it.entriesPage(list.toULong(), offset.coerceAtLeast(0).toUInt(), limit.coerceIn(1, NOTES_PAGE).toUInt()).toLong() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "notes entries page failed: $e")
             null
@@ -1322,7 +1335,7 @@ class AndroidVersoCore(
 
     override suspend fun requestNotesBooks(text: String, sort: NotesBookSort, limit: Int): Long? = onDispatcher {
         try {
-            notesObject()?.books(text, sort.toRust(), limit.coerceIn(1, NOTES_PAGE).toUInt())?.toLong()
+            notes.use { it.books(text, sort.toRust(), limit.coerceIn(1, NOTES_PAGE).toUInt()).toLong() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "notes books failed: $e")
             null
@@ -1331,9 +1344,7 @@ class AndroidVersoCore(
 
     override suspend fun requestNotesBooksPage(list: Long, offset: Int, limit: Int): Long? = onDispatcher {
         try {
-            notesObject()
-                ?.booksPage(list.toULong(), offset.coerceAtLeast(0).toUInt(), limit.coerceIn(1, NOTES_PAGE).toUInt())
-                ?.toLong()
+            notes.use { it.booksPage(list.toULong(), offset.coerceAtLeast(0).toUInt(), limit.coerceIn(1, NOTES_PAGE).toUInt()).toLong() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "notes books page failed: $e")
             null
@@ -1342,7 +1353,7 @@ class AndroidVersoCore(
 
     override suspend fun requestNotesExport(query: NotesQuery, format: NotesExportFormat): Long? = onDispatcher {
         try {
-            notesObject()?.export(query.toRust(), format.toRust())?.toLong()
+            notes.use { it.export(query.toRust(), format.toRust()).toLong() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "notes export failed: $e")
             null
@@ -1351,7 +1362,7 @@ class AndroidVersoCore(
 
     override suspend fun setNoteNote(key: String, id: String, note: String?): Long? = onDispatcher {
         try {
-            notesObject()?.setNote(key, id, note)?.toLong()
+            notes.use { it.setNote(key, id, note).toLong() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "notes set_note failed: $e")
             null
@@ -1365,7 +1376,7 @@ class AndroidVersoCore(
         color: HighlightColor,
     ): Long? = onDispatcher {
         try {
-            notesObject()?.setStyle(key, id, style.toRust(), color.toRust())?.toLong()
+            notes.use { it.setStyle(key, id, style.toRust(), color.toRust()).toLong() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "notes set_style failed: $e")
             null
@@ -1374,7 +1385,7 @@ class AndroidVersoCore(
 
     override suspend fun removeNote(key: String, id: String): Long? = onDispatcher {
         try {
-            notesObject()?.remove(key, id)?.toLong()
+            notes.use { it.remove(key, id).toLong() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "notes remove failed: $e")
             null
@@ -1383,43 +1394,11 @@ class AndroidVersoCore(
 
     override suspend fun noteSaves(): Long? = onDispatcher {
         try {
-            notesObject()?.saves()?.toLong()
+            notes.use { it.saves().toLong() }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "notes saves failed: $e")
             null
         }
-    }
-
-    /** The app's notes object, started on first use and again after its thread died; only on the dispatcher. */
-    private fun notesObject(): RustNotes? {
-        notes?.let { return it }
-        val started = app?.notes() ?: return null
-        notes = started
-        return started
-    }
-
-    /** The app's saved secrets, opened with the app and again after its thread died; only on the dispatcher. */
-    private fun credentialsObject(): RustCredentials? {
-        credentials?.let { return it }
-        val started = app?.openCredentials(secretsDir, secretCipher) ?: return null
-        credentials = started
-        return started
-    }
-
-    /** The app's stats object, started on first use and again after its thread died; only on the dispatcher. */
-    private fun statsObject(): RustStats? {
-        stats?.let { return it }
-        val started = app?.stats() ?: return null
-        stats = started
-        return started
-    }
-
-    /** The app's dictionary object, started on first use; only on the dispatcher. */
-    private fun dictionaryObject(): RustDictionary? {
-        dictionary?.let { return it }
-        val started = app?.dictionary() ?: return null
-        dictionary = started
-        return started
     }
 
     override suspend fun openReader(bookId: String, screen: ReaderScreen, appDark: Boolean): OpenReaderResult =
@@ -1441,7 +1420,7 @@ class AndroidVersoCore(
         return try {
             // The reader prepares the book's language only once the dictionary exists.
             try {
-                dictionaryObject()
+                dictionary.use {}
             } catch (e: MobileException) {
                 VersoLog.w("VersoCore", "dictionary start failed: $e")
             }
@@ -1451,7 +1430,7 @@ class AndroidVersoCore(
                 if (activeReader.value === ended) activeReader.value = null
                 // Frees Hunspell and the lookup's memory; the next lookup loads them again.
                 try {
-                    dictionary?.readerClosed()
+                    dictionary.ifOpen { it.readerClosed() }
                 } catch (e: MobileException) {
                     VersoLog.w("VersoCore", "reader_closed failed: $e")
                 }
@@ -1530,38 +1509,9 @@ class AndroidVersoCore(
         scanner?.close()
         network?.stop()
         val posted = dispatcher.post {
-            resumeAllListings()
-            pendingDetails.values.forEach { if (it.isActive) it.resume(null) }
-            pendingDetails.clear()
-            pendingScopeBooks.values.forEach { if (it.isActive) it.resume(null) }
-            pendingScopeBooks.clear()
-            pendingNextBooks.values.forEach { if (it.isActive) it.resume(null) }
-            pendingNextBooks.clear()
-            pendingCovers.values.forEach { if (it.isActive) it.resume(null) }
-            pendingCovers.clear()
-            pendingImports.values.forEach {
-                if (it.isActive) it.resume(ImportResult.Failed(ImportError.WorkerGone))
-            }
-            pendingImports.clear()
-            pendingUnlinks.values.forEach { if (it.isActive) it.resume(false) }
-            pendingUnlinks.clear()
-            editReplies.failAll()
-            pendingLinkedBooks.values.forEach { if (it.isActive) it.resume(null) }
-            pendingLinkedBooks.clear()
-            pendingLinkedChecks.values.forEach { if (it.isActive) it.resume(LinkedBookCheck.Open) }
-            pendingLinkedChecks.clear()
-            pendingFolderSaves.values.forEach { if (it.isActive) it.resume(false) }
-            pendingFolderSaves.clear()
-            pendingCollections.values.forEach {
-                if (it.isActive) it.resume(collectionUnavailable("the library is closed"))
-            }
-            pendingCollections.clear()
-            pendingCollectionsHolding.values.forEach {
-                if (it.isActive) it.resume(collectionUnavailable("the library is closed"))
-            }
-            pendingCollectionsHolding.clear()
+            settleLibraryJobs("the library is closed")
+            settleImports()
             failDeepLKeys()
-            linkReplies.failAll()
             try {
                 // Saves the open book, if any.
                 activeReader.value?.end(saved = true)
@@ -1570,20 +1520,16 @@ class AndroidVersoCore(
                     library?.close()
                     library = null
                 }
-                dictionary?.close()
-                stats?.close()
-                notes?.close()
-                credentials?.close()
+                dictionary.close()
+                stats.close()
+                notes.close()
+                credentials.close()
                 lookupsOnline.close()
                 progressSync.close()
                 app?.close()
                 rustStrings?.close()
                 retiredStrings.forEach { it.close() }
                 retiredStrings.clear()
-                dictionary = null
-                stats = null
-                notes = null
-                credentials = null
                 app = null
                 rustStrings = null
                 currentLanguageCode = null
@@ -1632,7 +1578,7 @@ class AndroidVersoCore(
             app.setBookSource(bookSource)
             app.setLowRam(lowRam)
             try {
-                credentialsObject()
+                credentials.use {}
             } catch (e: MobileException) {
                 VersoLog.e("VersoCore", "open_credentials failed: $e")
                 savedDeepLKey.value = SavedDeepLKey(DeepLTier.Unknown)
@@ -1662,22 +1608,10 @@ class AndroidVersoCore(
             library?.close()
         } catch (_: Exception) {
         }
-        try {
-            dictionary?.close()
-        } catch (_: Exception) {
-        }
-        try {
-            stats?.close()
-        } catch (_: Exception) {
-        }
-        try {
-            notes?.close()
-        } catch (_: Exception) {
-        }
-        try {
-            credentials?.close()
-        } catch (_: Exception) {
-        }
+        dictionary.close()
+        stats.close()
+        notes.close()
+        credentials.close()
         lookupsOnline.close()
         progressSync.close()
         try {
@@ -1689,10 +1623,6 @@ class AndroidVersoCore(
         } catch (_: Exception) {
         }
         library = null
-        dictionary = null
-        stats = null
-        notes = null
-        credentials = null
         app = null
         rustStrings = null
         currentLanguageCode = null
@@ -1779,59 +1709,39 @@ class AndroidVersoCore(
         if (fonts.isNotEmpty()) fontsReady.value = fonts
     }
 
-    private fun drainStats() {
-        val stats = stats ?: return
-        for (event in stats.drain()) {
-            val model = when (event) {
-                is RustStatsEvent.Overview -> StatsEvent.Overview(event.requestId.toLong(), event.overview.toModel())
-                is RustStatsEvent.Books -> StatsEvent.Books(event.requestId.toLong(), event.books.map { it.toModel() })
-                is RustStatsEvent.Book -> StatsEvent.Book(event.requestId.toLong(), event.bookId, event.book?.toModel())
-                is RustStatsEvent.Calendar -> StatsEvent.Calendar(event.requestId.toLong(), event.calendar.toModel())
-                is RustStatsEvent.Day -> StatsEvent.Day(event.requestId.toLong(), event.day.toModel())
-                is RustStatsEvent.ThisRead -> StatsEvent.ThisRead(event.requestId.toLong(), event.read?.toModel())
-                is RustStatsEvent.Home -> StatsEvent.Home(event.requestId.toLong(), event.home.toModel())
-                is RustStatsEvent.Reset -> StatsEvent.Reset(event.requestId.toLong(), event.bookId, event.error)
-                is RustStatsEvent.WorkerGone -> {
-                    // The next request asks the app for a fresh stats object.
-                    this.stats = null
-                    try {
-                        stats.close()
-                    } catch (_: Exception) {
-                    }
-                    StatsEvent.WorkerGone
-                }
-            }
-            if (model != null && !statsFlow.tryEmit(model)) {
-                VersoLog.w("VersoCore", "stats result dropped: a collector is behind")
-            }
+    private fun drainStats() = stats.drain({ it.drain() }) { event ->
+        when (event) {
+            is RustStatsEvent.Overview -> publish(StatsEvent.Overview(event.requestId.toLong(), event.overview.toModel()))
+            is RustStatsEvent.Books ->
+                publish(StatsEvent.Books(event.requestId.toLong(), event.books.map { it.toModel() }))
+            is RustStatsEvent.Book ->
+                publish(StatsEvent.Book(event.requestId.toLong(), event.bookId, event.book?.toModel()))
+            is RustStatsEvent.Calendar -> publish(StatsEvent.Calendar(event.requestId.toLong(), event.calendar.toModel()))
+            is RustStatsEvent.Day -> publish(StatsEvent.Day(event.requestId.toLong(), event.day.toModel()))
+            is RustStatsEvent.ThisRead -> publish(StatsEvent.ThisRead(event.requestId.toLong(), event.read?.toModel()))
+            is RustStatsEvent.Home -> publish(StatsEvent.Home(event.requestId.toLong(), event.home.toModel()))
+            is RustStatsEvent.Reset -> publish(StatsEvent.Reset(event.requestId.toLong(), event.bookId, event.error))
+            is RustStatsEvent.WorkerGone -> stats.lose()
         }
     }
 
-    private fun drainCredentials() {
-        val credentials = credentials ?: return
-        for (event in credentials.drain()) {
-            when (event) {
-                is RustCredentialsEvent.Loaded -> {
-                    savedDeepLKey.value = SavedDeepLKey(event.deepl?.toModel())
-                    progressSync.start()
-                }
-                is RustCredentialsEvent.DeepL -> {
-                    savedDeepLKey.value = SavedDeepLKey(event.deepl?.toModel())
-                    pendingDeepLKeys.remove(event.requestId.toLong())?.let {
-                        if (it.isActive) it.resume(if (event.saved) DeepLKeyResult.Saved else DeepLKeyResult.Failed)
-                    }
-                }
-                RustCredentialsEvent.WorkerGone -> {
-                    // The next change asks the app for a fresh object.
-                    this.credentials = null
-                    try {
-                        credentials.close()
-                    } catch (_: Exception) {
-                    }
-                    if (savedDeepLKey.value == null) savedDeepLKey.value = SavedDeepLKey(DeepLTier.Unknown)
-                    failDeepLKeys()
+    private fun publish(event: StatsEvent) {
+        if (!statsFlow.tryEmit(event)) VersoLog.w("VersoCore", "stats result dropped: a collector is behind")
+    }
+
+    private fun drainCredentials() = credentials.drain({ it.drain() }) { event ->
+        when (event) {
+            is RustCredentialsEvent.Loaded -> {
+                savedDeepLKey.value = SavedDeepLKey(event.deepl?.toModel())
+                progressSync.start()
+            }
+            is RustCredentialsEvent.DeepL -> {
+                savedDeepLKey.value = SavedDeepLKey(event.deepl?.toModel())
+                pendingDeepLKeys.remove(event.requestId.toLong())?.let {
+                    if (it.isActive) it.resume(if (event.saved) DeepLKeyResult.Saved else DeepLKeyResult.Failed)
                 }
             }
+            RustCredentialsEvent.WorkerGone -> credentials.lose()
         }
     }
 
@@ -1840,117 +1750,160 @@ class AndroidVersoCore(
         pendingDeepLKeys.clear()
     }
 
-    private fun drainNotes() {
-        val notes = notes ?: return
-        for (event in notes.drain()) {
-            val model = when (event) {
-                is RustNotesEvent.Entries -> NotesEvent.Entries(event.requestId.toLong(), event.entries.toModel())
-                is RustNotesEvent.Books -> NotesEvent.Books(event.requestId.toLong(), event.books.toModel())
-                is RustNotesEvent.ListGone -> NotesEvent.ListGone(event.requestId.toLong())
-                is RustNotesEvent.Exported -> NotesEvent.Exported(
+    private fun drainNotes() = notes.drain({ it.drain() }) { event ->
+        when (event) {
+            is RustNotesEvent.Entries -> publish(NotesEvent.Entries(event.requestId.toLong(), event.entries.toModel()))
+            is RustNotesEvent.Books -> publish(NotesEvent.Books(event.requestId.toLong(), event.books.toModel()))
+            is RustNotesEvent.ListGone -> publish(NotesEvent.ListGone(event.requestId.toLong()))
+            is RustNotesEvent.Exported -> publish(
+                NotesEvent.Exported(
                     event.requestId.toLong(),
                     event.query.toModel(),
                     event.format.toModel(),
                     event.export.toModel(),
-                )
-                is RustNotesEvent.Edited ->
-                    NotesEvent.Edited(event.requestId.toLong(), event.key, event.id, event.replacement)
-                is RustNotesEvent.EditFailed ->
-                    NotesEvent.EditFailed(event.requestId.toLong(), event.key, event.id, event.failure.toModel())
-                RustNotesEvent.WorkerGone -> {
-                    // The next request asks the app for a fresh notes object.
-                    this.notes = null
-                    try {
-                        notes.close()
-                    } catch (_: Exception) {
-                    }
-                    NotesEvent.WorkerGone
-                }
+                ),
+            )
+            is RustNotesEvent.Edited ->
+                publish(NotesEvent.Edited(event.requestId.toLong(), event.key, event.id, event.replacement))
+            is RustNotesEvent.EditFailed ->
+                publish(NotesEvent.EditFailed(event.requestId.toLong(), event.key, event.id, event.failure.toModel()))
+            RustNotesEvent.WorkerGone -> notes.lose()
+        }
+    }
+
+    private fun publish(event: NotesEvent) {
+        if (!notesFlow.tryEmit(event)) VersoLog.w("VersoCore", "notes result dropped: a collector is behind")
+    }
+
+    private fun drainDictionary() = dictionary.drain({ it.drain() }) { event ->
+        when (event) {
+            is RustDictionaryEvent.Lookup -> {
+                val result = event.result.toModel()
+                if (result.complete && result.requestId == pendingLookup?.first) pendingLookup = null
+                publish(result)
             }
-            if (!notesFlow.tryEmit(model)) {
-                VersoLog.w("VersoCore", "notes result dropped: a collector is behind")
+            is RustDictionaryEvent.Packs -> packsFlow.value = event.packs.toModel()
+            is RustDictionaryEvent.ManageFailed -> if (!manageFailures.tryEmit(event.error.toModel())) {
+                VersoLog.w("VersoCore", "dictionary failure dropped: a collector is behind")
             }
         }
     }
 
-    private fun drainDictionary() {
-        val dictionary = dictionary ?: return
-        for (event in dictionary.drain()) {
-            when (event) {
-                is RustDictionaryEvent.Lookup -> if (!lookups.tryEmit(event.result.toModel())) {
-                    VersoLog.w("VersoCore", "lookup result dropped: a collector is behind")
-                }
-                is RustDictionaryEvent.Packs -> packsFlow.value = event.packs.toModel()
-                is RustDictionaryEvent.ManageFailed -> if (!manageFailures.tryEmit(event.error.toModel())) {
-                    VersoLog.w("VersoCore", "dictionary failure dropped: a collector is behind")
-                }
-            }
-        }
+    private fun publish(result: LookupResult) {
+        if (!lookups.tryEmit(result)) VersoLog.w("VersoCore", "lookup result dropped: a collector is behind")
+    }
+
+    /** The dictionary was lost before the lookup's last answer. */
+    private fun failLookup() {
+        val (id, text) = pendingLookup ?: return
+        pendingLookup = null
+        publish(
+            LookupResult(
+                requestId = id,
+                query = text,
+                state = LookupState.Error,
+                complete = true,
+                preparing = null,
+                dictionary = null,
+                matches = emptyList(),
+                error = LookupError.ReadFailed,
+            ),
+        )
     }
 
     private fun drainLibrary() {
         val library = library ?: return
         val defer = activeReader.value != null
         deferringSnapshot = defer
-        val ready = try {
-            if (defer) library.drainWhileReading() else library.drain()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "drain failed: $e")
-            return
+        try {
+            (if (defer) library.drainWhileReading() else library.drain()).forEach(::deliver)
+        } catch (t: Throwable) {
+            VersoLog.e("VersoCore", "library drain failed: $t")
+            // The answers taken with the failure are lost, whichever worker gave them.
+            LibraryWorker.entries.forEach { publish(LibraryEvent.WorkerGone(it)) }
         }
-        for (event in ready) {
-            when (event) {
-                is RustLibraryEvent.Cover -> {
-                    pendingCovers.remove(event.requestId.toLong())?.let { if (it.isActive) it.resume(event.png) }
-                }
-                // The snapshot carries the resulting books.
-                is RustLibraryEvent.Linked -> linkReplies.answer(
-                    event.requestId.toLong(),
-                    LinkedReply.Saved(
-                        event.failures.map { it.toModel() },
-                        event.waiting.toInt(),
-                        event.found.toInt(),
-                        event.unread.toLong(),
-                    ),
-                )
-                is RustLibraryEvent.LinkedBook -> pendingLinkedBooks.remove(event.requestId.toLong())?.let {
-                    if (it.isActive) it.resume(event.book?.toModel())
-                }
-                is RustLibraryEvent.LinkedCheck -> pendingLinkedChecks.remove(event.requestId.toLong())?.let {
-                    if (it.isActive) it.resume(event.check.toModel())
-                }
-                is RustLibraryEvent.LinkedFolderSaved -> pendingFolderSaves.remove(event.requestId.toLong())?.let {
-                    if (it.isActive) it.resume(event.error == null)
-                }
-                is RustLibraryEvent.LinkedFileEdited -> {
-                    val id = event.requestId.toLong()
-                    editReplies.answer(id, LinkedFileResult(id, event.change?.toModel(), event.error?.toModel()))
-                }
-                is RustLibraryEvent.Unlinked -> pendingUnlinks.remove(event.requestId.toLong())?.let {
-                    if (it.isActive) it.resume(event.error == null)
-                }
-                RustLibraryEvent.LinkedRescan -> scanner?.scan(null, retry = true, automatic = true)
-                is RustLibraryEvent.LinkedRead ->
-                    scanner?.onRead(event.remaining.toLong(), event.failures.map { it.toModel() }, event.error?.toModel())
-                is RustLibraryEvent.Imported -> {
-                    pendingImports.remove(event.requestId.toLong())?.let {
-                        if (it.isActive) it.resume(ImportResult.Imported(event.book.toModel()))
-                    }
-                }
-                is RustLibraryEvent.ImportFailed -> {
-                    pendingImports.remove(event.requestId.toLong())?.let {
-                        if (it.isActive) it.resume(ImportResult.Failed(event.error.toModel()))
-                    }
-                    linkReplies.answer(event.requestId.toLong(), LinkedReply.Failed(event.error.toModel()))
-                }
-                is RustLibraryEvent.NextBook -> {
-                    pendingNextBooks.remove(event.requestId.toLong())?.let {
-                        if (it.isActive) it.resume(event.next.toModel())
-                    }
-                }
-                else -> publish(event.toModel())
+    }
+
+    private fun deliver(event: RustLibraryEvent) {
+        when (event) {
+            is RustLibraryEvent.Cover -> {
+                pendingCovers.remove(event.requestId.toLong())?.let { if (it.isActive) it.resume(event.png) }
             }
+            // The snapshot carries the resulting books.
+            is RustLibraryEvent.Linked -> linkReplies.answer(
+                event.requestId.toLong(),
+                LinkedReply.Saved(
+                    event.failures.map { it.toModel() },
+                    event.waiting.toInt(),
+                    event.found.toInt(),
+                    event.unread.toLong(),
+                ),
+            )
+            is RustLibraryEvent.LinkedBook -> pendingLinkedBooks.remove(event.requestId.toLong())?.let {
+                if (it.isActive) it.resume(event.book?.toModel())
+            }
+            is RustLibraryEvent.LinkedCheck -> pendingLinkedChecks.remove(event.requestId.toLong())?.let {
+                if (it.isActive) it.resume(event.check.toModel())
+            }
+            is RustLibraryEvent.LinkedFolderSaved -> pendingFolderSaves.remove(event.requestId.toLong())?.let {
+                if (it.isActive) it.resume(event.error == null)
+            }
+            is RustLibraryEvent.LinkedFileEdited -> {
+                val id = event.requestId.toLong()
+                editReplies.answer(id, LinkedFileResult(id, event.change?.toModel(), event.error?.toModel()))
+            }
+            is RustLibraryEvent.Unlinked -> pendingUnlinks.remove(event.requestId.toLong())?.let {
+                if (it.isActive) it.resume(event.error == null)
+            }
+            RustLibraryEvent.LinkedRescan -> scanner?.scan(null, retry = true, automatic = true)
+            is RustLibraryEvent.LinkedRead ->
+                scanner?.onRead(event.remaining.toLong(), event.failures.map { it.toModel() }, event.error?.toModel())
+            is RustLibraryEvent.Imported -> {
+                pendingImports.remove(event.requestId.toLong())?.let {
+                    if (it.isActive) it.resume(ImportResult.Imported(event.book.toModel()))
+                }
+            }
+            is RustLibraryEvent.ImportFailed -> {
+                pendingImports.remove(event.requestId.toLong())?.let {
+                    if (it.isActive) it.resume(ImportResult.Failed(event.error.toModel()))
+                }
+                linkReplies.answer(event.requestId.toLong(), LinkedReply.Failed(event.error.toModel()))
+            }
+            is RustLibraryEvent.NextBook -> {
+                pendingNextBooks.remove(event.requestId.toLong())?.let {
+                    if (it.isActive) it.resume(event.next.toModel())
+                }
+            }
+            else -> publish(event.toModel())
         }
+    }
+
+    /** Fails every request the library's job thread will never answer. */
+    private fun settleLibraryJobs(why: String) {
+        resumeAllListings()
+        settle(pendingDetails, null)
+        settle(pendingScopeBooks, null)
+        settle(pendingNextBooks, null)
+        settle(pendingCovers, null)
+        settle(pendingCollections, collectionUnavailable(why))
+        settle(pendingCollectionsHolding, collectionUnavailable(why))
+    }
+
+    /** Fails every request the import thread will never answer. */
+    private fun settleImports() {
+        settle(pendingImports, ImportResult.Failed(ImportError.WorkerGone))
+        settle(pendingUnlinks, false)
+        settle(pendingLinkedBooks, null)
+        settle(pendingLinkedChecks, LinkedBookCheck.Open)
+        settle(pendingFolderSaves, false)
+        editReplies.failAll()
+        linkReplies.failAll()
+    }
+
+    private fun <T> settle(pending: MutableMap<Long, CancellableContinuation<T>>, answer: T) {
+        val waiting = pending.values.toList()
+        pending.clear()
+        waiting.forEach { if (it.isActive) it.resume(answer) }
     }
 
     private fun publish(event: LibraryEvent) {
@@ -1993,38 +1946,15 @@ class AndroidVersoCore(
                     }
                 }
             }
-            is LibraryEvent.WorkerGone -> {
-                resumeAllListings()
-                pendingDetails.values.forEach { if (it.isActive) it.resume(null) }
-                pendingDetails.clear()
-                pendingScopeBooks.values.forEach { if (it.isActive) it.resume(null) }
-                pendingScopeBooks.clear()
-                pendingNextBooks.values.forEach { if (it.isActive) it.resume(null) }
-                pendingNextBooks.clear()
-                pendingCovers.values.forEach { if (it.isActive) it.resume(null) }
-                pendingCovers.clear()
-                pendingImports.values.forEach {
-                    if (it.isActive) it.resume(ImportResult.Failed(ImportError.WorkerGone))
+            is LibraryEvent.WorkerGone -> when (event.worker) {
+                LibraryWorker.Job -> settleLibraryJobs("the library worker stopped")
+                LibraryWorker.Import -> {
+                    settleImports()
+                    // Books still unread wait for the next thread; nothing counts them down now.
+                    if (linkedScan.value.unread > 0) scanner?.onRead(0, emptyList(), ImportError.WorkerGone)
                 }
-                pendingImports.clear()
-                pendingUnlinks.values.forEach { if (it.isActive) it.resume(false) }
-                pendingUnlinks.clear()
-                editReplies.failAll()
-                pendingLinkedBooks.values.forEach { if (it.isActive) it.resume(null) }
-                pendingLinkedBooks.clear()
-                pendingLinkedChecks.values.forEach { if (it.isActive) it.resume(LinkedBookCheck.Open) }
-                pendingLinkedChecks.clear()
-                pendingFolderSaves.values.forEach { if (it.isActive) it.resume(false) }
-                pendingFolderSaves.clear()
-                pendingCollections.values.forEach {
-                    if (it.isActive) it.resume(collectionUnavailable("the library worker stopped"))
-                }
-                pendingCollections.clear()
-                pendingCollectionsHolding.values.forEach {
-                    if (it.isActive) it.resume(collectionUnavailable("the library worker stopped"))
-                }
-                pendingCollectionsHolding.clear()
-                linkReplies.failAll()
+                // Nothing waits on it here: a delete's answer is an event.
+                LibraryWorker.Core -> Unit
             }
             else -> {}
         }
@@ -2896,7 +2826,13 @@ private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
         otherFiles = otherFiles.toLong(),
         error = error,
     )
-    RustLibraryEvent.WorkerGone -> LibraryEvent.WorkerGone
+    is RustLibraryEvent.WorkerGone -> LibraryEvent.WorkerGone(
+        when (worker) {
+            RustLibraryWorker.JOB -> LibraryWorker.Job
+            RustLibraryWorker.IMPORT -> LibraryWorker.Import
+            RustLibraryWorker.CORE -> LibraryWorker.Core
+        },
+    )
 }
 
 private fun RustPhoneSettings.toModel() = PhoneSettings(

@@ -628,5 +628,21 @@ pub enum LibraryEvent {
         other_files: u64,
         error: Option<String>,
     },
-    WorkerGone,
+    /// A worker's thread died; every reply it had finished came before this.
+    /// Only its requests are lost, and the next request that needs it starts
+    /// it again.
+    WorkerGone {
+        worker: LibraryWorker,
+    },
+}
+
+/// The library's threads, each dying and recovering on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum LibraryWorker {
+    /// Listings, details, covers, Home, book actions, collections and Undo.
+    Job,
+    /// Imports, linked folders and changes to original files.
+    Import,
+    /// The core library: scans and deletes.
+    Core,
 }

@@ -782,5 +782,18 @@ sealed interface LibraryEvent {
         val otherFiles: Long,
         val error: String?,
     ) : LibraryEvent
-    data object WorkerGone : LibraryEvent
+    /** A worker died with its unanswered requests; the others' go on. The next request starts it again. */
+    data class WorkerGone(val worker: LibraryWorker) : LibraryEvent
+}
+
+/** The library's threads. */
+enum class LibraryWorker {
+    /** Listings, details, covers, Home, book actions, collections and Undo. */
+    Job,
+
+    /** Imports, linked folders and changes to original files. */
+    Import,
+
+    /** Scans and deletes. */
+    Core,
 }

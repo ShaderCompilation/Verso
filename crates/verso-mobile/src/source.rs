@@ -447,7 +447,10 @@ impl Links {
             .map_err(Clone::clone)
     }
 
+    /// The import thread's first job. A thread that died adding a book left it
+    /// pending.
     pub(crate) fn restore(&self) {
+        self.pending.lock_unpoisoned().take();
         if let Err(error) = self.directory() {
             log::warn!("restoring linked folders: {error}");
         }

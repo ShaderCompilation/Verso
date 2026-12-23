@@ -4,6 +4,12 @@
 //! have their own so a large import does not stall listings, covers or Home
 //! loads).
 //!
+//! The object lives as long as the app, so two of them never write the same
+//! files. A panic in a call fails that call only. A thread that dies is
+//! reported once as `WorkerGone`, and the next request that needs it starts it
+//! again in place, after joining the dead one. Request ids go on counting, so
+//! an earlier thread's reply can't match a new request.
+//!
 //! The parent keeps the object, its lifecycle, the drain and the covers.
 //! Children: `types`, `home`, `listing`, `details`, `actions`, `collections`,
 //! `jobs` and `linked`.
@@ -21,7 +27,7 @@ mod types;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use verso_core::library::collections::Collections;
@@ -34,7 +40,7 @@ use verso_core::store::Store;
 
 use crate::bridge::{self, Bridge, Waker};
 use crate::error::{ImportError, MobileError};
-use crate::jobs::JobWorker;
+use crate::jobs::{RestartingWorker, Restarts};
 use crate::source::{Discovery, Links};
 use actions::apply_delete;
 use jobs::{ImportJob, LibraryJob};
@@ -43,7 +49,7 @@ pub use types::{
     BookAction, BookActionError, BookDetails, BookFolder, BookItem, BookLink, BookStatus, CollectionAction,
     CollectionChange, CollectionError, CollectionSummary, HOME_PIN_LIMIT, HomeBook, HomeSnapshot, LibraryBrowse,
     LibraryEvent, LibraryGroup, LibraryGroupCover, LibraryGroupSort, LibraryListing, LibraryQuery, LibraryQuerySource,
-    LibrarySnapshot, LibrarySort, LibraryStatus, LinkedBookCheck, NextBook, NextBookKind,
+    LibrarySnapshot, LibrarySort, LibraryStatus, LibraryWorker, LinkedBookCheck, NextBook, NextBookKind,
 };
 
 struct LibraryState {
@@ -56,6 +62,13 @@ struct LibraryState {
     deferred_snapshot: Option<(u64, bool, bool)>,
 }
 
+/// The core worker's death, once it was reported.
+#[derive(Default)]
+struct CoreLoss {
+    reported: bool,
+    restarts: Restarts,
+}
+
 /// The library over the core worker, with a [`Bridge`] for wake-and-drain.
 #[derive(uniffi::Object)]
 pub struct Library {
@@ -63,8 +76,9 @@ pub struct Library {
     books_dir: PathBuf,
     worker: Worker,
     bridge: Arc<Bridge<LibraryEvent>>,
-    jobs: JobWorker<LibraryJob>,
-    import_jobs: JobWorker<ImportJob>,
+    waker: Arc<dyn Waker>,
+    jobs: RestartingWorker<LibraryJob>,
+    import_jobs: RestartingWorker<ImportJob>,
     state: Mutex<LibraryState>,
     /// Shared with the job thread for status/removal counters taken when a
     /// request is made on the bridge.
@@ -74,8 +88,7 @@ pub struct Library {
     /// Cover requests still wanted; one that left the screen is dropped.
     covers: Arc<Mutex<HashSet<u64>>>,
     next_request: AtomicU64,
-    core_worker_gone: AtomicBool,
-    closed: AtomicBool,
+    core_loss: Mutex<CoreLoss>,
 }
 
 impl Library {
@@ -91,7 +104,7 @@ impl Library {
         links: Arc<Links>,
     ) -> Result<Arc<Self>, MobileError> {
         let bridge = Arc::new(Bridge::new(waker.clone()));
-        let worker = store.library_worker_with(bridge::core_waker(waker), || None);
+        let worker = store.library_worker_with(bridge::core_waker(waker.clone()), || None);
         let books_dir = paths
             .library_folders
             .first()
@@ -101,19 +114,36 @@ impl Library {
             .map_err(|e| MobileError::Io { message: format!("creating {}: {e}", books_dir.display()) })?;
         let covers = Arc::new(Mutex::new(HashSet::new()));
         let ready_home: Arc<Mutex<Option<HomeSnapshot>>> = Arc::new(Mutex::new(None));
-        let job_worker = Self::spawn_jobs(&store, &bridge, &links, &books_dir, &covers, &ready_home, &worker)?;
-        let import_worker = Self::spawn_import_jobs(&store, &worker, &bridge, &books_dir, &links)?;
-        import_worker.send(ImportJob::Restore)?;
-        job_worker
-            .send(LibraryJob::LoadHome { rebuild: false })
-            .map_err(|e| MobileError::Io { message: format!("loading Home: {e}") })?;
+        let jobs = {
+            let (store, bridge, links, books_dir) = (store.clone(), bridge.clone(), links.clone(), books_dir.clone());
+            let (covers, ready_home, worker) = (covers.clone(), ready_home.clone(), worker.clone());
+            RestartingWorker::open(move |again| {
+                if again {
+                    covers.lock_unpoisoned().clear();
+                }
+                let jobs = Self::spawn_jobs(&store, &bridge, &links, &books_dir, &covers, &ready_home, &worker)?;
+                // A dead thread may have changed a book without updating Home.
+                jobs.send(LibraryJob::LoadHome { rebuild: again })?;
+                Ok(jobs)
+            })?
+        };
+        let import_jobs = {
+            let (store, bridge, links, books_dir) = (store.clone(), bridge.clone(), links.clone(), books_dir.clone());
+            let worker = worker.clone();
+            RestartingWorker::open(move |_| {
+                let jobs = Self::spawn_import_jobs(&store, &worker, &bridge, &books_dir, &links)?;
+                jobs.send(ImportJob::Restore)?;
+                Ok(jobs)
+            })?
+        };
         Ok(Arc::new(Self {
             links,
             books_dir,
             worker,
             bridge,
-            jobs: job_worker,
-            import_jobs: import_worker,
+            waker,
+            jobs,
+            import_jobs,
             state: Mutex::new(LibraryState {
                 snapshot: None,
                 status: None,
@@ -126,13 +156,8 @@ impl Library {
             ready_home,
             covers,
             next_request: AtomicU64::new(0),
-            core_worker_gone: AtomicBool::new(false),
-            closed: AtomicBool::new(false),
+            core_loss: Mutex::default(),
         }))
-    }
-
-    pub(crate) fn is_closed(&self) -> bool {
-        self.closed.load(Ordering::SeqCst)
     }
 
     /// The core worker, for the reader: it pauses it while a book is open.
@@ -166,19 +191,35 @@ impl Library {
         let _ = self.jobs.send(LibraryJob::LoadHome { rebuild: true });
     }
 
+    /// Unlike the other objects, a panic doesn't close this one: another could
+    /// only open beside its threads. Its locks take a panicked holder's state.
     fn guarded<T>(&self, what: &str, f: impl FnOnce() -> Result<T, MobileError>) -> Result<T, MobileError> {
-        if self.closed.load(Ordering::SeqCst) {
-            return Err(MobileError::Closed);
-        }
-        let result = bridge::call(what, f);
-        if matches!(result, Err(MobileError::Panicked { .. })) {
-            self.closed.store(true, Ordering::SeqCst);
-        }
-        result
+        bridge::call(what, f)
     }
 
+    /// The id of a new request. Each also starts a dead core worker again,
+    /// though most don't fail without it: browsing should find its books.
     fn next_request(&self) -> u64 {
+        let _ = self.core();
         self.next_request.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// The core worker for a request it must answer. A dead one is started
+    /// again, but only once its death was drained, as [`RestartingWorker`]
+    /// does. The wait for the dead thread to exit is short: it has stopped.
+    fn core(&self) -> Result<&Worker, MobileError> {
+        let mut loss = self.core_loss.lock_unpoisoned();
+        if !self.worker.is_stopped() {
+            return Ok(&self.worker);
+        }
+        if !loss.reported || !loss.restarts.allow() {
+            return Err(MobileError::WorkerGone);
+        }
+        if !self.worker.revive(self.store.clone(), bridge::core_waker(self.waker.clone())) {
+            return Err(MobileError::WorkerGone);
+        }
+        loss.reported = false;
+        Ok(&self.worker)
     }
 
     fn current_index(&self) -> Option<Arc<LibraryIndex>> {
@@ -239,6 +280,9 @@ impl Library {
 
     fn drain_inner(&self, while_reading: bool) -> Result<Vec<LibraryEvent>, MobileError> {
         self.guarded("Library::drain", || {
+            // Asked before its results are taken, so the last of them come
+            // before `WorkerGone`.
+            let core_stopped = self.worker.is_stopped();
             let mut events = Vec::new();
             {
                 let mut state = self.state.lock_unpoisoned();
@@ -285,6 +329,13 @@ impl Library {
                 events.push(LibraryEvent::Home { home });
             }
             events.extend(self.bridge.drain());
+            for event in &events {
+                match event {
+                    LibraryEvent::WorkerGone { worker: LibraryWorker::Job } => self.jobs.reported(),
+                    LibraryEvent::WorkerGone { worker: LibraryWorker::Import } => self.import_jobs.reported(),
+                    _ => {}
+                }
+            }
             if while_reading {
                 for event in &mut events {
                     if let LibraryEvent::Linked { books, .. } = event {
@@ -292,8 +343,8 @@ impl Library {
                     }
                 }
             }
-            if self.worker.is_stopped() && !self.core_worker_gone.swap(true, Ordering::SeqCst) {
-                events.push(LibraryEvent::WorkerGone);
+            if core_stopped && !std::mem::replace(&mut self.core_loss.lock_unpoisoned().reported, true) {
+                events.push(LibraryEvent::WorkerGone { worker: LibraryWorker::Core });
             }
             Ok(events)
         })
@@ -302,7 +353,7 @@ impl Library {
     /// Asks the library worker to scan the library roots again.
     pub fn rescan(&self) -> Result<(), MobileError> {
         self.guarded("Library::rescan", || {
-            self.worker.rescan();
+            self.core()?.rescan();
             Ok(())
         })
     }

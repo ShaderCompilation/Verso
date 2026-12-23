@@ -273,40 +273,66 @@ fn panic_inside_a_call_becomes_an_error_and_closes_the_object() {
 }
 
 #[test]
-fn app_keeps_one_library_and_reopens_after_it_closes() {
-    let waker = TestWaker::new();
-    let (_dir, app) = test_app(waker);
-    let first = app.library().unwrap();
-    let second = app.library().unwrap();
-    assert!(Arc::ptr_eq(&first, &second), "App::library returns the kept Library");
-    first.closed.store(true, Ordering::SeqCst);
-    let fresh = app.library().unwrap();
-    assert!(!Arc::ptr_eq(&first, &fresh), "a closed Library is replaced");
+fn a_panic_fails_only_its_call_and_the_app_keeps_its_one_library() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let library = app.library().unwrap();
+    let panicked = library.guarded::<()>("test", || panic!("a call died"));
+    assert!(matches!(panicked, Err(MobileError::Panicked { .. })));
+    // Another one would open beside its threads.
+    assert!(Arc::ptr_eq(&library, &app.library().unwrap()));
+    import_file(&library, fixture_book(), "Reader.epub", None);
+}
+
+fn gone(worker: LibraryWorker) -> impl Fn(&LibraryEvent) -> bool {
+    move |event| *event == LibraryEvent::WorkerGone { worker }
+}
+
+/// Calls `request` until the dead thread refuses it.
+fn wait_refused(mut request: impl FnMut() -> Result<u64, MobileError>) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match request() {
+            Ok(_) => assert!(Instant::now() < deadline, "a dead thread went on taking requests"),
+            Err(error) => {
+                assert!(matches!(error, MobileError::WorkerGone), "{error:?}");
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 #[test]
-fn dead_worker_sends_worker_gone() {
-    let waker = TestWaker::new();
-    let bridge = Arc::new(Bridge::new(waker));
-    enum TestJob {
-        Panic,
-    }
-    let worker = JobWorker::spawn("verso-mobile-test-panic", bridge.clone(), LibraryEvent::WorkerGone, |_job| {
-        panic!("worker died")
-    })
-    .unwrap();
-    worker.send(TestJob::Panic).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if bridge.drain().contains(&LibraryEvent::WorkerGone) {
-            break;
-        }
-        assert!(Instant::now() < deadline, "worker gone never arrived");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    assert_eq!(worker.send(TestJob::Panic).unwrap_err().to_string(), "worker gone");
+fn a_dead_job_or_import_thread_is_started_again_once_its_death_was_drained() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let library = app.library().unwrap();
+    library.jobs.send(jobs::LibraryJob::Die).unwrap();
+    wait_refused(|| library.request_collections());
+    // The import thread lives on, and only the job thread is named.
+    let (_, events) = import_file(&library, fixture_book(), "Reader.epub", None);
+    assert!(events.iter().any(gone(LibraryWorker::Job)));
+    assert!(!events.iter().any(gone(LibraryWorker::Import)));
 
-    // A panicking core library worker is reported once by drain too.
+    let answered = |request| move |event: &LibraryEvent| matches!(event, LibraryEvent::Collections { request_id, .. } if *request_id == request);
+    let request = library.request_collections().unwrap();
+    wait_event(&library, answered(request));
+
+    // It dies again at once: no third thread until a rest.
+    library.jobs.send(jobs::LibraryJob::Die).unwrap();
+    wait_event(&library, gone(LibraryWorker::Job));
+    assert!(matches!(library.request_collections(), Err(MobileError::WorkerGone)));
+
+    library.import_jobs.send(jobs::ImportJob::Die).unwrap();
+    wait_event(&library, gone(LibraryWorker::Import));
+    // Answered by the new thread, which knows the book.
+    let (_, events) = import_file(&library, fixture_book(), "Again.epub", None);
+    let known =
+        |event: &LibraryEvent| matches!(event, LibraryEvent::ImportFailed { error: ImportError::Duplicate { .. }, .. });
+    assert!(events.iter().any(known), "{events:?}");
+}
+
+#[test]
+fn a_dead_core_worker_is_reported_once_and_started_again_by_the_next_request() {
     struct PanickingWork;
     impl verso_core::library::app_work::AppWork for PanickingWork {
         fn job(&self, _book: &verso_core::library::Book) {
@@ -333,13 +359,36 @@ fn dead_worker_sends_worker_gone() {
     );
     app.store.install_library_worker(&worker);
     let library = app.library().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if library.drain().unwrap().contains(&LibraryEvent::WorkerGone) {
-            break;
+    wait_refused(|| library.rescan().map(|()| 0));
+    // The other threads go on.
+    let request = library.request_collections().unwrap();
+    let mut events = wait_event(
+        &library,
+        |event| matches!(event, LibraryEvent::Collections { request_id, .. } if *request_id == request),
+    );
+    events.extend(library.drain().unwrap());
+    assert_eq!(events.iter().filter(|event| gone(LibraryWorker::Core)(event)).count(), 1);
+
+    let (_, events) = import_file(&library, fixture_book(), "Reader.epub", None);
+    let id = events
+        .iter()
+        .find_map(|event| match event {
+            LibraryEvent::Imported { book, .. } => Some(book.id.clone()),
+            _ => None,
+        })
+        .expect("the core worker runs again");
+    // The book is known once its snapshot was drained.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let request = loop {
+        match library.delete(vec![id.clone()]) {
+            Ok(request) => break request,
+            Err(error) => assert!(Instant::now() < deadline, "{error:?}"),
         }
-        assert!(Instant::now() < deadline, "the dead core worker never reported WorkerGone");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    assert!(!library.drain().unwrap().contains(&LibraryEvent::WorkerGone), "WorkerGone is reported once");
+        std::thread::sleep(Duration::from_millis(5));
+        library.drain().unwrap();
+    };
+    wait_event(
+        &library,
+        |event| matches!(event, LibraryEvent::Deleted { request_id, deleted: 1, .. } if *request_id == request),
+    );
 }

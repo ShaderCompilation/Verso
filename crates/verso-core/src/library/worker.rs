@@ -17,6 +17,7 @@ use super::{
 use crate::device::Waker;
 use crate::library::format::{BookFormat, TextFiles};
 use crate::library::preview::FolderPreview;
+use crate::lock::MutexExt;
 use crate::store::{BookState, Store, book_id_with_size};
 use anyhow::Result;
 use sha2::{Digest, Sha256};
@@ -133,12 +134,12 @@ pub(crate) struct WorkerInner {
 impl Drop for WorkerInner {
     fn drop(&mut self) {
         {
-            let mut state = self.shared.state.lock().unwrap();
+            let mut state = self.shared.state.lock_unpoisoned();
             state.stop = true;
             self.shared.wake.notify_all();
             self.shared.applied.notify_all();
         }
-        if let Some(join) = self.join.lock().unwrap().take() {
+        if let Some(join) = self.join.lock_unpoisoned().take() {
             let _ = join.join();
         }
     }
@@ -146,15 +147,18 @@ impl Drop for WorkerInner {
 
 /// Marks the worker stopped when its thread ends, even by a panic, so
 /// `current` and `apply_sync` (Wi-Fi transfer's handler threads) stop
-/// waiting for a thread that's gone.
-struct StopOnExit(Arc<SyncState>);
+/// waiting for a thread that's gone. Wakes the app when nobody asked for the
+/// end, so it finds the worker stopped without another event.
+struct StopOnExit(Arc<SyncState>, Waker);
 
 impl Drop for StopOnExit {
     fn drop(&mut self) {
-        let mut state = self.0.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.stop = true;
+        let asked = std::mem::replace(&mut self.0.state.lock_unpoisoned().stop, true);
         self.0.wake.notify_all();
         self.0.applied.notify_all();
+        if !asked {
+            self.1.wake();
+        }
     }
 }
 
@@ -167,7 +171,7 @@ pub struct CoverPause {
 
 impl Drop for CoverPause {
     fn drop(&mut self) {
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self.shared.state.lock_unpoisoned();
         state.covers_paused = state.covers_paused.saturating_sub(1);
         self.shared.wake.notify_all();
     }
@@ -186,72 +190,114 @@ impl Worker {
     }
     pub fn with_app(store: Store, roots: Vec<PathBuf>, app: Option<Box<dyn app_work::AppWork>>, waker: Waker) -> Self {
         let config = store.config();
-        let (text_files, stretch_covers) = (config.text_files, config.stretch_covers);
-        let show_store_books = config.show_store_books;
-        let store_books = store.paths().store_books.as_deref().map(collections::normalize);
         let shared = Arc::new(SyncState {
             state: Mutex::new(Shared {
                 requested: true,
-                wanted: roots.clone(),
-                wanted_text_files: text_files,
-                wanted_show_store_books: show_store_books,
-                wanted_stretch_covers: stretch_covers,
+                wanted: roots,
+                wanted_text_files: config.text_files,
+                wanted_show_store_books: config.show_store_books,
+                wanted_stretch_covers: config.stretch_covers,
                 ..Shared::default()
             }),
             wake: Condvar::new(),
             applied: Condvar::new(),
         });
-        let channel = Channel { shared: shared.clone(), waker, waited: Default::default() };
-        let exit = StopOnExit(shared.clone());
-        let join = std::thread::Builder::new()
-            .name("verso-library".into())
-            .spawn(move || {
-                let _exit = exit;
-                let startup = Instant::now();
-                let (index, index_unread) = match store.library_to_edit() {
-                    Ok(index) => (index, None),
-                    Err(e) => {
-                        log::warn!("not saving the library index until it reads: {e:#}");
-                        (LibraryIndex::default(), Some(format!("{e:#}")))
-                    }
-                };
-                Background {
-                    channel,
-                    store,
-                    roots,
-                    text_files,
-                    store_books,
-                    show_store_books,
-                    stretch_covers,
-                    tile_sizes: Vec::new(),
-                    index,
-                    index_unread,
-                    unpublished: false,
-                    unsaved: false,
-                    home_stale: false,
-                    covers_needed: false,
-                    pending_covers: VecDeque::new(),
-                    late_covers: Vec::new(),
-                    provider_timeouts: 0,
-                    status: Status::default(),
-                    last_errors: Vec::new(),
-                    missing: Vec::new(),
-                    attempted: HashSet::new(),
-                    startup: Some(startup),
-                    revision: 0,
-                    published: false,
-                    collections: None,
-                    groups: None,
-                    roots_changed: false,
-                    app,
-                    app_needed: false,
-                    identities_owed: false,
-                    startup_listing: None,
-                }
-                .run()
-            })
-            .expect("start library thread");
+        let join = Self::start(&shared, store, app, waker).expect("start library thread");
         Self { inner: Arc::new(WorkerInner { shared, join: Mutex::new(Some(join)) }) }
+    }
+    /// Starts the thread again after it died, for every clone of this worker, in
+    /// an app without its own work. Returns whether it did. The dead thread is
+    /// joined first, so two never write the same files; [`Self::is_stopped`]
+    /// said that it had nothing left to do. What it was doing is lost, and a
+    /// scan finds the files again. Queued deletes are dropped, and so are linked
+    /// edits, whose callers were told that they failed.
+    pub fn revive(&self, store: Store, waker: Waker) -> bool {
+        let shared = &self.inner.shared;
+        let mut join = self.inner.join.lock_unpoisoned();
+        if !self.is_stopped() {
+            return false;
+        }
+        let Some(dead) = join.take() else { return false };
+        let _ = dead.join();
+        shared.state.clear_poison();
+        {
+            let mut state = self.state();
+            state.stop = false;
+            state.requested = true;
+            state.delete_requests.clear();
+            state.changes.retain(|(_, change, _)| !matches!(change, PathChange::Linked { .. }));
+        }
+        match Self::start(shared, store, None, waker) {
+            Ok(thread) => {
+                *join = Some(thread);
+                true
+            }
+            Err(error) => {
+                log::warn!("starting the library thread again: {error}");
+                false
+            }
+        }
+    }
+    fn start(
+        shared: &Arc<SyncState>,
+        store: Store,
+        app: Option<Box<dyn app_work::AppWork>>,
+        waker: Waker,
+    ) -> std::io::Result<JoinHandle<()>> {
+        let store_books = store.paths().store_books.as_deref().map(collections::normalize);
+        let (roots, text_files, show_store_books, stretch_covers, revision) = {
+            let state = shared.state.lock_unpoisoned();
+            let covers = state.wanted_stretch_covers;
+            let show_store_books = state.wanted_show_store_books;
+            (state.wanted.clone(), state.wanted_text_files, show_store_books, covers, state.applied_revision)
+        };
+        let exit = StopOnExit(shared.clone(), waker.clone());
+        let channel = Channel { shared: shared.clone(), waker, waited: Default::default() };
+        std::thread::Builder::new().name("verso-library".into()).spawn(move || {
+            let _exit = exit;
+            let startup = Instant::now();
+            let (index, index_unread) = match store.library_to_edit() {
+                Ok(index) => (index, None),
+                Err(e) => {
+                    log::warn!("not saving the library index until it reads: {e:#}");
+                    (LibraryIndex::default(), Some(format!("{e:#}")))
+                }
+            };
+            Background {
+                channel,
+                store,
+                roots,
+                text_files,
+                store_books,
+                show_store_books,
+                stretch_covers,
+                tile_sizes: Vec::new(),
+                index,
+                index_unread,
+                unpublished: false,
+                unsaved: false,
+                home_stale: false,
+                covers_needed: false,
+                pending_covers: VecDeque::new(),
+                late_covers: Vec::new(),
+                provider_timeouts: 0,
+                status: Status::default(),
+                last_errors: Vec::new(),
+                missing: Vec::new(),
+                attempted: HashSet::new(),
+                startup: Some(startup),
+                revision,
+                published: false,
+                collections: None,
+                groups: None,
+                roots_changed: false,
+                app,
+                app_needed: false,
+                identities_owed: false,
+                startup_listing: None,
+            }
+            .run()
+        })
     }
     pub(crate) fn weak(&self) -> Weak<WorkerInner> {
         Arc::downgrade(&self.inner)
@@ -260,7 +306,7 @@ impl Worker {
         Self { inner }
     }
     fn state(&self) -> MutexGuard<'_, Shared> {
-        self.inner.shared.state.lock().unwrap()
+        self.inner.shared.state.lock_unpoisoned()
     }
     /// Whether the worker thread has stopped (for example after a panic).
     pub fn is_stopped(&self) -> bool {
