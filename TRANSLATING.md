@@ -24,9 +24,16 @@ opens in a browser rather than on the Kindle.
 The Android app has its own text in
 [`crates/verso-mobile/locales/`](crates/verso-mobile/locales), in the same
 format. So far it has only `en.ftl`. The two apps share no messages, so a
-translation of one doesn't change the other. The rest of this guide is about
-the e-reader app, on Kindle and Kobo. If you'd like to translate the Android app,
-open an issue first.
+translation of one doesn't change the other. You can translate either app, or
+both. The steps below name the e-reader app's folder. For the Android app, use
+its own folder instead. The checks of whether text fits the screen cover only
+the e-reader app.
+
+A new language in the Android app also needs a line in
+[`locales_config.xml`](mobile/androidApp/src/main/res/xml/locales_config.xml),
+which lists the app's languages for Android's own settings. Add
+`<locale android:name="de" />` with your language's code, or leave it to the
+maintainer who reviews your pull request.
 
 Any text editor works, as long as it saves the file as UTF-8. GitHub's own
 editor works too, in your browser. For a large translation, we recommend
