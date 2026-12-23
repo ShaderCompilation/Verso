@@ -1,5 +1,7 @@
 package app.versoreader.shared.core
 
+import kotlinx.coroutines.flow.SharedFlow
+
 /** The most entries or books one Notes reply holds. */
 const val NOTES_PAGE = 100
 
@@ -222,4 +224,48 @@ sealed interface NotesEvent {
 
     /** The Notes thread died; the next request opens a new object. */
     data object WorkerGone : NotesEvent
+}
+
+/** The saved highlights and bookmarks of every book: lists, exports and edits. */
+interface Notes {
+    /** Notes events as they are drained; a newer query of a kind supersedes an older one. */
+    val events: SharedFlow<NotesEvent>
+
+    /**
+     * Starts listing the entries [query] asks for, sorted; the first [limit] (at most
+     * [NOTES_PAGE]) arrive as [NotesEvent.Entries]. Returns the request id, or null when
+     * Notes isn't available. A newer entries query replaces the older one and its pages.
+     */
+    suspend fun requestEntries(query: NotesQuery, limit: Int = NOTES_PAGE): Long?
+
+    /**
+     * Starts loading entries [offset]… of list [list]; null when Notes isn't available.
+     * [NotesEvent.ListGone] arrives when the list isn't kept any more.
+     */
+    suspend fun requestEntriesPage(list: Long, offset: Int, limit: Int = NOTES_PAGE): Long?
+
+    /** Starts listing the books with entries matching [text], with their counts. */
+    suspend fun requestBooks(text: String, sort: NotesBookSort, limit: Int = NOTES_PAGE): Long?
+
+    /** Starts loading books [offset]… of list [list], like [requestEntriesPage]. */
+    suspend fun requestBooksPage(list: Long, offset: Int, limit: Int = NOTES_PAGE): Long?
+
+    /**
+     * Starts formatting the entries [query] asks for as an export; the reply arrives as
+     * [NotesEvent.Exported]. Null when Notes isn't available. A newer export replaces the older
+     * one and its reply.
+     */
+    suspend fun requestExport(query: NotesQuery, format: NotesExportFormat): Long?
+
+    /** Replaces entry [id]'s note in book [key] (null or blank removes it); null when unavailable. */
+    suspend fun setNote(key: String, id: String, note: String?): Long?
+
+    /** Restyles highlight [id] in book [key]; null when unavailable. */
+    suspend fun setStyle(key: String, id: String, style: HighlightStyle, color: HighlightColor): Long?
+
+    /** Removes entry [id] from book [key]; null when unavailable. */
+    suspend fun remove(key: String, id: String): Long?
+
+    /** Counts saves of highlights and bookmarks in any book; null when Notes isn't available. */
+    suspend fun saves(): Long?
 }

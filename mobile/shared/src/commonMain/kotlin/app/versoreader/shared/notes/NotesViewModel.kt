@@ -223,7 +223,7 @@ class NotesViewModel(
 
     init {
         viewModelScope.launch {
-            core.notesEvents.collect(::onEvent)
+            core.notes.events.collect(::onEvent)
         }
         viewModelScope.launch {
             core.reader.collect { refreshLabels() }
@@ -249,7 +249,7 @@ class NotesViewModel(
         refreshLabels()
         viewModelScope.launch {
             // No saves count yet (the core isn't ready): ask anyway, and show its failure.
-            val saves = core.noteSaves()
+            val saves = core.notes.saves()
             val state = _state.value
             when (state.tab) {
                 NotesTab.All -> if (saves == null || !state.entries.loaded || state.entries.outdated || saves != entriesSaves) {
@@ -266,7 +266,7 @@ class NotesViewModel(
     fun onScopedShown() {
         refreshLabels()
         viewModelScope.launch {
-            val saves = core.noteSaves()
+            val saves = core.notes.saves()
             val scoped = _state.value.scoped ?: return@launch
             if (saves == null || !scoped.entries.loaded || scoped.entries.outdated || saves != scopedSaves) {
                 requestScoped()
@@ -354,14 +354,14 @@ class NotesViewModel(
     fun setNote(entry: NoteEntry, note: String?) {
         val cleaned = note?.trim()?.takeIf { it.isNotEmpty() }
         if (cleaned == entry.note) return
-        sendEdit(entry, NotesEdit.Note(cleaned)) { core.setNoteNote(entry.book.key, entry.id, cleaned) }
+        sendEdit(entry, NotesEdit.Note(cleaned)) { core.notes.setNote(entry.book.key, entry.id, cleaned) }
     }
 
     /** Restyles highlight [entry]; the open reader repaints its pages when it has the book. */
     fun setStyle(entry: NoteEntry, style: HighlightStyle, color: HighlightColor) {
         if (entry.kind != AnnotationKind.Highlight) return
         if (entry.style == style && entry.color == color) return
-        sendEdit(entry, NotesEdit.Style(style, color)) { core.setNoteStyle(entry.book.key, entry.id, style, color) }
+        sendEdit(entry, NotesEdit.Style(style, color)) { core.notes.setStyle(entry.book.key, entry.id, style, color) }
     }
 
     /** Removes [entry]; a bookmark of the open book can be put back from the notice. */
@@ -369,7 +369,7 @@ class NotesViewModel(
         val undo = entry.book.bookId
             ?.takeIf { it == core.reader.value?.bookId && entry.kind == AnnotationKind.Bookmark }
             ?.let(::NotesUndo)
-        sendEdit(entry, NotesEdit.Remove, undo) { core.removeNote(entry.book.key, entry.id) }
+        sendEdit(entry, NotesEdit.Remove, undo) { core.notes.remove(entry.book.key, entry.id) }
     }
 
     private fun sendEdit(
@@ -411,7 +411,7 @@ class NotesViewModel(
             // The reader saves on its own worker: the committed count read
             // here moves only when the restored record is in the files the
             // lists are read from, so wait for it before asking again.
-            val saves = core.noteSaves()
+            val saves = core.notes.saves()
             try {
                 session.restoreRemovedBookmark()
             } catch (e: CancellationException) {
@@ -430,7 +430,7 @@ class NotesViewModel(
     private suspend fun awaitNoteSave(before: Long?) {
         if (before == null) return
         repeat(SAVE_WAIT_TRIES) {
-            val saves = core.noteSaves()
+            val saves = core.notes.saves()
             if (saves == null || saves != before) return
             delay(SAVE_WAIT_MS)
         }
@@ -545,7 +545,7 @@ class NotesViewModel(
     private fun requestExport(query: NotesQuery, format: NotesExportFormat) {
         viewModelScope.launch {
             val id = try {
-                core.requestNotesExport(query, format)
+                core.notes.requestExport(query, format)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -698,7 +698,7 @@ class NotesViewModel(
         enqueue(NotesJob(NotesView.All, replaces = false) {
             // Read when it runs: the list may have been replaced meanwhile.
             val list = _state.value.entries
-            core.requestNotesEntriesPage(list.list, list.entries.size, NOTES_PAGE)
+            core.notes.requestEntriesPage(list.list, list.entries.size, NOTES_PAGE)
         })
     }
 
@@ -706,7 +706,7 @@ class NotesViewModel(
         if (!_state.value.books.hasMore) return
         enqueue(NotesJob(NotesView.Books, replaces = false) {
             val list = _state.value.books
-            core.requestNotesBooksPage(list.list, list.lines.size, NOTES_PAGE)
+            core.notes.requestBooksPage(list.list, list.lines.size, NOTES_PAGE)
         })
     }
 
@@ -715,7 +715,7 @@ class NotesViewModel(
         if (!scoped.entries.hasMore) return
         enqueue(NotesJob(NotesView.Scoped, replaces = false) {
             val list = _state.value.scoped?.entries
-            if (list == null) null else core.requestNotesEntriesPage(list.list, list.entries.size, NOTES_PAGE)
+            if (list == null) null else core.notes.requestEntriesPage(list.list, list.entries.size, NOTES_PAGE)
         })
     }
 
@@ -739,7 +739,7 @@ class NotesViewModel(
     private fun requestEntries() {
         enqueue(NotesJob(NotesView.All, replaces = true) {
             val state = _state.value
-            core.requestNotesEntries(
+            core.notes.requestEntries(
                 NotesQuery(
                     scope = NotesScope.All,
                     show = state.show,
@@ -755,7 +755,7 @@ class NotesViewModel(
     private fun requestBooks() {
         enqueue(NotesJob(NotesView.Books, replaces = true) {
             val state = _state.value
-            core.requestNotesBooks(state.query, state.booksSort, NOTES_PAGE)
+            core.notes.requestBooks(state.query, state.booksSort, NOTES_PAGE)
         })
     }
 
@@ -766,7 +766,7 @@ class NotesViewModel(
             if (scoped == null || scoped.scope != scope) {
                 null
             } else {
-                core.requestNotesEntries(
+                core.notes.requestEntries(
                     NotesQuery(
                         scope = scoped.scope,
                         show = scoped.show,
@@ -803,7 +803,7 @@ class NotesViewModel(
         viewModelScope.launch {
             // Before the query: a save landing after this still marks the list
             // outdated, while one landing before it is in the list itself.
-            if (next.replaces) next.savesBefore = core.noteSaves()
+            if (next.replaces) next.savesBefore = core.notes.saves()
             val id = next.run()
             if (inFlight !== next) return@launch
             if (id == null) {

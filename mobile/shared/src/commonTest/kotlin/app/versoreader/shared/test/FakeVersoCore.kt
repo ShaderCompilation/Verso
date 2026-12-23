@@ -19,16 +19,10 @@ import app.versoreader.shared.core.StatsEvent
 import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.FixedPageLimits
-import app.versoreader.shared.core.HighlightColor
-import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LocaleInfo
 import app.versoreader.shared.core.LanguageResolution
 import app.versoreader.shared.core.LookupResult
-import app.versoreader.shared.core.NotesBookSort
-import app.versoreader.shared.core.NotesEvent
-import app.versoreader.shared.core.NotesExportFormat
-import app.versoreader.shared.core.NotesQuery
 import app.versoreader.shared.core.OpenReaderResult
 import app.versoreader.shared.core.PageLayoutSettings
 import app.versoreader.shared.core.PageNumberSource
@@ -397,6 +391,7 @@ class FakeVersoCore : VersoCore {
     }
 
     override val library = FakeLibrary()
+    override val notes = FakeNotes()
     override val linked = FakeLinkedFolders()
     override val bookActions = FakeBookActions { library.libraryEvents.tryEmit(LibraryEvent.BooksEdited) }
     override val online = FakeOnlineLookups()
@@ -419,64 +414,6 @@ class FakeVersoCore : VersoCore {
         if (deepLKeyResult == DeepLKeyResult.Saved) deepLKey.value = SavedDeepLKey(null)
         return deepLKeyResult == DeepLKeyResult.Saved
     }
-
-    override val notesEvents = MutableSharedFlow<NotesEvent>(extraBufferCapacity = 32)
-    val notesEntriesRequests = mutableListOf<NotesQuery>()
-    val notesEntriesPageRequests = mutableListOf<Triple<Long, Int, Int>>()
-    val notesBooksRequests = mutableListOf<Pair<String, NotesBookSort>>()
-    val notesBooksPageRequests = mutableListOf<Triple<Long, Int, Int>>()
-    val notesExportRequests = mutableListOf<Pair<NotesQuery, NotesExportFormat>>()
-    val noteNoteChanges = mutableListOf<Triple<String, String, String?>>()
-    val noteStyleChanges = mutableListOf<Pair<Pair<String, String>, Pair<HighlightStyle, HighlightColor>>>()
-    val noteRemovals = mutableListOf<Pair<String, String>>()
-    var noteSavesCount = 0L
-    private var nextNotesRequest = 0L
-
-    override suspend fun requestNotesEntries(query: NotesQuery, limit: Int): Long {
-        notesEntriesRequests += query
-        return ++nextNotesRequest
-    }
-
-    override suspend fun requestNotesEntriesPage(list: Long, offset: Int, limit: Int): Long {
-        notesEntriesPageRequests += Triple(list, offset, limit)
-        return ++nextNotesRequest
-    }
-
-    override suspend fun requestNotesBooks(text: String, sort: NotesBookSort, limit: Int): Long {
-        notesBooksRequests += text to sort
-        return ++nextNotesRequest
-    }
-
-    override suspend fun requestNotesBooksPage(list: Long, offset: Int, limit: Int): Long {
-        notesBooksPageRequests += Triple(list, offset, limit)
-        return ++nextNotesRequest
-    }
-
-    /** When true, [requestNotesExport] answers null like an unavailable Notes object. */
-    var notesExportFails = false
-
-    override suspend fun requestNotesExport(query: NotesQuery, format: NotesExportFormat): Long? {
-        if (notesExportFails) return null
-        notesExportRequests += query to format
-        return ++nextNotesRequest
-    }
-
-    override suspend fun setNoteNote(key: String, id: String, note: String?): Long {
-        noteNoteChanges += Triple(key, id, note)
-        return ++nextNotesRequest
-    }
-
-    override suspend fun setNoteStyle(key: String, id: String, style: HighlightStyle, color: HighlightColor): Long {
-        noteStyleChanges += (key to id) to (style to color)
-        return ++nextNotesRequest
-    }
-
-    override suspend fun removeNote(key: String, id: String): Long {
-        noteRemovals += key to id
-        return ++nextNotesRequest
-    }
-
-    override suspend fun noteSaves(): Long = noteSavesCount
 
     /** The session [openReader] opened last; null once it ended. */
     override val reader = MutableStateFlow<ReaderSession?>(null)

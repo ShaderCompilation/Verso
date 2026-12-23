@@ -80,47 +80,6 @@ interface VersoCore {
     /** The lookup card closed: the core forgets the lookup and frees its memory. */
     suspend fun cancelLookup()
 
-    /** Notes events as they are drained; a newer query of a kind supersedes an older one. */
-    val notesEvents: SharedFlow<NotesEvent>
-
-    /**
-     * Starts listing the entries [query] asks for, sorted; the first [limit] (at most
-     * [NOTES_PAGE]) arrive as [NotesEvent.Entries]. Returns the request id, or null when
-     * Notes isn't available. A newer entries query replaces the older one and its pages.
-     */
-    suspend fun requestNotesEntries(query: NotesQuery, limit: Int = NOTES_PAGE): Long?
-
-    /**
-     * Starts loading entries [offset]… of list [list]; null when Notes isn't available.
-     * [NotesEvent.ListGone] arrives when the list isn't kept any more.
-     */
-    suspend fun requestNotesEntriesPage(list: Long, offset: Int, limit: Int = NOTES_PAGE): Long?
-
-    /** Starts listing the books with entries matching [text], with their counts. */
-    suspend fun requestNotesBooks(text: String, sort: NotesBookSort, limit: Int = NOTES_PAGE): Long?
-
-    /** Starts loading books [offset]… of list [list], like [requestNotesEntriesPage]. */
-    suspend fun requestNotesBooksPage(list: Long, offset: Int, limit: Int = NOTES_PAGE): Long?
-
-    /**
-     * Starts formatting the entries [query] asks for as an export; the reply arrives as
-     * [NotesEvent.Exported]. Null when Notes isn't available. A newer export replaces the older
-     * one and its reply.
-     */
-    suspend fun requestNotesExport(query: NotesQuery, format: NotesExportFormat): Long?
-
-    /** Replaces entry [id]'s note in book [key] (null or blank removes it); null when unavailable. */
-    suspend fun setNoteNote(key: String, id: String, note: String?): Long?
-
-    /** Restyles highlight [id] in book [key]; null when unavailable. */
-    suspend fun setNoteStyle(key: String, id: String, style: HighlightStyle, color: HighlightColor): Long?
-
-    /** Removes entry [id] from book [key]; null when unavailable. */
-    suspend fun removeNote(key: String, id: String): Long?
-
-    /** Counts saves of highlights and bookmarks in any book; null when Notes isn't available. */
-    suspend fun noteSaves(): Long?
-
     /** The latest pack catalog, installed packs, dictionaries and jobs; null until the dictionaries start. */
     val packs: StateFlow<PacksSnapshot?>
 
@@ -240,6 +199,9 @@ interface VersoCore {
 
     /** The books: listings, details, covers, imports, deletes and collections. */
     val library: Library
+
+    /** The saved highlights and bookmarks of every book. */
+    val notes: Notes
 
     /** The chosen folders whose books are read in place. */
     val linked: LinkedFolders
