@@ -123,9 +123,13 @@ class FakeLibrary : Library {
         if (result != null) libraryEvents.tryEmit(LibraryEvent.BooksDeleted)
     }
 
-    override suspend fun collections(): CollectionResult<List<CollectionSummary>> =
-        collectionError?.let { CollectionResult.Failed(it) }
+    var beforeCollections: suspend () -> Unit = {}
+
+    override suspend fun collections(): CollectionResult<List<CollectionSummary>> {
+        beforeCollections()
+        return collectionError?.let { CollectionResult.Failed(it) }
             ?: CollectionResult.Loaded(collectionList.toList())
+    }
 
     override suspend fun collectionsHolding(bookIds: List<String>): CollectionResult<List<String>> {
         collectionQueries += bookIds

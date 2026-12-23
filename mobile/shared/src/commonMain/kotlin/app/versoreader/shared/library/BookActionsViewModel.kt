@@ -1002,13 +1002,15 @@ class BookActionsViewModel(
      * otherwise as a notice.
      */
     private fun editCollection(action: CollectionAction, send: suspend () -> CollectionEditResult?) {
+        val draft = when (action) {
+            CollectionAction.Create -> _state.value.sheet as? ActionsSheet.CreateCollection
+            CollectionAction.Rename -> _state.value.sheet as? ActionsSheet.RenameCollection
+            else -> null
+        }
         viewModelScope.launch {
             val result = send() ?: CollectionEditResult(error = CollectionError.Failed("unavailable"))
-            val sheet = when (action) {
-                CollectionAction.Create -> _state.value.sheet as? ActionsSheet.CreateCollection
-                CollectionAction.Rename -> _state.value.sheet as? ActionsSheet.RenameCollection
-                else -> null
-            }
+            // The user may have reopened the same form or continued typing.
+            val sheet = draft?.takeIf { it === _state.value.sheet }
             if (result.error != null) {
                 when (sheet) {
                     is ActionsSheet.CreateCollection ->

@@ -847,9 +847,11 @@ class LibraryViewModelTest {
         val col = LibraryGroup("c1", "Favorites", bookCount = 2)
         var visibleBooks = listOf(a, b)
         val visibleGroups = listOf(col)
+        var beforeListing: suspend () -> Unit = {}
         core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(a, b))
         core.library.detailsById["a"] = BookDetails(a, BookStatus.Unread, progress = 0, lastOpened = 0, finished = false)
         core.library.onLibraryListing = { query, _ ->
+            beforeListing()
             if (query.browse == LibraryBrowse.Collections && query.group == null) {
                 LibraryListing(emptyList(), visibleGroups)
             } else {
@@ -867,11 +869,21 @@ class LibraryViewModelTest {
         assertEquals(listOf(LibrarySegment("c1", "Favorites")), model.state.value.paths[LibraryBrowse.Collections])
 
         // Renaming the open collection updates path and paths; Undo restores the old name.
+        val names = CompletableDeferred<Unit>()
+        val listing = CompletableDeferred<Unit>()
+        val revision = model.state.value.listingRevision
+        beforeListing = { listing.await() }
+        core.library.beforeCollections = { names.await() }
         core.library.collectionList = listOf(CollectionSummary("c1", "Best Books", 2, emptyList()))
         core.library.libraryEvents.emit(LibraryEvent.CollectionsEdited)
         advanceUntilIdle()
+        names.complete(Unit)
+        advanceUntilIdle()
         assertEquals("Best Books", model.state.value.path.single().name)
         assertEquals("Best Books", model.state.value.paths[LibraryBrowse.Collections]?.single()?.name)
+        listing.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(revision + 1, model.state.value.listingRevision, "the query still names the same collection")
 
         core.library.collectionList = listOf(CollectionSummary("c1", "Favorites", 2, emptyList()))
         core.library.libraryEvents.emit(LibraryEvent.CollectionsEdited)

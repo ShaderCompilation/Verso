@@ -210,6 +210,17 @@ class AndroidLibraryTest {
         assertEquals(2, rust.homeReloads)
     }
 
+    @Test
+    fun aSlowCollectorStillGetsOneInvalidationOfEachKind() = test {
+        val refreshes = ask { library.libraryEvents.take(2).toList() }
+        // Keep the collector on this thread waiting until the whole drain finishes.
+        drain {
+            List(100) { RustLibraryEvent.Home(RustHomeSnapshot(current = null, others = emptyList())) } +
+                RustLibraryEvent.CollectionUndo(1u, null, null)
+        }
+        assertEquals(listOf(LibraryEvent.Home(HomeSnapshot()), LibraryEvent.CollectionsEdited), refreshes.await())
+    }
+
     private fun listing(request: Int, folder: String) = RustLibraryEvent.Listing(
         request.toULong(),
         RustLibraryListing(books = emptyList(), groups = emptyList(), seriesOrder = false, folder = folder),

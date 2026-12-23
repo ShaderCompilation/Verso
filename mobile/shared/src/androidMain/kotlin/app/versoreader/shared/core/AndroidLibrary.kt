@@ -3,11 +3,10 @@ package app.versoreader.shared.core
 import android.os.ParcelFileDescriptor
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellableContinuation
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import uniffi.verso_mobile.LibraryEvent as RustLibraryEvent
@@ -32,10 +31,21 @@ internal class AndroidLibrary(
 ) : Library {
     private val snapshot = MutableStateFlow<LibrarySnapshot?>(null)
     private val home = MutableStateFlow<HomeSnapshot?>(null)
-    private val events = MutableSharedFlow<LibraryEvent>(extraBufferCapacity = 64)
+    // Keep the latest invalidation of each kind. A slow collector can skip repeats,
+    // but a burst of book changes cannot hide the only collection change.
+    private class Change(val event: LibraryEvent)
+    private val changes = MutableStateFlow<Map<kotlin.reflect.KClass<out LibraryEvent>, Change>>(emptyMap())
     override val librarySnapshot: StateFlow<LibrarySnapshot?> = snapshot.asStateFlow()
     override val homeSnapshot: StateFlow<HomeSnapshot?> = home.asStateFlow()
-    override val libraryEvents: SharedFlow<LibraryEvent> = events.asSharedFlow()
+    override val libraryEvents: Flow<LibraryEvent> = flow {
+        var seen = changes.value
+        changes.collect { current ->
+            for ((kind, change) in current) {
+                if (change !== seen[kind]) emit(change.event)
+            }
+            seen = current
+        }
+    }
 
     @Volatile
     private var library: LibraryHandle? = null
@@ -236,16 +246,17 @@ internal class AndroidLibrary(
 
     private fun publish(event: LibraryEvent) {
         when (event) {
-            is LibraryEvent.Snapshot -> snapshot.value = event.snapshot
+            is LibraryEvent.Snapshot -> {
+                snapshot.value = event.snapshot
+                return
+            }
             is LibraryEvent.Home -> {
                 home.value = event.home
                 homeAskedAgain = false
             }
             else -> {}
         }
-        if (!events.tryEmit(event)) {
-            VersoLog.w("VersoCore", "library event dropped: a collector is behind")
-        }
+        changes.value = changes.value + (event::class to Change(event))
     }
 
     override fun rescan() {

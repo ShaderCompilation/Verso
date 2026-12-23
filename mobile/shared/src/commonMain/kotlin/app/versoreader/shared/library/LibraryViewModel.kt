@@ -419,7 +419,8 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             var applied = false
             _state.update { current ->
                 if (current.browse != requestBrowse || current.searchActive != requestSearch ||
-                    current.path != requestPath || current.sort != requestSort ||
+                    // A collection's display name may have arrived while this listing was loading.
+                    current.path.map { it.key } != requestPath.map { it.key } || current.sort != requestSort ||
                     current.groupSort != requestGroupSort || current.searchAll != requestSearchAll
                 ) {
                     return@update current

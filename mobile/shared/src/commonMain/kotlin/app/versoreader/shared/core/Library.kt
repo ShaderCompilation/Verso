@@ -1,6 +1,6 @@
 package app.versoreader.shared.core
 
-import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 /** A book in a library snapshot. */
@@ -295,8 +295,8 @@ interface Library {
     /** The latest Home summary (Continue reading), updated by drained events. */
     val homeSnapshot: StateFlow<HomeSnapshot?>
 
-    /** Library events as they are drained (Home and finished changes). */
-    val libraryEvents: SharedFlow<LibraryEvent>
+    /** Home and finished changes. Repeated invalidations of one kind can coalesce. */
+    val libraryEvents: Flow<LibraryEvent>
 
     /** Asks the library worker to scan the library roots again. */
     fun rescan()
