@@ -26,15 +26,11 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -42,7 +38,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,8 +62,13 @@ import app.versoreader.shared.core.PackInfo
 import app.versoreader.shared.core.PackKind
 import app.versoreader.shared.core.PackStep
 import app.versoreader.shared.core.TranslationProvider
+import app.versoreader.shared.design.AlertDialog
+import app.versoreader.shared.design.Button
+import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.OutlinedButton
 import app.versoreader.shared.design.Space
+import app.versoreader.shared.design.TextButton
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoConfirmation

@@ -1,5 +1,6 @@
 package app.versoreader.shared.test
 
+import app.versoreader.shared.core.Animations
 import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BarItem
@@ -174,6 +175,7 @@ private fun defaultPhoneSettings() = PhoneSettings(
     themeDark = Theme.Dark,
     appPalette = AppearancePalette.Modern,
     appMode = AppearanceMode.System,
+    animations = Animations.FollowPhone,
     language = "phone",
     showReadingStats = true,
     progressScope = ProgressScope.Book,

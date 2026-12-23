@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -44,6 +43,7 @@ import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.SelectionAdjust
 import app.versoreader.shared.design.AccessibilityAnnouncement
 import app.versoreader.shared.design.Layout as Sizes
+import app.versoreader.shared.design.PressIndication
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.i18n.tr
 
@@ -281,7 +281,7 @@ private fun StripButton(label: String, spoken: String = label, enabled: Boolean 
                 .heightIn(min = STRIP_HEIGHT)
                 .clip(Sizes.itemShape)
                 .background(MaterialTheme.colorScheme.primaryContainer)
-                .indication(source, ripple())
+                .indication(source, PressIndication)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {

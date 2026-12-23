@@ -24,7 +24,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -48,7 +47,9 @@ import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.PressSurface
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoRange
@@ -235,7 +236,7 @@ private fun TypefaceRow(
 private fun TypefaceChoice(font: BookFont, selected: Boolean, onFont: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val publisher = font.name == PUBLISHER_FONT
-    Surface(
+    PressSurface(
         selected = selected,
         onClick = { onFont(font.name) },
         modifier = Modifier.heightIn(min = Layout.controlHeight).semantics { role = Role.RadioButton },

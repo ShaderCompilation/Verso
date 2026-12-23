@@ -18,12 +18,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -48,7 +46,10 @@ import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.SelectionHandleGeometry
+import app.versoreader.shared.design.Button
+import app.versoreader.shared.design.DialogMotion
 import app.versoreader.shared.design.HighlightColorDots
+import app.versoreader.shared.design.TextButton
 import app.versoreader.shared.design.VersoFilterChip
 import app.versoreader.shared.design.Layout as Sizes
 import app.versoreader.shared.design.VersoIcons
@@ -515,6 +516,7 @@ internal fun ReaderNoteEditorDialog(
         onDismissRequest = onCancel,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        DialogMotion()
         Box(
             modifier = Modifier
                 .fillMaxSize()

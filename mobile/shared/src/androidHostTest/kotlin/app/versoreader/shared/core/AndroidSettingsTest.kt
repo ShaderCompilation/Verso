@@ -83,6 +83,7 @@ class AndroidSettingsTest {
             themeDark = pick(Theme.entries, 1),
             appPalette = pick(AppearancePalette.entries),
             appMode = pick(AppearanceMode.entries),
+            animations = pick(Animations.entries),
             language = "language $seed",
             firstLaunchDone = flag(),
             firstLaunchStep = pick(FirstLaunchStep.entries),

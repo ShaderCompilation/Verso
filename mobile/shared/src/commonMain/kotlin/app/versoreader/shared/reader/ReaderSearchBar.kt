@@ -14,10 +14,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,7 +43,9 @@ import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.SearchHitMark
 import app.versoreader.shared.core.SelectionRect
 import app.versoreader.shared.design.Layout as Sizes
+import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Space
+import app.versoreader.shared.design.TextButton
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
 import kotlin.math.roundToInt

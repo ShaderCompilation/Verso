@@ -29,9 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -74,8 +72,11 @@ import app.versoreader.shared.core.HomeBook
 import app.versoreader.shared.core.StatsHome
 import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.covers.CoverShape
+import app.versoreader.shared.design.DropdownMenuItem
+import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Palette
+import app.versoreader.shared.design.PressSurface
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.toAppearancePalette
 import app.versoreader.shared.design.VersoButton
@@ -834,7 +835,7 @@ private fun HomeBanner(
     showChevron: Boolean,
     onClick: () -> Unit,
 ) {
-    Surface(
+    PressSurface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().heightIn(min = Layout.touchTarget),
         shape = Layout.controlShape,

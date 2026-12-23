@@ -3,7 +3,10 @@ package app.versoreader
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.database.ContentObserver
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.TextUtils
 import android.view.KeyEvent
@@ -16,8 +19,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import app.versoreader.shared.App
 import app.versoreader.shared.core.CreateDocument
 import app.versoreader.shared.design.InterfaceMode
@@ -35,7 +41,16 @@ class MainActivity : ComponentActivity() {
     private val createDocument = registerForActivityResult(CreateDocument()) { uri ->
         (application as VersoApplication).fileSaver.onResult(uri)
     }
-    private var systemReducedMotion by mutableStateOf(false)
+    private var animatorScale by mutableFloatStateOf(1f)
+    private var stillness by mutableStateOf(false)
+    private val animatorScaleObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) = readAnimatorScale()
+    }
+
+    /** Compose's own scale follows only the phone; this one also stops for the app's setting. */
+    private val motionScale = object : MotionDurationScale {
+        override val scaleFactor: Float get() = if (stillness) 0f else animatorScale
+    }
     private val readerDisplay by lazy { AndroidReaderDisplay(this) }
 
     override fun attachBaseContext(newBase: Context) {
@@ -62,7 +77,9 @@ class MainActivity : ComponentActivity() {
         }
         // Hold the first draw until the app has the saved look and language, so neither flashes a default.
         var ready = false
-        setContent {
+        // As Compose's default for a window, stopping with the activity, but with our motion scale.
+        val recomposer = window.decorView.createLifecycleAwareWindowRecomposer(motionScale, lifecycle)
+        setContent(recomposer) {
             val generation by app.coreGeneration.collectAsState()
             val overrides by app.displayOverrides.collectAsState()
             val mode = when (overrides.theme) {
@@ -70,7 +87,7 @@ class MainActivity : ComponentActivity() {
                 "light" -> InterfaceMode.Light
                 else -> null
             }
-            val reducedMotion = overrides.reducedMotion == true || systemReducedMotion
+            val reducedMotion = overrides.reducedMotion == true || animatorScale == 0f
             key(generation) {
                 App(
                     core = app.core,
@@ -84,6 +101,7 @@ class MainActivity : ComponentActivity() {
                     battery = app.battery,
                     mode = mode,
                     reducedMotion = reducedMotion,
+                    onReducedMotion = { stillness = it },
                     languagePlatform = app.languagePlatform,
                     appVersion = app.appVersion,
                     rightToLeft = overrides.localeTag?.let(::isRightToLeft),
@@ -122,11 +140,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        contentResolver.registerContentObserver(
+            Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, animatorScaleObserver,
+        )
+        readAnimatorScale()
         readerDisplay.setAppForeground(true)
     }
 
     override fun onStop() {
         super.onStop()
+        contentResolver.unregisterContentObserver(animatorScaleObserver)
         if (!isChangingConfigurations) readerDisplay.setAppForeground(false)
     }
 
@@ -151,9 +174,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        val scale = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
-        systemReducedMotion = scale == 0f
         (application as VersoApplication).languagePlatform.refresh()
+    }
+
+    private fun readAnimatorScale() {
+        animatorScale = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
     }
 }
 

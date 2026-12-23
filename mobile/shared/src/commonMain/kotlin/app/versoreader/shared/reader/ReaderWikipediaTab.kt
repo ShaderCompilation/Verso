@@ -5,12 +5,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import app.versoreader.shared.design.VersoIcons as DesignIcons
+import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.ui.VersoIcons
 import androidx.compose.foundation.layout.Column
@@ -24,13 +24,10 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +51,9 @@ import app.versoreader.shared.core.WikiBlock
 import app.versoreader.shared.core.WikiHit
 import app.versoreader.shared.core.WikipediaResult
 import app.versoreader.shared.design.Layout as Sizes
+import app.versoreader.shared.design.AlertDialog
+import app.versoreader.shared.design.FilledTonalButton
+import app.versoreader.shared.design.TextButton
 import app.versoreader.shared.design.readingFont
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr

@@ -119,6 +119,15 @@ pub enum AppearanceMode {
     Black,
 }
 
+/// Whether the app's own movement follows the phone's animation setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Animations {
+    #[default]
+    FollowPhone,
+    Off,
+}
+
 /// How the page is divided into tap zones. Book direction is separate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "snake_case")]
@@ -662,6 +671,8 @@ pub struct PhoneSettings {
     pub theme_dark: Theme,
     pub app_palette: AppearancePalette,
     pub app_mode: AppearanceMode,
+    /// Turns the app's movement off, page turns included, or leaves it to the phone.
+    pub animations: Animations,
     pub language: String,
     pub first_launch_done: bool,
     /// Where a new install stopped. None outside first launch, also on every
@@ -948,6 +959,7 @@ pub(crate) struct SettingsFile {
     pub theme_dark: Theme,
     pub app_palette: AppearancePalette,
     pub app_mode: AppearanceMode,
+    pub animations: Animations,
     pub language: String,
     pub first_launch_done: bool,
     pub first_launch_step: Option<FirstLaunchStep>,
@@ -1049,6 +1061,7 @@ impl Default for SettingsFile {
             theme_dark: Theme::Dark,
             app_palette: AppearancePalette::default(),
             app_mode: AppearanceMode::default(),
+            animations: Animations::default(),
             language: crate::strings::FOLLOW_PHONE.to_owned(),
             first_launch_done: false,
             first_launch_step: None,
@@ -1150,6 +1163,7 @@ impl From<&SettingsFile> for PhoneSettings {
             theme_dark: settings.theme_dark,
             app_palette: settings.app_palette,
             app_mode: settings.app_mode,
+            animations: settings.animations,
             language: settings.language.clone(),
             first_launch_done: settings.first_launch_done,
             first_launch_step: settings.first_launch_step,
@@ -1194,6 +1208,7 @@ impl SettingsFile {
         self.theme_dark = settings.theme_dark;
         self.app_palette = settings.app_palette;
         self.app_mode = settings.app_mode;
+        self.animations = settings.animations;
         self.language = settings.language.clone();
         self.first_launch_done = settings.first_launch_done;
         self.first_launch_step = settings.first_launch_step;
@@ -1229,7 +1244,7 @@ const MAX_PAGE_CHARS: u32 = 5_000;
 const BRIGHTNESS: Steps = Steps::new(25, 100, 1);
 const MAX_BRIGHTNESS: u32 = BRIGHTNESS.max as u32;
 
-const KNOWN_KEYS: [&str; 37] = [
+const KNOWN_KEYS: [&str; 38] = [
     "typography",
     "page_layout",
     "brightness",
@@ -1239,6 +1254,7 @@ const KNOWN_KEYS: [&str; 37] = [
     "theme_dark",
     "app_palette",
     "app_mode",
+    "animations",
     "language",
     "first_launch_done",
     "first_launch_step",
@@ -1316,6 +1332,7 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     "theme_dark" => serde_json::from_value(value.clone()).map(|v| settings.theme_dark = v).is_ok(),
                     "app_palette" => serde_json::from_value(value.clone()).map(|v| settings.app_palette = v).is_ok(),
                     "app_mode" => serde_json::from_value(value.clone()).map(|v| settings.app_mode = v).is_ok(),
+                    "animations" => serde_json::from_value(value.clone()).map(|v| settings.animations = v).is_ok(),
                     "language" => serde_json::from_value(value.clone()).map(|v| settings.language = v).is_ok(),
                     "first_launch_done" => {
                         serde_json::from_value(value.clone()).map(|v| settings.first_launch_done = v).is_ok()

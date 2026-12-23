@@ -8,10 +8,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,8 +28,10 @@ import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroupSort
 import app.versoreader.shared.core.LibrarySort
+import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
+import app.versoreader.shared.design.TextButton
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.design.VersoRow

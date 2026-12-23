@@ -1,6 +1,7 @@
 package app.versoreader.shared.settings
 
 import app.versoreader.shared.core.AppLanguageState
+import app.versoreader.shared.core.Animations
 import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BookFont
@@ -110,6 +111,8 @@ data class SettingsOrigin(
     val readingDirection: ReadingDirection = ReadingDirection.Automatic,
     val automaticRtl: Boolean = false,
     val publisherFonts: Boolean = false,
+    /** Whether Android turns the screen when the reader asks; without it Rotation is left out. */
+    val rotates: Boolean = true,
 )
 
 sealed interface SettingsTarget {
@@ -426,6 +429,7 @@ internal object SettingIds {
     const val MarginBottom = "margin-bottom"
     const val AppTheme = "theme"
     const val AppMode = "mode"
+    const val Animations = "animations"
     const val AppLanguage = "app-language"
     const val Version = "version"
     const val Source = "source"
@@ -568,6 +572,22 @@ internal fun collectionPreviewsFromSettingValue(value: String): CollectionPrevie
     "mosaics" -> CollectionPreviews.Mosaics
     "stacks" -> CollectionPreviews.Stacks
     else -> null
+}
+
+internal fun Animations.settingValue(): String = when (this) {
+    Animations.FollowPhone -> "follow_phone"
+    Animations.Off -> "off"
+}
+
+internal fun animationsFromSettingValue(value: String): Animations? = when (value) {
+    "follow_phone" -> Animations.FollowPhone
+    "off" -> Animations.Off
+    else -> null
+}
+
+private fun Animations.nameKey(): String = when (this) {
+    Animations.FollowPhone -> "settings-animations-follow-phone"
+    Animations.Off -> "settings-animations-off"
 }
 
 private fun AppearancePalette.nameKey(): String = when (this) {
@@ -924,7 +944,7 @@ fun settingsPage(
             page, key("settings-page-turns"), settings?.let(::turnsRows).orEmpty(),
         )
         SettingsPage.Screen -> SettingsPageData(
-            page, key("settings-page-screen"), settings?.let(::screenRows).orEmpty(),
+            page, key("settings-page-screen"), settings?.let { screenRows(it, origin) }.orEmpty(),
         )
         SettingsPage.FixedDefaults -> SettingsPageData(
             page,
@@ -1635,7 +1655,7 @@ private fun readingRows(
             SettingPageRow(
                 id = SettingsPage.Screen.id,
                 name = key("settings-page-screen"),
-                value = readingScreenValue(settings),
+                value = readingScreenValue(settings, origin),
                 icon = SettingIcon.Smartphone,
                 words = "settings-words-screen",
                 target = SettingsTarget.Page(SettingsPage.Screen),
@@ -1779,16 +1799,15 @@ private fun highlightColorKey(color: HighlightColor): String = when (color) {
     HighlightColor.Green -> "reader-highlight-color-green"
 }
 
-private fun readingScreenValue(settings: PhoneSettings): SettingText {
-    val rotation = key(settings.rotation.nameKey())
-    return if (settings.keepScreenOn) {
-        SettingText.Combine(listOf(rotation, key("settings-screen-stays-on")))
-    } else {
-        rotation
-    }
+private fun readingScreenValue(settings: PhoneSettings, origin: SettingsOrigin): SettingText? {
+    val parts = listOfNotNull(
+        key(settings.rotation.nameKey()).takeIf { origin.rotates },
+        key("settings-screen-stays-on").takeIf { settings.keepScreenOn },
+    )
+    return if (parts.size > 1) SettingText.Combine(parts) else parts.firstOrNull()
 }
 
-private fun screenRows(settings: PhoneSettings): List<SettingRow> = listOf(
+private fun screenRows(settings: PhoneSettings, origin: SettingsOrigin): List<SettingRow> = listOfNotNull(
     SettingSwitch(
         id = SettingIds.KeepScreenOn,
         name = key("settings-keep-screen-on"),
@@ -1803,7 +1822,7 @@ private fun screenRows(settings: PhoneSettings): List<SettingRow> = listOf(
         },
         selected = settings.rotation.settingValue(),
         words = "settings-words-rotation",
-    ),
+    ).takeIf { origin.rotates },
 )
 
 private fun readingDirectionRows(origin: SettingsOrigin): List<SettingRow> = listOf(
@@ -1873,6 +1892,13 @@ private fun appearanceRows(settings: PhoneSettings, language: AppLanguageState):
             },
             selected = settings.appPalette.settingValue(),
             words = "settings-words-app-theme",
+        ),
+        SettingChoice(
+            id = SettingIds.Animations,
+            name = key("settings-animations"),
+            options = Animations.entries.map { SettingChoiceOption(it.settingValue(), key(it.nameKey())) },
+            selected = settings.animations.settingValue(),
+            words = "settings-words-animations",
         ),
         SettingPageRow(
             id = SettingsPage.Language.id,

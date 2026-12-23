@@ -31,14 +31,11 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -91,10 +88,13 @@ import app.versoreader.shared.core.SyncServer
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.design.AccessibilityAnnouncement
+import app.versoreader.shared.design.DropdownMenuItem
 import app.versoreader.shared.design.HighlightColorDots
+import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.design.PaperPreviewChoices
+import app.versoreader.shared.design.PressSurface
 import app.versoreader.shared.design.RowAction
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.TapZonePreviewChoices
@@ -681,7 +681,7 @@ private fun SelectRow(row: SettingSelect, strings: Strings, actions: SettingsAct
             modifier = Modifier.weight(1f),
         )
         Box {
-            Surface(
+            PressSurface(
                 onClick = { open = true },
                 shape = Layout.controlShape,
                 color = MaterialTheme.colorScheme.secondaryContainer,
@@ -773,7 +773,7 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
                 val cellWidth = (maxWidth - 12.dp * (columns - 1)) / columns.toFloat()
                 val sceneHeight = (cellWidth * 0.31f).coerceIn(90.dp, 156.dp)
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(top = Space.xs).selectableGroup(),
+                    modifier = Modifier.fillMaxWidth().padding(top = Space.xs, bottom = Space.s).selectableGroup(),
                     verticalArrangement = Arrangement.spacedBy(Space.m),
                 ) {
                     row.options.chunked(columns).forEach { rowOptions ->

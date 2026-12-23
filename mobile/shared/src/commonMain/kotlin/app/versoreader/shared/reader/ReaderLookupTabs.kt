@@ -14,10 +14,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -27,6 +25,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import app.versoreader.shared.design.Layout as Sizes
+import app.versoreader.shared.design.IconButton
+import app.versoreader.shared.design.PressIndication
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
@@ -114,7 +114,7 @@ private fun LookupTab(label: String, selected: Boolean, onClick: () -> Unit) {
                 .heightIn(min = Sizes.controlHeight)
                 .clip(Sizes.controlShape)
                 .background(if (selected) colors.primaryContainer else Color.Transparent)
-                .indication(source, ripple())
+                .indication(source, PressIndication)
                 .padding(horizontal = Space.s),
             contentAlignment = Alignment.Center,
         ) {

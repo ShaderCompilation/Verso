@@ -25,6 +25,7 @@ import app.versoreader.shared.core.FixedViewport
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderSession
 import app.versoreader.shared.core.SearchHitMark
+import app.versoreader.shared.design.FlingMotion
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
 import kotlin.time.TimeSource
@@ -32,6 +33,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Whether the book is a PDF or comic scrolling through its pages. */
 internal val ReaderLayout.continuous: Boolean
@@ -292,14 +294,16 @@ class ContinuousPlace internal constructor(private val listener: ContinuousPlace
         val mine = ++flight
         var before = Offset.Zero
         try {
-            AnimationState(Offset.VectorConverter, Offset.Zero, velocity).animateDecay(decay) {
-                val delta = value - before
-                before = value
-                if (flight != mine) return@animateDecay cancelAnimation()
-                val from = shown
-                move(delta.x, delta.y)
-                // At an edge there is nowhere to go on to.
-                if (delta != Offset.Zero && shown == from) cancelAnimation()
+            withContext(FlingMotion) {
+                AnimationState(Offset.VectorConverter, Offset.Zero, velocity).animateDecay(decay) {
+                    val delta = value - before
+                    before = value
+                    if (flight != mine) return@animateDecay cancelAnimation()
+                    val from = shown
+                    move(delta.x, delta.y)
+                    // At an edge there is nowhere to go on to.
+                    if (delta != Offset.Zero && shown == from) cancelAnimation()
+                }
             }
         } finally {
             if (flight == mine) release()

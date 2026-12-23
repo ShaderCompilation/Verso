@@ -11,13 +11,26 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.STANDARD_MS
+import app.versoreader.shared.core.Animations
 import app.versoreader.shared.pagerPageActive
+
+/** Whether movement is off: the app's own setting can only take it away, never bring back what [phone] turned off. */
+internal fun reducedMotion(animations: Animations?, phone: Boolean): Boolean = phone || animations == Animations.Off
+
+/** Whether a page turn slides: it needs motion as such and its own switch. */
+internal fun turnsSlide(reducedMotion: Boolean, pageAnimation: Boolean?): Boolean = !reducedMotion && pageAnimation != false
+
+/** Flings follow the finger, so they go on where a scale of 0 would put them at their end at once. */
+internal object FlingMotion : MotionDurationScale {
+    override val scaleFactor: Float get() = 1f
+}
 
 /**
  * A transition's duration in milliseconds; reduced motion makes it land at

@@ -22,15 +22,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -53,8 +50,11 @@ import app.versoreader.shared.core.BookLink
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.covers.BookCover
+import app.versoreader.shared.design.AlertDialog
+import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
+import app.versoreader.shared.design.TextButton
 import app.versoreader.shared.design.versoControlBounds
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoIcons as DesignIcons

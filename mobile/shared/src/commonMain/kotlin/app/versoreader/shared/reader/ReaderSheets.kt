@@ -33,16 +33,13 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.Button
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -50,7 +47,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -78,7 +74,10 @@ import androidx.compose.ui.unit.sp
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.SHORT_MS
 import app.versoreader.shared.STANDARD_MS
+import app.versoreader.shared.design.Button
+import app.versoreader.shared.design.DropdownMenuItem
 import app.versoreader.shared.design.HighlightColorDots
+import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
@@ -94,6 +93,7 @@ import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoIcons as DesignIcons
+import app.versoreader.shared.design.TextButton
 import app.versoreader.shared.design.VersoControlLabel
 import app.versoreader.shared.design.VersoRange
 import app.versoreader.shared.design.VersoRow

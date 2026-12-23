@@ -47,6 +47,9 @@ class SettingsPagesTest {
         val palette = appearance.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.AppTheme }
         assertEquals(AppearancePalette.entries.map { it.settingValue() }, palette.options.map { it.value })
         assertEquals(AppearancePalette.entries, palette.options.map { it.themeSample })
+        val animations = appearance.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.Animations }
+        assertEquals(listOf("follow_phone", "off"), animations.options.map { it.value })
+        assertEquals("follow_phone", animations.selected)
 
         for (theme in Theme.entries) assertEquals(theme, themeFromSettingValue(theme.settingValue()))
         for (palette in AppearancePalette.entries) {
@@ -259,6 +262,16 @@ class SettingsPagesTest {
         assertEquals(Rotation.Landscape, rotationFromSettingValue("landscape"))
         assertEquals(Rotation.FollowPhone, rotationFromSettingValue("follow_phone"))
         assertEquals(null, rotationFromSettingValue("sideways"))
+
+        // Where Android ignores the orientation, nothing offers or names it.
+        val fixed = SettingsOrigin(rotates = false)
+        val kept = settingsPage(SettingsPage.Screen, settings, origin = fixed).rows
+        assertEquals(listOf(SettingIds.KeepScreenOn), kept.map { it.id })
+        fun screenValue(keepOn: Boolean) = settingsPage(
+            SettingsPage.Reading, settings.copy(keepScreenOn = keepOn), origin = fixed,
+        ).rows.filterIsInstance<SettingPageRow>().single { it.id == SettingsPage.Screen.id }.value
+        assertEquals("settings-screen-stays-on", (screenValue(keepOn = true) as SettingText.Key).id)
+        assertEquals(null, screenValue(keepOn = false))
     }
 
     @Test

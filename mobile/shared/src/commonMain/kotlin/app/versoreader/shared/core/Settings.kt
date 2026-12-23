@@ -51,6 +51,9 @@ enum class CollectionPreviews { Mosaics, Stacks }
 /** The app interface's light or dark appearance. */
 enum class AppearanceMode { System, Light, Dark, Black }
 
+/** Whether the app's own movement follows the phone's animation setting. */
+enum class Animations { FollowPhone, Off }
+
 /** How the page is divided into tap zones. Book direction is separate. */
 enum class TapZone { Standard, Mirrored, Halves, SwipeOnly }
 
@@ -245,6 +248,8 @@ data class PhoneSettings(
     val themeDark: Theme,
     val appPalette: AppearancePalette,
     val appMode: AppearanceMode,
+    /** Turns the app's movement off, page turns included, or leaves it to the phone. */
+    val animations: Animations = Animations.FollowPhone,
     val language: String,
     /** Whether the first-launch screen was completed or skipped. */
     val firstLaunchDone: Boolean = false,

@@ -1,19 +1,19 @@
 package app.versoreader.shared
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -61,10 +61,15 @@ import app.versoreader.shared.core.notesJump
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
+import app.versoreader.shared.design.AlertDialog
 import app.versoreader.shared.design.InterfaceMode
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Palette
+import app.versoreader.shared.design.PressIndication
 import app.versoreader.shared.design.Space
+import app.versoreader.shared.design.TextButton
+import app.versoreader.shared.design.reducedMotion
+import app.versoreader.shared.design.rippleConfiguration
 import app.versoreader.shared.design.toAppearancePalette
 import app.versoreader.shared.design.toPalette
 import app.versoreader.shared.design.VersoNoticeHost
@@ -150,7 +155,7 @@ import app.versoreader.shared.stats.StatsViewModel
 import coil3.ImageLoader
 import kotlinx.coroutines.flow.first
 
-/** Whether system or debug reduced-motion mode is active. */
+/** Whether movement is off: by the Animations setting, the phone or the debug mode. */
 val LocalReducedMotion = staticCompositionLocalOf { false }
 
 /** The app's root screen: strings, error state and the navigation shell. */
@@ -166,7 +171,9 @@ fun App(
     readerDisplay: ReaderDisplay,
     battery: BatteryMonitor,
     mode: InterfaceMode? = null,
+    /** The phone's own choice; [onReducedMotion] hears what it comes to with the Animations setting. */
     reducedMotion: Boolean = false,
+    onReducedMotion: (Boolean) -> Unit = {},
     languagePlatform: LanguagePlatform = EnglishLanguagePlatform,
     appVersion: String = "",
     /** A layout direction to use instead of the app language's. */
@@ -176,6 +183,7 @@ fun App(
     val strings = core.strings.collectAsState().value
     val openError = core.openError.collectAsState().value
     val viewport = readerDisplay.viewport()
+    val rotates = readerDisplay.rotates()
     val coreKey = core.hashCode()
     val settingsViewModel: SettingsViewModel = viewModel(
         key = "settings:$coreKey",
@@ -196,6 +204,8 @@ fun App(
     // Settings that can't be read still leave a usable app with the default look.
     if (currentStrings == null || (openError == null && !language.ready)) return
     SideEffect(onReady)
+    val stillness = reducedMotion(phoneSettings?.animations, phone = reducedMotion)
+    SideEffect { onReducedMotion(stillness) }
     val palette = (phoneSettings?.appPalette ?: AppearancePalette.Modern).toPalette()
     val resolvedMode = mode ?: when (phoneSettings?.appMode ?: AppearanceMode.System) {
         AppearanceMode.System -> InterfaceMode.System
@@ -213,7 +223,9 @@ fun App(
         Surface(modifier = Modifier.fillMaxSize()) {
             CompositionLocalProvider(
                 LocalStrings provides currentStrings,
-                LocalReducedMotion provides reducedMotion,
+                LocalReducedMotion provides stillness,
+                LocalRippleConfiguration provides rippleConfiguration(stillness),
+                LocalIndication provides PressIndication,
                 LocalNewerPlaces provides newerPlaces,
                 LocalLayoutDirection provides direction,
             ) {
@@ -488,7 +500,9 @@ fun App(
                             }
                         }
                     }
-                    val readerActions = remember(readerViewModel, dictionariesViewModel, settingsViewModel, notesViewModel) {
+                    val readerActions = remember(
+                        readerViewModel, dictionariesViewModel, settingsViewModel, notesViewModel, rotates,
+                    ) {
                         // A held header or footer field opens Page layout with its row marked.
                         val openFieldLayout: (String) -> Unit = { row ->
                             val fixed = readerViewModel.state.value.layout?.fixed == true
@@ -549,6 +563,7 @@ fun App(
                             onFont = readerViewModel::setFont,
                             onLineSpacingStep = readerViewModel::stepLineSpacing,
                             onSideMarginStep = readerViewModel::stepSideMargin,
+                            onRotate = settingsViewModel::setRotation.takeIf { rotates },
                             onSearch = readerViewModel::openSearch,
                             onSearchClose = readerViewModel::closeSearch,
                             onSearchSubmit = readerViewModel::submitSearch,
@@ -1112,6 +1127,7 @@ fun App(
                                             automaticRtl = readerState.layout?.autoRtl
                                                 ?: settingsState.origin.automaticRtl,
                                             publisherFonts = readerState.layout?.publisherFonts == true,
+                                            rotates = rotates,
                                         )
                                         val settingsActions = remember(
                                             settingsViewModel, dictionariesViewModel, discoveryViewModel,

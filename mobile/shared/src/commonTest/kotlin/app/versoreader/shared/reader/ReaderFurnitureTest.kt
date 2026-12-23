@@ -1,6 +1,7 @@
 package app.versoreader.shared.reader
 
 import app.versoreader.shared.core.ReaderScreen
+import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.settings.MARGIN_RANGE_MM
 import app.versoreader.shared.settings.ProgressBarStyle
 import app.versoreader.shared.settings.ReaderBarField
@@ -49,6 +50,13 @@ class ReaderFurnitureTest {
             ReaderViewport(screen.copy(height = 1029)),
             window.insideContent(0, 156, 0, 0),
         )
+    }
+
+    @Test
+    fun theFirstRotationTapTurnsAwayFromWhatThePhoneShows() {
+        val upright = ReaderScreen(width = 1080, height = 2400, dpi = 480)
+        assertEquals(Rotation.Landscape, ReaderViewport(upright).otherRotation())
+        assertEquals(Rotation.Portrait, ReaderViewport(upright.copy(width = 2400, height = 1080)).otherRotation())
     }
 
     /** A 400 dp wide phone at 160 dpi, so that pixels are dp. */

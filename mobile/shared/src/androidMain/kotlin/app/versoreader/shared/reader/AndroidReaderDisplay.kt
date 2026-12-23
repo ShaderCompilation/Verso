@@ -43,6 +43,8 @@ import kotlinx.coroutines.delay
 private val LIGHT_SCRIM = Color.argb(0xe6, 0xff, 0xff, 0xff)
 private val DARK_SCRIM = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
 
+private const val LARGE_SCREEN_DP = 600
+
 /** The composition-side reader platform pieces; holds the activity it is shown in. */
 class AndroidReaderDisplay(private val activity: Activity) : ReaderDisplay {
     private var effectsOwner: Any? = null
@@ -205,6 +207,14 @@ class AndroidReaderDisplay(private val activity: Activity) : ReaderDisplay {
                 view.systemGestureExclusionRects = rects.map { Rect(it.left, it.top, it.right, it.bottom) }
             }
         }
+    }
+
+    @Composable
+    override fun rotates(): Boolean {
+        val smallestWidth = LocalConfiguration.current.smallestScreenWidthDp
+        if (activity.isInMultiWindowMode) return false
+        // From Android 16, apps that target it can't choose the orientation on a large screen.
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA || smallestWidth < LARGE_SCREEN_DP
     }
 
     @Composable

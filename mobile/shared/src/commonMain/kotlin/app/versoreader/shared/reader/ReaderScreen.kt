@@ -22,14 +22,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,15 +78,19 @@ import app.versoreader.shared.core.ReaderChrome
 import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReadingDirection
+import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.SelectionAdjust
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.design.AlertDialog
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
+import app.versoreader.shared.design.TextButton
 import app.versoreader.shared.design.dimAlpha
 import app.versoreader.shared.design.showAction
 import app.versoreader.shared.design.showUndo
+import app.versoreader.shared.design.turnsSlide
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.settings.readingTheme
@@ -157,6 +159,8 @@ data class ReaderActions(
     val onFont: (String) -> Unit,
     val onLineSpacingStep: (Int) -> Unit,
     val onSideMarginStep: (Int) -> Unit,
+    /** Null where Android ignores the reader's orientation. */
+    val onRotate: ((Rotation) -> Unit)? = null,
     val onSearch: () -> Unit,
     val onSearchClose: () -> Unit,
     val onSearchSubmit: (String) -> Unit,
@@ -314,7 +318,7 @@ private fun ReaderScreenBody(
     val showBookmarkMark = !state.barsVisible && bookmarked
     val slide = state.slide
     val reducedMotion = LocalReducedMotion.current
-    val animateTurns = !reducedMotion && state.settings?.pageAnimation != false
+    val animateTurns = turnsSlide(reducedMotion, state.settings?.pageAnimation)
     val controlsVisible = state.barsVisible && state.sheet == null && state.search == null
     // The reading brightness, with a drag's value shown before it is saved.
     var dragBrightness by remember { mutableStateOf<Int?>(null) }

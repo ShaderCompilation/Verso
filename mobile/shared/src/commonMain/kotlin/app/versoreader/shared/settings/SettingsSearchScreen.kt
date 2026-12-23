@@ -26,9 +26,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -67,7 +65,9 @@ import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.design.AccessibilityAnnouncement
+import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.PressSurface
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoRow
@@ -83,7 +83,7 @@ import app.versoreader.shared.i18n.tr
 @Composable
 internal fun SettingsSearchOpener(modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(
+    PressSurface(
         onClick = onClick,
         modifier = modifier.fillMaxWidth().heightIn(min = Layout.controlHeight).semantics { role = Role.Button },
         shape = Layout.controlShape,

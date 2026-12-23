@@ -35,7 +35,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -77,7 +76,10 @@ import androidx.compose.ui.unit.sp
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.SHORT_MS
 import app.versoreader.shared.STANDARD_MS
+import app.versoreader.shared.core.Rotation
+import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.PressSurface
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.i18n.LocalStrings
@@ -322,6 +324,17 @@ internal fun ReaderBars(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    actions.onRotate?.let { onRotate ->
+                        val next = viewport.otherRotation()
+                        IconButton(onClick = { onRotate(next) }, modifier = Modifier.size(Layout.touchTarget)) {
+                            Icon(
+                                VersoIcons.Rotate,
+                                contentDescription = tr(
+                                    if (next == Rotation.Portrait) "reader-rotate-portrait" else "reader-rotate-landscape",
+                                ),
+                            )
+                        }
+                    }
                     IconButton(onClick = actions.onSearch, modifier = Modifier.size(Layout.touchTarget)) {
                         Icon(VersoIcons.Search, contentDescription = tr("reader-search"))
                     }
@@ -475,7 +488,7 @@ internal fun ReaderBars(
                                 Icon(VersoIcons.List, contentDescription = tr("reader-contents"))
                             }
                             if (layout?.fixed == true) {
-                                Surface(
+                                PressSurface(
                                     onClick = actions.onView,
                                     modifier = Modifier.heightIn(min = Layout.controlHeight),
                                     shape = Layout.controlShape,
@@ -503,7 +516,7 @@ internal fun ReaderBars(
                                     }
                                 }
                             } else {
-                                Surface(
+                                PressSurface(
                                     onClick = actions.onSettings,
                                     modifier = Modifier.heightIn(min = Layout.controlHeight),
                                     shape = Layout.controlShape,

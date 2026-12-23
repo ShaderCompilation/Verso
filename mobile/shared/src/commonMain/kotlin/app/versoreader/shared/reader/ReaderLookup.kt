@@ -24,11 +24,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -78,6 +76,8 @@ import app.versoreader.shared.core.LookupGroup
 import app.versoreader.shared.core.LookupResult
 import app.versoreader.shared.core.LookupSet
 import app.versoreader.shared.core.LookupState
+import app.versoreader.shared.design.IconButton
+import app.versoreader.shared.design.TextButton
 import app.versoreader.shared.design.VersoFilterChip
 import app.versoreader.shared.design.Layout as Sizes
 import app.versoreader.shared.design.Space

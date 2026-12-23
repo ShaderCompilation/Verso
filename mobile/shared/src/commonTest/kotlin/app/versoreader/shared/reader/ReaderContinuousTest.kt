@@ -2,6 +2,7 @@ package app.versoreader.shared.reader
 
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.runtime.MonotonicFrameClock
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.FixedArea
@@ -206,8 +207,12 @@ class ReaderContinuousTest {
         advanceUntilIdle()
         val place = viewModel.fixedPlace
         fun shown() = place.shown?.let { Triple(1L, it.page, it.panY) }
+        // With animations off, a fling still goes on instead of jumping to its end.
+        val noMotion = object : MotionDurationScale {
+            override val scaleFactor = 0f
+        }
         fun fling(velocity: Float = 5000f) =
-            launch(frames(viewModel)) { place.fling(Offset(0f, velocity), exponentialDecay()) }
+            launch(frames(viewModel) + noMotion) { place.fling(Offset(0f, velocity), exponentialDecay()) }
 
         assertFalse(place.grab())
         place.drag(0f, 100f, 80f)

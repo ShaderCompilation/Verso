@@ -35,11 +35,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -75,8 +73,11 @@ import app.versoreader.shared.core.NextBookKind
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.design.AccessibilityAnnouncement
+import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.PressSurface
 import app.versoreader.shared.design.Space
+import app.versoreader.shared.design.TextButton
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoScene
@@ -302,7 +303,7 @@ private fun FinishBook(
                     Icon(VersoIcons.Back, tr("reader-back"), tint = colors.deep)
                 }
                 Spacer(Modifier.weight(1f))
-                Surface(
+                PressSurface(
                     onClick = actions.onUndo,
                     modifier = Modifier.heightIn(min = Layout.controlHeight).semantics { role = Role.Button },
                     shape = Layout.controlShape, color = Color.White, contentColor = colors.deep,

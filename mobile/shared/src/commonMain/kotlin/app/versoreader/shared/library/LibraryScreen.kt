@@ -44,13 +44,11 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -95,6 +93,8 @@ import app.versoreader.shared.LibrarySwipeHandover
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.PagerCoordinator
 import app.versoreader.shared.STANDARD_MS
+import app.versoreader.shared.design.Button
+import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.isPagerIndexActive
 import app.versoreader.shared.librarySwipeHandoverConnection
 import app.versoreader.shared.pagerPageActive

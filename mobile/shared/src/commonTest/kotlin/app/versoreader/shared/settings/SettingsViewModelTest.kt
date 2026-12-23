@@ -3,6 +3,7 @@ package app.versoreader.shared.settings
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.Destination
 import app.versoreader.shared.Tab
+import app.versoreader.shared.core.Animations
 import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.BarItem
 import app.versoreader.shared.core.AppearancePalette
@@ -624,7 +625,9 @@ class SettingsViewModelTest {
 
         settings.onChoice(SettingIds.AppTheme, "warm")
         settings.onChoice(SettingIds.AppMode, "black")
+        settings.onChoice(SettingIds.Animations, "off")
         advanceUntilIdle()
+        assertEquals(Animations.Off, core.settings.phoneSettings.animations)
         assertEquals(AppearancePalette.Warm, core.settings.phoneSettings.appPalette)
         assertEquals(AppearanceMode.Black, core.settings.phoneSettings.appMode)
         assertEquals(Theme.Light, core.settings.phoneSettings.theme, "the app's theme leaves reading paper alone")

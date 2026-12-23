@@ -6,11 +6,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.stateDescription
 import app.versoreader.shared.design.VersoIcons as DesignIcons
+import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Space
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -20,11 +20,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +50,9 @@ import app.versoreader.shared.core.TranslationFallback
 import app.versoreader.shared.core.TranslationProvider
 import app.versoreader.shared.core.TranslationResult
 import app.versoreader.shared.design.Layout as Sizes
+import app.versoreader.shared.design.Button
+import app.versoreader.shared.design.FilledTonalButton
+import app.versoreader.shared.design.TextButton
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoControlLabel
 import app.versoreader.shared.design.readingFont

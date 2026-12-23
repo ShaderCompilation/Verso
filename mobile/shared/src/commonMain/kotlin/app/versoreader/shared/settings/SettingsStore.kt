@@ -1,5 +1,6 @@
 package app.versoreader.shared.settings
 
+import app.versoreader.shared.core.Animations
 import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BookFont
@@ -120,6 +121,8 @@ internal fun PhoneSettings.withReadingTheme(theme: Theme, appDark: Boolean) =
 internal fun PhoneSettings.withAppPalette(palette: AppearancePalette) = copy(appPalette = palette)
 
 internal fun PhoneSettings.withAppMode(mode: AppearanceMode) = copy(appMode = mode)
+
+internal fun PhoneSettings.withAnimations(animations: Animations) = copy(animations = animations)
 
 internal fun PhoneSettings.withLanguage(language: String) = copy(language = language)
 

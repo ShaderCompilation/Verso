@@ -1,5 +1,6 @@
 package app.versoreader.shared.core
 
+import uniffi.verso_mobile.Animations as RustAnimations
 import uniffi.verso_mobile.AppearanceMode as RustAppearanceMode
 import uniffi.verso_mobile.AppearancePalette as RustAppearancePalette
 import uniffi.verso_mobile.BarItem as RustBarItem
@@ -36,6 +37,7 @@ internal fun RustPhoneSettings.toModel() = PhoneSettings(
     themeDark = themeDark.toModel(),
     appPalette = appPalette.toModel(),
     appMode = appMode.toModel(),
+    animations = animations.toModel(),
     language = language,
     firstLaunchDone = firstLaunchDone,
     firstLaunchStep = firstLaunchStep?.toModel(),
@@ -70,6 +72,7 @@ internal fun PhoneSettings.toRust() = RustPhoneSettings(
     themeDark = themeDark.toRust(),
     appPalette = appPalette.toRust(),
     appMode = appMode.toRust(),
+    animations = animations.toRust(),
     language = language,
     firstLaunchDone = firstLaunchDone,
     firstLaunchStep = firstLaunchStep?.toRust(),
@@ -403,6 +406,16 @@ private fun AppearanceMode.toRust(): RustAppearanceMode = when (this) {
     AppearanceMode.Light -> RustAppearanceMode.LIGHT
     AppearanceMode.Dark -> RustAppearanceMode.DARK
     AppearanceMode.Black -> RustAppearanceMode.BLACK
+}
+
+private fun RustAnimations.toModel(): Animations = when (this) {
+    RustAnimations.FOLLOW_PHONE -> Animations.FollowPhone
+    RustAnimations.OFF -> Animations.Off
+}
+
+private fun Animations.toRust(): RustAnimations = when (this) {
+    Animations.FollowPhone -> RustAnimations.FOLLOW_PHONE
+    Animations.Off -> RustAnimations.OFF
 }
 
 private fun RustTapZone.toModel(): TapZone = when (this) {

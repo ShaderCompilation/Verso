@@ -8,8 +8,8 @@ use verso_core::page_layout::ProgressLine;
 use verso_core::stats::goal::GoalKind;
 
 use crate::settings::{
-    AppearanceMode, AppearancePalette, CollectionPreviews, FirstLaunchStep, PageNumberSource, ProgressScope, Rotation,
-    SavedSettings, SettingsFile, TapZone, Theme,
+    Animations, AppearanceMode, AppearancePalette, CollectionPreviews, FirstLaunchStep, PageNumberSource,
+    ProgressScope, Rotation, SavedSettings, SettingsFile, TapZone, Theme,
 };
 
 fn phone_test_paths(root: &std::path::Path) -> Arc<CorePaths> {
@@ -249,6 +249,7 @@ fn old_settings_files_keep_their_values_and_gain_defaulted_appearance() {
     assert_eq!(loaded.progress_sync.username, "alice");
     assert_eq!(loaded.app_palette, AppearancePalette::Modern);
     assert_eq!(loaded.app_mode, AppearanceMode::System);
+    assert_eq!(loaded.animations, Animations::FollowPhone, "older files follow the phone's animation setting");
     assert!(!loaded.first_launch_done, "a file from before this key leaves the choice to the library check");
     assert_eq!(loaded.first_launch_step, None, "an existing install never gets the first-launch pages");
     assert!(loaded.show_reading_stats, "older files show the Home statistics card");
@@ -295,6 +296,7 @@ fn appearance_settings_round_trip_and_language_choices_normalize() {
         .update(|file| {
             file.app_palette = AppearancePalette::Warm;
             file.app_mode = AppearanceMode::Black;
+            file.animations = Animations::Off;
             file.language = "PHONE".into();
             file.first_launch_done = true;
         })
@@ -309,6 +311,7 @@ fn appearance_settings_round_trip_and_language_choices_normalize() {
         serde_json::from_slice(&std::fs::read(paths.data.join("settings.json")).unwrap()).unwrap();
     assert_eq!(raw["app_palette"], "warm");
     assert_eq!(raw["app_mode"], "black");
+    assert_eq!(raw["animations"], "off");
     assert_eq!(raw["language"], "phone");
     assert_eq!(raw["theme"], "light");
     assert_eq!(raw["theme_dark"], "dark");
@@ -467,12 +470,14 @@ fn invalid_appearance_field_resets_only_that_field() {
     let path = paths.data.join("settings.json");
     std::fs::write(
         &path,
-        r#"{"app_palette":"warm","app_mode":"sepia","theme":"sepia","language":"phone","future_key":9}"#,
+        r#"{"app_palette":"warm","app_mode":"sepia","animations":"off","theme":"sepia","language":"phone","future_key":9}"#,
     )
     .unwrap();
     let loaded = SavedSettings::load(paths).get();
     assert_eq!(loaded.app_palette, AppearancePalette::Warm);
     assert_eq!(loaded.app_mode, AppearanceMode::System, "invalid app mode resets to its default");
+    assert_eq!(loaded.animations, Animations::Off, "read by itself, and not kept as an unknown key");
+    assert!(!loaded.extra.contains_key("animations"));
     assert_eq!(loaded.theme, Theme::Sepia, "reading paper is untouched");
     assert_eq!(loaded.theme_dark, Theme::Sepia, "existing reading paper still migrates alongside an invalid app mode");
     assert_eq!(loaded.language, "phone");
@@ -747,6 +752,7 @@ fn a_reading_reset_restores_the_fresh_defaults_and_undo_keeps_later_changes() {
             // Not covered by a reading reset.
             file.app_palette = AppearancePalette::Warm;
             file.app_mode = AppearanceMode::Dark;
+            file.animations = Animations::Off;
             file.language = "en".into();
             file.show_reading_stats = false;
             file.collection_previews = CollectionPreviews::Stacks;
@@ -791,6 +797,7 @@ fn a_reading_reset_restores_the_fresh_defaults_and_undo_keeps_later_changes() {
     // Everything a reset doesn't cover keeps its value.
     assert_eq!(after.app_palette, AppearancePalette::Warm);
     assert_eq!(after.app_mode, AppearanceMode::Dark);
+    assert_eq!(after.animations, Animations::Off);
     assert_eq!(after.language, before.language);
     assert!(!after.show_reading_stats);
     assert_eq!(after.collection_previews, CollectionPreviews::Stacks);

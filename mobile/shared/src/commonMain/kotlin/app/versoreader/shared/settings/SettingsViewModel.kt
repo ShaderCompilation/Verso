@@ -3,6 +3,7 @@ package app.versoreader.shared.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.AppLanguageState
+import app.versoreader.shared.core.Animations
 import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BookFont
@@ -295,6 +296,8 @@ class SettingsViewModel(
 
     fun setAppMode(mode: AppearanceMode) = edit { it.withAppMode(mode) }
 
+    fun setAnimations(animations: Animations) = edit { it.withAnimations(animations) }
+
     fun setFont(font: String) = edit { it.withFont(font) }
 
     fun setFontSize(sizePt: Float) = edit { it.withFontSize(sizePt) }
@@ -363,6 +366,7 @@ class SettingsViewModel(
             SettingIds.PaperDark -> themeFromSettingValue(value)?.let(::setThemeDark)
             SettingIds.AppTheme -> appPaletteFromSettingValue(value)?.let(::setAppPalette)
             SettingIds.AppMode -> appModeFromSettingValue(value)?.let(::setAppMode)
+            SettingIds.Animations -> animationsFromSettingValue(value)?.let(::setAnimations)
             SettingIds.AppLanguage -> setAppLanguage(value)
             SettingIds.CollectionPreviews -> collectionPreviewsFromSettingValue(value)?.let(::setCollectionPreviews)
             SettingIds.TapZones -> tapZoneFromSettingValue(value)?.let(::setTapZones)

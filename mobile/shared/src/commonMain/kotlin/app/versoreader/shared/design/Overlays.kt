@@ -7,11 +7,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material3.AlertDialog as MaterialAlertDialog
 
 /**
  * Leave the close button reachable while the body scrolls above the keyboard. A [footer] stays in
@@ -63,6 +66,36 @@ fun VersoSheet(
             }
         }
     }
+}
+
+/**
+ * Takes away the entry and exit that Android itself gives the dialog window around it when motion is
+ * reduced. Call it inside the dialog; Material's sheets and menus have none.
+ */
+@Composable
+internal expect fun DialogMotion()
+
+/** Material's alert dialog with [DialogMotion]. */
+@Composable
+internal fun AlertDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissButton: @Composable (() -> Unit)? = null,
+    title: @Composable (() -> Unit)? = null,
+    text: @Composable (() -> Unit)? = null,
+    containerColor: Color = AlertDialogDefaults.containerColor,
+    properties: DialogProperties = DialogProperties(),
+) {
+    MaterialAlertDialog(
+        onDismissRequest = onDismissRequest,
+        confirmButton = {
+            DialogMotion()
+            confirmButton()
+        },
+        modifier = modifier, dismissButton = dismissButton, title = title, text = text,
+        containerColor = containerColor, properties = properties,
+    )
 }
 
 @Composable

@@ -203,11 +203,11 @@ fun Modifier.versoControlFill(color: Color, shape: Shape = Layout.controlShape):
 
 /**
  * For a control that draws its own fill, or none, and isn't a [VersoChip]: clips the fill and the
- * press ripple to [shape], [Layout.controlInset] inside the touch area. Put it after the click,
+ * press to [shape], [Layout.controlInset] inside the touch area. Put it after the click,
  * which takes [source] with no indication of its own, on a control at least [Layout.touchTarget] high.
  */
 fun Modifier.versoControlBounds(source: InteractionSource, shape: Shape = Layout.controlShape): Modifier =
-    padding(vertical = Layout.controlInset).clip(shape).indication(source, ripple())
+    padding(vertical = Layout.controlInset).clip(shape).indication(source, PressIndication)
 
 @Composable
 fun VersoButton(
@@ -266,7 +266,7 @@ private fun InsetSelectable(
 ) {
     // The padding below keeps the room that Material's own minimum size would.
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-        Surface(
+        PressSurface(
             selected = selected,
             onClick = onClick,
             modifier = modifier.then(controlTarget).padding(vertical = inset).semantics { role = Role.RadioButton },

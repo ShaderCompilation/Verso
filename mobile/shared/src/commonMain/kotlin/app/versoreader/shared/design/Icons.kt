@@ -13,6 +13,13 @@ object VersoIcons {
     // The arrows that lead back point the other way in a right-to-left interface.
     val Back = icon("Back", listOf("M19 12H5m7 7-7-7 7-7"), autoMirror = true)
     val Next = outline("Next", "m9 18 6-6-6-6")
+    /** A tilted phone between two arrows; Lucide's rotating square looks too much like Share. */
+    val Rotate = outline(
+        "RotateScreen",
+        "M8.6 5.5 5.5 8.6a1.4 1.4 0 0 0 0 2l7.9 7.9a1.4 1.4 0 0 0 2 0l3.1-3.1a1.4 1.4 0 0 0 0-2l-7.9-7.9a1.4 1.4 0 0 0-2 0z",
+        "M15 2.5a9.7 9.7 0 0 1 6.5 6.5", "m17.8 1.2-2.8 1.3 1.3 2.8",
+        "M9 21.5a9.7 9.7 0 0 1-6.5-6.5", "m6.2 22.8 2.8-1.3-1.3-2.8",
+    )
     val Search = outline("Search", "m21 21-4.34-4.34", "M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0")
     val Close = outline("Close", "M6 6l12 12M6 18 18 6")
     val Chart = outline("Chart", "M3 3v16a2 2 0 0 0 2 2h16M8 17v-3m5 3V5m5 12V9")

@@ -79,6 +79,10 @@ data class ReaderViewport(
     )
 }
 
+/** What the reader's rotation button switches to: the way the screen isn't turned now. */
+internal fun ReaderViewport.otherRotation(): Rotation =
+    if (screen.width > screen.height) Rotation.Portrait else Rotation.Landscape
+
 /** A screen rectangle in pixels that should not start the system edge back gesture. */
 data class ReaderGestureRect(val left: Int, val top: Int, val right: Int, val bottom: Int)
 
@@ -99,6 +103,10 @@ interface ReaderDisplay {
     /** Keeps the system edge back gesture out of small touch targets, such as selection handles. */
     @Composable
     fun excludeSystemGestures(rects: List<ReaderGestureRect>) {}
+
+    /** Whether Android turns the screen when [readingEffects] asks for a rotation. */
+    @Composable
+    fun rotates(): Boolean = true
 
     /**
      * Applies the reader's screen and button behaviour while [active]: rotation,
