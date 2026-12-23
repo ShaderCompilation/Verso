@@ -116,22 +116,6 @@ internal fun sceneColors(palette: AppearancePalette, tone: HomeTone = HomeTone.S
         sea = Color(0xFFB7603C),
         deep = Color(0xFF6F3226),
     )
-    AppearancePalette.Solarized -> SceneColors(
-        sky = Color(0xFFEEE8D5),
-        sun = Color(0xFFFDF6E3),
-        far = Color(0xFF93A1A1),
-        mid = Color(0xFF2AA198),
-        sea = Color(0xFF268BD2),
-        deep = Color(0xFF073642),
-    )
-    AppearancePalette.Gruvbox -> SceneColors(
-        sky = Color(0xFFFBF1C7),
-        sun = Color(0xFFFABD2F),
-        far = Color(0xFF8EC07C),
-        mid = Color(0xFF458588),
-        sea = Color(0xFF076678),
-        deep = Color(0xFF282828),
-    )
     AppearancePalette.Nord -> SceneColors(
         sky = Color(0xFFECEFF4),
         sun = Color(0xFFEBCB8B),
@@ -147,14 +131,6 @@ internal fun sceneColors(palette: AppearancePalette, tone: HomeTone = HomeTone.S
         mid = Color(0xFFBD93F9),
         sea = Color(0xFF644AC9),
         deep = Color(0xFF282A36),
-    )
-    AppearancePalette.Catppuccin -> SceneColors(
-        sky = Color(0xFFEFF1F5),
-        sun = Color(0xFFF9E2AF),
-        far = Color(0xFFF5C2E7),
-        mid = Color(0xFFCBA6F7),
-        sea = Color(0xFF89B4FA),
-        deep = Color(0xFF1E1E2E),
     )
     AppearancePalette.GitHub -> SceneColors(
         sky = Color(0xFFDDF4FF),

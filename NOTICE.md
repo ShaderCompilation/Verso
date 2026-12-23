@@ -74,11 +74,8 @@ texts are in `mobile/androidApp/src/main/assets/licenses/`.
 
 | Palette | Source | License |
 | --- | --- | --- |
-| Solarized | https://github.com/altercation/solarized | MIT |
-| Gruvbox | https://github.com/morhetz/gruvbox | MIT |
 | Nord | https://github.com/nordtheme/nord | MIT |
 | Dracula | https://github.com/dracula/dracula-theme | MIT |
-| Catppuccin | https://github.com/catppuccin/catppuccin | MIT |
 | GitHub | https://github.com/primer/github-vscode-theme (colors from `@primer/primitives`) | MIT |
 | Tokyo Night | https://github.com/tokyo-night/tokyo-night-vscode-theme | MIT |
 

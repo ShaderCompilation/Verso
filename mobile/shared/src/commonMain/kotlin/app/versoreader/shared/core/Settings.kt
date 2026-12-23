@@ -32,16 +32,10 @@ enum class Theme {
     Sepia,
     Dark,
     Black,
-    SolarizedLight,
-    SolarizedDark,
-    GruvboxLight,
-    GruvboxDark,
     NordLight,
     Nord,
     DraculaAlucard,
     Dracula,
-    CatppuccinLatte,
-    CatppuccinMocha,
     GitHubLight,
     GitHubDark,
     TokyoNightLight,
@@ -49,7 +43,7 @@ enum class Theme {
 }
 
 /** The app interface's colour palette. */
-enum class AppearancePalette { Modern, Warm, Solarized, Gruvbox, Nord, Dracula, Catppuccin, GitHub, TokyoNight }
+enum class AppearancePalette { Modern, Warm, Nord, Dracula, GitHub, TokyoNight }
 
 /** How group previews draw their sample covers. */
 enum class CollectionPreviews { Mosaics, Stacks }

@@ -228,7 +228,7 @@ class SettingsSearchTest {
             "settings-language-unsupported" to "Verso isn’t available in { \$name }. Using English.",
             "settings-language-note" to "Changes Verso’s menus and messages.",
             "settings-words-appearance" to "interface, colors, appearance, theme, dark, night, language",
-            "settings-words-theme" to "style, colors, look, modern, warm",
+            "settings-words-app-theme" to "style, colors, look, modern, warm",
             "settings-words-mode" to "night, day, oled, dark mode, light, dark, black, follow system",
             "settings-words-language" to "interface, menus, phone, translation, english, spanish, russian",
             "settings-help-about" to "Help and About",

@@ -500,16 +500,10 @@ internal fun Theme.settingValue(): String = when (this) {
     Theme.Sepia -> "sepia"
     Theme.Dark -> "dark"
     Theme.Black -> "black"
-    Theme.SolarizedLight -> "solarized_light"
-    Theme.SolarizedDark -> "solarized_dark"
-    Theme.GruvboxLight -> "gruvbox_light"
-    Theme.GruvboxDark -> "gruvbox_dark"
     Theme.NordLight -> "nord_light"
     Theme.Nord -> "nord"
     Theme.DraculaAlucard -> "dracula_alucard"
     Theme.Dracula -> "dracula"
-    Theme.CatppuccinLatte -> "catppuccin_latte"
-    Theme.CatppuccinMocha -> "catppuccin_mocha"
     Theme.GitHubLight -> "github_light"
     Theme.GitHubDark -> "github_dark"
     Theme.TokyoNightLight -> "tokyo_night_light"
@@ -521,16 +515,10 @@ internal fun themeFromSettingValue(value: String): Theme? = when (value) {
     "sepia" -> Theme.Sepia
     "dark" -> Theme.Dark
     "black" -> Theme.Black
-    "solarized_light" -> Theme.SolarizedLight
-    "solarized_dark" -> Theme.SolarizedDark
-    "gruvbox_light" -> Theme.GruvboxLight
-    "gruvbox_dark" -> Theme.GruvboxDark
     "nord_light" -> Theme.NordLight
     "nord" -> Theme.Nord
     "dracula_alucard" -> Theme.DraculaAlucard
     "dracula" -> Theme.Dracula
-    "catppuccin_latte" -> Theme.CatppuccinLatte
-    "catppuccin_mocha" -> Theme.CatppuccinMocha
     "github_light" -> Theme.GitHubLight
     "github_dark" -> Theme.GitHubDark
     "tokyo_night_light" -> Theme.TokyoNightLight
@@ -541,11 +529,8 @@ internal fun themeFromSettingValue(value: String): Theme? = when (value) {
 internal fun AppearancePalette.settingValue(): String = when (this) {
     AppearancePalette.Modern -> "modern"
     AppearancePalette.Warm -> "warm"
-    AppearancePalette.Solarized -> "solarized"
-    AppearancePalette.Gruvbox -> "gruvbox"
     AppearancePalette.Nord -> "nord"
     AppearancePalette.Dracula -> "dracula"
-    AppearancePalette.Catppuccin -> "catppuccin"
     AppearancePalette.GitHub -> "github"
     AppearancePalette.TokyoNight -> "tokyo_night"
 }
@@ -553,11 +538,8 @@ internal fun AppearancePalette.settingValue(): String = when (this) {
 internal fun appPaletteFromSettingValue(value: String): AppearancePalette? = when (value) {
     "modern" -> AppearancePalette.Modern
     "warm" -> AppearancePalette.Warm
-    "solarized" -> AppearancePalette.Solarized
-    "gruvbox" -> AppearancePalette.Gruvbox
     "nord" -> AppearancePalette.Nord
     "dracula" -> AppearancePalette.Dracula
-    "catppuccin" -> AppearancePalette.Catppuccin
     "github" -> AppearancePalette.GitHub
     "tokyo_night" -> AppearancePalette.TokyoNight
     else -> null
@@ -592,11 +574,8 @@ internal fun collectionPreviewsFromSettingValue(value: String): CollectionPrevie
 private fun AppearancePalette.nameKey(): String = when (this) {
     AppearancePalette.Modern -> "settings-theme-modern"
     AppearancePalette.Warm -> "settings-theme-warm"
-    AppearancePalette.Solarized -> "settings-theme-solarized"
-    AppearancePalette.Gruvbox -> "settings-theme-gruvbox"
     AppearancePalette.Nord -> "settings-theme-nord"
     AppearancePalette.Dracula -> "settings-theme-dracula"
-    AppearancePalette.Catppuccin -> "settings-theme-catppuccin"
     AppearancePalette.GitHub -> "settings-theme-github"
     AppearancePalette.TokyoNight -> "settings-theme-tokyo-night"
 }
@@ -606,16 +585,10 @@ internal fun Theme.nameKey(): String = when (this) {
     Theme.Sepia -> "reader-theme-sepia"
     Theme.Dark -> "reader-theme-dark"
     Theme.Black -> "reader-theme-black"
-    Theme.SolarizedLight -> "reader-theme-solarized-light"
-    Theme.SolarizedDark -> "reader-theme-solarized-dark"
-    Theme.GruvboxLight -> "reader-theme-gruvbox-light"
-    Theme.GruvboxDark -> "reader-theme-gruvbox-dark"
     Theme.NordLight -> "reader-theme-nord-light"
     Theme.Nord -> "reader-theme-nord"
     Theme.DraculaAlucard -> "reader-theme-dracula-alucard"
     Theme.Dracula -> "reader-theme-dracula"
-    Theme.CatppuccinLatte -> "reader-theme-catppuccin-latte"
-    Theme.CatppuccinMocha -> "reader-theme-catppuccin-mocha"
     Theme.GitHubLight -> "reader-theme-github-light"
     Theme.GitHubDark -> "reader-theme-github-dark"
     Theme.TokyoNightLight -> "reader-theme-tokyo-night-light"
@@ -1894,7 +1867,7 @@ private fun appearanceRows(settings: PhoneSettings, language: AppLanguageState):
                 SettingChoiceOption(it.settingValue(), key(it.nameKey()), themeSample = it)
             },
             selected = settings.appPalette.settingValue(),
-            words = "settings-words-theme",
+            words = "settings-words-app-theme",
         ),
         SettingChoice(
             id = SettingIds.AppMode,
@@ -1939,7 +1912,7 @@ private fun readingThemeRows(settings: PhoneSettings, origin: SettingsOrigin): L
             name = key("settings-app-theme"),
             value = SettingText.Combine(listOf(key(settings.appPalette.nameKey()), key(settings.appMode.nameKey()))),
             icon = SettingIcon.Palette,
-            words = "settings-words-theme",
+            words = "settings-words-app-theme",
             target = SettingsTarget.Page(SettingsPage.Appearance),
             shortcut = true,
         ),
@@ -2040,7 +2013,7 @@ private fun licenseRows(): List<SettingRow> = listOf(
     sourceLink(),
     SettingParagraph("license-fonts", key("settings-license-fonts")),
     SettingParagraph("license-icons", key("settings-license-icons")),
-    SettingParagraph("license-themes", key("settings-license-palettes")),
+    SettingParagraph("license-themes", key("settings-license-color-themes")),
     SettingParagraph("license-engines", key("settings-license-engines")),
     SettingParagraph("license-libraries", key("settings-license-libraries")),
     SettingParagraph("license-data", key("settings-license-data")),
@@ -2052,7 +2025,7 @@ private fun creditsRows(): List<SettingRow> = listOf(
     SettingParagraph("credits-fonts", key("settings-credits-fonts")),
     SettingParagraph("credits-icons", key("settings-credits-icons")),
     SettingParagraph("credits-wordforms", key("settings-credits-wordforms")),
-    SettingParagraph("credits-themes", key("settings-credits-palettes")),
+    SettingParagraph("credits-themes", key("settings-credits-color-themes")),
     SettingParagraph("credits-source", key("settings-credits-source")),
     sourceLink(),
 )

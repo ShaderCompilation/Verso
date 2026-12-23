@@ -338,16 +338,10 @@ private fun RustTheme.toModel(): Theme = when (this) {
     RustTheme.SEPIA -> Theme.Sepia
     RustTheme.DARK -> Theme.Dark
     RustTheme.BLACK -> Theme.Black
-    RustTheme.SOLARIZED_LIGHT -> Theme.SolarizedLight
-    RustTheme.SOLARIZED_DARK -> Theme.SolarizedDark
-    RustTheme.GRUVBOX_LIGHT -> Theme.GruvboxLight
-    RustTheme.GRUVBOX_DARK -> Theme.GruvboxDark
     RustTheme.NORD_LIGHT -> Theme.NordLight
     RustTheme.NORD -> Theme.Nord
     RustTheme.DRACULA_ALUCARD -> Theme.DraculaAlucard
     RustTheme.DRACULA -> Theme.Dracula
-    RustTheme.CATPPUCCIN_LATTE -> Theme.CatppuccinLatte
-    RustTheme.CATPPUCCIN_MOCHA -> Theme.CatppuccinMocha
     RustTheme.GITHUB_LIGHT -> Theme.GitHubLight
     RustTheme.GITHUB_DARK -> Theme.GitHubDark
     RustTheme.TOKYO_NIGHT_LIGHT -> Theme.TokyoNightLight
@@ -359,16 +353,10 @@ private fun Theme.toRust(): RustTheme = when (this) {
     Theme.Sepia -> RustTheme.SEPIA
     Theme.Dark -> RustTheme.DARK
     Theme.Black -> RustTheme.BLACK
-    Theme.SolarizedLight -> RustTheme.SOLARIZED_LIGHT
-    Theme.SolarizedDark -> RustTheme.SOLARIZED_DARK
-    Theme.GruvboxLight -> RustTheme.GRUVBOX_LIGHT
-    Theme.GruvboxDark -> RustTheme.GRUVBOX_DARK
     Theme.NordLight -> RustTheme.NORD_LIGHT
     Theme.Nord -> RustTheme.NORD
     Theme.DraculaAlucard -> RustTheme.DRACULA_ALUCARD
     Theme.Dracula -> RustTheme.DRACULA
-    Theme.CatppuccinLatte -> RustTheme.CATPPUCCIN_LATTE
-    Theme.CatppuccinMocha -> RustTheme.CATPPUCCIN_MOCHA
     Theme.GitHubLight -> RustTheme.GITHUB_LIGHT
     Theme.GitHubDark -> RustTheme.GITHUB_DARK
     Theme.TokyoNightLight -> RustTheme.TOKYO_NIGHT_LIGHT
@@ -378,11 +366,8 @@ private fun Theme.toRust(): RustTheme = when (this) {
 private fun RustAppearancePalette.toModel(): AppearancePalette = when (this) {
     RustAppearancePalette.MODERN -> AppearancePalette.Modern
     RustAppearancePalette.WARM -> AppearancePalette.Warm
-    RustAppearancePalette.SOLARIZED -> AppearancePalette.Solarized
-    RustAppearancePalette.GRUVBOX -> AppearancePalette.Gruvbox
     RustAppearancePalette.NORD -> AppearancePalette.Nord
     RustAppearancePalette.DRACULA -> AppearancePalette.Dracula
-    RustAppearancePalette.CATPPUCCIN -> AppearancePalette.Catppuccin
     RustAppearancePalette.GITHUB -> AppearancePalette.GitHub
     RustAppearancePalette.TOKYO_NIGHT -> AppearancePalette.TokyoNight
 }
@@ -390,11 +375,8 @@ private fun RustAppearancePalette.toModel(): AppearancePalette = when (this) {
 private fun AppearancePalette.toRust(): RustAppearancePalette = when (this) {
     AppearancePalette.Modern -> RustAppearancePalette.MODERN
     AppearancePalette.Warm -> RustAppearancePalette.WARM
-    AppearancePalette.Solarized -> RustAppearancePalette.SOLARIZED
-    AppearancePalette.Gruvbox -> RustAppearancePalette.GRUVBOX
     AppearancePalette.Nord -> RustAppearancePalette.NORD
     AppearancePalette.Dracula -> RustAppearancePalette.DRACULA
-    AppearancePalette.Catppuccin -> RustAppearancePalette.CATPPUCCIN
     AppearancePalette.GitHub -> RustAppearancePalette.GITHUB
     AppearancePalette.TokyoNight -> RustAppearancePalette.TOKYO_NIGHT
 }

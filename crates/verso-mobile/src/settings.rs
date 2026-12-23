@@ -51,21 +51,19 @@ impl HighlightMark {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
+    // The aliases are themes that were removed: a saved one keeps its
+    // lightness.
     #[default]
+    #[serde(alias = "solarized_light", alias = "gruvbox_light", alias = "catppuccin_latte")]
     Light,
     Sepia,
+    #[serde(alias = "solarized_dark", alias = "gruvbox_dark", alias = "catppuccin_mocha")]
     Dark,
     Black,
-    SolarizedLight,
-    SolarizedDark,
-    GruvboxLight,
-    GruvboxDark,
     NordLight,
     Nord,
     DraculaAlucard,
     Dracula,
-    CatppuccinLatte,
-    CatppuccinMocha,
     GithubLight,
     GithubDark,
     TokyoNightLight,
@@ -77,22 +75,11 @@ impl Theme {
         match self {
             Self::Light
             | Self::Sepia
-            | Self::SolarizedLight
-            | Self::GruvboxLight
             | Self::NordLight
             | Self::DraculaAlucard
-            | Self::CatppuccinLatte
             | Self::GithubLight
             | Self::TokyoNightLight => false,
-            Self::Dark
-            | Self::Black
-            | Self::SolarizedDark
-            | Self::GruvboxDark
-            | Self::Nord
-            | Self::Dracula
-            | Self::CatppuccinMocha
-            | Self::GithubDark
-            | Self::TokyoNight => true,
+            Self::Dark | Self::Black | Self::Nord | Self::Dracula | Self::GithubDark | Self::TokyoNight => true,
         }
     }
 }
@@ -101,14 +88,13 @@ impl Theme {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum AppearancePalette {
+    /// The aliases are removed themes.
     #[default]
+    #[serde(alias = "solarized", alias = "gruvbox", alias = "catppuccin")]
     Modern,
     Warm,
-    Solarized,
-    Gruvbox,
     Nord,
     Dracula,
-    Catppuccin,
     Github,
     TokyoNight,
 }

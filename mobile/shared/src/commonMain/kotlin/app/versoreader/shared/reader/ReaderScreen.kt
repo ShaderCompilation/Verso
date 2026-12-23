@@ -251,10 +251,9 @@ private val ReaderUiState.drawnRevision: Long?
 
 internal val Theme.isLight: Boolean
     get() = when (this) {
-        Theme.Light, Theme.Sepia, Theme.SolarizedLight, Theme.GruvboxLight, Theme.NordLight,
-        Theme.DraculaAlucard, Theme.CatppuccinLatte, Theme.GitHubLight, Theme.TokyoNightLight -> true
-        Theme.Dark, Theme.Black, Theme.SolarizedDark, Theme.GruvboxDark, Theme.Nord, Theme.Dracula,
-        Theme.CatppuccinMocha, Theme.GitHubDark, Theme.TokyoNight -> false
+        Theme.Light, Theme.Sepia, Theme.NordLight, Theme.DraculaAlucard, Theme.GitHubLight,
+        Theme.TokyoNightLight -> true
+        Theme.Dark, Theme.Black, Theme.Nord, Theme.Dracula, Theme.GitHubDark, Theme.TokyoNight -> false
     }
 
 /** The reading screen: the current page, tap zones, swipes, selection and the bars. */

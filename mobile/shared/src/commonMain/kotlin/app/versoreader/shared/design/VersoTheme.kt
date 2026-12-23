@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.versoreader.shared.core.AppearancePalette
 
-enum class Palette { Modern, Warm, Solarized, Gruvbox, Nord, Dracula, Catppuccin, GitHub, TokyoNight }
+enum class Palette { Modern, Warm, Nord, Dracula, GitHub, TokyoNight }
 enum class InterfaceMode { System, Light, Dark, Black }
 
 object Layout {
@@ -54,16 +54,10 @@ private val modern = Colors(Color(0xFFF7F9FF), Color(0xFF111935), Color(0xFF2148
 private val warm = Colors(Color(0xFFFCF5E6), Color(0xFF382519), Color(0xFF913819), Color(0xFFF5DFC4), Color(0xFF745641))
 private val modernDark = Colors(Color(0xFF141926), Color(0xFFF0F4FF), Color(0xFFABC3FF), Color(0xFF273352), Color(0xFFB7BFD6))
 private val warmDark = Colors(Color(0xFF261B17), Color(0xFFFFF5E8), Color(0xFFFFBB94), Color(0xFF48302A), Color(0xFFD9C2AE))
-private val solarized = Colors(Color(0xFFFDF6E3), Color(0xFF073642), Color(0xFF1A6998), Color(0xFFEEE8D5), Color(0xFF48636B))
-private val solarizedDark = Colors(Color(0xFF002B36), Color(0xFFEEE8D5), Color(0xFF47ACA1), Color(0xFF073642), Color(0xFF93A1A1))
-private val gruvbox = Colors(Color(0xFFFBF1C7), Color(0xFF3C3836), Color(0xFF076678), Color(0xFFEBDBB2), Color(0xFF504945))
-private val gruvboxDark = Colors(Color(0xFF282828), Color(0xFFEBDBB2), Color(0xFFFABD2F), Color(0xFF3C3836), Color(0xFFBDAE93))
 private val nord = Colors(Color(0xFFECEFF4), Color(0xFF2E3440), Color(0xFF4D6686), Color(0xFFE5E9F0), Color(0xFF4C566A))
 private val nordDark = Colors(Color(0xFF2E3440), Color(0xFFECEFF4), Color(0xFF88C0D0), Color(0xFF3B4252), Color(0xFFD8DEE9))
 private val dracula = Colors(Color(0xFFFFFBEB), Color(0xFF1F1F1F), Color(0xFFA3144D), Color(0xFFCFCFDE), Color(0xFF595440))
 private val draculaDark = Colors(Color(0xFF282A36), Color(0xFFF8F8F2), Color(0xFF8BE9FD), Color(0xFF44475A), Color(0xFFBCC2D3))
-private val catppuccin = Colors(Color(0xFFEFF1F5), Color(0xFF4C4F69), Color(0xFF2C5FCB), Color(0xFFE6E9EF), Color(0xFF5C5F77))
-private val catppuccinDark = Colors(Color(0xFF1E1E2E), Color(0xFFCDD6F4), Color(0xFF89B4FA), Color(0xFF313244), Color(0xFFA6ADC8))
 private val github = Colors(Color(0xFFFFFFFF), Color(0xFF1F2328), Color(0xFF0969DA), Color(0xFFF6F8FA), Color(0xFF59636E))
 private val githubDark = Colors(Color(0xFF0D1117), Color(0xFFF0F6FC), Color(0xFF4493F8), Color(0xFF151B23), Color(0xFF9198A1))
 // Tokyo Night Light's muted #707280 is under 4.5:1 on its own paper; this is it darkened.
@@ -73,11 +67,8 @@ private val tokyoNightDark = Colors(Color(0xFF1A1B26), Color(0xFFA9B1D6), Color(
 internal fun AppearancePalette.toPalette(): Palette = when (this) {
     AppearancePalette.Modern -> Palette.Modern
     AppearancePalette.Warm -> Palette.Warm
-    AppearancePalette.Solarized -> Palette.Solarized
-    AppearancePalette.Gruvbox -> Palette.Gruvbox
     AppearancePalette.Nord -> Palette.Nord
     AppearancePalette.Dracula -> Palette.Dracula
-    AppearancePalette.Catppuccin -> Palette.Catppuccin
     AppearancePalette.GitHub -> Palette.GitHub
     AppearancePalette.TokyoNight -> Palette.TokyoNight
 }
@@ -85,11 +76,8 @@ internal fun AppearancePalette.toPalette(): Palette = when (this) {
 internal fun Palette.toAppearancePalette(): AppearancePalette = when (this) {
     Palette.Modern -> AppearancePalette.Modern
     Palette.Warm -> AppearancePalette.Warm
-    Palette.Solarized -> AppearancePalette.Solarized
-    Palette.Gruvbox -> AppearancePalette.Gruvbox
     Palette.Nord -> AppearancePalette.Nord
     Palette.Dracula -> AppearancePalette.Dracula
-    Palette.Catppuccin -> AppearancePalette.Catppuccin
     Palette.GitHub -> AppearancePalette.GitHub
     Palette.TokyoNight -> AppearancePalette.TokyoNight
 }
@@ -103,11 +91,8 @@ internal fun interfaceScheme(palette: Palette, mode: InterfaceMode, systemDark: 
     val colors = when (palette) {
         Palette.Modern -> if (dark) modernDark else modern
         Palette.Warm -> if (dark) warmDark else warm
-        Palette.Solarized -> if (dark) solarizedDark else solarized
-        Palette.Gruvbox -> if (dark) gruvboxDark else gruvbox
         Palette.Nord -> if (dark) nordDark else nord
         Palette.Dracula -> if (dark) draculaDark else dracula
-        Palette.Catppuccin -> if (dark) catppuccinDark else catppuccin
         Palette.GitHub -> if (dark) githubDark else github
         Palette.TokyoNight -> if (dark) tokyoNightDark else tokyoNight
     }
