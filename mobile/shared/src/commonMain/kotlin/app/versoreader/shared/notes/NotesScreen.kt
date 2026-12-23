@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,7 +40,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -88,6 +88,9 @@ import app.versoreader.shared.core.NotesSort
 import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.design.HighlightColorDots
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
+import app.versoreader.shared.design.versoControlBounds
+import app.versoreader.shared.design.versoControlFill
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoConfirmation
 import app.versoreader.shared.design.VersoFilterChip
@@ -370,7 +373,7 @@ private fun NotesExportSheet(export: NotesExportState, actions: NotesActions) {
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
             ExportFormatButton(
                 label = tr("notes-export-markdown"),
@@ -420,7 +423,7 @@ private fun NotesExportSheet(export: NotesExportState, actions: NotesActions) {
         Box(
             modifier = Modifier.fillMaxWidth().heightIn(min = 132.dp, max = 260.dp)
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
-                .padding(12.dp),
+                .padding(Space.m),
         ) {
             if (export.loading) {
                 CircularProgressIndicator(
@@ -442,7 +445,7 @@ private fun NotesExportSheet(export: NotesExportState, actions: NotesActions) {
     }
 }
 
-/** One of the export's formats: a wide pill, outlined and accent-tinted when chosen. */
+/** One of the export's formats: a wide button, outlined and accent-tinted when chosen. */
 @Composable
 private fun ExportFormatButton(
     label: String,
@@ -451,17 +454,19 @@ private fun ExportFormatButton(
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val source = remember { MutableInteractionSource() }
     Box(
-        modifier = modifier.heightIn(min = Layout.touchTarget).clip(Layout.pill)
+        modifier = modifier.heightIn(min = Layout.touchTarget)
+            .selectable(selected, source, indication = null, role = Role.RadioButton, onClick = onClick)
+            .versoControlBounds(source)
             .background(if (selected) colors.primaryContainer else Color.Transparent)
             .then(
                 if (selected) {
                     Modifier
                 } else {
-                    Modifier.border(1.dp, colors.outlineVariant, Layout.pill)
+                    Modifier.border(1.dp, colors.outlineVariant, Layout.controlShape)
                 },
-            )
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -491,7 +496,7 @@ private fun NotesSearchField(
     OutlinedTextField(
         value = query,
         onValueChange = onQuery,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp)
+        modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = Space.xs)
             .focusRequester(focusRequester),
         singleLine = true,
         placeholder = { Text(placeholder) },
@@ -514,7 +519,7 @@ private fun NotesSearchField(
 private fun NotesTabBar(state: NotesUiState, actions: NotesActions, gutter: Dp) {
     // The sort button goes to its own line when large text leaves no room beside.
     FlowRow(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = Space.xs),
         horizontalArrangement = Arrangement.SpaceBetween,
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
@@ -543,17 +548,19 @@ private fun NotesTabBar(state: NotesUiState, actions: NotesActions, gutter: Dp) 
 private fun ScopedBar(scoped: ScopedNotes, actions: NotesActions, gutter: Dp) {
     // The sort button goes to its own line when large text leaves no room beside.
     FlowRow(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = Space.xs),
         horizontalArrangement = Arrangement.SpaceBetween,
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
+        val source = remember { MutableInteractionSource() }
         Row(
-            modifier = Modifier.heightIn(min = Layout.touchTarget).clip(Layout.pill)
+            modifier = Modifier.heightIn(min = Layout.touchTarget)
+                .clickable(source, indication = null, role = Role.Button, onClick = actions.onCloseScoped)
+                .versoControlBounds(source)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                .clickable(role = Role.Button, onClick = actions.onCloseScoped)
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = Space.m),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
             Icon(
                 imageVector = DesignIcons.Notes,
@@ -588,22 +595,25 @@ private val scopedSorts = listOf(NotesSort.BookOrder, NotesSort.Newest, NotesSor
 @Composable
 private fun NotesSegment(tab: NotesTab, onTab: (NotesTab) -> Unit) {
     Row(
-        modifier = Modifier.clip(Layout.pill).background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(3.dp).selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.selectableGroup().versoControlFill(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 2.dp),
     ) {
         SegmentButton(tr("notes-tab-all"), tab == NotesTab.All) { onTab(NotesTab.All) }
         SegmentButton(tr("notes-tab-books"), tab == NotesTab.Books) { onTab(NotesTab.Books) }
     }
 }
 
+/** One segment, its fill 2 dp inside the group's. */
 @Composable
 private fun SegmentButton(label: String, selected: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
     Box(
-        modifier = Modifier.clip(Layout.pill)
+        modifier = Modifier.heightIn(min = Layout.touchTarget)
+            .selectable(selected, source, indication = null, role = Role.Tab, onClick = onClick)
+            .padding(vertical = 2.dp)
+            .versoControlBounds(source, Layout.itemShape)
             .background(if (selected) MaterialTheme.colorScheme.surface else Color.Transparent)
-            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .heightIn(min = 36.dp).padding(horizontal = 16.dp),
+            .padding(horizontal = Space.l),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -620,14 +630,16 @@ private fun SegmentButton(label: String, selected: Boolean, onClick: () -> Unit)
 private fun SortMenuButton(label: String, options: List<String>, selectedIndex: Int, onPick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val description = tr("notes-sort-current", mapOf("sort" to label))
+    val source = remember { MutableInteractionSource() }
     Box {
         Row(
-            modifier = Modifier.heightIn(min = Layout.touchTarget).clip(Layout.pill)
-                .clickable(role = Role.Button) { open = true }
+            modifier = Modifier.heightIn(min = Layout.touchTarget)
+                .clickable(source, indication = null, role = Role.Button) { open = true }
+                .versoControlBounds(source)
                 .semantics { contentDescription = description }
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = Space.s),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
             Icon(
                 imageVector = DesignIcons.ArrowDownUp,
@@ -671,7 +683,7 @@ private fun NotesFilterRow(
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
             .padding(horizontal = gutter, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         VersoFilterChip(label = tr("notes-filter-all"), selected = show == NotesShow.All) {
@@ -715,7 +727,7 @@ private fun ColorFilterChip(color: HighlightColor?, onColor: (HighlightColor?) -
                     text = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(Space.s),
                         ) {
                             Box(Modifier.size(16.dp).clip(CircleShape).background(highlightSwatch(option)))
                             Text(tr(colorLabel(option)))
@@ -804,7 +816,7 @@ private fun EntriesList(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = gutter, end = gutter, top = 4.dp, bottom = 22.dp),
+        contentPadding = PaddingValues(start = gutter, end = gutter, top = Space.xs, bottom = Space.xl),
     ) {
         items(list.entries, key = { it.rowKey }) { entry ->
             NotesEntryCard(
@@ -818,14 +830,14 @@ private fun EntriesList(
         }
         if (list.failed) {
             item(key = "retry") {
-                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                    TextButton(onClick = onRetry) { Text(tr("notes-retry")) }
+                Box(Modifier.fillMaxWidth().padding(vertical = Space.s), contentAlignment = Alignment.Center) {
+                    TextButton(shape = Layout.controlShape, onClick = onRetry) { Text(tr("notes-retry")) }
                 }
             }
         } else if (list.hasMore) {
             item(key = "more:" + list.list + ":" + list.entries.size) {
                 LaunchedEffect(list.list, list.entries.size) { onLoadMore() }
-                Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().padding(vertical = Space.l), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
                 }
             }
@@ -928,7 +940,7 @@ private fun BooksList(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = gutter, end = gutter, top = 4.dp, bottom = 22.dp),
+        contentPadding = PaddingValues(start = gutter, end = gutter, top = Space.xs, bottom = Space.xl),
     ) {
         items(list.lines, key = { it.book.key }) { line ->
             NotesBookRow(
@@ -940,14 +952,14 @@ private fun BooksList(
         }
         if (list.failed) {
             item(key = "retry") {
-                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                    TextButton(onClick = onRetry) { Text(tr("notes-retry")) }
+                Box(Modifier.fillMaxWidth().padding(vertical = Space.s), contentAlignment = Alignment.Center) {
+                    TextButton(shape = Layout.controlShape, onClick = onRetry) { Text(tr("notes-retry")) }
                 }
             }
         } else if (list.hasMore) {
             item(key = "more:" + list.list + ":" + list.lines.size) {
                 LaunchedEffect(list.list, list.lines.size) { onLoadMore() }
-                Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().padding(vertical = Space.l), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
                 }
             }
@@ -964,7 +976,7 @@ private fun NotesEmpty(
     onAction: (() -> Unit)?,
 ) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 40.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = Space.xl, vertical = Space.xl),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -973,18 +985,18 @@ private fun NotesEmpty(
             text = title,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(top = 14.dp),
+            modifier = Modifier.padding(top = Space.m),
         )
         if (body != null) {
             Text(
                 text = body,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 6.dp),
+                modifier = Modifier.padding(top = Space.s),
             )
         }
         if (actionLabel != null && onAction != null) {
-            TextButton(onClick = onAction, modifier = Modifier.padding(top = 10.dp)) { Text(actionLabel) }
+            TextButton(shape = Layout.controlShape, onClick = onAction, modifier = Modifier.padding(top = Space.s)) { Text(actionLabel) }
         }
     }
 }
@@ -1002,7 +1014,7 @@ private fun NotesEntryCard(
     Column(
         modifier = Modifier.fillMaxWidth()
             .clickable(role = Role.Button, onClick = onOpen)
-            .padding(vertical = 12.dp),
+            .padding(vertical = Space.m),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (!scoped) {
@@ -1014,7 +1026,7 @@ private fun NotesEntryCard(
                     small = true,
                     elevation = 1.dp,
                 )
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(Space.m))
             }
             Column(modifier = Modifier.weight(1f)) {
                 if (!scoped) {
@@ -1050,7 +1062,7 @@ private fun NotesEntryCard(
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(Space.s))
         val note = entry.note
         when (entry.kind) {
             AnnotationKind.Bookmark -> Column {
@@ -1061,7 +1073,7 @@ private fun NotesEntryCard(
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp).padding(top = 1.dp),
                     )
-                    Spacer(Modifier.width(9.dp))
+                    Spacer(Modifier.width(Space.s))
                     Text(
                         text = entry.quotation.ifBlank { tr("notes-bookmarked-page") },
                         style = MaterialTheme.typography.bodyMedium.copy(fontFamily = reading),
@@ -1072,7 +1084,7 @@ private fun NotesEntryCard(
                     Text(
                         text = note,
                         style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 10.dp, start = 16.dp),
+                        modifier = Modifier.padding(top = Space.s, start = Space.l),
                     )
                 }
             }
@@ -1082,7 +1094,7 @@ private fun NotesEntryCard(
                         highlightLine(entry.color, MaterialTheme.colorScheme.surface.luminance() < 0.5f),
                     ),
                 )
-                Spacer(Modifier.width(13.dp))
+                Spacer(Modifier.width(Space.m))
                 Column {
                     Text(
                         text = entry.quotation,
@@ -1099,7 +1111,7 @@ private fun NotesEntryCard(
                         Text(
                             text = note,
                             style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(top = 10.dp),
+                            modifier = Modifier.padding(top = Space.s),
                         )
                     }
                 }
@@ -1122,8 +1134,8 @@ private fun NotesEntryMenuSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Space.xl).padding(bottom = Space.xl),
+            verticalArrangement = Arrangement.spacedBy(Space.xs),
         ) {
             Text(
                 text = tr(
@@ -1140,15 +1152,13 @@ private fun NotesEntryMenuSheet(
                 )
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(Space.s),
+                    verticalArrangement = Arrangement.spacedBy(Space.xs),
                 ) {
                     HighlightStyle.entries.forEach { style ->
-                        FilterChip(
-                            selected = entry.style == style,
-                            onClick = { actions.onSetStyle(entry, style, null) },
-                            label = { Text(tr(styleLabel(style)), maxLines = 1) },
-                        )
+                        VersoFilterChip(label = tr(styleLabel(style)), selected = entry.style == style) {
+                            actions.onSetStyle(entry, style, null)
+                        }
                     }
                 }
             }
@@ -1204,8 +1214,8 @@ private fun NotesNoteEditorSheet(
         sheetState = sheetState,
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 24.dp).padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = Space.xl).padding(bottom = Space.xl),
+            verticalArrangement = Arrangement.spacedBy(Space.m),
         ) {
             Text(tr("reader-note-title"), style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(
@@ -1216,7 +1226,7 @@ private fun NotesNoteEditorSheet(
                 minLines = 3,
                 maxLines = 6,
             )
-            Button(onClick = { onSave(text) }, modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = { onSave(text) }, shape = Layout.controlShape, modifier = Modifier.fillMaxWidth()) {
                 Text(tr("common-done"))
             }
         }
@@ -1244,14 +1254,14 @@ private fun BookStateTag(book: NotesBook) {
         !book.available -> "notes-unavailable"
         else -> return
     }
-    Spacer(Modifier.width(6.dp))
+    Spacer(Modifier.width(Space.s))
     Text(
         text = tr(label),
         style = MaterialTheme.typography.labelSmall,
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.clip(Layout.pill).background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 7.dp, vertical = 2.dp),
+        modifier = Modifier.clip(Layout.itemShape).background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = Space.s, vertical = 2.dp),
     )
 }
 
@@ -1263,7 +1273,7 @@ private fun NotesBookRow(
     onClick: () -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = Space.m),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BookCover(
@@ -1273,7 +1283,7 @@ private fun NotesBookRow(
             modifier = Modifier.width(50.dp).aspectRatio(2f / 3f),
             small = true,
         )
-        Spacer(Modifier.width(15.dp))
+        Spacer(Modifier.width(Space.l))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = line.book.title.ifBlank { tr("notes-untitled") },

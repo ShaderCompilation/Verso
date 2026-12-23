@@ -63,7 +63,9 @@ import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.design.InterfaceMode
+import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Palette
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.toAppearancePalette
 import app.versoreader.shared.design.toPalette
 import app.versoreader.shared.design.VersoNoticeHost
@@ -1354,7 +1356,7 @@ fun App(
                             onDismissRequest = { linkFailed = false },
                             text = { Text(tr("reader-error-external-link-failed")) },
                             confirmButton = {
-                                TextButton(onClick = { linkFailed = false }) { Text(tr("common-done")) }
+                                TextButton(shape = Layout.controlShape, onClick = { linkFailed = false }) { Text(tr("common-done")) }
                             },
                         )
                     }
@@ -1382,7 +1384,7 @@ fun App(
                             title = title?.let { { Text(it) } },
                             text = { Text(body) },
                             confirmButton = {
-                                TextButton(onClick = discoveryViewModel::dismissNotice) { Text(tr("common-done")) }
+                                TextButton(shape = Layout.controlShape, onClick = discoveryViewModel::dismissNotice) { Text(tr("common-done")) }
                             },
                         )
                     }
@@ -1394,7 +1396,7 @@ fun App(
                             onDismissRequest = readerViewModel::dismissFailure,
                             text = { Text(message) },
                             confirmButton = {
-                                TextButton(onClick = readerViewModel::dismissFailure) {
+                                TextButton(shape = Layout.controlShape, onClick = readerViewModel::dismissFailure) {
                                     Text(tr("common-done"))
                                 }
                             },
@@ -1447,7 +1449,7 @@ fun App(
                         VersoNoticeHost(
                             state = actionSnackbar,
                             modifier = Modifier.align(Alignment.BottomCenter)
-                                .padding(horizontal = 16.dp, vertical = 88.dp),
+                                .padding(horizontal = Space.l, vertical = 88.dp),
                         )
                     }
                 }

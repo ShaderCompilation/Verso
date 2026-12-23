@@ -76,6 +76,7 @@ import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.covers.CoverShape
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Palette
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.toAppearancePalette
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoIcons as DesignIcons
@@ -143,7 +144,7 @@ fun HomeScreen(
             val wideShort = wide && screenHeight < 550.dp
             val gutter = Layout.gutter(maxWidth)
             val gridGap = maxWidth * 0.04f
-            val rowGap = if (wideShort) 5.dp else 14.dp
+            val rowGap = if (wideShort) Space.xs else Space.m
             val heroHeight = when {
                 wideShort -> 235.dp
                 wide -> 290.dp
@@ -160,12 +161,12 @@ fun HomeScreen(
             val gridCentered = gridCoverMaxHeight != null
             val emptySceneHeight = (screenHeight * 0.24f).coerceIn(96.dp, 260.dp)
             val headerHeight = (screenHeight * 0.09f).coerceIn(60.dp, 80.dp)
-            val statsMargin = if (compactHeight) 8.dp else 14.dp
+            val statsMargin = if (compactHeight) Space.s else Space.m
             val fullWidth = maxWidth
 
             Column(
                 Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())
-                    .padding(horizontal = gutter).padding(bottom = 10.dp),
+                    .padding(horizontal = gutter).padding(bottom = Space.s),
             ) {
                 HomeHeader(
                     height = headerHeight,
@@ -186,7 +187,7 @@ fun HomeScreen(
                             onOpenLibrary = onOpenLibrary,
                         )
                         if (state.others.isNotEmpty()) {
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(Space.s))
                             OthersSection(
                                 others = state.others,
                                 imageLoader = imageLoader,
@@ -203,7 +204,7 @@ fun HomeScreen(
                     } else {
                         Row(
                             Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                            horizontalArrangement = Arrangement.spacedBy(Space.xl),
                             verticalAlignment = Alignment.Top,
                         ) {
                             Box(Modifier.weight(1f)) {
@@ -236,7 +237,7 @@ fun HomeScreen(
                             }
                         }
                         if (state.others.isEmpty()) {
-                            Spacer(Modifier.height(rowGap + 12.dp))
+                            Spacer(Modifier.height(rowGap + Space.m))
                             HomeBanner(
                                 icon = DesignIcons.Plus,
                                 text = tr("home-add-another-book"),
@@ -247,7 +248,7 @@ fun HomeScreen(
                     }
                     ImportStatusLine(importStatus, onOpenDiscovery, onDismissUnreadable, Modifier.padding(top = rowGap))
                     if (state.discoveryFailed) {
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(Space.m))
                         DiscoveryBanner(onOpenDiscovery)
                     }
                     if (showReadingStats && state.reading != null) {
@@ -287,18 +288,18 @@ fun HomeScreen(
                             coverMaxHeight = gridCoverMaxHeight,
                             centered = gridCentered,
                             topGap = if (heroCover) {
-                                if (compactHeight) 4.dp else 10.dp
+                                if (compactHeight) Space.xs else Space.s
                             } else {
-                                10.dp
+                                Space.s
                             },
-                            headingGap = 5.dp,
+                            headingGap = Space.xs,
                             onOpenBook = onOpenBook,
                             onShowDetails = onShowDetails,
                             onOpenLibrary = onOpenLibrary,
                         )
                     }
                     if (state.current != null && state.others.isEmpty()) {
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(Space.m))
                         HomeBanner(
                             icon = DesignIcons.Plus,
                             text = tr("home-add-another-book"),
@@ -306,9 +307,9 @@ fun HomeScreen(
                             onClick = { addBooksOpen = true },
                         )
                     }
-                    ImportStatusLine(importStatus, onOpenDiscovery, onDismissUnreadable, Modifier.padding(top = 12.dp))
+                    ImportStatusLine(importStatus, onOpenDiscovery, onDismissUnreadable, Modifier.padding(top = Space.m))
                     if (state.discoveryFailed) {
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(Space.m))
                         DiscoveryBanner(onOpenDiscovery)
                     }
                     if (showReadingStats && state.reading != null) {
@@ -326,7 +327,7 @@ fun HomeScreen(
         }
         VersoNoticeHost(
             snackbar,
-            Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier.align(Alignment.BottomCenter).padding(horizontal = Space.l, vertical = Space.m),
         )
     }
 
@@ -429,7 +430,7 @@ private fun HomeHeader(
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 8.dp, end = 8.dp)
+                        .padding(top = Space.s, end = Space.s)
                         .size(10.dp)
                         .background(MaterialTheme.colorScheme.error, CircleShape)
                         .border(1.dp, MaterialTheme.colorScheme.background, CircleShape),
@@ -470,7 +471,7 @@ private fun HomeMenu(onOpenStats: () -> Unit, onOpenDictionaries: () -> Unit) {
 /** Where the hero's cover goes, its size, and how many lines its title may take. */
 internal data class HeroLayout(val beside: Boolean, val coverHeight: Dp, val sceneHeight: Dp, val titleLines: Int)
 
-private val HeroPadding = 16.dp
+private val HeroPadding = Space.l
 private val HeroGap = 18.dp
 
 /**
@@ -507,7 +508,7 @@ private fun HomeHero(
     val colors = remember(appearance, tone) { sceneColors(appearance, tone) }
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(
-        Modifier.fillMaxWidth().clip(Layout.hero).background(colors.deep)
+        Modifier.fillMaxWidth().clip(Layout.cardShape).background(colors.deep)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
@@ -541,7 +542,7 @@ private fun HomeHero(
         } else {
             Column(
                 Modifier.fillMaxWidth().padding(HeroPadding),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(Space.m),
             ) {
                 cover(Modifier.align(Alignment.CenterHorizontally))
                 HeroText(entry, colors.sky, layout.titleLines, Modifier.fillMaxWidth())
@@ -566,7 +567,7 @@ private fun HeroText(entry: HomeBook, accent: Color, titleLines: Int, modifier: 
                     tint = accent,
                     modifier = Modifier.size(12.dp),
                 )
-                Spacer(Modifier.width(3.dp))
+                Spacer(Modifier.width(Space.xs))
             }
             Text(
                 text = label.uppercase(),
@@ -580,10 +581,10 @@ private fun HeroText(entry: HomeBook, accent: Color, titleLines: Int, modifier: 
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(Space.xs))
         HeroTitle(entry.book.title, titleLines)
         if (entry.book.authors.isNotBlank()) {
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(Space.xs))
             Text(
                 text = entry.book.authors,
                 style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
@@ -592,10 +593,10 @@ private fun HeroText(entry: HomeBook, accent: Color, titleLines: Int, modifier: 
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(Space.m))
         Row(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(Space.m),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -658,21 +659,21 @@ private fun EmptyHomeSection(
     Column(Modifier.fillMaxWidth()) {
         VersoScene(
             appearance,
-            Modifier.fillMaxWidth().height(sceneHeight).clip(RoundedCornerShape(22.dp)),
+            Modifier.fillMaxWidth().height(sceneHeight).clip(Layout.cardShape),
         )
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(Space.s))
         Text(
             text = tr(if (hasBooks) "home-choose-next-book" else "home-a-book-to-begin"),
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.semantics { heading() },
         )
-        Spacer(Modifier.height(5.dp))
+        Spacer(Modifier.height(Space.xs))
         Text(
             text = tr(if (hasBooks) "home-nothing-in-progress" else "home-open-one-file"),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(Space.l))
         VersoButton(
             label = tr(if (hasBooks) "home-open-library" else "home-add-books"),
             onClick = if (hasBooks) onOpenLibrary else onAddBooks,
@@ -701,7 +702,7 @@ private fun OthersSection(
     }
     if (topGap > 0.dp) Spacer(Modifier.height(topGap))
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        Modifier.fillMaxWidth().heightIn(min = Layout.touchTarget),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -712,7 +713,7 @@ private fun OthersSection(
             overflow = TextOverflow.Ellipsis,
         )
         Row(
-            Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onOpenLibrary)
+            Modifier.heightIn(min = Layout.touchTarget).clickable(role = Role.Button, onClick = onOpenLibrary)
                 .padding(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(1.dp),
@@ -790,7 +791,7 @@ private fun OtherBookItem(
                 )
             }
         }
-        Spacer(Modifier.height(9.dp))
+        Spacer(Modifier.height(Space.s))
         Text(
             text = entry.book.title,
             style = MaterialTheme.typography.titleSmall.copy(letterSpacing = (-0.025).em),
@@ -812,7 +813,7 @@ private fun OtherBookItem(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(12.dp),
                 )
-                Spacer(Modifier.width(3.dp))
+                Spacer(Modifier.width(Space.xs))
             }
             val percent = ((shownProgress(entry.book.id, entry.progress) + 50) / 100).coerceIn(0, 100)
             Text(
@@ -835,15 +836,15 @@ private fun HomeBanner(
 ) {
     Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = Layout.touchTarget),
+        shape = Layout.controlShape,
         color = MaterialTheme.colorScheme.primaryContainer,
         contentColor = MaterialTheme.colorScheme.primary,
     ) {
         Row(
-            Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+            Modifier.padding(horizontal = Space.l, vertical = Space.m),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
             Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
             Text(
@@ -883,18 +884,18 @@ private fun WeeklyStatsCard(
             onLongClickLabel = tr("home-stats-title"),
             role = Role.Button,
         ),
-        shape = RoundedCornerShape(18.dp),
+        shape = Layout.cardShape,
         color = colors.surfaceVariant,
         contentColor = colors.onSurface,
     ) {
         Row(
             Modifier.fillMaxWidth().padding(
-                horizontal = if (compact) 12.dp else 18.dp,
-                vertical = if (compact) 6.dp else 10.dp,
+                horizontal = if (compact) Space.m else Space.l,
+                vertical = Space.s,
             ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Column(Modifier.weight(1f).padding(end = Space.m)) {
                 Text(
                     text = strings.t(display.labelKey),
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 16.sp),
@@ -971,7 +972,7 @@ private fun MiniWeekBars(display: HomeReadingDisplay, maxWidth: Dp) {
                 }
             }
         }
-        Spacer(Modifier.height(5.dp))
+        Spacer(Modifier.height(Space.xs))
         Row(Modifier.width(chartWidth), horizontalArrangement = Arrangement.spacedBy(barGap)) {
             display.dayAmounts.forEachIndexed { index, _ ->
                 val future = index > display.todayIndex

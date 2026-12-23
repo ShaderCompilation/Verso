@@ -31,6 +31,7 @@ import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroupSort
 import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.design.VersoRow
@@ -178,8 +179,8 @@ internal fun LibrarySelectionBar(
         }
     }
     val buttons: @Composable () -> Unit = {
-        TextButton(onClick = onSelectAll) { Text(tr("library-select-all"), maxLines = 1) }
-        TextButton(onClick = onActions, enabled = count > 0) { Text(tr("library-actions"), maxLines = 1) }
+        TextButton(onClick = onSelectAll, shape = Layout.controlShape) { Text(tr("library-select-all"), maxLines = 1) }
+        TextButton(onClick = onActions, shape = Layout.controlShape, enabled = count > 0) { Text(tr("library-actions"), maxLines = 1) }
     }
     if (LocalDensity.current.fontScale > 1.3f) {
         // Large text leaves no room for the count beside the buttons.
@@ -219,7 +220,7 @@ private fun LibraryViewSheet(
                 when {
                     state.seriesOrder -> Text(
                         text = tr("library-series-order"),
-                        modifier = Modifier.padding(vertical = 7.dp),
+                        modifier = Modifier.padding(vertical = Space.s),
                         style = MaterialTheme.typography.titleMedium,
                     )
                     !state.searchActive && libraryUsesGroupSort(state.browse, state.path) ->
@@ -243,7 +244,7 @@ private fun SortRow(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = Layout.touchTarget)
             .selectable(selected, role = Role.RadioButton, onClick = onClick)
-            .padding(vertical = 7.dp),
+            .padding(vertical = Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)

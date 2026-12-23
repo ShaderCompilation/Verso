@@ -1,6 +1,8 @@
 package app.versoreader.shared.library
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,9 +29,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,7 +39,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -53,6 +54,8 @@ import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
+import app.versoreader.shared.design.versoControlBounds
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.design.VersoSection
@@ -168,7 +171,7 @@ fun BookDetailsScreen(
             val gutter = Layout.gutter(maxWidth)
             Column(
                 modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                    .padding(bottom = 28.dp),
+                    .padding(bottom = Space.xl),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().height(headerHeight)
@@ -197,12 +200,12 @@ fun BookDetailsScreen(
                 }
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = gutter),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(Space.s),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = Space.xs),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(Space.l),
                     ) {
                         BookCover(
                             coverKey = book.coverKey,
@@ -212,7 +215,7 @@ fun BookDetailsScreen(
                         )
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(Space.s),
                         ) {
                             Text(
                                 text = book.title,
@@ -251,7 +254,8 @@ fun BookDetailsScreen(
                             val collapsedLabel = tr("book-details-show-more")
                             TextButton(
                                 onClick = { synopsisExpanded = !synopsisExpanded },
-                                modifier = Modifier.heightIn(min = 44.dp).semantics {
+                                shape = Layout.controlShape,
+                                modifier = Modifier.semantics {
                                     stateDescription = if (synopsisExpanded) expandedLabel else collapsedLabel
                                 },
                                 contentPadding = PaddingValues(horizontal = 0.dp),
@@ -266,32 +270,30 @@ fun BookDetailsScreen(
                     if (genres.isNotEmpty()) {
                         VersoSection(tr("book-details-genres"))
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(Space.s),
+                            verticalArrangement = Arrangement.spacedBy(Space.s),
                         ) {
                             genres.forEach { genre ->
-                                Surface(
-                                    modifier = Modifier.heightIn(min = 44.dp).clip(Layout.pill)
-                                        .clickable(role = Role.Button) {
+                                val source = remember { MutableInteractionSource() }
+                                Box(
+                                    modifier = Modifier.heightIn(min = Layout.touchTarget)
+                                        .clickable(source, indication = null, role = Role.Button) {
                                             onOpenGroup(
                                                 LibraryBrowse.Genres,
                                                 listOf(LibrarySegment(genre.key, genre.name)),
                                             )
-                                        },
-                                    shape = Layout.pill,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.primary,
+                                        }
+                                        .versoControlBounds(source)
+                                        .background(MaterialTheme.colorScheme.primaryContainer)
+                                        .padding(horizontal = Space.l, vertical = Space.s),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Box(
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = genre.name,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    }
+                                    Text(
+                                        text = genre.name,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
                                 }
                             }
                         }
@@ -352,7 +354,7 @@ fun BookDetailsScreen(
                         }
                     }
                     if (details != null) {
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(Space.xs))
                         VersoButton(
                             label = tr(
                                 if (finished) "library-action-mark-unfinished" else "library-action-mark-finished",
@@ -362,7 +364,7 @@ fun BookDetailsScreen(
                         )
                     }
                     if (!(details?.book ?: book).linked) {
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(Space.xs))
                         VersoButton(
                             label = tr("library-action-delete"),
                             secondary = true,
@@ -381,6 +383,7 @@ fun BookDetailsScreen(
             text = { Text(tr("library-delete-book-body", mapOf("title" to isolateBidi(book.title)))) },
             confirmButton = {
                 TextButton(
+                    shape = Layout.controlShape,
                     onClick = {
                         confirmDelete = false
                         onDelete()
@@ -390,7 +393,7 @@ fun BookDetailsScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) {
+                TextButton(onClick = { confirmDelete = false }, shape = Layout.controlShape) {
                     Text(tr("common-cancel"))
                 }
             },
@@ -416,9 +419,9 @@ private fun DetailsNotesRow(count: Int, onClick: () -> Unit) {
 private fun DetailsActionRow(label: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(false))
-            .clickable(role = Role.Button, onClick = onClick).padding(vertical = 6.dp),
+            .clickable(role = Role.Button, onClick = onClick).padding(vertical = Space.s),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.m),
     ) {
         Text(
             text = label,
@@ -437,9 +440,9 @@ private fun DetailsActionRow(label: String, onClick: () -> Unit) {
 private fun DetailsLinkRow(hint: String, title: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(true))
-            .clickable(role = Role.Button, onClick = onClick).padding(vertical = 6.dp),
+            .clickable(role = Role.Button, onClick = onClick).padding(vertical = Space.s),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.m),
     ) {
         Column(
             modifier = Modifier.weight(1f),
@@ -466,7 +469,7 @@ private fun DetailsLinkRow(hint: String, title: String, onClick: () -> Unit) {
 @Composable
 private fun DetailsFactRow(label: String, value: String) {
     Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = Space.s),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(

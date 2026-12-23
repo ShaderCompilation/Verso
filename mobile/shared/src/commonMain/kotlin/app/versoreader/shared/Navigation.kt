@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.settings.SettingsPage
@@ -567,10 +568,10 @@ internal fun TabBar(
         HorizontalDivider(color = colors.outlineVariant)
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             val compact = maxWidth < 340.dp || fontScale > 1.15f
-            val gap = 10.dp
+            val gap = Space.s
             Row(
                 Modifier.padding(horizontal = Layout.gutter(maxWidth))
-                    .padding(top = 8.dp, bottom = 10.dp).widthIn(max = 680.dp)
+                    .padding(top = Space.s, bottom = Space.s).widthIn(max = 680.dp)
                     .fillMaxWidth().selectableGroup().drawBehind {
                         val pos = position?.invoke() ?: fallbackPosition?.value ?: tab.ordinal.toFloat()
                         val space = gap.toPx()
@@ -605,7 +606,7 @@ internal fun TabBar(
                                 Text(tr(item.label), color = tint, style = MaterialTheme.typography.labelSmall)
                             }
                         } else {
-                            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(icon, null, tint = tint)
                                 Text(tr(item.label), color = tint, style = MaterialTheme.typography.labelMedium)
                             }

@@ -20,6 +20,8 @@ import app.versoreader.shared.core.MAX_GOAL_MINUTES
 import app.versoreader.shared.core.MAX_GOAL_PAGES
 import app.versoreader.shared.core.StatsDay
 import app.versoreader.shared.core.StatsGoalKind
+import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoConfirmation
@@ -154,9 +156,9 @@ fun StatsSheets(state: StatsUiState, actions: StatsActions, showDays: Boolean) {
 @Composable
 private fun SortRow(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        modifier = Modifier.fillMaxWidth().heightIn(min = Layout.touchTarget)
             .selectable(selected, role = Role.RadioButton, onClick = onClick)
-            .padding(vertical = 7.dp),
+            .padding(vertical = Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -297,7 +299,7 @@ private fun GoalEditorSheet(draft: GoalDraft, actions: StatsActions) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.s)) {
             VersoButton(tr("common-done"), onClick = actions.onGoalDone)
         }
     }

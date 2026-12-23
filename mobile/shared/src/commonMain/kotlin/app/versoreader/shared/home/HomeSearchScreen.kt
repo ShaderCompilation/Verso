@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.library.BookRow
@@ -78,7 +79,7 @@ fun HomeSearchScreen(
                 OutlinedTextField(
                     value = search.query,
                     onValueChange = onQueryChange,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = Space.s),
                     singleLine = true,
                     placeholder = { Text(tr("library-search-placeholder")) },
                     leadingIcon = { Icon(DesignIcons.Search, contentDescription = null) },
@@ -98,7 +99,7 @@ fun HomeSearchScreen(
                         CircularProgressIndicator()
                     }
                     search.books.isEmpty() -> Box(
-                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        modifier = Modifier.fillMaxSize().padding(Space.xl),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -111,7 +112,7 @@ fun HomeSearchScreen(
                     else -> LazyColumn(
                         state = rememberLazyListState(),
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = gutter, end = gutter, top = 4.dp, bottom = 22.dp),
+                        contentPadding = PaddingValues(start = gutter, end = gutter, top = Space.xs, bottom = Space.xl),
                     ) {
                         items(search.books, key = { it.id }) { book ->
                             BookRow(

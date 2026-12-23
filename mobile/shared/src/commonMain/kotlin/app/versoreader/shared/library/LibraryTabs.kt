@@ -3,6 +3,7 @@ package app.versoreader.shared.library
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -22,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -44,6 +44,8 @@ import app.versoreader.shared.STANDARD_MS
 import app.versoreader.shared.blockHorizontalScrollConnection
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
+import app.versoreader.shared.design.versoControlBounds
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.pagerTabPosition
 import kotlin.math.abs
@@ -164,30 +166,35 @@ internal fun LibraryTabs(
             .drawBehind {
                 if (bounds.size < tabs.size) return@drawBehind
                 val places = tabs.indices.map { bounds.getValue(it) }
-                fun pill(at: TabBounds, color: Color) = drawRoundRect(
+                fun chip(at: TabBounds, color: Color) = drawRoundRect(
                     color,
-                    topLeft = Offset(at.left, 0f),
-                    size = Size(at.width, size.height),
-                    cornerRadius = CornerRadius(size.height / 2),
+                    topLeft = Offset(at.left, Layout.controlInset.toPx()),
+                    size = Size(at.width, size.height - 2 * Layout.controlInset.toPx()),
+                    cornerRadius = CornerRadius(Layout.controlCorner.toPx()),
                 )
-                places.forEach { pill(it, colors.surface) }
-                pill(tabHighlight(places, position.value), colors.primary)
+                places.forEach { chip(it, colors.surface) }
+                chip(tabHighlight(places, position.value), colors.primary)
             },
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
         tabs.forEachIndexed { index, browse ->
+            val source = remember { MutableInteractionSource() }
             Box(
                 modifier = Modifier
                     .onPlaced {
                         bounds[index] = TabBounds(it.positionInParent().x, it.size.width.toFloat())
                     }
-                    .heightIn(min = Layout.touchTarget).clip(Layout.pill)
-                    .selectable(selected = selected == browse, role = Role.Tab) { onBrowseChange(browse) }
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .heightIn(min = Layout.touchTarget)
+                    .selectable(
+                        selected = selected == browse, interactionSource = source, indication = null,
+                        role = Role.Tab,
+                    ) { onBrowseChange(browse) },
                 contentAlignment = Alignment.Center,
             ) {
+                Box(Modifier.matchParentSize().versoControlBounds(source))
                 BasicText(
                     text = label(browse),
+                    modifier = Modifier.padding(horizontal = Space.m, vertical = Space.s),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     maxLines = 1,
                     // Read while drawing, so a swipe doesn't recompose the chips.

@@ -2,6 +2,7 @@ package app.versoreader.shared.library
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
@@ -42,6 +44,8 @@ import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LinkedFileTarget
 import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
+import app.versoreader.shared.design.versoControlBounds
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoConfirmation
 import app.versoreader.shared.design.VersoIcons as DesignIcons
@@ -109,9 +113,9 @@ fun BookActionsSheets(
                 onDismiss = onDismiss,
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = Space.xs),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(Space.m),
                 ) {
                     BookCover(
                         coverKey = book.coverKey,
@@ -305,7 +309,7 @@ fun BookActionsSheets(
                     }
                     if (sheet.loading) {
                         Box(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = Space.m),
                             contentAlignment = Alignment.Center,
                         ) {
                             CircularProgressIndicator()
@@ -466,7 +470,7 @@ fun BookActionsSheets(
             ) {
                 if (sheet.loading) {
                     Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = Space.l),
                         contentAlignment = Alignment.Center,
                     ) {
                         CircularProgressIndicator()
@@ -542,7 +546,7 @@ fun BookActionsSheets(
                     )
                     when {
                         sheet.loading -> Box(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = Space.l),
                             contentAlignment = Alignment.Center,
                         ) {
                             CircularProgressIndicator()
@@ -560,7 +564,7 @@ fun BookActionsSheets(
                                     .clickable(role = Role.Button) {
                                         onToggleCollectionMembership(collection.id)
                                     }
-                                    .padding(vertical = 6.dp),
+                                    .padding(vertical = Space.s),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -581,7 +585,7 @@ fun BookActionsSheets(
                                     )
                                 }
                                 if (held) {
-                                    Spacer(Modifier.width(8.dp))
+                                    Spacer(Modifier.width(Space.s))
                                     Icon(
                                         imageVector = DesignIcons.Check,
                                         contentDescription = tr("collection-in-collection"),
@@ -785,7 +789,7 @@ fun BookActionsSheets(
                     }
                     if (sheet.busy) {
                         Box(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = Space.xs),
                             contentAlignment = Alignment.Center,
                         ) {
                             CircularProgressIndicator()
@@ -815,10 +819,14 @@ fun BookActionsSheets(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 } else {
+                                    val rootSource = remember { MutableInteractionSource() }
                                     Box(
                                         modifier = controlTarget
-                                            .clickable(enabled = !sheet.busy, role = Role.Button) { onNavigateMove(sheet.treeRoot) }
-                                            .padding(horizontal = 6.dp),
+                                            .clickable(rootSource, indication = null, enabled = !sheet.busy, role = Role.Button) {
+                                                onNavigateMove(sheet.treeRoot)
+                                            }
+                                            .versoControlBounds(rootSource)
+                                            .padding(horizontal = Space.s),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
@@ -839,16 +847,20 @@ fun BookActionsSheets(
                                         if (index == relative.lastIndex) {
                                             Text(
                                                 text = name,
-                                                modifier = Modifier.padding(horizontal = 4.dp),
+                                                modifier = Modifier.padding(horizontal = Space.xs),
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
                                             )
                                         } else {
+                                            val source = remember { MutableInteractionSource() }
                                             Box(
                                                 modifier = controlTarget
-                                                    .clickable(enabled = !sheet.busy, role = Role.Button) { onNavigateMove(path) }
-                                                    .padding(horizontal = 6.dp),
+                                                    .clickable(source, indication = null, enabled = !sheet.busy, role = Role.Button) {
+                                                        onNavigateMove(path)
+                                                    }
+                                                    .versoControlBounds(source)
+                                                    .padding(horizontal = Space.s),
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 Text(
@@ -877,7 +889,7 @@ fun BookActionsSheets(
                             item {
                                 when {
                                     sheet.loading -> Box(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = Space.m),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         CircularProgressIndicator()
@@ -916,7 +928,7 @@ fun BookActionsSheets(
                 onDismiss = onDismiss,
             ) {
                 Box(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = Space.m),
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator()

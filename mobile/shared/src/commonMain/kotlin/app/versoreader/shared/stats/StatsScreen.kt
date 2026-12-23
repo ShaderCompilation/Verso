@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +47,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -87,6 +89,7 @@ import app.versoreader.shared.core.StatsRead
 import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoFilterChip
@@ -94,6 +97,7 @@ import app.versoreader.shared.design.VersoRow
 import app.versoreader.shared.design.VersoScreenHeader
 import app.versoreader.shared.design.VersoSwap
 import app.versoreader.shared.design.motionMillis
+import app.versoreader.shared.design.versoControlBounds
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons as LegacyIcons
@@ -195,7 +199,7 @@ private fun StatsTabs(selected: StatsTab, onTab: (StatsTab) -> Unit) {
                     modifier = Modifier.weight(1f).selectable(active, role = Role.Tab) { onTab(tab) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box(Modifier.heightIn(min = 44.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Box(Modifier.heightIn(min = Layout.touchTarget).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Text(
                             tr(tab.labelId),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
@@ -228,12 +232,12 @@ private fun OverviewTab(state: StatsUiState, actions: StatsActions, listState: L
         else -> LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 24.dp),
+            contentPadding = PaddingValues(bottom = Space.xl),
         ) {
             if (overview.empty) {
                 item(key = "empty") {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 24.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.xl, vertical = Space.xl),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
@@ -246,14 +250,14 @@ private fun OverviewTab(state: StatsUiState, actions: StatsActions, listState: L
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(top = 8.dp),
+                            modifier = Modifier.padding(top = Space.s),
                         )
                     }
                 }
             } else {
                 item(key = "spans") {
                     val labels = spanChoices.associateWith { tr(it.labelId) }
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Column(Modifier.padding(horizontal = Space.l, vertical = Space.s)) {
                         VersoChoices(spanChoices, state.span, { labels.getValue(it) }, actions.onSpan)
                     }
                 }
@@ -277,7 +281,7 @@ private fun OverviewTab(state: StatsUiState, actions: StatsActions, listState: L
                             tr("stats-no-reading"),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+                            modifier = Modifier.padding(horizontal = Space.l, vertical = Space.l),
                         )
                     }
                 }
@@ -290,9 +294,9 @@ private fun OverviewTab(state: StatsUiState, actions: StatsActions, listState: L
 @Composable
 private fun MostRead(overview: StatsOverview, actions: StatsActions) {
     val strings = LocalStrings.current
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = Space.s)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -301,7 +305,7 @@ private fun MostRead(overview: StatsOverview, actions: StatsActions) {
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = actions.onSeeAllBooks) { Text(tr("stats-see-all")) }
+            TextButton(shape = Layout.controlShape, onClick = actions.onSeeAllBooks) { Text(tr("stats-see-all")) }
         }
         overview.books.take(3).forEach { book ->
             StatsReadingRow(
@@ -326,7 +330,7 @@ private fun StepIcon(icon: ImageVector, label: String) {
 private fun PeriodStepper(state: StatsUiState, overview: StatsOverview, actions: StatsActions) {
     val strings = LocalStrings.current
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (state.span != StatsSpan.AllTime) {
@@ -353,11 +357,11 @@ private fun PeriodStepper(state: StatsUiState, overview: StatsOverview, actions:
 private fun ChartCard(overview: StatsOverview, metric: StatsMetric, actions: StatsActions, listState: LazyListState) {
     val strings = LocalStrings.current
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s),
+        shape = Layout.cardShape,
         color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.l)) {
             Text(
                 strings.amountText(metric, overview.amount(metric)),
                 style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
@@ -374,7 +378,7 @@ private fun ChartCard(overview: StatsOverview, metric: StatsMetric, actions: Sta
                 actions.onDrill(bar, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
             }
             val labels = metrics.associateWith { tr(it.labelId) }
-            Box(Modifier.padding(top = 8.dp)) {
+            Box(Modifier.padding(top = Space.s)) {
                 VersoChoices(metrics, metric, { labels.getValue(it) }, actions.onMetric)
             }
         }
@@ -408,7 +412,7 @@ private fun Chart(overview: StatsOverview, metric: StatsMetric, onDrill: (StatsB
     val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 2f)
     val labelArea = 18.dp * fontScale
     Box(
-        Modifier.fillMaxWidth().padding(top = 12.dp).height(BarArea + labelArea + 16.dp * fontScale)
+        Modifier.fillMaxWidth().padding(top = Space.m).height(BarArea + labelArea + 16.dp * fontScale)
             .semantics { contentDescription = strings.t(chartTitle) },
     ) {
         if (goalLine != null) {
@@ -459,7 +463,7 @@ private fun Chart(overview: StatsOverview, metric: StatsMetric, onDrill: (StatsB
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant,
                         maxLines = 1,
-                        modifier = Modifier.height(labelArea).padding(top = 3.dp).clearAndSetSemantics {},
+                        modifier = Modifier.height(labelArea).padding(top = Space.xs).clearAndSetSemantics {},
                     )
                 }
             }
@@ -491,11 +495,11 @@ private fun Figures(overview: StatsOverview, strings: Strings) {
         )
     }
     Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s),
+        verticalArrangement = Arrangement.spacedBy(Space.s),
     ) {
         cells.chunked(2).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 row.forEach { (label, value) -> Figure(label, value, Modifier.weight(1f)) }
                 if (row.size == 1) Box(modifier = Modifier.weight(1f))
             }
@@ -509,7 +513,7 @@ private fun GoalArea(overview: StatsOverview, onEditGoal: () -> Unit) {
     val strings = LocalStrings.current
     val goal = overview.goal
     val hasGoal = goal.target > 0
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = Space.l)) {
         VersoRow(title = tr("stats-daily-goal"), hint = goalHint(overview, strings), onClick = onEditGoal)
         if (hasGoal) {
             val done = if (goal.kind == StatsGoalKind.Time) overview.today.minutes else overview.today.pages
@@ -521,8 +525,8 @@ private fun GoalArea(overview: StatsOverview, onEditGoal: () -> Unit) {
             )
         }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = Space.s),
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
             Figure(tr("stats-current-streak"), strings.count("stats-days", overview.currentStreak.toLong()), Modifier.weight(1f))
             Figure(tr("stats-longest-streak"), strings.count("stats-days", overview.longestStreak.toLong()), Modifier.weight(1f))
@@ -551,16 +555,16 @@ private fun goalHint(overview: StatsOverview, strings: Strings): String {
 @Composable
 private fun Habits(overview: StatsOverview, strings: Strings) {
     val habits = overview.habits
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s)) {
         SectionTitle(tr("stats-habits"))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             Figure(tr("finish-average-session"), strings.duration((habits.averageSessionSecs + 30) / 60), Modifier.weight(1f))
             Figure(tr("stats-longest-session"), strings.duration((habits.longestSessionSecs + 30) / 60), Modifier.weight(1f))
         }
         Text(
             tr("stats-by-start"),
             style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+            modifier = Modifier.padding(top = Space.l, bottom = Space.xs),
         )
         val starts = listOf(
             tr("stats-morning") to habits.morningSecs,
@@ -572,7 +576,7 @@ private fun Habits(overview: StatsOverview, strings: Strings) {
         Text(
             tr("stats-by-weekday"),
             style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+            modifier = Modifier.padding(top = Space.l, bottom = Space.xs),
         )
         // Monday first, as the model's weekday series is.
         val weekdayIds = listOf(
@@ -592,8 +596,8 @@ private fun RhythmRows(rows: List<Pair<String, Long>>, strings: Strings) {
     val peak = maxOf(1L, rows.maxOfOrNull { it.second } ?: 0L)
     rows.forEach { (label, secs) ->
         Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = Space.xs),
+            horizontalArrangement = Arrangement.spacedBy(Space.m),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(label, Modifier.width(72.dp), style = MaterialTheme.typography.bodySmall, maxLines = 1)
@@ -612,7 +616,7 @@ private fun RhythmRows(rows: List<Pair<String, Long>>, strings: Strings) {
 @Composable
 private fun Records(overview: StatsOverview, strings: Strings) {
     val habits = overview.habits
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s)) {
         SectionTitle(tr("stats-records"))
         Text(
             tr("stats-records-note"),
@@ -639,7 +643,7 @@ private fun Records(overview: StatsOverview, strings: Strings) {
 @Composable
 private fun RecordsRow(label: String, value: String) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = Space.s),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -655,19 +659,19 @@ private fun SectionTitle(text: String) {
         text,
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+        modifier = Modifier.padding(top = Space.l, bottom = Space.xs),
     )
 }
 
 @Composable
 private fun LoadFailed(onRetry: () -> Unit) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
+        modifier = Modifier.fillMaxSize().padding(Space.xl),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(tr("stats-load-failed"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        TextButton(onClick = onRetry) { Text(tr("stats-retry")) }
+        TextButton(shape = Layout.controlShape, onClick = onRetry) { Text(tr("stats-retry")) }
     }
 }
 
@@ -695,8 +699,8 @@ internal val StatsSpan.labelId: String
 
 @Composable
 private fun Figure(label: String, value: String, modifier: Modifier = Modifier) {
-    Card(modifier = modifier, shape = RoundedCornerShape(12.dp)) {
-        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+    Card(modifier = modifier, shape = Layout.cardShape) {
+        Column(modifier = Modifier.fillMaxWidth().padding(Space.m)) {
             Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -722,7 +726,7 @@ private fun BooksTab(state: StatsUiState, actions: StatsActions, listState: Lazy
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp),
+        contentPadding = PaddingValues(bottom = Space.xl),
     ) {
         state.bookScope?.let { scope ->
             item(key = "scope") {
@@ -733,7 +737,7 @@ private fun BooksTab(state: StatsUiState, actions: StatsActions, listState: Lazy
             OutlinedTextField(
                 value = state.bookQuery,
                 onValueChange = actions.onBookQuery,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s),
                 singleLine = true,
                 placeholder = { Text(tr("stats-books-search")) },
                 leadingIcon = { Icon(DesignIcons.Search, contentDescription = null) },
@@ -748,8 +752,8 @@ private fun BooksTab(state: StatsUiState, actions: StatsActions, listState: Lazy
         }
         item(key = "filters") {
             Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Space.l),
+                horizontalArrangement = Arrangement.spacedBy(Space.s),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 bookFilters.forEach { filter ->
@@ -763,8 +767,9 @@ private fun BooksTab(state: StatsUiState, actions: StatsActions, listState: Lazy
         }
         item(key = "sort") {
             Row(
-                modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = actions.onBookSortSheet)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = Layout.touchTarget)
+                    .clickable(role = Role.Button, onClick = actions.onBookSortSheet)
+                    .padding(horizontal = Space.l, vertical = Space.s),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -776,12 +781,12 @@ private fun BooksTab(state: StatsUiState, actions: StatsActions, listState: Lazy
                     tr("stats-sort-by"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 8.dp),
+                    modifier = Modifier.padding(start = Space.s),
                 )
                 Text(
                     tr(state.bookSort.labelId),
                     style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.weight(1f).padding(start = 6.dp),
+                    modifier = Modifier.weight(1f).padding(start = Space.s),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -800,7 +805,7 @@ private fun BooksTab(state: StatsUiState, actions: StatsActions, listState: Lazy
                     strings.booksEmpty(state.bookScope != null, source.isEmpty()),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = Space.l, vertical = Space.s),
                 )
             }
         }
@@ -811,7 +816,7 @@ private fun BooksTab(state: StatsUiState, actions: StatsActions, listState: Lazy
                 minutes = book.totals.minutes.takeIf { book.sessions > 0 },
                 pages = null,
             ) { actions.onBook(book) }
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+            HorizontalDivider(modifier = Modifier.padding(horizontal = Space.l))
         }
     }
 }
@@ -820,22 +825,21 @@ private fun BooksTab(state: StatsUiState, actions: StatsActions, listState: Lazy
 @Composable
 private fun BookScopeChip(period: String, onClear: () -> Unit) {
     val description = tr("stats-clear-scope", mapOf("period" to period))
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Surface(
-            modifier = Modifier.clip(Layout.pill).clickable(role = Role.Button, onClick = onClear)
+    Row(Modifier.fillMaxWidth().padding(horizontal = Space.l)) {
+        val source = remember { MutableInteractionSource() }
+        Row(
+            modifier = Modifier.heightIn(min = Layout.touchTarget)
+                .clickable(source, indication = null, role = Role.Button, onClick = onClear)
+                .versoControlBounds(source)
+                .background(MaterialTheme.colorScheme.primaryContainer)
+                .padding(start = Space.m, end = Space.s)
                 .semantics { contentDescription = description },
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
-            Row(
-                modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(period, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                Icon(DesignIcons.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-            }
+            val color = MaterialTheme.colorScheme.onPrimaryContainer
+            Text(period, color = color, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            Icon(DesignIcons.Close, contentDescription = null, modifier = Modifier.size(16.dp), tint = color)
         }
     }
 }
@@ -852,7 +856,7 @@ private fun CalendarTab(state: StatsUiState, actions: StatsActions) {
         calendar == null -> Box(Modifier.fillMaxSize())
         else -> LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 24.dp),
+            contentPadding = PaddingValues(bottom = Space.xl),
         ) {
             item(key = "calendar") {
                 CalendarSection(
@@ -915,7 +919,7 @@ internal fun CalendarSection(
             )
         },
     ) {
-        Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Box(Modifier.padding(horizontal = Space.l, vertical = Space.s)) {
             val labels = calendarKinds.associateWith { tr(it.labelId) }
             VersoChoices(calendarKinds, kind, { labels.getValue(it) }, onKind)
         }
@@ -933,7 +937,7 @@ internal fun CalendarSection(
                 }
                 CalendarLegend(showGoal = shown.kind == StatsCalendarKind.Month && goalTarget > 0)
                 if (showBooks && shown.kind == StatsCalendarKind.Month && shown.books.isNotEmpty()) {
-                    Box(Modifier.padding(horizontal = 16.dp)) { SectionTitle(tr("stats-calendar-books")) }
+                    Box(Modifier.padding(horizontal = Space.l)) { SectionTitle(tr("stats-calendar-books")) }
                     shown.books.take(3).forEach { book ->
                         StatsReadingRow(
                             title = book.title,
@@ -957,13 +961,13 @@ private fun CalendarStepper(
     onTitle: () -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = { onStep(false) }, enabled = calendar.hasOlder) {
             StepIcon(LegacyIcons.ChevronLeft, tr("stats-older"))
         }
-        TextButton(onClick = onTitle, modifier = Modifier.weight(1f)) {
+        TextButton(shape = Layout.controlShape, onClick = onTitle, modifier = Modifier.weight(1f)) {
             Text(
                 strings.calendarTitle(calendar),
                 style = MaterialTheme.typography.titleMedium,
@@ -974,7 +978,7 @@ private fun CalendarStepper(
             Icon(
                 LegacyIcons.ChevronRight,
                 contentDescription = null,
-                modifier = Modifier.padding(start = 4.dp).size(18.dp).rotate(90f),
+                modifier = Modifier.padding(start = Space.xs).size(18.dp).rotate(90f),
             )
         }
         IconButton(onClick = { onStep(true) }, enabled = calendar.hasNewer) {
@@ -988,9 +992,9 @@ private fun CalendarStepper(
 private fun CalendarTotal(calendar: StatsCalendar, unit: StatsCalendarUnit, onUnit: (StatsCalendarUnit) -> Unit) {
     val strings = LocalStrings.current
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xs),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.s),
     ) {
         Text(
             strings.calendarTotal(calendar.days),
@@ -1014,7 +1018,7 @@ private fun MonthGrid(calendar: StatsCalendar, today: String?, unit: StatsCalend
         repeat(calendar.lead) { add(null) }
         addAll(calendar.days)
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s)) {
         Row(Modifier.fillMaxWidth()) {
             for (weekday in 1..7) {
                 Text(
@@ -1027,9 +1031,9 @@ private fun MonthGrid(calendar: StatsCalendar, today: String?, unit: StatsCalend
                 )
             }
         }
-        Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.padding(top = Space.xs), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             cells.chunked(7).forEach { week ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
                     week.forEach { day ->
                         if (day == null) {
                             Box(Modifier.weight(1f))
@@ -1059,7 +1063,7 @@ private fun DayCell(
     val amount = day.totals.calendarAmount(unit)
     val number = CivilDay.parse(day.day)?.day ?: return
     val foreground = if (day.shade >= 3) colors.onPrimary else colors.onSurface
-    val shape = RoundedCornerShape(10.dp)
+    val shape = Layout.itemShape
     Box(
         modifier = modifier
             .heightIn(min = 52.dp)
@@ -1092,7 +1096,7 @@ private fun DayCell(
                 "✓",
                 color = foreground,
                 fontSize = 10.sp,
-                modifier = Modifier.align(Alignment.TopEnd).padding(end = 3.dp, top = 1.dp).clearAndSetSemantics {},
+                modifier = Modifier.align(Alignment.TopEnd).padding(end = Space.xs, top = 1.dp).clearAndSetSemantics {},
             )
         }
     }
@@ -1103,11 +1107,11 @@ private fun DayCell(
 private fun YearHeatmap(calendar: StatsCalendar, today: String?, onMonth: (String) -> Unit) {
     val months = calendar.days.groupBy { CivilDay.parse(it.day)?.month ?: 0 }.values.toList()
     Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s),
+        verticalArrangement = Arrangement.spacedBy(Space.m),
     ) {
         months.chunked(3).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                 row.forEach { days -> MonthHeatCell(days, today, onMonth) }
                 repeat(3 - row.size) { Box(Modifier.weight(1f)) }
             }
@@ -1142,7 +1146,7 @@ private fun RowScope.MonthHeatCell(days: List<StatsCalendarDay>, today: String?,
             repeat(first.weekday) { add(null) }
             addAll(days)
         }
-        Column(Modifier.padding(top = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.padding(top = Space.xs), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             cells.chunked(7).forEach { week ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     week.forEach { cell ->
@@ -1164,12 +1168,12 @@ private fun RowScope.MonthHeatCell(days: List<StatsCalendarDay>, today: String?,
 private fun CalendarLegend(showGoal: Boolean) {
     val colors = MaterialTheme.colorScheme
     FlowRow(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m),
+        horizontalArrangement = Arrangement.spacedBy(Space.s, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
         Text(tr("stats-calendar-less"), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-        Row(Modifier.align(Alignment.CenterVertically), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(Modifier.align(Alignment.CenterVertically), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
             for (shade in 0..3) {
                 Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.dp)).background(shadeColor(shade)))
             }
@@ -1226,12 +1230,12 @@ fun BookStatisticsScreen(state: StatsUiState, actions: StatsActions) {
         }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 24.dp),
+            contentPadding = PaddingValues(bottom = Space.xl),
         ) {
             item(key = "title") { BookTitleBlock(page) }
             if (page.loaded && book.canReadAgain()) {
                 item(key = "reread") {
-                    Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Box(Modifier.padding(horizontal = Space.l, vertical = Space.xs)) {
                         VersoButton(tr("stats-book-reread"), secondary = true, onClick = actions.onBookReread)
                     }
                 }
@@ -1242,7 +1246,7 @@ fun BookStatisticsScreen(state: StatsUiState, actions: StatsActions) {
                     val labels = options.associateWith { index ->
                         if (index == null) tr("stats-all-reads") else tr("finish-read", mapOf("n" to index.toString()))
                     }
-                    Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Box(Modifier.padding(horizontal = Space.l, vertical = Space.xs)) {
                         VersoChoices(options, page.read, { labels.getValue(it) }, actions.onBookRead)
                     }
                 }
@@ -1261,7 +1265,7 @@ fun BookStatisticsScreen(state: StatsUiState, actions: StatsActions) {
 private fun BookTitleBlock(page: StatsBookPage) {
     val strings = LocalStrings.current
     val book = page.book
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s)) {
         Text(
             book.title.ifBlank { tr("stats-untitled") },
             style = MaterialTheme.typography.titleLarge,
@@ -1281,7 +1285,7 @@ private fun BookTitleBlock(page: StatsBookPage) {
                     line,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = Space.xs),
                 )
             }
         }
@@ -1289,7 +1293,7 @@ private fun BookTitleBlock(page: StatsBookPage) {
             Text(
                 strings.finishedDates(book.finishedDays),
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(top = 4.dp),
+                modifier = Modifier.padding(top = Space.xs),
             )
         }
     }
@@ -1305,7 +1309,7 @@ private fun BookFiguresSection(page: StatsBookPage, read: StatsRead?, strings: S
             tr("stats-book-no-reading"),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = Space.l, vertical = Space.s),
         )
         return
     }
@@ -1313,11 +1317,11 @@ private fun BookFiguresSection(page: StatsBookPage, read: StatsRead?, strings: S
     val longest = read?.longestSessionSecs ?: page.reads?.maxOfOrNull { it.longestSessionSecs }
     val cells = strings.bookFigureCells(figures, longest)
     Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s),
+        verticalArrangement = Arrangement.spacedBy(Space.s),
     ) {
         cells.chunked(2).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 row.forEach { (label, value) -> Figure(label, value, Modifier.weight(1f)) }
                 if (row.size == 1) Box(modifier = Modifier.weight(1f))
             }
@@ -1329,14 +1333,14 @@ private fun BookFiguresSection(page: StatsBookPage, read: StatsRead?, strings: S
 @Composable
 private fun BookTimeline(state: StatsUiState, actions: StatsActions) {
     val calendar = state.bookCalendar ?: return
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        Box(Modifier.padding(horizontal = 16.dp)) { SectionTitle(tr("stats-book-timeline")) }
+    Column(Modifier.fillMaxWidth().padding(top = Space.s)) {
+        Box(Modifier.padding(horizontal = Space.l)) { SectionTitle(tr("stats-book-timeline")) }
         if (state.bookPage?.read != null) {
             Text(
                 tr("stats-book-timeline-note"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier.padding(horizontal = Space.l),
             )
         }
         CalendarSection(
@@ -1364,7 +1368,7 @@ private fun BookResetRow(enabled: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth()
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = Space.l, vertical = Space.m),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -1386,14 +1390,14 @@ internal fun StatsReadingRow(
     /** Null for a book with no time recorded: its figures show a dash. */
     minutes: Long?,
     pages: Long?,
-    inset: Dp = 16.dp,
+    inset: Dp = Space.l,
     /** Null where the row leads nowhere, as on a book's own day sheet. */
     onClick: (() -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
     val click = if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
     Row(
-        modifier = Modifier.fillMaxWidth().then(click).padding(horizontal = inset, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().then(click).padding(horizontal = inset, vertical = Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {

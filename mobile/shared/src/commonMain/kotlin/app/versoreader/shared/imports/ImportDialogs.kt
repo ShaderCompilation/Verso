@@ -18,9 +18,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import app.versoreader.shared.core.ImportError
 import app.versoreader.shared.core.SizeLimit
+import app.versoreader.shared.design.Layout
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.safeDisplayName
 import app.versoreader.shared.i18n.tr
+import app.versoreader.shared.design.Space
 
 /** A Fluent message id and its arguments. */
 internal data class MessageSpec(
@@ -77,12 +79,12 @@ fun ImportDialogs(
             title = { Text(tr("import-reconnect-title")) },
             text = { Text(tr("import-reconnect-body", mapOf("name" to isolateBidi(name)))) },
             confirmButton = {
-                TextButton(onClick = onReconnect, enabled = !state.reconnecting) {
+                TextButton(shape = Layout.controlShape, onClick = onReconnect, enabled = !state.reconnecting) {
                     Text(tr("discovery-folder-reconnect"))
                 }
             },
             dismissButton = {
-                TextButton(onClick = onCancelReconnect) {
+                TextButton(shape = Layout.controlShape, onClick = onCancelReconnect) {
                     Text(tr("common-cancel"))
                 }
             },
@@ -93,7 +95,7 @@ fun ImportDialogs(
             properties = DialogProperties(dismissOnClickOutside = false),
             title = { Text(tr("import-progress-title")) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
                     Text(
                         tr(
                             "import-progress-count",
@@ -119,6 +121,7 @@ fun ImportDialogs(
             },
             confirmButton = {
                 TextButton(
+                    shape = Layout.controlShape,
                     onClick = onCancelProgress,
                     enabled = !progress.cancelling,
                 ) {
@@ -131,7 +134,7 @@ fun ImportDialogs(
             onDismissRequest = onDismissSummary,
             title = { Text(tr("import-summary-title")) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
                     if (summary.imported > 0) {
                         Text(tr("import-summary-imported", summary.imported.toLong()))
                     }
@@ -147,7 +150,7 @@ fun ImportDialogs(
                             modifier = Modifier
                                 .heightIn(max = 240.dp)
                                 .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(Space.xs),
                         ) {
                             summary.failures.forEach { failure ->
                                 val reason = importFailureText(failure.reason)
@@ -164,7 +167,7 @@ fun ImportDialogs(
                 }
             },
             confirmButton = {
-                TextButton(onClick = onDismissSummary) { Text(tr("common-done")) }
+                TextButton(shape = Layout.controlShape, onClick = onDismissSummary) { Text(tr("common-done")) }
             },
         )
     } else if (notice != null) {
@@ -175,7 +178,7 @@ fun ImportDialogs(
             onDismissRequest = onNoticeShown,
             text = { Text(message) },
             confirmButton = {
-                TextButton(onClick = onNoticeShown) { Text(tr("common-done")) }
+                TextButton(shape = Layout.controlShape, onClick = onNoticeShown) { Text(tr("common-done")) }
             },
         )
     }

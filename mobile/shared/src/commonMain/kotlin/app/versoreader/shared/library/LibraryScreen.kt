@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,7 +44,6 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ColorScheme
@@ -109,6 +109,8 @@ import app.versoreader.shared.core.LibraryGroupSort
 import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
+import app.versoreader.shared.design.versoControlBounds
 import app.versoreader.shared.design.VersoChip
 import app.versoreader.shared.design.VersoSwap
 import app.versoreader.shared.design.motionMillis
@@ -231,7 +233,7 @@ fun LibraryScreen(
                             OutlinedTextField(
                                 value = shown.query,
                                 onValueChange = onQueryChange,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = Space.s),
                                 singleLine = true,
                                 placeholder = { Text(tr("library-search-placeholder")) },
                                 leadingIcon = { Icon(UiIcons.Search, contentDescription = null) },
@@ -466,7 +468,7 @@ private fun SearchScopeRow(
     }
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         VersoChip(
@@ -521,7 +523,7 @@ private fun LibraryBreadcrumbs(
         }
         Text(
             text = segmentName(path.last(), browse),
-            modifier = Modifier.padding(horizontal = 4.dp),
+            modifier = Modifier.padding(horizontal = Space.xs),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -531,10 +533,12 @@ private fun LibraryBreadcrumbs(
 
 @Composable
 private fun CrumbButton(label: String, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
     Box(
-        modifier = Modifier.heightIn(min = Layout.touchTarget).clip(Layout.pill)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 6.dp),
+        modifier = Modifier.heightIn(min = Layout.touchTarget)
+            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+            .versoControlBounds(source)
+            .padding(horizontal = Space.s),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -630,9 +634,9 @@ private fun LibraryContent(
                     columns = GridCells.Fixed(columns),
                     state = gridState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = gutter, end = gutter, top = 6.dp, bottom = 22.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    contentPadding = PaddingValues(start = gutter, end = gutter, top = Space.s, bottom = Space.xl),
+                    horizontalArrangement = Arrangement.spacedBy(Space.m),
+                    verticalArrangement = Arrangement.spacedBy(Space.l),
                 ) {
                     gridItems(groups, key = { "group:${it.key}" }, span = { GridItemSpan(columns / 2) }) { group ->
                         GroupGridItem(
@@ -710,7 +714,7 @@ private fun LibraryContent(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = gutter, end = gutter, top = 6.dp, bottom = 22.dp),
+                    contentPadding = PaddingValues(start = gutter, end = gutter, top = Space.s, bottom = Space.xl),
                 ) {
                     listItems(groups, key = { "group:${it.key}" }) { group ->
                         GroupRow(
@@ -735,7 +739,7 @@ private fun LibraryContent(
                         item(key = "divider") {
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant,
-                                modifier = Modifier.padding(vertical = 6.dp),
+                                modifier = Modifier.padding(vertical = Space.s),
                             )
                         }
                     }
@@ -852,12 +856,12 @@ private fun EmptyLibrary(state: LibraryUiState, onImport: () -> Unit) {
         }
     }
     Box(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier.fillMaxSize().padding(Space.l),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(Space.s),
         ) {
             Icon(
                 imageVector = if (state.browse == LibraryBrowse.Folders) DesignIcons.Folder else UiIcons.Library,
@@ -878,9 +882,9 @@ private fun EmptyLibrary(state: LibraryUiState, onImport: () -> Unit) {
                 )
             }
             if (showImport) {
-                Button(onClick = onImport) {
+                Button(onClick = onImport, shape = Layout.controlShape) {
                     Icon(UiIcons.Add, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(Space.s))
                     Text(tr("import-books"))
                 }
             }
@@ -926,17 +930,17 @@ private fun GroupGridItem(
                 previews = previews,
             )
             if (selectionActive) {
-                Box(modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                Box(modifier = Modifier.align(Alignment.TopEnd).padding(Space.s)) {
                     SelectionTick(selected = selected)
                 }
             }
         }
-        Spacer(Modifier.height(9.dp))
+        Spacer(Modifier.height(Space.s))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
+            Column(modifier = Modifier.weight(1f).padding(start = Space.xs)) {
                 Text(
                     text = name,
                     style = MaterialTheme.typography.titleSmall,
@@ -996,9 +1000,9 @@ private fun GroupRow(
                         )
                     },
                 )
-                .padding(vertical = 10.dp),
+                .padding(vertical = Space.s),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(Space.m),
         ) {
             Box(modifier = Modifier.movingCover("group:${group.key}").width(84.dp).aspectRatio(1.2f)) {
                 GroupCoverArt(
@@ -1008,7 +1012,7 @@ private fun GroupRow(
                     previews = previews,
                 )
                 if (selectionActive) {
-                    Box(modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+                    Box(modifier = Modifier.align(Alignment.TopEnd).padding(Space.xs)) {
                         SelectionTick(selected = selected)
                     }
                 }
@@ -1090,7 +1094,7 @@ private fun GroupCoverArt(
     imageLoader: ImageLoader,
     previews: CollectionPreviews,
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = Layout.cardShape
     val colors = MaterialTheme.colorScheme
     Box(
         modifier = Modifier.fillMaxSize().clip(shape).drawWithCache {
@@ -1262,11 +1266,11 @@ private fun BookGridItem(
                 modifier = Modifier.movingCover("book:${book.id}").fillMaxSize(),
             )
             if (selectionActive) {
-                Box(modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+                Box(modifier = Modifier.align(Alignment.TopEnd).padding(Space.s)) {
                     SelectionTick(selected = selected)
                 }
             } else if (seriesBadge != null) {
-                Box(modifier = Modifier.align(Alignment.TopEnd).padding(3.dp)) {
+                Box(modifier = Modifier.align(Alignment.TopEnd).padding(Space.xs)) {
                     CoverBadge(
                         text = seriesBadge,
                         description = tr(
@@ -1277,7 +1281,7 @@ private fun BookGridItem(
                 }
             }
             if (formatBadge != null) {
-                Box(modifier = Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 6.dp)) {
+                Box(modifier = Modifier.align(Alignment.BottomStart).padding(start = Space.s, bottom = Space.s)) {
                     CoverBadge(text = formatBadge)
                 }
             }
@@ -1294,7 +1298,7 @@ private fun BookGridItem(
                     contentAlignment = Alignment.BottomEnd,
                 ) {
                     Surface(
-                        modifier = Modifier.padding(4.dp).size(28.dp),
+                        modifier = Modifier.padding(Space.xs).size(28.dp),
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
                     ) {
@@ -1316,7 +1320,7 @@ private fun BookGridItem(
             fontWeight = FontWeight.Bold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 9.dp),
+            modifier = Modifier.padding(top = Space.s),
         )
         if (book.authors.isNotBlank()) {
             Text(
@@ -1337,7 +1341,7 @@ private fun CoverBadge(text: String, description: String? = null) {
     Box(
         modifier = Modifier
             .heightIn(min = 20.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .clip(Layout.itemShape)
             .background(Color(0x121522).copy(alpha = 0.72f))
             .then(
                 if (description != null) {
@@ -1346,7 +1350,7 @@ private fun CoverBadge(text: String, description: String? = null) {
                     Modifier
                 },
             )
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .padding(horizontal = Space.xs, vertical = 2.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -1396,7 +1400,7 @@ internal fun BookRow(
                         )
                     },
                 )
-                .padding(vertical = 10.dp),
+                .padding(vertical = Space.s),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BookCover(
@@ -1406,7 +1410,7 @@ internal fun BookRow(
                 modifier = Modifier.movingCover("book:${book.id}").width(54.dp).aspectRatio(2f / 3f),
                 small = true,
             )
-            Spacer(Modifier.width(15.dp))
+            Spacer(Modifier.width(Space.l))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = book.title,
@@ -1443,7 +1447,7 @@ internal fun BookRow(
                 BookStatusLine(book, originLabel)
             }
             if (selectionActive) {
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(Space.s))
                 SelectionTick(selected = selected)
             } else if (onMoreClick != null) {
                 IconButton(onClick = onMoreClick) {

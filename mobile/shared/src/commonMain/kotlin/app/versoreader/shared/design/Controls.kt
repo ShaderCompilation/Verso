@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -200,6 +202,14 @@ fun Modifier.versoControlFill(color: Color, shape: Shape = Layout.controlShape):
     val fill = Size(size.width, size.height - 2 * inset)
     translate(top = inset) { drawOutline(shape.createOutline(fill, layoutDirection, this), color) }
 }
+
+/**
+ * For a control that draws its own fill, or none, and isn't a [VersoChip]: clips the fill and the
+ * press ripple to [shape], [Layout.controlInset] inside the touch area. Put it after the click,
+ * which takes [source] with no indication of its own, on a control at least [Layout.touchTarget] high.
+ */
+fun Modifier.versoControlBounds(source: InteractionSource, shape: Shape = Layout.controlShape): Modifier =
+    padding(vertical = Layout.controlInset).clip(shape).indication(source, ripple())
 
 @Composable
 fun VersoButton(
