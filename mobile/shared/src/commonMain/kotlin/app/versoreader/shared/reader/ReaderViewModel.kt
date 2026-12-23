@@ -45,7 +45,6 @@ import app.versoreader.shared.core.SearchSnapshot
 import app.versoreader.shared.core.SelectionAdjust
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.Sharing
-import app.versoreader.shared.core.StatsEvent
 import app.versoreader.shared.core.StatsRead
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.TextSettingsLimits
@@ -306,10 +305,7 @@ class ReaderViewModel(
 
     /** Bumped by each finish load, so an older one never writes the page's state. */
     private var finishLoadToken = 0L
-    /** The stats request whose answer belongs to the open finish page; null while it goes out. */
-    private var finishReadRequest: Long? = null
-    /** An answer that arrived before its request id was known, kept for the request under way. */
-    private var earlyFinishRead: StatsEvent.ThisRead? = null
+    private var finishReadJob: Job? = null
     /** The session left in the background for the finish page's flush; foregrounded when it closes. */
     private var finishBackgrounded: ReaderSession? = null
 
@@ -560,22 +556,14 @@ class ReaderViewModel(
             core.lookupResults.collect(::onLookupResult)
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            core.statsEvents.collect { event ->
-                when (event) {
-                    is StatsEvent.ThisRead -> onFinishRead(event)
-                    // A reset changed the open book's reading: the finish page's
-                    // figures are asked for again, so Back to it shows them gone.
-                    is StatsEvent.Reset -> if (event.error == null && _state.value.finish != null &&
-                        (event.bookId == null || event.bookId == bound?.bookId)
-                    ) {
-                        refreshFinishRead()
-                    }
-                    // The stats thread died: no answer is coming, so the figures are left out.
-                    StatsEvent.WorkerGone -> if (_state.value.finish?.readLoaded == false) {
-                        setFinishRead(null, loaded = true)
-                    }
-                    else -> Unit
+            var seen = core.stats.changes.value.resets
+            core.stats.changes.collect { change ->
+                if (change.resets == seen) return@collect
+                // If several resets coalesced, any could have affected this book.
+                if (change.resets > seen + 1 || change.lastBook == null || change.lastBook == bound?.bookId) {
+                    refreshFinishRead()
                 }
+                seen = change.resets
             }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -2407,8 +2395,7 @@ class ReaderViewModel(
         updateCovered()
         finishLoadToken++
         val token = finishLoadToken
-        finishReadRequest = null
-        earlyFinishRead = null
+        finishReadJob?.cancel()
         viewModelScope.launch {
             session.background()
             if (bound !== session || token != finishLoadToken || _state.value.finish == null) {
@@ -2417,18 +2404,7 @@ class ReaderViewModel(
                 return@launch
             }
             finishBackgrounded = session
-            val request = core.requestStatsThisRead(session.bookId)
-            if (bound !== session || token != finishLoadToken) return@launch
-            finishReadRequest = request
-            val early = earlyFinishRead
-            earlyFinishRead = null
-            when {
-                request == null -> setFinishRead(null, loaded = true)
-                early != null && early.requestId == request -> {
-                    finishReadRequest = null
-                    setFinishRead(early.read, loaded = true)
-                }
-            }
+            refreshFinishRead()
             val next = core.library.nextBook(session.bookId)
             if (bound !== session || token != finishLoadToken) return@launch
             _state.update { state ->
@@ -2443,51 +2419,26 @@ class ReaderViewModel(
      * book's reading. The page stays; the answer replaces its read.
      */
     private fun refreshFinishRead() {
-        val session = bound ?: return
+        val session = finishBackgrounded ?: return
         if (_state.value.finish == null) return
-        val token = finishLoadToken
-        viewModelScope.launch {
-            val request = core.requestStatsThisRead(session.bookId)
-            if (bound !== session || token != finishLoadToken || _state.value.finish == null) return@launch
-            if (request == null) {
-                setFinishRead(null, loaded = true)
-                return@launch
-            }
-            finishReadRequest = request
-            val early = earlyFinishRead
-            earlyFinishRead = null
-            if (early != null && early.requestId == request) {
-                finishReadRequest = null
-                setFinishRead(early.read, loaded = true)
-            }
+        finishReadJob?.cancel()
+        finishReadJob = viewModelScope.launch {
+            val read = core.stats.thisRead(session.bookId)
+            if (bound === session) setFinishRead(read)
         }
     }
 
-    /** The stats answer for the open finish page; an answer for another book is ignored. */
-    private fun onFinishRead(event: StatsEvent.ThisRead) {
-        val request = finishReadRequest
-        if (request == null) {
-            // The request id isn't known yet: keep the answer for it to match.
-            earlyFinishRead = event
-            return
-        }
-        if (event.requestId != request) return
-        finishReadRequest = null
-        setFinishRead(event.read, loaded = true)
-    }
-
-    private fun setFinishRead(read: StatsRead?, loaded: Boolean) {
+    private fun setFinishRead(read: StatsRead?) {
         _state.update { state ->
             val finish = state.finish ?: return@update state
-            state.copy(finish = finish.copy(read = read?.let(::finishRead), readLoaded = loaded))
+            state.copy(finish = finish.copy(read = read?.let(::finishRead), readLoaded = true))
         }
     }
 
     /** The finish page is closing: reading goes on, and its pending load stops writing. */
     private fun endFinish() {
         finishLoadToken++
-        finishReadRequest = null
-        earlyFinishRead = null
+        finishReadJob?.cancel()
         finishBackgrounded?.let { it.foreground() }
         finishBackgrounded = null
     }

@@ -40,7 +40,6 @@ import app.versoreader.shared.core.SearchSnapshot
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.SelectionHandleGeometry
 import app.versoreader.shared.core.SelectionRect
-import app.versoreader.shared.core.StatsEvent
 import app.versoreader.shared.core.StatsRead
 import app.versoreader.shared.core.StatsTotals
 import app.versoreader.shared.core.SyncOfferForm
@@ -3065,15 +3064,12 @@ class ReaderViewModelTest {
         val session = open(core, viewModel)
         session.emit(ReaderEvent.EndReached(notesFollow = true))
         advanceUntilIdle()
-        val request = assertNotNull(core.thisReadRequestIds.singleOrNull())
-        core.statsEvents.emit(
-            StatsEvent.ThisRead(
-                request,
-                StatsRead(
-                    index = 1, firstDay = "2026-12-22", lastDay = "2026-12-22", finishDay = "2026-12-22",
-                    ended = true, totals = StatsTotals(secs = 120, minutes = 2, pages = 1, wordsPerMin = null),
-                    sessions = 1, daysRead = 1, longestSessionSecs = 120,
-                ),
+        val request = assertNotNull(core.stats.reads.pending.singleOrNull())
+        request.complete(
+            StatsRead(
+                index = 1, firstDay = "2026-12-22", lastDay = "2026-12-22", finishDay = "2026-12-22",
+                ended = true, totals = StatsTotals(secs = 120, minutes = 2, pages = 1, wordsPerMin = null),
+                sessions = 1, daysRead = 1, longestSessionSecs = 120,
             ),
         )
         advanceUntilIdle()
@@ -3102,13 +3098,13 @@ class ReaderViewModelTest {
         session.emit(ReaderEvent.EndReached(notesFollow = false))
         advanceUntilIdle()
         assertNotNull(viewModel.state.value.finish)
-        assertTrue(core.thisReadRequests.isEmpty(), "the figures wait for the flush")
+        assertTrue(core.stats.thisReadRequests.isEmpty(), "the figures wait for the flush")
         assertTrue(core.library.nextBookIds.isEmpty(), "the next book waits for the flush")
 
         gate.complete(Unit)
         advanceUntilIdle()
         assertTrue(session.inBackground, "the page flushed the reader")
-        assertEquals(listOf("book"), core.thisReadRequests)
+        assertEquals(listOf("book"), core.stats.thisReadRequests)
         assertEquals(listOf("book"), core.library.nextBookIds)
         assertTrue(viewModel.state.value.finish?.nextLoaded == true)
         viewModel.viewModelScope.cancel()
@@ -3152,27 +3148,25 @@ class ReaderViewModelTest {
         val first = open(core, viewModel, bookId = "dune")
         first.emit(ReaderEvent.EndReached(notesFollow = false))
         advanceUntilIdle()
-        val firstRequest = assertNotNull(core.thisReadRequestIds.singleOrNull())
+        val firstRequest = assertNotNull(core.stats.reads.pending.singleOrNull())
 
         viewModel.open("messiah", screen)
         advanceUntilIdle()
         val second = core.reader.value as FakeReaderSession
         second.emit(ReaderEvent.EndReached(notesFollow = false))
         advanceUntilIdle()
-        val secondRequest = assertNotNull(core.thisReadRequestIds.getOrNull(1))
+        val secondRequest = assertNotNull(core.stats.reads.pending.getOrNull(1))
         val read = StatsRead(
             index = 2, firstDay = "2026-12-21", lastDay = "2026-12-21", finishDay = "2026-12-21",
             ended = true, totals = StatsTotals(secs = 600, minutes = 10, pages = 4, wordsPerMin = null),
             sessions = 1, daysRead = 1, longestSessionSecs = 600,
         )
-        core.statsEvents.emit(StatsEvent.ThisRead(secondRequest, read))
+        secondRequest.complete(read)
         advanceUntilIdle()
         assertEquals(listOf("2026-12-21"), viewModel.state.value.finish?.read?.days)
 
         // The first book's answer arrives late: it must not land on this book's page.
-        core.statsEvents.emit(
-            StatsEvent.ThisRead(firstRequest, read.copy(firstDay = "2026-12-20", finishDay = "2026-12-20")),
-        )
+        firstRequest.complete(read.copy(firstDay = "2026-12-20", finishDay = "2026-12-20"))
         advanceUntilIdle()
         assertEquals(listOf("2026-12-21"), viewModel.state.value.finish?.read?.days)
         viewModel.viewModelScope.cancel()
@@ -3340,32 +3334,26 @@ class ReaderViewModelTest {
         val session = open(core, viewModel)
         session.emit(ReaderEvent.EndReached(notesFollow = false))
         advanceUntilIdle()
-        val first = assertNotNull(core.thisReadRequestIds.singleOrNull())
-        core.statsEvents.emit(
-            StatsEvent.ThisRead(
-                first,
-                StatsRead(
-                    index = 1, firstDay = "2026-12-22", lastDay = "2026-12-22", finishDay = "2026-12-22",
-                    ended = true, totals = StatsTotals(secs = 120, minutes = 2, pages = 1, wordsPerMin = null),
-                    sessions = 1, daysRead = 1, longestSessionSecs = 120,
-                ),
+        val first = assertNotNull(core.stats.reads.pending.singleOrNull())
+        first.complete(
+            StatsRead(
+                index = 1, firstDay = "2026-12-22", lastDay = "2026-12-22", finishDay = "2026-12-22",
+                ended = true, totals = StatsTotals(secs = 120, minutes = 2, pages = 1, wordsPerMin = null),
+                sessions = 1, daysRead = 1, longestSessionSecs = 120,
             ),
         )
         advanceUntilIdle()
         assertNotNull(viewModel.state.value.finish?.read?.figures)
 
         // A reset of this book: the page asks again, and its figures go.
-        core.statsEvents.emit(StatsEvent.Reset(90, "book", null))
+        core.stats.changed("book")
         advanceUntilIdle()
-        assertEquals(2, core.thisReadRequests.size)
-        core.statsEvents.emit(
-            StatsEvent.ThisRead(
-                core.thisReadRequestIds.last(),
-                StatsRead(
-                    index = 1, firstDay = null, lastDay = null, finishDay = "2026-12-22",
-                    ended = true, totals = StatsTotals(0, 0, 0, null),
-                    sessions = 0, daysRead = 0, longestSessionSecs = 0,
-                ),
+        assertEquals(2, core.stats.thisReadRequests.size)
+        core.stats.reads.pending.last().complete(
+            StatsRead(
+                index = 1, firstDay = null, lastDay = null, finishDay = "2026-12-22",
+                ended = true, totals = StatsTotals(0, 0, 0, null),
+                sessions = 0, daysRead = 0, longestSessionSecs = 0,
             ),
         )
         advanceUntilIdle()
@@ -3373,9 +3361,9 @@ class ReaderViewModelTest {
         assertTrue(viewModel.state.value.finish?.readLoaded == true)
 
         // A reset of another book leaves it alone.
-        core.statsEvents.emit(StatsEvent.Reset(91, "elsewhere", null))
+        core.stats.changed("elsewhere")
         advanceUntilIdle()
-        assertEquals(2, core.thisReadRequests.size, "another book's reset asks nothing")
+        assertEquals(2, core.stats.thisReadRequests.size, "another book's reset asks nothing")
         viewModel.viewModelScope.cancel()
     }
 }

@@ -393,9 +393,10 @@ internal class AndroidReaderSession(
         this.handle = null
         // After a panic, letting it go may panic too; whoever waits is still answered.
         attempt("letting go", Unit) { handle.close() }
+        // A reset waiting for a flush must see that this session has already ended.
+        attempt("ending session", Unit) { onEnded(this) }
         pendingFlushes.values.forEach { it.complete(false) }
         pendingFlushes.clear()
-        onEnded(this)
         emit(ReaderEvent.Closed(saved))
         eventChannel.close()
         ended.complete(saved)

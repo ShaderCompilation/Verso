@@ -1,5 +1,37 @@
 package app.versoreader.shared.core
 
+import kotlinx.coroutines.flow.StateFlow
+
+/** Queries return null on failure or supersession. Only the newest of each kind waits. */
+interface Stats {
+    val changes: StateFlow<StatsChanges>
+
+    suspend fun overview(span: StatsSpan, periodsBack: Int): StatsOverview?
+    suspend fun overviewOf(span: StatsSpan, day: String): StatsOverview?
+    suspend fun books(): List<StatsBook>?
+    suspend fun book(bookId: String): StatsBookResult?
+    suspend fun calendar(kind: StatsCalendarKind, day: String, bookId: String?): StatsCalendar?
+    suspend fun day(day: String, bookId: String?): StatsDay?
+    suspend fun thisRead(bookId: String): StatsRead?
+    suspend fun home(): StatsHome?
+    suspend fun goal(): StatsGoal?
+    suspend fun setGoal(goal: StatsGoal): StatsGoal?
+
+    /** Null means refused. Every accepted reset completes independently. */
+    suspend fun reset(bookId: String?): StatsReset?
+}
+
+/** A successful lookup can find no reading or finish for the book. */
+data class StatsBookResult(val detail: StatsBookDetail?)
+
+enum class StatsReset { Saved, Failed, Lost }
+
+/** Invalidate even on a lost or failed reset, which may have changed some files. */
+data class StatsChanges(val revision: Long = 0, val resets: Long = 0, val lastBook: String? = null) {
+    fun afterReset(bookId: String?) = StatsChanges(revision + 1, resets + 1, bookId)
+    fun afterGoal() = copy(revision = revision + 1)
+}
+
 /** How long an overview period runs. */
 enum class StatsSpan { Week, Month, Year, AllTime }
 
@@ -227,21 +259,3 @@ data class StatsDay(
     /** The book this day is shown for, when it is one. */
     val bookId: String?,
 )
-
-/** Results of the stats requests, as drained. */
-sealed interface StatsEvent {
-    data class Overview(val requestId: Long, val overview: StatsOverview) : StatsEvent
-    data class Books(val requestId: Long, val books: List<StatsBook>) : StatsEvent
-    /** Null: the book has no reading and no finish on record. */
-    data class Book(val requestId: Long, val bookId: String, val book: StatsBookDetail?) : StatsEvent
-    data class Calendar(val requestId: Long, val calendar: StatsCalendar) : StatsEvent
-    data class Day(val requestId: Long, val day: StatsDay) : StatsEvent
-    /** The book's latest read: null when it has no reading and no finish. */
-    data class ThisRead(val requestId: Long, val read: StatsRead?) : StatsEvent
-    data class Home(val requestId: Long, val home: StatsHome) : StatsEvent
-    /** A reset finished; [error] is why it didn't happen. Finished dates and the goal stay. */
-    data class Reset(val requestId: Long, val bookId: String?, val error: String?) : StatsEvent
-
-    /** The stats thread died; the core reopens the object on the next request. */
-    data object WorkerGone : StatsEvent
-}

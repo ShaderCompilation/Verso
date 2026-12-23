@@ -11,7 +11,7 @@ import app.versoreader.shared.core.StatsBookStatus
 import app.versoreader.shared.core.StatsCalendar
 import app.versoreader.shared.core.StatsCalendarKind
 import app.versoreader.shared.core.StatsDay
-import app.versoreader.shared.core.StatsEvent
+import app.versoreader.shared.core.StatsReset
 import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.StatsGoalKind
 import app.versoreader.shared.core.StatsOverview
@@ -19,6 +19,7 @@ import app.versoreader.shared.core.StatsRead
 import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.StatsTotals
 import app.versoreader.shared.core.VersoCore
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -257,8 +258,6 @@ data class StatsUiState(
     val scrollToken: Long = 0,
     /** Where to put the overview list back after Back. */
     val restoreScroll: ScrollSpot? = null,
-    /** Home's card asks again when this grows: a saved goal or a reset. */
-    val homeRefresh: Long = 0,
     val notice: StatsNotice? = null,
 )
 
@@ -266,22 +265,14 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
     private val _state = MutableStateFlow(StatsUiState())
     val state: StateFlow<StatsUiState> = _state.asStateFlow()
 
-    // Request ids only grow, so a reply older than the newest request of its kind is stale.
-    // A reply can come before its own id is noted here, which a newer id then also allows.
-    private var latestOverview = 0L
-    private var latestBooks = 0L
-    private var latestCalendar = 0L
-    private var latestDay = 0L
-    private var latestBook = 0L
-    private var latestYears = 0L
+    // Cancel delivery to the old screen state even if its reply already left the bridge.
+    private var overviewJob: Job? = null
+    private var booksJob: Job? = null
+    private var bookJob: Job? = null
+    private var calendarJob: Job? = null
+    private var dayJob: Job? = null
     private var nextNotice = 0L
     private var nextScroll = 0L
-
-    /** A years request is on its way; its AllTime overview answer belongs to the sheet. */
-    private var yearsWanted = false
-
-    /** The book a day row asked for; its answer opens the details dialog. */
-    private var pendingBook: String? = null
 
     /** The goal of the newest save still on its way; the next change compares with it, not with the saved one. */
     private var savingGoal: StatsGoal? = null
@@ -289,7 +280,7 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
     init {
         // The settings row and the goal editor read the saved goal.
         viewModelScope.launch {
-            core.statsGoal()?.let { goal -> _state.update { it.copy(goal = goal) } }
+            core.stats.goal()?.let { goal -> _state.update { it.copy(goal = goal) } }
         }
         // A book opened over the screen (Open with) flushes its reading when it closes.
         viewModelScope.launch {
@@ -300,105 +291,9 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
                 if (closed && _state.value.visible) refresh()
             }
         }
+        val initial = core.stats.changes.value
         viewModelScope.launch {
-            core.statsEvents.collect { event ->
-                when (event) {
-                    is StatsEvent.Overview -> {
-                        // The years sheet asks the AllTime overview for the range of
-                        // recorded history; its answer is kept apart from the shown one.
-                        // Overview may show All time too, so the answer can serve both.
-                        if (yearsWanted && event.overview.span == StatsSpan.AllTime && event.requestId >= latestYears) {
-                            yearsWanted = false
-                            latestYears = maxOf(latestYears, event.requestId)
-                            val first = CivilDay.parse(event.overview.firstDay)?.year
-                            val last = CivilDay.parse(event.overview.todayDay)?.year
-                            if (first != null && last != null && last >= first) {
-                                _state.update { it.copy(years = (last downTo first).toList()) }
-                            }
-                        }
-                        if (event.overview.span == _state.value.span && event.requestId >= latestOverview) {
-                            latestOverview = event.requestId
-                            _state.update {
-                                it.copy(
-                                    overview = event.overview,
-                                    // "This week" may be another week by now; the chip names the listed books'.
-                                    bookScope = it.bookScope?.let { _ -> event.overview.scope() },
-                                    loadFailed = false,
-                                )
-                            }
-                            ensureCalendar()
-                        }
-                    }
-                    is StatsEvent.Books -> if (event.requestId >= latestBooks) {
-                        latestBooks = event.requestId
-                        _state.update { it.copy(books = event.books, loadFailed = false) }
-                    }
-                    is StatsEvent.Reset -> if (event.bookId == null) onReset(event.error) else onBookReset(event.error)
-                    is StatsEvent.Home -> Unit
-                    is StatsEvent.Calendar -> if (event.requestId >= latestCalendar) {
-                        latestCalendar = event.requestId
-                        // A book's timeline belongs to the open book page; the
-                        // tab's own answer has no book.
-                        val bookId = event.calendar.bookId
-                        _state.update { state ->
-                            if (bookId == null) {
-                                state.copy(calendar = event.calendar, loadFailed = false)
-                            } else if (state.bookPage?.book?.bookId == bookId) {
-                                state.copy(bookCalendar = event.calendar, loadFailed = false)
-                            } else {
-                                state
-                            }
-                        }
-                    }
-                    is StatsEvent.Day -> if (event.requestId >= latestDay) {
-                        latestDay = event.requestId
-                        val bookId = event.day.bookId
-                        _state.update { state ->
-                            if (bookId == null) {
-                                state.copy(day = event.day, loadFailed = false)
-                            } else if (state.bookPage?.book?.bookId == bookId) {
-                                state.copy(bookDay = event.day, loadFailed = false)
-                            } else {
-                                state
-                            }
-                        }
-                    }
-                    // The open book's line and reads; a null answer means it has
-                    // no reading and no finish on record.
-                    is StatsEvent.Book -> if (event.bookId == pendingBook && event.requestId >= latestBook) {
-                        latestBook = event.requestId
-                        pendingBook = null
-                        val detail = event.book
-                        _state.update { state ->
-                            val page = state.bookPage?.takeIf { it.book.bookId == event.bookId } ?: return@update state
-                            if (detail != null) {
-                                state.copy(
-                                    bookPage = page.copy(
-                                        book = detail.book,
-                                        reads = detail.reads,
-                                        read = page.read?.takeIf { index -> detail.reads.any { it.index == index } },
-                                        loaded = true,
-                                    ),
-                                )
-                            } else {
-                                state.copy(bookPage = page.withoutReading())
-                            }
-                        }
-                        ensureBookCalendar()
-                    }
-                    // The read the finish screen asks for belongs to its own screen.
-                    is StatsEvent.ThisRead -> Unit
-                    StatsEvent.WorkerGone -> {
-                        // No answer to a reset comes any more.
-                        if (_state.value.resetting) onReset("the stats worker is gone")
-                        if (_state.value.resettingBook) onBookReset("the stats worker is gone")
-                        // Nothing waits for the lost answers; asking again starts fresh.
-                        yearsWanted = false
-                        pendingBook = null
-                        _state.update { it.copy(loadFailed = true) }
-                    }
-                }
-            }
+            core.stats.changes.collect { if (it != initial) returned() }
         }
     }
 
@@ -431,7 +326,6 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
                 bookDaySheet = null,
                 bookDay = null,
                 confirmBookReset = false,
-                resettingBook = false,
                 confirmBookReread = false,
             )
         }
@@ -439,6 +333,11 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
     }
 
     fun close() {
+        overviewJob?.cancel()
+        booksJob?.cancel()
+        bookJob?.cancel()
+        calendarJob?.cancel()
+        dayJob?.cancel()
         _state.update {
             it.copy(
                 visible = false,
@@ -619,15 +518,15 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         _state.update { it.copy(sheet = StatsSheet.Years) }
         if (_state.value.years != null) return
         // Asked again on each opening: a newer overview request drops one still waiting.
-        yearsWanted = true
-        viewModelScope.launch {
-            val id = core.requestStatsOverview(StatsSpan.AllTime, 0)
-            if (id == null) {
-                yearsWanted = false
-                _state.update { it.copy(loadFailed = true) }
-            } else {
-                latestYears = maxOf(latestYears, id)
+        overviewJob?.cancel()
+        overviewJob = viewModelScope.launch {
+            val overview = core.stats.overview(StatsSpan.AllTime, 0) ?: return@launch loadFailed()
+            val first = CivilDay.parse(overview.firstDay)?.year
+            val last = CivilDay.parse(overview.todayDay)?.year
+            if (first != null && last != null && last >= first) {
+                _state.update { it.copy(years = (last downTo first).toList()) }
             }
+            if (_state.value.span == StatsSpan.AllTime) showOverview(overview)
         }
     }
 
@@ -660,13 +559,16 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         requestCalendar(state.calendarKind, today)
     }
 
-    private fun requestCalendar(kind: StatsCalendarKind, day: String) {
-        viewModelScope.launch {
-            val id = core.requestStatsCalendar(kind, day, null)
-            if (id == null) {
-                _state.update { it.copy(loadFailed = true) }
-            } else {
-                latestCalendar = maxOf(latestCalendar, id)
+    private fun requestCalendar(kind: StatsCalendarKind, day: String, bookId: String? = null) {
+        calendarJob?.cancel()
+        calendarJob = viewModelScope.launch {
+            val result = core.stats.calendar(kind, day, bookId) ?: return@launch loadFailed()
+            _state.update { state ->
+                when (bookId) {
+                    null -> state.copy(calendar = result, loadFailed = false)
+                    state.bookPage?.book?.bookId -> state.copy(bookCalendar = result, loadFailed = false)
+                    else -> state
+                }
             }
         }
     }
@@ -699,27 +601,23 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         _state.update { it.copy(dayGroup = group) }
     }
 
-    private fun requestDay(day: String) {
-        viewModelScope.launch {
-            val id = core.requestStatsDay(day, null)
-            if (id == null) {
-                _state.update { it.copy(loadFailed = true) }
-            } else {
-                latestDay = maxOf(latestDay, id)
+    private fun requestDay(day: String, bookId: String? = null) {
+        dayJob?.cancel()
+        dayJob = viewModelScope.launch {
+            val result = core.stats.day(day, bookId) ?: return@launch loadFailed()
+            _state.update { state ->
+                when (bookId) {
+                    null -> state.copy(day = result, loadFailed = false)
+                    state.bookPage?.book?.bookId -> state.copy(bookDay = result, loadFailed = false)
+                    else -> state
+                }
             }
         }
     }
 
     private fun requestBookDay(day: String) {
         val bookId = _state.value.bookPage?.book?.bookId ?: return
-        viewModelScope.launch {
-            val id = core.requestStatsDay(day, bookId)
-            if (id == null) {
-                _state.update { it.copy(loadFailed = true) }
-            } else {
-                latestDay = maxOf(latestDay, id)
-            }
-        }
+        requestDay(day, bookId)
     }
 
     fun openMenu() = _state.update { it.copy(sheet = StatsSheet.Menu) }
@@ -792,7 +690,6 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
     }
 
     private fun openBookPage(book: StatsBook) {
-        pendingBook = book.bookId
         _state.update {
             it.copy(
                 bookPage = StatsBookPage(book = book),
@@ -822,7 +719,7 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
      * superseded theirs on the shared lanes, and its reset changed them.
      */
     fun dismissBook() {
-        pendingBook = null
+        bookJob?.cancel()
         val shown = _state.value
         _state.update {
             it.copy(
@@ -848,16 +745,26 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
     }
 
     private fun requestBookDetail(bookId: String) {
-        pendingBook = bookId
-        viewModelScope.launch {
-            val id = core.requestStatsBook(bookId)
-            if (id == null) {
-                if (pendingBook == bookId) pendingBook = null
-                _state.update { it.copy(loadFailed = true) }
+        bookJob?.cancel()
+        bookJob = viewModelScope.launch {
+            val result = core.stats.book(bookId)
+            if (result == null) {
+                loadFailed()
                 notice("stats-load-failed")
-            } else {
-                latestBook = maxOf(latestBook, id)
+                return@launch
             }
+            val detail = result.detail
+            _state.update { state ->
+                val page = state.bookPage?.takeIf { it.book.bookId == bookId } ?: return@update state
+                val updated = if (detail == null) page.withoutReading() else page.copy(
+                    book = detail.book,
+                    reads = detail.reads,
+                    read = page.read?.takeIf { index -> detail.reads.any { it.index == index } },
+                    loaded = true,
+                )
+                state.copy(bookPage = updated)
+            }
+            ensureBookCalendar()
         }
     }
 
@@ -873,14 +780,7 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
 
     private fun requestBookCalendar(kind: StatsCalendarKind, day: String) {
         val bookId = _state.value.bookPage?.book?.bookId ?: return
-        viewModelScope.launch {
-            val id = core.requestStatsCalendar(kind, day, bookId)
-            if (id == null) {
-                _state.update { it.copy(loadFailed = true) }
-            } else {
-                latestCalendar = maxOf(latestCalendar, id)
-            }
-        }
+        requestCalendar(kind, day, bookId)
     }
 
     /** The book timeline's Month/Year choice, redrawn around the same day. */
@@ -937,14 +837,7 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         val page = _state.value.bookPage ?: return
         if (_state.value.resettingBook) return
         _state.update { it.copy(confirmBookReset = false, resettingBook = true) }
-        viewModelScope.launch {
-            core.reader.value?.background()
-            val id = core.resetStats(page.book.bookId)
-            if (id == null) {
-                _state.update { it.copy(resettingBook = false) }
-                notice("stats-reset-error")
-            }
-        }
+        reset(page.book.bookId)
     }
 
     /** Opens the shared goal editor, seeded from the saved goal. */
@@ -956,7 +849,7 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
             return
         }
         viewModelScope.launch {
-            val loaded = core.statsGoal() ?: return@launch
+            val loaded = core.stats.goal() ?: return@launch
             _state.update { it.copy(goal = loaded, sheet = null, goalDraft = GoalDraft.of(loaded)) }
         }
     }
@@ -1003,13 +896,18 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
     fun confirmReset() {
         if (_state.value.resetting) return
         _state.update { it.copy(confirmReset = false, resetting = true) }
+        reset(null)
+    }
+
+    private fun reset(bookId: String?) {
         viewModelScope.launch {
-            core.reader.value?.background()
-            val id = core.resetStats(null)
-            if (id == null) {
-                _state.update { it.copy(resetting = false) }
-                notice("stats-reset-error")
+            val reader = core.reader.value
+            val failed = reader != null && !reader.background() && core.reader.value === reader
+            val saved = !failed && core.stats.reset(bookId) == StatsReset.Saved
+            _state.update {
+                if (bookId == null) it.copy(resetting = false) else it.copy(resettingBook = false)
             }
+            notice(if (saved) "stats-reset-done" else "stats-reset-error")
         }
     }
 
@@ -1022,7 +920,7 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         if (goal == (savingGoal ?: _state.value.goal)) return
         savingGoal = goal
         viewModelScope.launch {
-            val saved = core.setStatsGoal(goal)
+            val saved = core.stats.setGoal(goal)
             val newest = savingGoal === goal
             if (newest) savingGoal = null
             if (saved == null) {
@@ -1034,57 +932,41 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
                 }
                 notice("stats-goal-save-error")
             } else {
-                _state.update { it.copy(goal = saved, homeRefresh = it.homeRefresh + 1) }
-                if (_state.value.visible) refresh()
+                _state.update { it.copy(goal = saved) }
             }
         }
     }
 
-    private fun onReset(error: String?) {
-        _state.update { it.copy(resetting = false) }
-        if (error != null) {
-            notice("stats-reset-error")
-        } else {
-            notice("stats-reset-done")
-            _state.update { it.copy(homeRefresh = it.homeRefresh + 1) }
-            refresh()
-        }
-    }
-
-    /**
-     * One book's reset finished. The page refreshes with everything else; a
-     * book with no finish left drops off the list and its page says so.
-     */
-    private fun onBookReset(error: String?) {
-        _state.update { it.copy(resettingBook = false) }
-        if (error != null) {
-            notice("stats-reset-error")
-        } else {
-            notice("stats-reset-done")
-            _state.update { it.copy(homeRefresh = it.homeRefresh + 1) }
-            refresh()
-        }
-    }
+    private fun loadFailed() = _state.update { it.copy(loadFailed = true) }
 
     private fun notice(messageId: String) {
         _state.update { it.copy(notice = StatsNotice(nextNotice++, messageId)) }
     }
 
     private fun requestOverview(span: StatsSpan, anchor: String?) {
-        viewModelScope.launch {
-            val id = if (anchor == null) {
-                core.requestStatsOverview(span, 0)
-            } else {
-                core.requestStatsOverviewOf(span, anchor)
-            }
-            if (id == null) _state.update { it.copy(loadFailed = true) } else latestOverview = maxOf(latestOverview, id)
+        overviewJob?.cancel()
+        overviewJob = viewModelScope.launch {
+            val overview = if (anchor == null) core.stats.overview(span, 0) else core.stats.overviewOf(span, anchor)
+            if (overview == null) loadFailed() else if (overview.span == _state.value.span) showOverview(overview)
         }
     }
 
+    private fun showOverview(overview: StatsOverview) {
+        _state.update {
+            it.copy(
+                overview = overview,
+                bookScope = it.bookScope?.let { _ -> overview.scope() },
+                loadFailed = false,
+            )
+        }
+        ensureCalendar()
+    }
+
     private fun requestBooks() {
-        viewModelScope.launch {
-            val id = core.requestStatsBooks()
-            if (id == null) _state.update { it.copy(loadFailed = true) } else latestBooks = maxOf(latestBooks, id)
+        booksJob?.cancel()
+        booksJob = viewModelScope.launch {
+            val books = core.stats.books() ?: return@launch loadFailed()
+            _state.update { it.copy(books = books, loadFailed = false) }
         }
     }
 }

@@ -12,7 +12,6 @@ import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LinkedScan
-import app.versoreader.shared.core.StatsEvent
 import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.StatsGoalKind
 import app.versoreader.shared.core.StatsHome
@@ -161,7 +160,7 @@ class HomeViewModelTest {
 
         viewModel.refreshReading()
         advanceUntilIdle()
-        val first = core.homeRequests.single()
+        val first = core.stats.homes.pending.single()
         val home = StatsHome(
             goal = StatsGoal(StatsGoalKind.Time, 30, 0),
             todayIndex = 2,
@@ -171,19 +170,23 @@ class HomeViewModelTest {
             days = List(7) { if (it == 2) StatsTotals(600, 10, 5, null) else StatsTotals(0, 0, 0, null) },
             hasReading = true,
         )
-        core.statsEvents.emit(StatsEvent.Home(first, home))
+        first.complete(home)
         advanceUntilIdle()
         assertEquals(home, viewModel.state.value.reading)
 
         // A reply to an older request doesn't replace a newer one already asked for.
         viewModel.refreshReading()
         advanceUntilIdle()
-        val second = core.homeRequests.last()
+        val stale = core.stats.homes.pending.last()
+        core.stats.changed(null)
+        advanceUntilIdle()
+        assertEquals(3, core.stats.homes.pending.size, "a reset refreshes Home")
+        val second = core.stats.homes.pending.last()
         val newer = home.copy(daysRead = 4)
-        core.statsEvents.emit(StatsEvent.Home(second, newer))
+        second.complete(newer)
         advanceUntilIdle()
         assertEquals(newer, viewModel.state.value.reading)
-        core.statsEvents.emit(StatsEvent.Home(first, home))
+        stale.complete(home)
         advanceUntilIdle()
         assertEquals(newer, viewModel.state.value.reading)
         viewModel.viewModelScope.cancel()

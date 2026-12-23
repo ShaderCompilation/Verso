@@ -140,53 +140,7 @@ interface VersoCore {
     /** The group follows the main list's order again. */
     suspend fun resetDictionarySetOrder(setId: String)
 
-    /** Stats results as they are drained; a newer request of a kind supersedes an older one. */
-    val statsEvents: SharedFlow<StatsEvent>
-
-    /**
-     * Starts loading the overview of the period `periodsBack` before the current one of [span]
-     * (0 is the current one). Returns the request id, or null when stats aren't available.
-     */
-    suspend fun requestStatsOverview(span: StatsSpan, periodsBack: Int): Long?
-
-    /**
-     * Starts loading the overview of the period of [span] holding [day] ("YYYY-MM-DD"),
-     * for stepping and for drilling into a chart bar. Returns the request id, or null.
-     */
-    suspend fun requestStatsOverviewOf(span: StatsSpan, day: String): Long?
-
-    /** Starts loading every book's statistics line; returns the request id, or null when stats aren't available. */
-    suspend fun requestStatsBooks(): Long?
-
-    /** Starts loading one book's reading and its reads; returns the request id, or null when stats aren't available. */
-    suspend fun requestStatsBook(bookId: String): Long?
-
-    /**
-     * Starts loading the month or year of [day] ("YYYY-MM-DD"), one book's reading when [bookId]
-     * is set; returns the request id, or null when stats aren't available.
-     */
-    suspend fun requestStatsCalendar(kind: StatsCalendarKind, day: String, bookId: String?): Long?
-
-    /**
-     * Starts loading what [day] ("YYYY-MM-DD") read, one book's when [bookId] is set;
-     * returns the request id, or null when stats aren't available.
-     */
-    suspend fun requestStatsDay(day: String, bookId: String?): Long?
-
-    /** Starts loading the book's current read (or its last finished one); returns the request id, or null. */
-    suspend fun requestStatsThisRead(bookId: String): Long?
-
-    /** Resets the reading statistics of one book, or of every book when [bookId] is null; returns the request id, or null. */
-    suspend fun resetStats(bookId: String?): Long?
-
-    /** Starts loading Home's weekly statistics card; returns the request id, or null when stats aren't available. */
-    suspend fun requestStatsHome(): Long?
-
-    /** The saved daily goal; null when reading it failed. */
-    suspend fun statsGoal(): StatsGoal?
-
-    /** Saves the daily goal (the core caps it) and returns it as saved; null when saving failed. */
-    suspend fun setStatsGoal(goal: StatsGoal): StatsGoal?
+    val stats: Stats
 
     /** The saved DeepL key's plan; null until reading the saved secrets was tried. */
     val deepLKey: StateFlow<SavedDeepLKey?>

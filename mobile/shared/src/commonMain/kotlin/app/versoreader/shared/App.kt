@@ -460,10 +460,6 @@ fun App(
                         actionSnackbar.showSnackbar(currentStrings.t(notice.messageId), duration = SnackbarDuration.Short)
                         statsViewModel.noticeShown(notice.id)
                     }
-                    // A saved goal or a reset shows on Home at once, without reopening the screen.
-                    LaunchedEffect(statsState.homeRefresh) {
-                        if (statsState.homeRefresh > 0) homeViewModel.refreshReading()
-                    }
                     LaunchedEffect(importer) {
                         importer.lateFolders.collect { pick ->
                             when (pick) {

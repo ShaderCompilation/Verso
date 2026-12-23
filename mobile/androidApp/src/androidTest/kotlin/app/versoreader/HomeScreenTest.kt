@@ -50,7 +50,7 @@ class HomeScreenTest {
                 }.current ?: error("current book")
                 awaitLabel("This week")
 
-                runBlocking { core.setStatsGoal(StatsGoal(StatsGoalKind.Time, 30, 0)) }
+                runBlocking { core.stats.setGoal(StatsGoal(StatsGoalKind.Time, 30, 0)) }
                 val storage = DebugHarness.resolveStorage(context)
                 val settingsFile = File(storage.filesDir, "verso/settings.json")
                 await("goal saved") { settingsFile.readInt("daily_reading_goal_mins") == 30 }

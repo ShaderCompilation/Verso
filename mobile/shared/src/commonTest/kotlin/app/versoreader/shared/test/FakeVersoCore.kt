@@ -12,12 +12,6 @@ import app.versoreader.shared.core.DictionaryLanguage
 import app.versoreader.shared.core.DictionaryManageError
 import app.versoreader.shared.core.SavedDeepLKey
 import app.versoreader.shared.core.PacksSnapshot
-import app.versoreader.shared.core.StatsCalendar
-import app.versoreader.shared.core.StatsCalendarKind
-import app.versoreader.shared.core.StatsDay
-import app.versoreader.shared.core.StatsEvent
-import app.versoreader.shared.core.StatsGoal
-import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.FixedPageLimits
 import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LocaleInfo
@@ -300,96 +294,7 @@ class FakeVersoCore : VersoCore {
         dictionaryMoves += dictionaryId to position
     }
 
-    override val statsEvents = MutableSharedFlow<StatsEvent>(extraBufferCapacity = 16)
-    val overviewRequests = mutableListOf<Pair<StatsSpan, Int>>()
-    val overviewOfRequests = mutableListOf<Pair<StatsSpan, String>>()
-    /** How many times the whole books list was asked for. */
-    var bookRequests = 0
-    val bookDetailRequests = mutableListOf<String>()
-    val calendarRequests = mutableListOf<Triple<StatsCalendarKind, String, String?>>()
-    /** The newest calendar request; a newer one supersedes an older answer, as the worker's lane does. */
-    var newestCalendarRequest = 0L
-    val dayRequests = mutableListOf<Pair<String, String?>>()
-    /** The newest day request; a newer one supersedes an older answer, as the worker's lane does. */
-    var newestDayRequest = 0L
-    val thisReadRequests = mutableListOf<String>()
-    val thisReadRequestIds = mutableListOf<Long>()
-    val resetRequests = mutableListOf<String?>()
-    val homeRequests = mutableListOf<Long>()
-    val savedGoals = mutableListOf<StatsGoal>()
-    private var nextStatsRequest = 0L
-
-    override suspend fun requestStatsOverview(span: StatsSpan, periodsBack: Int): Long {
-        overviewRequests += span to periodsBack
-        return ++nextStatsRequest
-    }
-
-    override suspend fun requestStatsOverviewOf(span: StatsSpan, day: String): Long {
-        overviewOfRequests += span to day
-        return ++nextStatsRequest
-    }
-
-    override suspend fun requestStatsBooks(): Long {
-        bookRequests++
-        return ++nextStatsRequest
-    }
-
-    override suspend fun requestStatsBook(bookId: String): Long {
-        bookDetailRequests += bookId
-        return ++nextStatsRequest
-    }
-
-    override suspend fun requestStatsCalendar(kind: StatsCalendarKind, day: String, bookId: String?): Long {
-        calendarRequests += Triple(kind, day, bookId)
-        return (++nextStatsRequest).also { newestCalendarRequest = it }
-    }
-
-    override suspend fun requestStatsDay(day: String, bookId: String?): Long {
-        dayRequests += day to bookId
-        return (++nextStatsRequest).also { newestDayRequest = it }
-    }
-
-    /** Answers the newest calendar request, as the worker does; older ones were superseded. */
-    suspend fun answerCalendar(calendar: StatsCalendar) {
-        statsEvents.emit(StatsEvent.Calendar(newestCalendarRequest, calendar))
-    }
-
-    /** Answers the newest day request, as the worker does; older ones were superseded. */
-    suspend fun answerDay(day: StatsDay) {
-        statsEvents.emit(StatsEvent.Day(newestDayRequest, day))
-    }
-
-    override suspend fun requestStatsThisRead(bookId: String): Long {
-        thisReadRequests += bookId
-        return (++nextStatsRequest).also { thisReadRequestIds += it }
-    }
-
-    override suspend fun resetStats(bookId: String?): Long {
-        resetRequests += bookId
-        return ++nextStatsRequest
-    }
-
-    override suspend fun requestStatsHome(): Long {
-        val id = ++nextStatsRequest
-        homeRequests += id
-        return id
-    }
-
-    /** The goal [statsGoal] answers; [setStatsGoal] replaces it. */
-    var savedStatsGoal: StatsGoal? = null
-
-    /** True makes [setStatsGoal] fail, as a write the core refused. */
-    var goalSaveFails = false
-
-    override suspend fun statsGoal(): StatsGoal? = savedStatsGoal
-
-    override suspend fun setStatsGoal(goal: StatsGoal): StatsGoal? {
-        savedGoals += goal
-        if (goalSaveFails) return null
-        savedStatsGoal = goal
-        return goal
-    }
-
+    override val stats = FakeStats()
     override val library = FakeLibrary()
     override val notes = FakeNotes()
     override val linked = FakeLinkedFolders()

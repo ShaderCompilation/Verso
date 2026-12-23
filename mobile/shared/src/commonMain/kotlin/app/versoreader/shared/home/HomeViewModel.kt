@@ -11,7 +11,6 @@ import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.core.LinkedScan
-import app.versoreader.shared.core.StatsEvent
 import app.versoreader.shared.core.StatsHome
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.library.MergedRefresh
@@ -60,7 +59,7 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
 
     private var scan: LinkedScan? = null
     private var dismissed = false
-    private var latestReadingRequest = 0L
+    private var readingJob: Job? = null
     private var searchJob: Job? = null
     private var searchListingJob: Job? = null
     private var searchSequence = 0L
@@ -106,21 +105,18 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
                 if (closed) refreshReading()
             }
         }
+        val initial = core.stats.changes.value
         viewModelScope.launch {
-            core.statsEvents.collect { event ->
-                if (event is StatsEvent.Home && event.requestId >= latestReadingRequest) {
-                    latestReadingRequest = event.requestId
-                    _state.update { it.copy(reading = event.home) }
-                }
-            }
+            core.stats.changes.collect { if (it != initial) refreshReading() }
         }
     }
 
-    /** Asks the stats worker for Home's current week and goal, off the UI and bridge threads. */
+    /** Asks the stats worker for Home's current week and goal. */
     fun refreshReading() {
-        viewModelScope.launch {
-            val id = core.requestStatsHome() ?: return@launch
-            latestReadingRequest = maxOf(latestReadingRequest, id)
+        readingJob?.cancel()
+        readingJob = viewModelScope.launch {
+            val home = core.stats.home() ?: return@launch
+            _state.update { it.copy(reading = home) }
         }
     }
 

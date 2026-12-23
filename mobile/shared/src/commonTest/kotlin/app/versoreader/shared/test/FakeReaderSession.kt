@@ -732,10 +732,12 @@ class FakeReaderSession(
     /** While set, [background] waits for it before answering, as the finish page's flush does. */
     var backgroundGate: CompletableDeferred<Unit>? = null
 
+    var backgroundSaved = true
+
     override suspend fun background(): Boolean {
         backgroundGate?.await()
         inBackground = true
-        return true
+        return backgroundSaved
     }
 
     override fun foreground(appReturned: Boolean) {
