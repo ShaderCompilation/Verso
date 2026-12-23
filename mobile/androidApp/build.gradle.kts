@@ -142,7 +142,10 @@ androidComponents {
     }
 }
 
-tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach {
+// Lint reads the asset folder too, and a static source directory carries no task dependency.
+tasks.matching {
+    (it.name.startsWith("merge") && it.name.endsWith("Assets")) || it.name.contains("lint", ignoreCase = true)
+}.configureEach {
     dependsOn(stageEngineAssets)
 }
 
