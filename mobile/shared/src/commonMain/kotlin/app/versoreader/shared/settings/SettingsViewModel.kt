@@ -132,7 +132,7 @@ class SettingsViewModel(
         viewModelScope.launch {
             languagePlatform.changes.drop(1).collect { refreshLanguage() }
         }
-        viewModelScope.launch { _limits.value = core.textSettingsLimits() }
+        viewModelScope.launch { _limits.value = core.settings.textLimits() }
     }
 
     private suspend fun refreshLanguage() {

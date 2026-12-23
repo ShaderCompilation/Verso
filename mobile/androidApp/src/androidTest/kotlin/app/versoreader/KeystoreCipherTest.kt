@@ -86,20 +86,20 @@ class KeystoreCipherTest {
     @Test
     fun aDeepLKeySurvivesARestartAndALostKeyReadsAsNone() {
         withCore { core ->
-            assertEquals(DeepLKeyResult.Invalid, core.setDeepLKey("two words"))
-            assertEquals(DeepLKeyResult.Saved, core.setDeepLKey("test-key:fx"))
-            assertEquals(SavedDeepLKey(DeepLTier.Free), core.deepLKey.value)
+            assertEquals(DeepLKeyResult.Invalid, core.credentials.setDeepLKey("two words"))
+            assertEquals(DeepLKeyResult.Saved, core.credentials.setDeepLKey("test-key:fx"))
+            assertEquals(SavedDeepLKey(DeepLTier.Free), core.credentials.deepLKey.value)
         }
         withCore { core -> assertEquals(SavedDeepLKey(DeepLTier.Free), core.savedKey()) }
         loseKey()
         withCore { core ->
             assertEquals(SavedDeepLKey(null), core.savedKey())
-            assertEquals(DeepLKeyResult.Saved, core.setDeepLKey("test-key"))
-            assertEquals(SavedDeepLKey(DeepLTier.Pro), core.deepLKey.value)
+            assertEquals(DeepLKeyResult.Saved, core.credentials.setDeepLKey("test-key"))
+            assertEquals(SavedDeepLKey(DeepLTier.Pro), core.credentials.deepLKey.value)
         }
     }
 
-    private suspend fun AndroidVersoCore.savedKey() = deepLKey.filterNotNull().first()
+    private suspend fun AndroidVersoCore.savedKey() = credentials.deepLKey.filterNotNull().first()
 
     private fun withCore(block: suspend (AndroidVersoCore) -> Unit) {
         val core = AndroidVersoCore(

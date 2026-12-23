@@ -46,7 +46,7 @@ class SettingsStore(private val core: VersoCore) {
     /** Reads the saved settings once, unless they are already loaded. */
     suspend fun load(): PhoneSettings? = lock.withLock {
         _settings.value?.let { return@withLock it }
-        val loaded = core.settings() ?: return@withLock null
+        val loaded = core.settings.load() ?: return@withLock null
         _settings.value = loaded
         loaded
     }
@@ -71,11 +71,11 @@ class SettingsStore(private val core: VersoCore) {
 
     /** Applies [transform] to the latest settings and saves it unless nothing changed. */
     suspend fun edit(transform: (PhoneSettings) -> PhoneSettings): PhoneSettings? = lock.withLock {
-        val current = _settings.value ?: core.settings() ?: return@withLock null
+        val current = _settings.value ?: core.settings.load() ?: return@withLock null
         if (_settings.value == null) _settings.value = current
         val updated = transform(current)
         if (updated == current) return@withLock current
-        val saved = core.updateSettings(updated) ?: return@withLock null
+        val saved = core.settings.update(updated) ?: return@withLock null
         _settings.value = saved
         _saves.value += 1
         saved
@@ -87,21 +87,21 @@ class SettingsStore(private val core: VersoCore) {
      * in one save; null when it failed.
      */
     suspend fun resetReading(): ReadingReset? = lock.withLock {
-        val reset = core.resetReadingSettings() ?: return@withLock null
+        val reset = core.settings.resetReading() ?: return@withLock null
         reload()
         reset
     }
 
     /** Undoes [reset]: restores only the fields it changed whose value nothing has changed since. */
     suspend fun undoReadingReset(reset: ReadingReset): Boolean = lock.withLock {
-        val undone = core.undoReadingReset(reset)
+        val undone = core.settings.undoReadingReset(reset)
         if (undone) reload()
         undone
     }
 
     /** Reads the settings Rust wrote and tells the live reader to lay the book out again. */
     private suspend fun reload() {
-        val loaded = core.settings() ?: return
+        val loaded = core.settings.load() ?: return
         if (_settings.value == loaded) return
         _settings.value = loaded
         _saves.value += 1

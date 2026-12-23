@@ -64,7 +64,7 @@ class FirstLaunchViewModelTest {
         viewModel.skip()
         advanceUntilIdle()
         assertFalse(viewModel.state.value.show == true)
-        assertEquals(true, core.phoneSettings.firstLaunchDone)
+        assertEquals(true, core.settings.phoneSettings.firstLaunchDone)
 
         val next = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
         advanceUntilIdle()
@@ -76,13 +76,13 @@ class FirstLaunchViewModelTest {
     @Test
     fun unreadableSettingsAreNotAFreshInstall() = runTest(dispatcher) {
         val core = FakeVersoCore().apply {
-            settingsUnreadable = true
+            settings.unreadable = true
             library.librarySnapshot.value = LibrarySnapshot(revision = 0, partial = false, cached = false, books = emptyList())
         }
         val viewModel = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
         advanceUntilIdle()
         assertEquals(false, viewModel.state.value.show)
-        assertTrue(core.settingsUpdates.isEmpty())
+        assertTrue(core.settings.updates.isEmpty())
         viewModel.viewModelScope.cancel()
     }
 
@@ -99,7 +99,7 @@ class FirstLaunchViewModelTest {
         val viewModel = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
         advanceUntilIdle()
         assertEquals(false, viewModel.state.value.show)
-        assertEquals(true, core.phoneSettings.firstLaunchDone)
+        assertEquals(true, core.settings.phoneSettings.firstLaunchDone)
         viewModel.viewModelScope.cancel()
     }
 
@@ -118,7 +118,7 @@ class FirstLaunchViewModelTest {
         assertEquals(listOf<List<LinkedFolder>?>(listOf(folder)), core.linked.linkedScans)
         assertEquals(listOf(folder), core.linked.savedFolders)
         assertEquals(false, viewModel.state.value.show)
-        assertEquals(true, core.phoneSettings.firstLaunchDone)
+        assertEquals(true, core.settings.phoneSettings.firstLaunchDone)
         assertTrue(linked)
         viewModel.viewModelScope.cancel()
     }
@@ -142,7 +142,7 @@ class FirstLaunchViewModelTest {
         core.library.librarySnapshot.value = LibrarySnapshot(revision = 0, partial = false, cached = false, books = emptyList())
         advanceUntilIdle()
         assertEquals(false, viewModel.state.value.show)
-        assertEquals(true, core.phoneSettings.firstLaunchDone)
+        assertEquals(true, core.settings.phoneSettings.firstLaunchDone)
         viewModel.viewModelScope.cancel()
     }
 
@@ -159,7 +159,7 @@ class FirstLaunchViewModelTest {
         assertEquals(true, viewModel.state.value.show)
         assertEquals("Downloads", viewModel.state.value.temporaryFolder)
         assertTrue(core.linked.linkedScans.isEmpty())
-        assertFalse(core.phoneSettings.firstLaunchDone)
+        assertFalse(core.settings.phoneSettings.firstLaunchDone)
 
         viewModel.dismissTemporary()
         assertNull(viewModel.state.value.temporaryFolder)
@@ -179,7 +179,7 @@ class FirstLaunchViewModelTest {
         viewModel.folderLinked()
         advanceUntilIdle()
         assertEquals(false, viewModel.state.value.show)
-        assertEquals(true, core.phoneSettings.firstLaunchDone)
+        assertEquals(true, core.settings.phoneSettings.firstLaunchDone)
         assertNull(viewModel.state.value.temporaryFolder)
         viewModel.viewModelScope.cancel()
     }
@@ -194,7 +194,7 @@ class FirstLaunchViewModelTest {
         viewModel.booksPicked()
         advanceUntilIdle()
         assertEquals(false, viewModel.state.value.show)
-        assertEquals(true, core.phoneSettings.firstLaunchDone)
+        assertEquals(true, core.settings.phoneSettings.firstLaunchDone)
         viewModel.viewModelScope.cancel()
     }
 }

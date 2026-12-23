@@ -328,10 +328,10 @@ class SettingsSearchTest {
     @Test
     fun searchableEntriesFollowShownRowsAndLocalizeNamesValuesAndWords() {
         val core = FakeVersoCore()
-        val settings = core.phoneSettings
+        val settings = core.settings.phoneSettings
         val entries = settingsSearchEntries(
             TestStrings(), settings, fonts = listOf(BookFont("Literata"), BookFont("Noto Serif")), version = "0.6.2",
-            limits = core.textLimits,
+            limits = core.settings.textLimits,
         )
         assertEquals(
             listOf(
@@ -453,7 +453,7 @@ class SettingsSearchTest {
         )
         val core = FakeVersoCore()
         val entries = settingsSearchEntries(
-            TestStrings(), core.phoneSettings, discovery = discovery, limits = core.textLimits,
+            TestStrings(), core.settings.phoneSettings, discovery = discovery, limits = core.settings.textLimits,
         )
         val keys = entries.map { it.key }
         assertTrue("storage|discovery-folder:content://books/tree/a" in keys)
@@ -470,15 +470,15 @@ class SettingsSearchTest {
     @Test
     fun readingDirectionRowsAppearOnlyWhenOpenedFromReader() {
         val core = FakeVersoCore()
-        val settings = core.phoneSettings
+        val settings = core.settings.phoneSettings
         val app = settingsSearchEntries(
-            TestStrings(), settings, origin = SettingsOrigin(), limits = core.textLimits,
+            TestStrings(), settings, origin = SettingsOrigin(), limits = core.settings.textLimits,
         )
         val reader = settingsSearchEntries(
             TestStrings(),
             settings,
             origin = SettingsOrigin(fromReader = true, fixedPage = true),
-            limits = core.textLimits,
+            limits = core.settings.textLimits,
         )
         assertTrue("turns|" in app.map { it.key }, "Page turns is reachable from the app too")
         assertTrue(app.none { it.key.startsWith("reading-direction|") })
@@ -492,14 +492,14 @@ class SettingsSearchTest {
             TestStrings(),
             settings,
             origin = SettingsOrigin(fromReader = true, automaticRtl = true),
-            limits = core.textLimits,
+            limits = core.settings.textLimits,
         )
         assertEquals("Automatic · Right to left", automaticRtl.first { it.key == "reading-direction|" }.value)
         val chosen = settingsSearchEntries(
             TestStrings(),
             settings,
             origin = SettingsOrigin(fromReader = true, readingDirection = ReadingDirection.RightToLeft),
-            limits = core.textLimits,
+            limits = core.settings.textLimits,
         )
         assertEquals("Right to left", chosen.first { it.key == "reading-direction|" }.value)
         assertTrue("turns|tap-zones" in searchSettings(reader, "tap zones").map { it.key })
@@ -518,12 +518,12 @@ class SettingsSearchTest {
     @Test
     fun matchingRanksNameStartsBeforeKeywordMatchesAndFindsOptions() {
         val core = FakeVersoCore()
-        val settings = core.phoneSettings
+        val settings = core.settings.phoneSettings
         val entries = settingsSearchEntries(
             TestStrings(),
             settings,
             fonts = listOf(BookFont("Literata"), BookFont("Noto Serif")),
-            limits = core.textLimits,
+            limits = core.settings.textLimits,
         )
 
         val text = searchSettings(entries, "TEXT").map { it.key }
@@ -578,7 +578,7 @@ class SettingsSearchTest {
     @Test
     fun emptyQueryShowsOnlyExistingPopularChoicesAndUnknownQueriesHaveNoResults() {
         val core = FakeVersoCore()
-        val entries = settingsSearchEntries(TestStrings(), core.phoneSettings, limits = core.textLimits)
+        val entries = settingsSearchEntries(TestStrings(), core.settings.phoneSettings, limits = core.settings.textLimits)
         assertEquals(
             listOf("text|text-size", "appearance|mode", "turns|tap-zones", "home-library|daily-goal", "sync|"),
             popularSettings(entries).map { it.key },
@@ -618,7 +618,7 @@ class SettingsSearchTest {
                 TestStrings(),
                 viewModel.settings.value,
                 viewModel.fonts.value,
-                limits = core.textLimits,
+                limits = core.settings.textLimits,
                 goal = goal,
             )
             return searchSettings(entries, query).first { it.key == key }.value

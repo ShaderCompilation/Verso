@@ -34,7 +34,7 @@ class SettingsPagesTest {
     @Test
     fun themeAndPaletteChoicesListEveryVariantAndIgnoreUnknownValues() {
         val core = FakeVersoCore()
-        val settings = core.phoneSettings
+        val settings = core.settings.phoneSettings
         val text = settingsPage(SettingsPage.ReadingTheme, settings)
         val paper = text.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.Paper }
         assertEquals(Theme.entries.map { it.settingValue() }, paper.options.map { it.value })
@@ -75,7 +75,7 @@ class SettingsPagesTest {
 
     @Test
     fun pageTurnsShowsTapZoneChoicesAndANoteForTheChosenZone() {
-        val settings = FakeVersoCore().phoneSettings
+        val settings = FakeVersoCore().settings.phoneSettings
         val page = settingsPage(SettingsPage.Turns, settings)
         assertEquals("settings-page-turns", (page.title as SettingText.Key).id)
         val choice = page.rows.filterIsInstance<SettingChoice>().single()
@@ -130,7 +130,7 @@ class SettingsPagesTest {
 
     @Test
     fun readingPageAddsTurnsAndBookDirectionRows() {
-        val settings = FakeVersoCore().phoneSettings.copy(tapZones = TapZone.Mirrored)
+        val settings = FakeVersoCore().settings.phoneSettings.copy(tapZones = TapZone.Mirrored)
         val app = settingsPage(SettingsPage.Reading, settings)
         val appRows = app.rows.filterIsInstance<SettingPageRow>()
         assertEquals(
@@ -191,7 +191,7 @@ class SettingsPagesTest {
 
     @Test
     fun highlightsPageCarriesThePreviewColorAndStyleRows() {
-        val settings = FakeVersoCore().phoneSettings.copy(
+        val settings = FakeVersoCore().settings.phoneSettings.copy(
             highlight = HighlightMark(HighlightStyle.Underline, HighlightColor.Green),
         )
         val page = settingsPage(SettingsPage.Highlights, settings)
@@ -224,7 +224,7 @@ class SettingsPagesTest {
 
     @Test
     fun screenPageShowsKeepAwakeAndRotationChoices() {
-        val settings = FakeVersoCore().phoneSettings
+        val settings = FakeVersoCore().settings.phoneSettings
         val page = settingsPage(SettingsPage.Screen, settings)
         assertEquals("settings-page-screen", (page.title as SettingText.Key).id)
         val toggle = page.rows.filterIsInstance<SettingSwitch>().single()
@@ -305,7 +305,7 @@ class SettingsPagesTest {
 
     @Test
     fun homeAndLibraryShowsTheHomeStatisticsSwitchUnderStatistics() {
-        val settings = FakeVersoCore().phoneSettings.copy(showReadingStats = false)
+        val settings = FakeVersoCore().settings.phoneSettings.copy(showReadingStats = false)
         val page = settingsPage(SettingsPage.HomeAndLibrary, settings = settings)
         val heading = page.rows.filterIsInstance<SettingHeading>().first()
         assertEquals("settings-home-statistics", (heading.name as SettingText.Key).id)
@@ -415,8 +415,8 @@ class SettingsPagesTest {
     @Test
     fun textPageFollowsThePrototypeOrderAndDisablesWhatDoesNothing() {
         val core = FakeVersoCore()
-        val settings = core.phoneSettings
-        val rows = settingsPage(SettingsPage.Text, settings, limits = core.textLimits).rows
+        val settings = core.settings.phoneSettings
+        val rows = settingsPage(SettingsPage.Text, settings, limits = core.settings.textLimits).rows
         // The pinned preview is first, then Page, Letters, Lines, Paragraphs and book formatting.
         assertEquals(
             listOf(
@@ -446,7 +446,7 @@ class SettingsPagesTest {
 
         // Space between paragraphs does nothing unless paragraphs have space between.
         fun paragraphSpacingRow(chosen: PhoneSettings): SettingRange = settingsPage(
-            SettingsPage.Text, chosen, limits = core.textLimits,
+            SettingsPage.Text, chosen, limits = core.settings.textLimits,
         ).rows.filterIsInstance<SettingRange>().single { it.id == SettingIds.ParagraphSpacing }
         assertFalse(paragraphSpacingRow(settings).enabled, "As in book keeps it disabled")
         assertFalse(
@@ -458,7 +458,7 @@ class SettingsPagesTest {
 
         // Use book margins is off and disabled without book styles, with the hint that says why.
         fun bookMarginsRow(chosen: PhoneSettings): SettingSwitch = settingsPage(
-            SettingsPage.Text, chosen, limits = core.textLimits,
+            SettingsPage.Text, chosen, limits = core.settings.textLimits,
         ).rows.filterIsInstance<SettingSwitch>().single { it.id == SettingIds.BookMargins }
         val stylesOff = settings.copy(typography = settings.typography.copy(bookStyles = false, bookMargins = true))
         val off = bookMarginsRow(stylesOff)
@@ -475,7 +475,7 @@ class SettingsPagesTest {
     @Test
     fun textPageTakesEveryRangeStepAndDefaultFromTheLimits() {
         val core = FakeVersoCore()
-        core.textLimits = TextSettingsLimits(
+        core.settings.textLimits = TextSettingsLimits(
             size = SettingLimits(8, 40, 2, 24, 4, 12),
             weight = SettingLimits(100, 500, 50, 500, 50, 300),
             lineSpacing = SettingLimits(100, 150, 10, 150, 10, 110),
@@ -484,8 +484,8 @@ class SettingsPagesTest {
             brightness = SettingLimits(30, 90, 5, 90, 5, 55),
             defaultFont = "Noto Serif",
         )
-        val settings = core.phoneSettings
-        val rows = settingsPage(SettingsPage.Text, settings, limits = core.textLimits).rows
+        val settings = core.settings.phoneSettings
+        val rows = settingsPage(SettingsPage.Text, settings, limits = core.settings.textLimits).rows
         val stepper = rows.filterIsInstance<SettingStepper>().single { it.id == SettingIds.TextSize }
         assertEquals(8, stepper.min)
         assertEquals(40, stepper.max)
@@ -503,14 +503,14 @@ class SettingsPagesTest {
         }
 
         // The engine's coarse step takes over from the coarse value up.
-        assertEquals(22, core.textLimits.size.next(20, more = true))
-        assertEquals(28, core.textLimits.size.next(24, more = true))
-        assertEquals(22, core.textLimits.size.next(24, more = false), "down from the coarse value is still one step")
-        assertEquals(40, core.textLimits.size.next(39, more = true), "clamped at the top")
+        assertEquals(22, core.settings.textLimits.size.next(20, more = true))
+        assertEquals(28, core.settings.textLimits.size.next(24, more = true))
+        assertEquals(22, core.settings.textLimits.size.next(24, more = false), "down from the coarse value is still one step")
+        assertEquals(40, core.settings.textLimits.size.next(39, more = true), "clamped at the top")
 
         // The fresh install's typeface comes from the limits too.
         val blank = settings.copy(typography = settings.typography.copy(font = " "))
-        val typeface = settingsPage(SettingsPage.Text, blank, limits = core.textLimits).rows
+        val typeface = settingsPage(SettingsPage.Text, blank, limits = core.settings.textLimits).rows
             .filterIsInstance<SettingPageRow>().single { it.id == SettingIds.Typeface }
         assertEquals("Noto Serif", (typeface.value as SettingText.Raw).value)
     }
@@ -520,9 +520,9 @@ class SettingsPagesTest {
         val core = FakeVersoCore()
         val rows = settingsPage(
             SettingsPage.Text,
-            core.phoneSettings,
+            core.settings.phoneSettings,
             origin = SettingsOrigin(fromReader = true, fixedPage = true),
-            limits = core.textLimits,
+            limits = core.settings.textLimits,
         ).rows
         // Only brightness reaches PDFs and comics; the note says so.
         assertEquals(listOf(SettingIds.Brightness, SettingIds.TextNote), rows.map { it.id })
@@ -531,7 +531,7 @@ class SettingsPagesTest {
     @Test
     fun fixedDefaultsAndViewRowsShareControlsAndToggleManualTrims() {
         val core = FakeVersoCore()
-        val offRows = settingsPage(SettingsPage.FixedDefaults, core.phoneSettings).rows
+        val offRows = settingsPage(SettingsPage.FixedDefaults, core.settings.phoneSettings).rows
         assertEquals(
             listOf(
                 SettingIds.FixedFit,

@@ -178,7 +178,7 @@ class ReaderTranslationTest {
         openCard("boats")
         openTranslation()
         assertEquals("fr", tool.target, "the app's language until one is chosen")
-        assertNull(core.phoneSettings?.translateLanguage)
+        assertNull(core.settings.phoneSettings?.translateLanguage)
         viewModel.chooseTranslationSource("fr")
         viewModel.chooseTranslationTarget("en")
         advanceUntilIdle()
@@ -228,13 +228,13 @@ class ReaderTranslationTest {
 
     @Test
     fun aRemovedKeyTakesItsRefusalWithItAndRetryAsksAgain() = runTest(dispatcher) {
-        core.setDeepLKey("key:fx")
+        core.credentials.setDeepLKey("key:fx")
         openCard("boats")
         openTranslation()
         assertEquals(true, tool.hasKey)
         translate()
         answer(1, failed(OnlineError.KeyRejected))
-        core.removeDeepLKey()
+        core.credentials.removeDeepLKey()
         advanceUntilIdle()
         assertEquals(false, tool.hasKey)
         assertNull(tool.asked)

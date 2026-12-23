@@ -12,8 +12,8 @@ class TypefacePageTest {
     @Test
     fun textPageLinksToTheTypefacePageAndChoicesKeepTheirFace() {
         val core = FakeVersoCore()
-        val settings = core.phoneSettings.copy(typography = core.phoneSettings.typography.copy(font = "Literata"))
-        val text = settingsPage(SettingsPage.Text, settings, limits = core.textLimits)
+        val settings = core.settings.phoneSettings.copy(typography = core.settings.phoneSettings.typography.copy(font = "Literata"))
+        val text = settingsPage(SettingsPage.Text, settings, limits = core.settings.textLimits)
         val row = text.rows.filterIsInstance<SettingPageRow>().single { it.id == SettingIds.Typeface }
         assertEquals(SettingsPage.Typeface, (row.target as SettingsTarget.Page).page)
         assertEquals("Literata", (row.value as SettingText.Raw).value)
@@ -55,13 +55,13 @@ class TypefacePageTest {
         // The Text page's Typeface row shows the face the reader really uses,
         // while the saved Publisher font stays saved.
         val core = FakeVersoCore()
-        val saved = core.phoneSettings.copy(typography = core.phoneSettings.typography.copy(font = PUBLISHER_FONT))
+        val saved = core.settings.phoneSettings.copy(typography = core.settings.phoneSettings.typography.copy(font = PUBLISHER_FONT))
         fun typefaceRow(publisherFonts: Boolean): SettingText? {
             val row = settingsPage(
                 SettingsPage.Text,
                 saved,
                 origin = SettingsOrigin(fromReader = true, publisherFonts = publisherFonts),
-                limits = core.textLimits,
+                limits = core.settings.textLimits,
             ).rows.filterIsInstance<SettingPageRow>().single { it.id == SettingIds.Typeface }
             return row.value
         }

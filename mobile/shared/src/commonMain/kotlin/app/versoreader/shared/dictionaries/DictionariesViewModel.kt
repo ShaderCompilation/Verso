@@ -148,7 +148,7 @@ class DictionariesViewModel(
             core.dictionaries.failures.collect { error -> _state.update { it.copy(notice = error) } }
         }
         viewModelScope.launch {
-            core.deepLKey.collect { key -> _state.update { it.copy(deepL = key) } }
+            core.credentials.deepLKey.collect { key -> _state.update { it.copy(deepL = key) } }
         }
     }
 
@@ -368,7 +368,7 @@ class DictionariesViewModel(
      */
     fun saveKey(key: String) {
         viewModelScope.launch {
-            when (val result = core.setDeepLKey(key)) {
+            when (val result = core.credentials.setDeepLKey(key)) {
                 DeepLKeyResult.Saved -> {
                     settings.edit { it.copy(translateProvider = TranslationProvider.DeepL) }
                     _state.update { it.copy(keySheetOpen = false, keyError = null) }
@@ -390,7 +390,7 @@ class DictionariesViewModel(
     fun confirmRemoveKey() {
         _state.update { it.copy(confirmRemoveKey = false) }
         viewModelScope.launch {
-            if (core.removeDeepLKey()) {
+            if (core.credentials.removeDeepLKey()) {
                 settings.edit { it.copy(translateProvider = TranslationProvider.Google) }
             } else {
                 _state.update { it.copy(keyRemoveFailed = true) }

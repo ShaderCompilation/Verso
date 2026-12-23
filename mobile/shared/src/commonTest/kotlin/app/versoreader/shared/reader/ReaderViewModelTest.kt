@@ -286,7 +286,7 @@ class ReaderViewModelTest {
     @Test
     fun pageAnimationOffSettlesTurnsAtOnceWithoutASlideOrDuplicateSettlement() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        core.phoneSettings = core.phoneSettings.copy(pageAnimation = false)
+        core.settings.phoneSettings = core.settings.phoneSettings.copy(pageAnimation = false)
         val viewModel = ReaderViewModel(
             core, FakePageDecoder(), FakeSharing(), settingsStore = SettingsStore(core),
         )
@@ -625,32 +625,32 @@ class ReaderViewModelTest {
         viewModel.setTheme(Theme.Dark)
         advanceUntilIdle()
         expected += 1
-        assertEquals(Theme.Dark, core.phoneSettings.theme)
+        assertEquals(Theme.Dark, core.settings.phoneSettings.theme)
         assertEquals(Theme.Dark, viewModel.state.value.settings?.theme)
         assertEquals(expected, session.settingsChanges)
 
         viewModel.setFont("Noto Serif")
         advanceUntilIdle()
         expected += 1
-        assertEquals("Noto Serif", core.phoneSettings.typography.font)
+        assertEquals("Noto Serif", core.settings.phoneSettings.typography.font)
         assertEquals(expected, session.settingsChanges)
 
         viewModel.setFontSize(14f)
         advanceUntilIdle()
         expected += 1
-        assertEquals(14f, core.phoneSettings.typography.sizePt)
+        assertEquals(14f, core.settings.phoneSettings.typography.sizePt)
         assertEquals(expected, session.settingsChanges)
 
         viewModel.setBrightness(60)
         advanceUntilIdle()
         expected += 1
-        assertEquals(60, core.phoneSettings.brightness)
+        assertEquals(60, core.settings.phoneSettings.brightness)
         assertEquals(expected, session.settingsChanges)
 
         viewModel.stepFontSize(1)
         advanceUntilIdle()
         expected += 1
-        assertEquals(15f, core.phoneSettings.typography.sizePt, "below the coarse step the engine steps by 1")
+        assertEquals(15f, core.settings.phoneSettings.typography.sizePt, "below the coarse step the engine steps by 1")
         assertEquals(expected, session.settingsChanges)
 
         viewModel.setFontSize(24f)
@@ -659,16 +659,16 @@ class ReaderViewModelTest {
         viewModel.stepFontSize(1)
         advanceUntilIdle()
         expected += 1
-        assertEquals(26f, core.phoneSettings.typography.sizePt, "from 24 up the engine steps by 2")
+        assertEquals(26f, core.settings.phoneSettings.typography.sizePt, "from 24 up the engine steps by 2")
         assertEquals(expected, session.settingsChanges)
-        assertEquals(expected, core.settingsUpdates.size)
-        assertEquals("phone", core.phoneSettings.language, "other settings stay as they were")
+        assertEquals(expected, core.settings.updates.size)
+        assertEquals("phone", core.settings.phoneSettings.language, "other settings stay as they were")
 
         // A setting already at that value saves nothing and lays out nothing.
         viewModel.setTheme(Theme.Dark)
         advanceUntilIdle()
         assertEquals(expected, session.settingsChanges)
-        assertEquals(expected, core.settingsUpdates.size)
+        assertEquals(expected, core.settings.updates.size)
         viewModel.viewModelScope.cancel()
     }
 
@@ -680,13 +680,13 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         fun pixels() = PagePixels(1, 1, byteArrayOf(0, 0, 0, -1))
 
-        val first = assertNotNull(viewModel.previewTypography(core.phoneSettings.typography))
+        val first = assertNotNull(viewModel.previewTypography(core.settings.phoneSettings.typography))
         session.emit(ReaderEvent.Preview(first, pixels()))
         advanceUntilIdle()
         assertEquals(first, viewModel.state.value.textPreview?.requestId)
 
         // An older image arriving late is ignored.
-        val second = assertNotNull(viewModel.previewTypography(core.phoneSettings.typography.copy(weight = 600)))
+        val second = assertNotNull(viewModel.previewTypography(core.settings.phoneSettings.typography.copy(weight = 600)))
         session.emit(ReaderEvent.Preview(first, pixels()))
         advanceUntilIdle()
         assertEquals(first, viewModel.state.value.textPreview?.requestId, "an older image is ignored")
@@ -704,7 +704,7 @@ class ReaderViewModelTest {
         assertNull(viewModel.state.value.textPreview, "an image after the end is ignored")
 
         // A real layout (a save, a cancel, or Rust ending it on leave) drops it.
-        val third = assertNotNull(viewModel.previewTypography(core.phoneSettings.typography))
+        val third = assertNotNull(viewModel.previewTypography(core.settings.phoneSettings.typography))
         session.emit(ReaderEvent.Preview(third, pixels()))
         advanceUntilIdle()
         assertNotNull(viewModel.state.value.textPreview)
@@ -713,7 +713,7 @@ class ReaderViewModelTest {
         assertNull(viewModel.state.value.textPreview)
 
         // A saved one stays until the new layout's page is there, so the old text doesn't flash.
-        val fourth = assertNotNull(viewModel.previewTypography(core.phoneSettings.typography))
+        val fourth = assertNotNull(viewModel.previewTypography(core.settings.phoneSettings.typography))
         session.emit(ReaderEvent.Preview(fourth, pixels()))
         advanceUntilIdle()
         viewModel.endPreview(saved = true)
@@ -727,7 +727,7 @@ class ReaderViewModelTest {
         // A fixed book has no text preview; the caller then saves without one.
         session.layout.value = session.layout.value?.copy(fixed = true)
         advanceUntilIdle()
-        assertNull(viewModel.previewTypography(core.phoneSettings.typography))
+        assertNull(viewModel.previewTypography(core.settings.phoneSettings.typography))
         viewModel.viewModelScope.cancel()
     }
 
@@ -744,7 +744,7 @@ class ReaderViewModelTest {
         viewModel.setFontSize(18f)
         advanceUntilIdle()
         assertEquals(0, session.settingsChanges)
-        assertTrue(core.settingsUpdates.isEmpty())
+        assertTrue(core.settings.updates.isEmpty())
         assertEquals(Theme.Light, viewModel.state.value.settings?.theme)
         viewModel.viewModelScope.cancel()
     }
@@ -1376,7 +1376,7 @@ class ReaderViewModelTest {
     @Test
     fun theHighlightPaletteShowsAndRemembersTheSharedDefault() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        core.phoneSettings = core.phoneSettings.copy(
+        core.settings.phoneSettings = core.settings.phoneSettings.copy(
             highlight = HighlightMark(HighlightStyle.Underline, HighlightColor.Blue),
         )
         val store = SettingsStore(core)
@@ -2691,7 +2691,7 @@ class ReaderViewModelTest {
     @Test
     fun readerOpensInDarkModeAndChangesModeWithoutSavingSettings() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        core.phoneSettings = core.phoneSettings.copy(theme = Theme.Sepia, themeDark = Theme.Black)
+        core.settings.phoneSettings = core.settings.phoneSettings.copy(theme = Theme.Sepia, themeDark = Theme.Black)
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
 
         viewModel.open("book", screen, appDark = true)
@@ -2705,10 +2705,10 @@ class ReaderViewModelTest {
         // Changing the theme in dark mode edits themeDark, not theme.
         viewModel.setTheme(Theme.Dark)
         advanceUntilIdle()
-        assertEquals(Theme.Sepia, core.phoneSettings.theme)
-        assertEquals(Theme.Dark, core.phoneSettings.themeDark)
+        assertEquals(Theme.Sepia, core.settings.phoneSettings.theme)
+        assertEquals(Theme.Dark, core.settings.phoneSettings.themeDark)
         assertEquals(1, session.settingsChanges)
-        val updatesAfterQuickControl = core.settingsUpdates.size
+        val updatesAfterQuickControl = core.settings.updates.size
 
         // Switching to light mode passes the change without saving settings.
         viewModel.setAppDark(false)
@@ -2717,7 +2717,7 @@ class ReaderViewModelTest {
         assertEquals(listOf(false), session.appDarkChanges)
         assertFalse(viewModel.state.value.appDark)
         assertEquals(Theme.Sepia, viewModel.state.value.paper)
-        assertEquals(updatesAfterQuickControl, core.settingsUpdates.size)
+        assertEquals(updatesAfterQuickControl, core.settings.updates.size)
         viewModel.viewModelScope.cancel()
 
         // A recreated model adopting the live session waits for the app mode, then syncs it.
@@ -2735,7 +2735,7 @@ class ReaderViewModelTest {
     @Test
     fun appDarkChangeWaitsForSelectionNoteAndSearch() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        core.phoneSettings = core.phoneSettings.copy(theme = Theme.Light, themeDark = Theme.Dark)
+        core.settings.phoneSettings = core.settings.phoneSettings.copy(theme = Theme.Light, themeDark = Theme.Dark)
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
         val session = open(core, viewModel)
         advanceUntilIdle()
@@ -2778,7 +2778,7 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf(true, false), session.appDarkChanges, "applies once search closes")
         assertFalse(viewModel.state.value.appDark)
-        assertTrue(core.settingsUpdates.isEmpty(), "mode changes never save settings")
+        assertTrue(core.settings.updates.isEmpty(), "mode changes never save settings")
         viewModel.viewModelScope.cancel()
     }
 
@@ -2796,11 +2796,11 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         assertEquals(
             app.versoreader.shared.settings.ReaderBarField.ChapterTime,
-            core.phoneSettings.footerLeftField,
+            core.settings.phoneSettings.footerLeftField,
         )
         assertEquals(
             app.versoreader.shared.settings.ReaderBarField.ChapterTime,
-            core.phoneSettings.footerRightField,
+            core.settings.phoneSettings.footerRightField,
             "cycling the left side leaves the right alone",
         )
         assertTrue(session.settingsChanges > before)
@@ -2809,11 +2809,11 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         assertEquals(
             app.versoreader.shared.settings.ReaderBarField.ChapterTime,
-            core.phoneSettings.footerLeftField,
+            core.settings.phoneSettings.footerLeftField,
         )
         assertEquals(
             app.versoreader.shared.settings.ReaderBarField.PagesLeftInChapter,
-            core.phoneSettings.footerRightField,
+            core.settings.phoneSettings.footerRightField,
         )
 
         val chrome = ReaderChrome(

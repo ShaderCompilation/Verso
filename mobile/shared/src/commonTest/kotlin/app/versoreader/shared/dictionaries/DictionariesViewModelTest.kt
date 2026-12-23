@@ -427,8 +427,8 @@ class DictionariesViewModelTest {
     @Test
     fun aRefusedKeyKeepsTheOldOneAndShowsTheReason() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        core.deepLKey.value = SavedDeepLKey(DeepLTier.Free)
-        core.deepLKeyResult = DeepLKeyResult.Invalid
+        core.credentials.deepLKey.value = SavedDeepLKey(DeepLTier.Free)
+        core.credentials.deepLKeyResult = DeepLKeyResult.Invalid
         val viewModel = DictionariesViewModel(core) { battery }
         viewModel.open()
         advanceUntilIdle()
@@ -439,15 +439,15 @@ class DictionariesViewModelTest {
         advanceUntilIdle()
         assertEquals(DeepLKeyResult.Invalid, viewModel.state.value.keyError)
         assertTrue(viewModel.state.value.keySheetOpen, "the sheet stays open to correct the key")
-        assertEquals(DeepLTier.Free, core.deepLKey.value?.tier, "the old key stays")
-        assertEquals(listOf("not-a-key"), core.typedDeepLKeys)
+        assertEquals(DeepLTier.Free, core.credentials.deepLKey.value?.tier, "the old key stays")
+        assertEquals(listOf("not-a-key"), core.credentials.typedDeepLKeys)
         viewModel.viewModelScope.cancel()
     }
 
     @Test
     fun savingAKeySwitchesToDeepL() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        assertEquals(TranslationProvider.Google, core.phoneSettings.translateProvider)
+        assertEquals(TranslationProvider.Google, core.settings.phoneSettings.translateProvider)
         val viewModel = DictionariesViewModel(core) { battery }
         viewModel.open()
         advanceUntilIdle()
@@ -456,16 +456,16 @@ class DictionariesViewModelTest {
         advanceUntilIdle()
         assertNull(viewModel.state.value.keyError)
         assertFalse(viewModel.state.value.keySheetOpen)
-        assertEquals(DeepLTier.Free, core.deepLKey.value?.tier)
-        assertEquals(TranslationProvider.DeepL, core.phoneSettings.translateProvider)
+        assertEquals(DeepLTier.Free, core.credentials.deepLKey.value?.tier)
+        assertEquals(TranslationProvider.DeepL, core.settings.phoneSettings.translateProvider)
         viewModel.viewModelScope.cancel()
     }
 
     @Test
     fun removingAKeySwitchesBackToGoogle() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        core.deepLKey.value = SavedDeepLKey(DeepLTier.Pro)
-        core.phoneSettings = core.phoneSettings.copy(translateProvider = TranslationProvider.DeepL)
+        core.credentials.deepLKey.value = SavedDeepLKey(DeepLTier.Pro)
+        core.settings.phoneSettings = core.settings.phoneSettings.copy(translateProvider = TranslationProvider.DeepL)
         val viewModel = DictionariesViewModel(core) { battery }
         viewModel.open()
         advanceUntilIdle()
@@ -475,16 +475,16 @@ class DictionariesViewModelTest {
         advanceUntilIdle()
         assertFalse(viewModel.state.value.confirmRemoveKey)
         assertFalse(viewModel.state.value.keyRemoveFailed)
-        assertNull(core.deepLKey.value?.tier)
-        assertEquals(TranslationProvider.Google, core.phoneSettings.translateProvider)
+        assertNull(core.credentials.deepLKey.value?.tier)
+        assertEquals(TranslationProvider.Google, core.settings.phoneSettings.translateProvider)
         viewModel.viewModelScope.cancel()
     }
 
     @Test
     fun aFailedRemovalKeepsTheKey() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        core.deepLKey.value = SavedDeepLKey(DeepLTier.Free)
-        core.deepLKeyResult = DeepLKeyResult.Failed
+        core.credentials.deepLKey.value = SavedDeepLKey(DeepLTier.Free)
+        core.credentials.deepLKeyResult = DeepLKeyResult.Failed
         val viewModel = DictionariesViewModel(core) { battery }
         viewModel.open()
         advanceUntilIdle()
@@ -492,7 +492,7 @@ class DictionariesViewModelTest {
         viewModel.confirmRemoveKey()
         advanceUntilIdle()
         assertTrue(viewModel.state.value.keyRemoveFailed)
-        assertEquals(DeepLTier.Free, core.deepLKey.value?.tier, "the key stays after a failed removal")
+        assertEquals(DeepLTier.Free, core.credentials.deepLKey.value?.tier, "the key stays after a failed removal")
         viewModel.keyRemoveFailedShown()
         assertFalse(viewModel.state.value.keyRemoveFailed)
         viewModel.viewModelScope.cancel()
@@ -514,7 +514,7 @@ class DictionariesViewModelTest {
         // A saved choice always wins.
         assertEquals("de", translationTarget("de", languages, "fr"))
         // Showing a default never writes a setting.
-        assertTrue(core.settingsUpdates.isEmpty())
+        assertTrue(core.settings.updates.isEmpty())
         viewModel.viewModelScope.cancel()
     }
 
@@ -527,7 +527,7 @@ class DictionariesViewModelTest {
         val typed = "0123456789abcdef:fx"
         viewModel.saveKey(typed)
         advanceUntilIdle()
-        assertEquals(listOf(typed), core.typedDeepLKeys)
+        assertEquals(listOf(typed), core.credentials.typedDeepLKeys)
         assertFalse(viewModel.state.value.toString().contains(typed), "the typed key must not be kept")
         viewModel.viewModelScope.cancel()
     }

@@ -101,7 +101,7 @@ class ReaderTurnsTest {
 
     @Test
     fun footerTouchesReachItsFieldsWithoutTakingTheText() {
-        val settings = FakeVersoCore().phoneSettings
+        val settings = FakeVersoCore().settings.phoneSettings
         val place = furniturePlacement(settings.pageLayout, fixed = false)
         fun at(up: Float, x: Float = 0.2f, hold: Boolean = false, of: PhoneSettings = settings) =
             footerTargetAt(of, fixed = false, heightDp = 800f, x = x, y = 1f - up / 800f, hold = hold)
@@ -121,7 +121,7 @@ class ReaderTurnsTest {
 
     @Test
     fun aHoldOnTheHeaderIsAboveTheTextInThePageAndAboveThePageBesideTheCamera() {
-        val settings = FakeVersoCore().phoneSettings.withHeaderField(ReaderBarField.Title)
+        val settings = FakeVersoCore().settings.phoneSettings.withHeaderField(ReaderBarField.Title)
         val room = furniturePlacement(settings.pageLayout, fixed = false).headerCenter * 2f
         for ((outside, y, held) in listOf(
             Triple(false, 0f, true),

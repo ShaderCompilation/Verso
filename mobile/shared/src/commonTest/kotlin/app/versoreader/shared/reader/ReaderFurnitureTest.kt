@@ -17,7 +17,7 @@ class ReaderFurnitureTest {
     @Test
     fun furnitureStaysInsideTheRoomKeptFreeOfText() {
         for (mm in MARGIN_RANGE_MM) for (style in ProgressBarStyle.entries) for (fixed in listOf(false, true)) {
-            val layout = FakeVersoCore().phoneSettings
+            val layout = FakeVersoCore().settings.phoneSettings
                 .withHeaderField(ReaderBarField.Title)
                 .withFooterField(left = true, field = ReaderBarField.Chapter)
                 .withProgressStyle(style)

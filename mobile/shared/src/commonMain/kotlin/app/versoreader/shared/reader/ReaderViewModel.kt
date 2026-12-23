@@ -551,7 +551,7 @@ class ReaderViewModel(
                 }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { settingsStore.load() }
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { _limits.value = core.textSettingsLimits() }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { _limits.value = core.settings.textLimits() }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             core.dictionaries.lookupResults.collect(::onLookupResult)
         }

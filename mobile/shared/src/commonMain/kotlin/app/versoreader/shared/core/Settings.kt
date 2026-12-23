@@ -1,5 +1,31 @@
 package app.versoreader.shared.core
 
+/** The saved phone settings. Logins and keys are in [Credentials], never here. */
+interface Settings {
+    /** The saved settings, resolved and normalized; null if unavailable. */
+    suspend fun load(): PhoneSettings?
+
+    /** Saves [settings] and returns the normalized result; null when it failed. */
+    suspend fun update(settings: PhoneSettings): PhoneSettings?
+
+    /** The engine's ranges, steps and fresh-install defaults for the phone's text settings. */
+    suspend fun textLimits(): TextSettingsLimits?
+
+    /** Ranges, steps and defaults for fixed-page (PDF and comic) controls. */
+    suspend fun fixedPageLimits(): FixedPageLimits? = null
+
+    /**
+     * Resets the reading settings to the fresh-install defaults in one save:
+     * Text, both reading papers, brightness, Page layout and the reader's turn
+     * and screen choices. App appearance, language, library, sync and goal
+     * settings stay, and so do a book's own choices. Null when it failed.
+     */
+    suspend fun resetReading(): ReadingReset?
+
+    /** Undoes a reset: true when anything was restored. */
+    suspend fun undoReadingReset(reset: ReadingReset): Boolean
+}
+
 /** A phone reader's colour theme. */
 enum class Theme {
     Light,
@@ -209,7 +235,7 @@ data class HighlightMark(
 
 /**
  * What a reading-settings reset changed, for Undo: hand it back to
- * [VersoCore.undoReadingReset]. Undo restores only fields the reset changed
+ * [Settings.undoReadingReset]. Undo restores only fields the reset changed
  * whose current value nothing has changed since.
  */
 data class ReadingReset(val id: Long, val before: ReadingSettings)

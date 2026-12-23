@@ -96,7 +96,7 @@ internal class ReaderTranslationController(
                 if (it is OnlineEvent.Translation) requests.answer(it.requestId, it.result)
             }
         }
-        scope.launch { core.deepLKey.collect { key -> onKey(key?.tier != null) } }
+        scope.launch { core.credentials.deepLKey.collect { key -> onKey(key?.tier != null) } }
         scope.launch { settings.settings.collect { if (it != null && saving == 0) adopt(it) } }
     }
 
@@ -104,7 +104,7 @@ internal class ReaderTranslationController(
     fun open(text: String, selected: String, session: ReaderSession, appLanguage: String) {
         if (_ui.value != null) return
         this.appLanguage = appLanguage
-        _ui.value = TranslationUi(text, selected, hasKey = core.deepLKey.value?.tier != null)
+        _ui.value = TranslationUi(text, selected, hasKey = core.credentials.deepLKey.value?.tier != null)
         scope.launch {
             requests.attempt("reading the languages") {
                 val book = session.onlineLanguages()?.written

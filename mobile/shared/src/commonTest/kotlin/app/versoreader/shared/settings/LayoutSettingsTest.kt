@@ -15,7 +15,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class LayoutSettingsTest {
-    private fun fresh() = FakeVersoCore().phoneSettings
+    private fun fresh() = FakeVersoCore().settings.phoneSettings
 
     @Test
     fun freshSettingsMapToThePhoneFurnitureDefaults() {

@@ -82,7 +82,7 @@ class SettingsViewModelTest {
         assertEquals(Theme.Dark, settings.settings.value?.theme)
         assertEquals(Theme.Dark, reader.state.value.settings?.theme)
         val theme = settingsPage(SettingsPage.ReadingTheme, settings.settings.value)
-        val text = settingsPage(SettingsPage.Text, settings.settings.value, settings.fonts.value, limits = core.textLimits)
+        val text = settingsPage(SettingsPage.Text, settings.settings.value, settings.fonts.value, limits = core.settings.textLimits)
         val paper = theme.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.Paper }
         assertEquals("dark", paper.selected)
         val size = text.rows.filterIsInstance<SettingStepper>().first { it.id == SettingIds.TextSize }
@@ -93,8 +93,8 @@ class SettingsViewModelTest {
         settings.onRange(SettingIds.TextSize, 14)
         settings.setFont("Noto Serif")
         advanceUntilIdle()
-        assertEquals(14f, core.phoneSettings.typography.sizePt)
-        assertEquals("Noto Serif", core.phoneSettings.typography.font)
+        assertEquals(14f, core.settings.phoneSettings.typography.sizePt)
+        assertEquals("Noto Serif", core.settings.phoneSettings.typography.font)
         assertEquals(14f, reader.state.value.settings?.typography?.sizePt)
         assertEquals("Noto Serif", reader.state.value.settings?.typography?.font)
         val updated = settingsPage(SettingsPage.Reading, settings.settings.value)
@@ -105,20 +105,20 @@ class SettingsViewModelTest {
         )
 
         // Rapid edits from both screens serialize and keep every field.
-        val before = core.settingsUpdates.size
+        val before = core.settings.updates.size
         val changesBefore = session.settingsChanges
         reader.setFontSize(16f)
         settings.setTheme(Theme.Sepia)
         reader.setBrightness(70)
         settings.onRange(SettingIds.LineSpacing, 150)
         advanceUntilIdle()
-        assertEquals(16f, core.phoneSettings.typography.sizePt)
-        assertEquals(Theme.Sepia, core.phoneSettings.theme)
-        assertEquals(70, core.phoneSettings.brightness)
-        assertEquals(150, core.phoneSettings.typography.lineSpacing)
-        assertEquals("Noto Serif", core.phoneSettings.typography.font)
-        assertEquals("phone", core.phoneSettings.language)
-        assertEquals(before + 4, core.settingsUpdates.size)
+        assertEquals(16f, core.settings.phoneSettings.typography.sizePt)
+        assertEquals(Theme.Sepia, core.settings.phoneSettings.theme)
+        assertEquals(70, core.settings.phoneSettings.brightness)
+        assertEquals(150, core.settings.phoneSettings.typography.lineSpacing)
+        assertEquals("Noto Serif", core.settings.phoneSettings.typography.font)
+        assertEquals("phone", core.settings.phoneSettings.language)
+        assertEquals(before + 4, core.settings.updates.size)
         assertTrue(session.settingsChanges > changesBefore, "the live book relayouts for the saved changes")
 
         reader.viewModelScope.cancel()
@@ -138,7 +138,7 @@ class SettingsViewModelTest {
 
         settings.onChoice(SettingIds.TapZones, "halves")
         advanceUntilIdle()
-        assertEquals(TapZone.Halves, core.phoneSettings.tapZones)
+        assertEquals(TapZone.Halves, core.settings.phoneSettings.tapZones)
         assertEquals(TapZone.Halves, reader.state.value.settings?.tapZones)
         val page = settingsPage(SettingsPage.Turns, settings.settings.value)
         assertEquals("halves", page.rows.filterIsInstance<SettingChoice>().single().selected)
@@ -148,11 +148,11 @@ class SettingsViewModelTest {
         )
 
         // An unknown value is ignored without saving.
-        val saves = core.settingsUpdates.size
+        val saves = core.settings.updates.size
         settings.onChoice(SettingIds.TapZones, "bogus")
         advanceUntilIdle()
-        assertEquals(saves, core.settingsUpdates.size)
-        assertEquals(TapZone.Halves, core.phoneSettings.tapZones)
+        assertEquals(saves, core.settings.updates.size)
+        assertEquals(TapZone.Halves, core.settings.phoneSettings.tapZones)
         reader.viewModelScope.cancel()
         settings.viewModelScope.cancel()
     }
@@ -171,9 +171,9 @@ class SettingsViewModelTest {
         advanceUntilIdle()
         assertEquals(
             HighlightMark(HighlightStyle.Underline, HighlightColor.Blue),
-            core.phoneSettings.highlight,
+            core.settings.phoneSettings.highlight,
         )
-        assertEquals(core.phoneSettings.highlight, reader.state.value.settings?.highlight)
+        assertEquals(core.settings.phoneSettings.highlight, reader.state.value.settings?.highlight)
 
         val page = settingsPage(SettingsPage.Highlights, settings.settings.value)
         assertEquals(
@@ -186,11 +186,11 @@ class SettingsViewModelTest {
         )
 
         // An unknown value is ignored without saving.
-        val saves = core.settingsUpdates.size
+        val saves = core.settings.updates.size
         settings.onChoice(SettingIds.HighlightColor, "bogus")
         advanceUntilIdle()
-        assertEquals(saves, core.settingsUpdates.size)
-        assertEquals(HighlightColor.Blue, core.phoneSettings.highlight.color)
+        assertEquals(saves, core.settings.updates.size)
+        assertEquals(HighlightColor.Blue, core.settings.phoneSettings.highlight.color)
         reader.viewModelScope.cancel()
         settings.viewModelScope.cancel()
     }
@@ -204,15 +204,15 @@ class SettingsViewModelTest {
         )
         reader.open("book", screen)
         advanceUntilIdle()
-        assertTrue(core.phoneSettings.bookmarkCorner)
-        assertTrue(core.phoneSettings.pageAnimation)
+        assertTrue(core.settings.phoneSettings.bookmarkCorner)
+        assertTrue(core.settings.phoneSettings.pageAnimation)
 
         settings.onToggle(SettingIds.BookmarkCorner, false)
         settings.onToggle(SettingIds.PageAnimation, false)
         settings.onToggle(SettingIds.VolumeButtons, false)
         advanceUntilIdle()
-        assertEquals(false, core.phoneSettings.bookmarkCorner)
-        assertEquals(false, core.phoneSettings.pageAnimation)
+        assertEquals(false, core.settings.phoneSettings.bookmarkCorner)
+        assertEquals(false, core.settings.phoneSettings.pageAnimation)
         assertEquals(false, reader.state.value.settings?.bookmarkCorner)
         assertEquals(false, reader.state.value.settings?.pageAnimation)
         val rows = settingsPage(SettingsPage.Turns, settings.settings.value).rows.filterIsInstance<SettingSwitch>()
@@ -221,8 +221,8 @@ class SettingsViewModelTest {
         settings.onToggle(SettingIds.BookmarkCorner, true)
         settings.onToggle(SettingIds.PageAnimation, true)
         advanceUntilIdle()
-        assertTrue(core.phoneSettings.bookmarkCorner)
-        assertTrue(core.phoneSettings.pageAnimation)
+        assertTrue(core.settings.phoneSettings.bookmarkCorner)
+        assertTrue(core.settings.phoneSettings.pageAnimation)
         val restored = settingsPage(SettingsPage.Turns, settings.settings.value).rows
             .filterIsInstance<SettingSwitch>().associateBy { it.id }
         assertTrue(restored.getValue(SettingIds.BookmarkCorner).checked)
@@ -241,18 +241,18 @@ class SettingsViewModelTest {
         )
         reader.open("book", screen)
         advanceUntilIdle()
-        assertEquals(Rotation.FollowPhone, core.phoneSettings.rotation)
-        assertTrue(core.phoneSettings.keepScreenOn)
-        assertTrue(core.phoneSettings.volumeButtons)
+        assertEquals(Rotation.FollowPhone, core.settings.phoneSettings.rotation)
+        assertTrue(core.settings.phoneSettings.keepScreenOn)
+        assertTrue(core.settings.phoneSettings.volumeButtons)
         assertEquals(Rotation.FollowPhone, reader.state.value.settings?.rotation)
 
         settings.onChoice(SettingIds.Rotation, "landscape")
         settings.onToggle(SettingIds.KeepScreenOn, false)
         settings.onToggle(SettingIds.VolumeButtons, false)
         advanceUntilIdle()
-        assertEquals(Rotation.Landscape, core.phoneSettings.rotation)
-        assertFalse(core.phoneSettings.keepScreenOn)
-        assertFalse(core.phoneSettings.volumeButtons)
+        assertEquals(Rotation.Landscape, core.settings.phoneSettings.rotation)
+        assertFalse(core.settings.phoneSettings.keepScreenOn)
+        assertFalse(core.settings.phoneSettings.volumeButtons)
         assertEquals(Rotation.Landscape, reader.state.value.settings?.rotation)
         assertFalse(reader.state.value.settings?.keepScreenOn ?: true)
         assertFalse(reader.state.value.settings?.volumeButtons ?: true)
@@ -263,11 +263,11 @@ class SettingsViewModelTest {
         val turns = settingsPage(SettingsPage.Turns, settings.settings.value).rows.filterIsInstance<SettingSwitch>()
         assertFalse(turns.single { it.id == SettingIds.VolumeButtons }.checked)
 
-        val saves = core.settingsUpdates.size
+        val saves = core.settings.updates.size
         settings.onChoice(SettingIds.Rotation, "sideways")
         advanceUntilIdle()
-        assertEquals(saves, core.settingsUpdates.size, "an unknown rotation is ignored")
-        assertEquals(Rotation.Landscape, core.phoneSettings.rotation)
+        assertEquals(saves, core.settings.updates.size, "an unknown rotation is ignored")
+        assertEquals(Rotation.Landscape, core.settings.phoneSettings.rotation)
         reader.viewModelScope.cancel()
         settings.viewModelScope.cancel()
     }
@@ -278,21 +278,21 @@ class SettingsViewModelTest {
         val settings = SettingsViewModel(core)
         advanceUntilIdle()
         assertEquals(true, settings.settings.value?.showReadingStats)
-        assertEquals(true, core.phoneSettings.showReadingStats)
+        assertEquals(true, core.settings.phoneSettings.showReadingStats)
 
         settings.openHomeAndLibrary()
         assertEquals(listOf(SettingsPage.HomeAndLibrary), settings.state.value.path)
         settings.onToggle(SettingIds.ShowReadingStats, false)
         advanceUntilIdle()
         assertEquals(false, settings.settings.value?.showReadingStats)
-        assertEquals(false, core.phoneSettings.showReadingStats)
+        assertEquals(false, core.settings.phoneSettings.showReadingStats)
         val rows = settingsPage(SettingsPage.HomeAndLibrary, settings.settings.value).rows
         assertEquals(false, rows.filterIsInstance<SettingSwitch>().single { it.id == SettingIds.ShowReadingStats }.checked)
 
         settings.onToggle(SettingIds.ShowReadingStats, true)
         advanceUntilIdle()
         assertEquals(true, settings.settings.value?.showReadingStats)
-        assertEquals(true, core.phoneSettings.showReadingStats)
+        assertEquals(true, core.settings.phoneSettings.showReadingStats)
         settings.viewModelScope.cancel()
     }
 
@@ -309,10 +309,10 @@ class SettingsViewModelTest {
         assertEquals(CollectionPreviews.Stacks, settings.settings.value?.collectionPreviews)
         assertEquals(false, settings.settings.value?.seriesBadges)
         assertEquals(false, settings.settings.value?.formatBadges)
-        assertEquals(CollectionPreviews.Stacks, core.phoneSettings.collectionPreviews)
-        assertEquals(true, core.phoneSettings.stretchCovers)
-        assertEquals(false, core.phoneSettings.seriesBadges)
-        assertEquals(false, core.phoneSettings.formatBadges)
+        assertEquals(CollectionPreviews.Stacks, core.settings.phoneSettings.collectionPreviews)
+        assertEquals(true, core.settings.phoneSettings.stretchCovers)
+        assertEquals(false, core.settings.phoneSettings.seriesBadges)
+        assertEquals(false, core.settings.phoneSettings.formatBadges)
         val rows = settingsPage(SettingsPage.HomeAndLibrary, settings.settings.value).rows
         assertEquals("stacks", rows.filterIsInstance<SettingChoice>().single().selected)
         assertEquals(
@@ -424,7 +424,7 @@ class SettingsViewModelTest {
         assertEquals(Destination.Settings, top())
         settings.setFont("Noto Serif")
         advanceUntilIdle()
-        assertEquals("Noto Serif", core.phoneSettings.typography.font)
+        assertEquals("Noto Serif", core.settings.phoneSettings.typography.font)
         settings.back()
         assertEquals(
             listOf(SettingsPage.Root, SettingsPage.Reading, SettingsPage.Text),
@@ -582,9 +582,9 @@ class SettingsViewModelTest {
         )
         reader.open("book", screen)
         advanceUntilIdle()
-        val before = core.phoneSettings.typography.sizePt
+        val before = core.settings.phoneSettings.typography.sizePt
         val gate = CompletableDeferred<Unit>()
-        core.settingsUpdateGate = gate
+        core.settings.updateGate = gate
 
         // The first tap holds the save's lock; the second is a delta applied to
         // the first tap's result, not an absolute value computed from the old UI state.
@@ -592,21 +592,21 @@ class SettingsViewModelTest {
         reader.stepFontSize(1)
         settings.onStep(SettingIds.TextSize, 1)
         runCurrent()
-        assertEquals(1, core.settingsUpdates.size)
+        assertEquals(1, core.settings.updates.size)
         gate.complete(Unit)
-        core.settingsUpdateGate = null
+        core.settings.updateGate = null
         advanceUntilIdle()
 
-        assertEquals(before + 3f, core.phoneSettings.typography.sizePt)
+        assertEquals(before + 3f, core.settings.phoneSettings.typography.sizePt)
         assertEquals(before + 3f, settings.settings.value?.typography?.sizePt)
         assertEquals(before + 3f, reader.state.value.settings?.typography?.sizePt)
 
         // The Aa sheet's side margin steps the same way, one saved value per tap.
-        val margin = core.phoneSettings.pageLayout.marginsSides
+        val margin = core.settings.phoneSettings.pageLayout.marginsSides
         reader.stepSideMargin(1)
         reader.stepSideMargin(1)
         advanceUntilIdle()
-        assertEquals(margin + 2, core.phoneSettings.pageLayout.marginsSides)
+        assertEquals(margin + 2, core.settings.phoneSettings.pageLayout.marginsSides)
 
         reader.viewModelScope.cancel()
         settings.viewModelScope.cancel()
@@ -625,23 +625,23 @@ class SettingsViewModelTest {
         settings.onChoice(SettingIds.AppTheme, "warm")
         settings.onChoice(SettingIds.AppMode, "black")
         advanceUntilIdle()
-        assertEquals(AppearancePalette.Warm, core.phoneSettings.appPalette)
-        assertEquals(AppearanceMode.Black, core.phoneSettings.appMode)
-        assertEquals(Theme.Light, core.phoneSettings.theme, "the app's theme leaves reading paper alone")
-        assertEquals(Theme.Dark, core.phoneSettings.themeDark, "the app's theme leaves dark reading paper alone")
+        assertEquals(AppearancePalette.Warm, core.settings.phoneSettings.appPalette)
+        assertEquals(AppearanceMode.Black, core.settings.phoneSettings.appMode)
+        assertEquals(Theme.Light, core.settings.phoneSettings.theme, "the app's theme leaves reading paper alone")
+        assertEquals(Theme.Dark, core.settings.phoneSettings.themeDark, "the app's theme leaves dark reading paper alone")
         settings.onChoice(SettingIds.PaperDark, "black")
         advanceUntilIdle()
-        assertEquals(Theme.Black, core.phoneSettings.themeDark)
-        assertEquals(Theme.Light, core.phoneSettings.theme)
+        assertEquals(Theme.Black, core.settings.phoneSettings.themeDark)
+        assertEquals(Theme.Light, core.settings.phoneSettings.theme)
         assertEquals(Theme.Light, reader.state.value.settings?.theme)
-        assertEquals("Literata", core.phoneSettings.typography.font)
+        assertEquals("Literata", core.settings.phoneSettings.typography.font)
 
         settings.setTheme(Theme.Sepia)
         advanceUntilIdle()
-        assertEquals(Theme.Sepia, core.phoneSettings.theme)
+        assertEquals(Theme.Sepia, core.settings.phoneSettings.theme)
         assertEquals(Theme.Sepia, reader.state.value.settings?.theme)
-        assertEquals(AppearancePalette.Warm, core.phoneSettings.appPalette, "reading paper leaves the app's colors alone")
-        assertEquals(AppearanceMode.Black, core.phoneSettings.appMode)
+        assertEquals(AppearancePalette.Warm, core.settings.phoneSettings.appPalette, "reading paper leaves the app's colors alone")
+        assertEquals(AppearanceMode.Black, core.settings.phoneSettings.appMode)
 
         reader.viewModelScope.cancel()
         settings.viewModelScope.cancel()
@@ -677,7 +677,7 @@ class SettingsViewModelTest {
 
         settings.onChoice(SettingIds.AppLanguage, "es")
         advanceUntilIdle()
-        assertEquals("es", core.phoneSettings.language)
+        assertEquals("es", core.settings.phoneSettings.language)
         assertEquals("es", settings.language.value.choice)
         assertEquals("es", settings.language.value.effective)
         assertEquals("Español", settings.language.value.resolvedName)
@@ -717,7 +717,7 @@ class SettingsViewModelTest {
         advanceUntilIdle()
         assertEquals("es", recreated.language.value.choice)
         assertEquals("es", recreated.language.value.effective)
-        val languagePage = settingsPage(SettingsPage.Language, core.phoneSettings, language = recreated.language.value)
+        val languagePage = settingsPage(SettingsPage.Language, core.settings.phoneSettings, language = recreated.language.value)
         val choice = languagePage.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.AppLanguage }
         assertEquals("es", choice.selected)
         assertEquals(listOf("phone", "en", "es"), choice.options.map { it.value })
@@ -755,7 +755,7 @@ class SettingsViewModelTest {
         assertEquals("en", state.effective)
         assertTrue(state.phoneUnsupported)
         assertEquals("Deutsch", state.phoneName)
-        val page = settingsPage(SettingsPage.Language, core.phoneSettings, language = state)
+        val page = settingsPage(SettingsPage.Language, core.settings.phoneSettings, language = state)
         val row = page.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.AppLanguage }
         val follow = row.options.first { it.value == FOLLOW_PHONE }
         val hint = follow.hint as SettingText.Key
@@ -787,12 +787,12 @@ class SettingsViewModelTest {
                     ),
                 ),
             )
-            phoneSettings = phoneSettings.copy(
+            settings.phoneSettings = settings.phoneSettings.copy(
                 theme = Theme.Sepia,
                 appPalette = AppearancePalette.Warm,
                 appMode = AppearanceMode.Black,
-                typography = phoneSettings.typography.copy(font = "Literata", sizePt = 14f),
-                pageLayout = phoneSettings.pageLayout.copy(marginsSides = 6),
+                typography = settings.phoneSettings.typography.copy(font = "Literata", sizePt = 14f),
+                pageLayout = settings.phoneSettings.pageLayout.copy(marginsSides = 6),
             )
         }
         val settings = SettingsViewModel(core, FakeLanguagePlatform(phoneTags = listOf("es")))
@@ -801,17 +801,17 @@ class SettingsViewModelTest {
 
         settings.onChoice(SettingIds.AppLanguage, "en")
         advanceUntilIdle()
-        assertEquals("en", core.phoneSettings.language)
+        assertEquals("en", core.settings.phoneSettings.language)
         assertEquals("en", settings.language.value.effective)
         val snapshot = core.library.librarySnapshot.value
         assertEquals("Dune", snapshot?.books?.first()?.title, "book titles stay as they are")
         assertEquals("Frank Herbert", snapshot?.books?.first()?.authors)
-        assertEquals(Theme.Sepia, core.phoneSettings.theme)
-        assertEquals(AppearancePalette.Warm, core.phoneSettings.appPalette)
-        assertEquals(AppearanceMode.Black, core.phoneSettings.appMode)
-        assertEquals("Literata", core.phoneSettings.typography.font)
-        assertEquals(14f, core.phoneSettings.typography.sizePt)
-        assertEquals(6, core.phoneSettings.pageLayout.marginsSides)
+        assertEquals(Theme.Sepia, core.settings.phoneSettings.theme)
+        assertEquals(AppearancePalette.Warm, core.settings.phoneSettings.appPalette)
+        assertEquals(AppearanceMode.Black, core.settings.phoneSettings.appMode)
+        assertEquals("Literata", core.settings.phoneSettings.typography.font)
+        assertEquals(14f, core.settings.phoneSettings.typography.sizePt)
+        assertEquals(6, core.settings.phoneSettings.pageLayout.marginsSides)
 
         settings.viewModelScope.cancel()
     }
@@ -837,7 +837,7 @@ class SettingsViewModelTest {
         settings.onRange(SettingIds.MarginTop, 3)
         settings.onRange(SettingIds.MarginBottom, 12)
         advanceUntilIdle()
-        val saved = core.phoneSettings
+        val saved = core.settings.phoneSettings
         val layout = saved.pageLayout
         assertTrue(layout.top.on)
         assertEquals(BarItem.BookTitle, layout.top.center)
@@ -857,13 +857,13 @@ class SettingsViewModelTest {
         settings.onChoice(SettingIds.LayoutFooterLeft, "page")
         settings.onChoice(SettingIds.LayoutFooterRight, "nothing")
         advanceUntilIdle()
-        assertEquals(BarItem.Page, core.phoneSettings.pageLayout.bottom.left)
-        assertEquals(null, core.phoneSettings.pageLayout.bottom.right)
-        assertTrue(core.phoneSettings.pageLayout.bottom.on)
+        assertEquals(BarItem.Page, core.settings.phoneSettings.pageLayout.bottom.left)
+        assertEquals(null, core.settings.phoneSettings.pageLayout.bottom.right)
+        assertTrue(core.settings.phoneSettings.pageLayout.bottom.on)
         settings.onChoice(SettingIds.LayoutFooterLeft, "nothing")
         advanceUntilIdle()
-        assertEquals(null, core.phoneSettings.pageLayout.bottom.left)
-        assertFalse(core.phoneSettings.pageLayout.bottom.on)
+        assertEquals(null, core.settings.phoneSettings.pageLayout.bottom.left)
+        assertFalse(core.settings.phoneSettings.pageLayout.bottom.on)
 
         settings.openPageLayout(markRowId = SettingIds.LayoutFooterRight, fixed = true)
         assertEquals(SettingsPage.PageLayout, settings.state.value.page)
@@ -897,24 +897,24 @@ class SettingsViewModelTest {
         advanceUntilIdle()
         settings.previewTextRange(SettingIds.Weight, 600)
         advanceUntilIdle()
-        assertEquals(400, core.phoneSettings.typography.weight, "a drag saves nothing")
+        assertEquals(400, core.settings.phoneSettings.typography.weight, "a drag saves nothing")
         assertEquals(listOf(600), session.previewCalls.map { it.weight })
         assertEquals(600, settings.textDraft.value?.typography?.weight)
 
         // Releasing saves it and ends the preview after the save.
         settings.onRange(SettingIds.Weight, 600)
         advanceUntilIdle()
-        assertEquals(600, core.phoneSettings.typography.weight)
+        assertEquals(600, core.settings.phoneSettings.typography.weight)
         assertNull(settings.textDraft.value)
         assertEquals(1, session.endPreviewCalls)
 
         // A drag back to the saved value saves nothing but still ends the preview.
         settings.previewTextRange(SettingIds.Weight, 600)
         advanceUntilIdle()
-        val updates = core.settingsUpdates.size
+        val updates = core.settings.updates.size
         settings.onRange(SettingIds.Weight, 600)
         advanceUntilIdle()
-        assertEquals(updates, core.settingsUpdates.size, "the unchanged value is not saved again")
+        assertEquals(updates, core.settings.updates.size, "the unchanged value is not saved again")
         assertEquals(2, session.endPreviewCalls)
 
         // Brightness drags dim the preview without laying the passage out again.
@@ -924,7 +924,7 @@ class SettingsViewModelTest {
         assertEquals(2, session.previewCalls.size, "brightness is not typography")
         settings.onRange(SettingIds.Brightness, 60)
         advanceUntilIdle()
-        assertEquals(60, core.phoneSettings.brightness)
+        assertEquals(60, core.settings.phoneSettings.brightness)
         assertEquals(3, session.endPreviewCalls)
 
         // Leaving the Text page and closing Settings end a preview too.
@@ -954,7 +954,7 @@ class SettingsViewModelTest {
         assertEquals(150, settings.textDraft.value?.typography?.lineSpacing)
         settings.onRange(SettingIds.LineSpacing, 150)
         advanceUntilIdle()
-        assertEquals(150, core.phoneSettings.typography.lineSpacing)
+        assertEquals(150, core.settings.phoneSettings.typography.lineSpacing)
 
         // A cancelled drag, and the app going to the background, end the
         // preview without saving the value it showed.
@@ -965,11 +965,11 @@ class SettingsViewModelTest {
         advanceUntilIdle()
         assertNull(settings.textDraft.value)
         assertEquals(7, session.endPreviewCalls)
-        assertEquals(150, core.phoneSettings.typography.lineSpacing, "the cancelled value is not saved")
+        assertEquals(150, core.settings.phoneSettings.typography.lineSpacing, "the cancelled value is not saved")
 
         // The preview ends only once the new value is saved, so the book is laid out once.
         val savedAtEnd = mutableListOf<Int>()
-        settings.setPreviewHooks(preview = {}, end = { savedAtEnd += core.phoneSettings.typography.weight })
+        settings.setPreviewHooks(preview = {}, end = { savedAtEnd += core.settings.phoneSettings.typography.weight })
         settings.previewTextRange(SettingIds.Weight, 700)
         settings.onRange(SettingIds.Weight, 700)
         advanceUntilIdle()
@@ -985,18 +985,18 @@ class SettingsViewModelTest {
         val settings = SettingsViewModel(core)
         settings.openPage(SettingsPage.PageLayout)
         advanceUntilIdle()
-        val sides = core.phoneSettings.pageLayout.marginsSides
-        val saves = core.settingsUpdates.size
+        val sides = core.settings.phoneSettings.pageLayout.marginsSides
+        val saves = core.settings.updates.size
         listOf(8, 12, 15).forEach { settings.previewTextRange(SettingIds.MarginSides, it) }
         advanceUntilIdle()
-        assertEquals(saves, core.settingsUpdates.size, "a moving slider saves nothing, so nothing is laid out")
+        assertEquals(saves, core.settings.updates.size, "a moving slider saves nothing, so nothing is laid out")
         assertEquals(15, settings.marginDraft.value?.marginsSides)
-        assertEquals(sides, core.phoneSettings.pageLayout.marginsSides)
+        assertEquals(sides, core.settings.phoneSettings.pageLayout.marginsSides)
 
         settings.onRange(SettingIds.MarginSides, 15)
         advanceUntilIdle()
-        assertEquals(saves + 1, core.settingsUpdates.size)
-        assertEquals(15, core.phoneSettings.pageLayout.marginsSides)
+        assertEquals(saves + 1, core.settings.updates.size)
+        assertEquals(15, core.settings.phoneSettings.pageLayout.marginsSides)
         assertNull(settings.marginDraft.value)
 
         settings.previewTextRange(SettingIds.MarginTop, 9)
@@ -1029,12 +1029,12 @@ class SettingsViewModelTest {
 
         settings.resetReading()
         advanceUntilIdle()
-        assertEquals("Literata", core.phoneSettings.typography.font)
-        assertEquals(100, core.phoneSettings.brightness)
-        assertEquals(Theme.Light, core.phoneSettings.theme)
-        assertTrue(core.phoneSettings.bookmarkCorner)
-        assertTrue(core.phoneSettings.typography.bookStyles)
-        assertEquals(HighlightMark(), core.phoneSettings.highlight)
+        assertEquals("Literata", core.settings.phoneSettings.typography.font)
+        assertEquals(100, core.settings.phoneSettings.brightness)
+        assertEquals(Theme.Light, core.settings.phoneSettings.theme)
+        assertTrue(core.settings.phoneSettings.bookmarkCorner)
+        assertTrue(core.settings.phoneSettings.typography.bookStyles)
+        assertEquals(HighlightMark(), core.settings.phoneSettings.highlight)
         assertEquals(settings.settings.value, reader.state.value.settings)
         assertTrue(session.settingsChanges > changesBefore, "the open book follows the reset")
         val notice = assertNotNull(settings.notice.value)
@@ -1046,12 +1046,12 @@ class SettingsViewModelTest {
         // Undo restores what the reset changed, in one save.
         settings.undoReadingReset(undo)
         advanceUntilIdle()
-        assertEquals("Noto Serif", core.phoneSettings.typography.font)
-        assertEquals(60, core.phoneSettings.brightness)
-        assertEquals(Theme.Sepia, core.phoneSettings.theme)
-        assertFalse(core.phoneSettings.bookmarkCorner)
-        assertFalse(core.phoneSettings.typography.bookStyles)
-        assertEquals(HighlightMark(HighlightStyle.Underline, HighlightColor.Blue), core.phoneSettings.highlight)
+        assertEquals("Noto Serif", core.settings.phoneSettings.typography.font)
+        assertEquals(60, core.settings.phoneSettings.brightness)
+        assertEquals(Theme.Sepia, core.settings.phoneSettings.theme)
+        assertFalse(core.settings.phoneSettings.bookmarkCorner)
+        assertFalse(core.settings.phoneSettings.typography.bookStyles)
+        assertEquals(HighlightMark(HighlightStyle.Underline, HighlightColor.Blue), core.settings.phoneSettings.highlight)
         assertEquals(settings.settings.value, reader.state.value.settings)
 
         // A field changed after the reset keeps its new value when Undo runs.
@@ -1063,7 +1063,7 @@ class SettingsViewModelTest {
         advanceUntilIdle()
         settings.undoReadingReset(secondUndo)
         advanceUntilIdle()
-        assertEquals(70, core.phoneSettings.brightness, "a value changed since the reset stays")
+        assertEquals(70, core.settings.phoneSettings.brightness, "a value changed since the reset stays")
 
         reader.viewModelScope.cancel()
         settings.viewModelScope.cancel()

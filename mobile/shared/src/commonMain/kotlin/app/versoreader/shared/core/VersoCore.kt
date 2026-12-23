@@ -22,28 +22,11 @@ interface VersoCore {
     /** A short diagnostic when opening the core failed; null while loading or after it opened. */
     val openError: StateFlow<String?>
 
-    /** The saved phone settings, resolved and normalized; null if unavailable. */
-    suspend fun settings(): PhoneSettings?
+    /** The saved phone settings. */
+    val settings: Settings
 
-    /** Saves phone settings and returns the normalized result; null when it failed. */
-    suspend fun updateSettings(settings: PhoneSettings): PhoneSettings?
-
-    /** The engine's ranges, steps and fresh-install defaults for the phone's text settings. */
-    suspend fun textSettingsLimits(): TextSettingsLimits?
-
-    /** Ranges, steps and defaults for fixed-page (PDF and comic) controls. */
-    suspend fun fixedPageLimits(): FixedPageLimits? = null
-
-    /**
-     * Resets the reading settings to the fresh-install defaults in one save:
-     * Text, both reading papers, brightness, Page layout and the reader's turn
-     * and screen choices. App appearance, language, library, sync and goal
-     * settings stay, and so do a book's own choices. Null when it failed.
-     */
-    suspend fun resetReadingSettings(): ReadingReset?
-
-    /** Undoes a reset: true when anything was restored. */
-    suspend fun undoReadingReset(reset: ReadingReset): Boolean
+    /** The saved DeepL key. */
+    val credentials: Credentials
 
     /** Every interface language compiled into the app, English first. */
     suspend fun interfaceLocales(): List<LocaleInfo>
@@ -65,15 +48,6 @@ interface VersoCore {
     val dictionaries: Dictionaries
 
     val stats: Stats
-
-    /** The saved DeepL key's plan; null until reading the saved secrets was tried. */
-    val deepLKey: StateFlow<SavedDeepLKey?>
-
-    /** Checks a typed DeepL key and saves it in place of the old one. */
-    suspend fun setDeepLKey(key: String): DeepLKeyResult
-
-    /** Removes the saved DeepL key; false when that failed and the key stays. */
-    suspend fun removeDeepLKey(): Boolean
 
     /** The books: listings, details, covers, imports, deletes and collections. */
     val library: Library

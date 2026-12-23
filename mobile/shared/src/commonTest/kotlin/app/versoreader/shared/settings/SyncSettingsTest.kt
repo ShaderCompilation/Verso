@@ -58,14 +58,14 @@ class SyncSettingsTest {
     }
 
     private fun rows(page: SettingsPage, sync: SyncPageData) =
-        settingsPage(page, FakeVersoCore().phoneSettings, sync = sync).rows
+        settingsPage(page, FakeVersoCore().settings.phoneSettings, sync = sync).rows
 
     @Test
     fun eachServerOffersOnlyTheChoicesItSupports() {
         for (server in SyncServer.entries) {
             val data = settingsPage(
                 SettingsPage.SyncServer,
-                FakeVersoCore().phoneSettings,
+                FakeVersoCore().settings.phoneSettings,
                 sync = SyncPageData(setup = setupFor(server)),
             )
             val ids = data.rows.map { it.id }
@@ -194,7 +194,7 @@ class SyncSettingsTest {
 
     @Test
     fun readestShowsItsSignInOrWhoIsSignedIn() {
-        val settings = FakeVersoCore().phoneSettings
+        val settings = FakeVersoCore().settings.phoneSettings
         val signedOut = settingsPage(
             SettingsPage.SyncServer,
             settings,
@@ -547,7 +547,7 @@ class SyncSettingsTest {
         assertFalse(viewModel.state.value.status.loginRejected)
         assertEquals("sync-problem-offline", (viewModel.notice.value!!.message as SettingText.Key).id)
         // The Sync page keeps its normal row: offline never looks like a login problem.
-        val serverRow = settingsPage(SettingsPage.Sync, FakeVersoCore().phoneSettings, sync = viewModel.state.value)
+        val serverRow = settingsPage(SettingsPage.Sync, FakeVersoCore().settings.phoneSettings, sync = viewModel.state.value)
             .rows.filterIsInstance<SettingPageRow>().single { it.id == SettingsPage.SyncServer.id }
         assertFalse(serverRow.alert)
     }
