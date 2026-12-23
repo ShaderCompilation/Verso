@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoHeader
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.rememberBookFontFamily
@@ -157,17 +158,17 @@ fun TypefacePage(
                 onQueryChange = { query = it.take(SEARCH_QUERY_MAX) },
                 onClear = { query = "" },
                 onSearchAction = { keyboard?.hide() },
-                modifier = Modifier.padding(start = gutter, end = gutter, bottom = 8.dp),
+                modifier = Modifier.padding(start = gutter, end = gutter, bottom = Space.s),
             )
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxWidth().weight(1f).selectableGroup(),
-                contentPadding = PaddingValues(start = gutter, end = gutter, bottom = 24.dp),
+                contentPadding = PaddingValues(start = gutter, end = gutter, bottom = Space.xl),
             ) {
                 if (shown.isEmpty() && !showPublisher) {
                     item(key = "empty") {
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 26.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = Space.xl),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(
@@ -178,7 +179,7 @@ fun TypefacePage(
                                 style = MaterialTheme.typography.bodyMedium,
                                 textAlign = TextAlign.Center,
                             )
-                            Spacer(Modifier.height(4.dp))
+                            Spacer(Modifier.height(Space.xs))
                             Text(
                                 text = tr("settings-search-try"),
                                 style = MaterialTheme.typography.bodySmall,
@@ -228,7 +229,7 @@ private fun TypefaceRow(
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(false))
             .selectable(selected, role = Role.RadioButton, onClick = onSelect)
-            .padding(vertical = 6.dp),
+            .padding(vertical = Space.s),
         horizontalArrangement = Arrangement.spacedBy(Layout.gap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -257,27 +258,13 @@ private fun TypefaceSearchField(
 ) {
     val colors = MaterialTheme.colorScheme
     var focused by remember { mutableStateOf(false) }
-    Surface(
-        modifier = modifier.fillMaxWidth().heightIn(min = Layout.touchTarget).drawBehind {
-            if (focused) {
-                drawRoundRect(
-                    color = colors.primary,
-                    topLeft = Offset(-3.dp.toPx(), -3.dp.toPx()),
-                    size = Size(size.width + 6.dp.toPx(), size.height + 6.dp.toPx()),
-                    cornerRadius = CornerRadius(26.dp.toPx()),
-                    style = Stroke(width = 2.dp.toPx()),
-                )
-            }
-        },
-        shape = Layout.pill,
-        color = colors.primaryContainer,
-    ) {
+    Box(modifier.fillMaxWidth().searchFieldFill(colors.primaryContainer, colors.primary, focused)) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = Layout.touchTarget).padding(start = 14.dp),
+            Modifier.fillMaxWidth().heightIn(min = Layout.touchTarget).padding(start = Space.m),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(VersoIcons.Search, null, tint = colors.primary)
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(Space.s))
             BasicTextField(
                 value = query,
                 onValueChange = onQueryChange,
@@ -292,7 +279,10 @@ private fun TypefaceSearchField(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearchAction() }),
                 decorationBox = { innerTextField ->
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                    Box(
+                        Modifier.fillMaxWidth().padding(vertical = Layout.controlInset),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
                         if (query.isEmpty()) {
                             Text(
                                 tr("reader-settings-font-search"),
@@ -313,7 +303,7 @@ private fun TypefaceSearchField(
                     )
                 }
             } else {
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(Space.m))
             }
         }
     }

@@ -43,6 +43,7 @@ import app.versoreader.shared.core.ProgressLineMode
 import app.versoreader.shared.core.ProgressScope
 import app.versoreader.shared.core.ReaderChrome
 import app.versoreader.shared.core.Strings
+import app.versoreader.shared.design.Layout
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.settings.ProgressBarStyle
 import app.versoreader.shared.settings.ProgressTrack
@@ -374,7 +375,7 @@ private fun FooterSlot(
     modifier: Modifier = Modifier,
 ) {
     if (field == ReaderBarField.Nothing) {
-        Box(modifier.heightIn(min = 48.dp))
+        Box(modifier.heightIn(min = Layout.touchTarget))
         return
     }
     val text = readerBarText(field, chrome, strings, clockText, batteryPercent)
@@ -384,7 +385,7 @@ private fun FooterSlot(
     val holdLabel = strings.t("reader-bar-open-layout")
     Box(
         modifier = modifier
-            .heightIn(min = 48.dp)
+            .heightIn(min = Layout.touchTarget)
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 if (text.isNotEmpty()) contentDescription = text

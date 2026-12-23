@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -43,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.AnnotationKind
 import app.versoreader.shared.core.HighlightStyle
+import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.highlightSwatch
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
@@ -68,7 +69,7 @@ internal fun AnnotationsTabContent(
                 text = if (spec.args.isEmpty()) tr(spec.id) else tr(spec.id, spec.args),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(bottom = Space.s),
             )
         }
         if (ui.annotationsLoadFailed && (snapshot == null || !snapshot.ready)) {
@@ -76,7 +77,7 @@ internal fun AnnotationsTabContent(
                 text = tr("reader-annotations-load-failed"),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 24.dp),
+                modifier = Modifier.padding(vertical = Space.xl),
             )
             return@Column
         }
@@ -85,9 +86,9 @@ internal fun AnnotationsTabContent(
                 text = tr("reader-annotations-loading"),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(bottom = Space.s),
             )
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(bottom = Space.s))
             return@Column
         }
         if (snapshot.resolving) {
@@ -95,35 +96,41 @@ internal fun AnnotationsTabContent(
                 text = tr("reader-annotations-resolving"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 4.dp),
+                modifier = Modifier.padding(bottom = Space.xs),
             )
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(bottom = Space.s))
         }
         if (snapshot.items.isEmpty()) {
             Text(
                 text = tr("reader-annotations-empty"),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 24.dp),
+                modifier = Modifier.padding(vertical = Space.xl),
             )
             return@Column
         }
         var filter by remember { mutableStateOf(AnnotationFilter.All) }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = Space.s),
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
             FilterChip(
+                shape = Layout.controlShape,
+                modifier = Modifier.heightIn(min = Layout.controlHeight),
                 selected = filter == AnnotationFilter.All,
                 onClick = { filter = AnnotationFilter.All },
                 label = { Text(tr("reader-annotations-filter-all"), maxLines = 1) },
             )
             FilterChip(
+                shape = Layout.controlShape,
+                modifier = Modifier.heightIn(min = Layout.controlHeight),
                 selected = filter == AnnotationFilter.Highlights,
                 onClick = { filter = AnnotationFilter.Highlights },
                 label = { Text(tr("reader-annotations-filter-highlights"), maxLines = 1) },
             )
             FilterChip(
+                shape = Layout.controlShape,
+                modifier = Modifier.heightIn(min = Layout.controlHeight),
                 selected = filter == AnnotationFilter.Bookmarks,
                 onClick = { filter = AnnotationFilter.Bookmarks },
                 label = { Text(tr("reader-annotations-filter-bookmarks"), maxLines = 1) },
@@ -144,7 +151,7 @@ internal fun AnnotationsTabContent(
                 text = tr(message),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 24.dp),
+                modifier = Modifier.padding(vertical = Space.xl),
             )
             return@Column
         }
@@ -206,9 +213,9 @@ private fun AnnotationRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(Layout.itemShape)
             .clickable { onSelect(item) }
-            .padding(start = 4.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+            .padding(start = Space.xs, end = 2.dp, top = Space.s, bottom = Space.s),
         verticalAlignment = Alignment.Top,
     ) {
         Box(modifier = Modifier.width(30.dp).padding(top = 2.dp), contentAlignment = Alignment.TopCenter) {
@@ -225,7 +232,7 @@ private fun AnnotationRow(
             }
             val note = item.note
             if (!note.isNullOrBlank()) {
-                Spacer(Modifier.size(4.dp))
+                Spacer(Modifier.size(Space.xs))
                 Text(
                     text = note,
                     style = MaterialTheme.typography.bodySmall,
@@ -235,7 +242,7 @@ private fun AnnotationRow(
                 )
             }
             if (meta.isNotEmpty()) {
-                Spacer(Modifier.size(4.dp))
+                Spacer(Modifier.size(Space.xs))
                 Text(
                     text = meta,
                     style = MaterialTheme.typography.labelSmall,

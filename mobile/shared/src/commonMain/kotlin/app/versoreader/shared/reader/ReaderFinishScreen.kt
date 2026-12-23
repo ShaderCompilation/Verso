@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,6 +76,7 @@ import app.versoreader.shared.core.Strings
 import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.design.AccessibilityAnnouncement
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoScene
@@ -192,7 +194,7 @@ private fun ReaderFinishPage(
         val space = (maxHeight * 0.052f - 19.dp).coerceIn(14.dp, 30.dp)
         val nextCover = (maxHeight * 0.14f - 50.dp).coerceIn(46.dp, 72.dp)
         val home = @Composable { modifier: Modifier ->
-            Box(modifier.padding(top = 4.dp, bottom = bottom)) {
+            Box(modifier.padding(top = Space.xs, bottom = bottom)) {
                 VersoButton(tr("nav-home"), secondary = true, icon = VersoIcons.Home, onClick = actions.onHome)
             }
         }
@@ -255,11 +257,11 @@ private fun FinishMore(
             )
         }
     }
-    Spacer(Modifier.height(14.dp))
+    Spacer(Modifier.height(Space.m))
 }
 
-private val TALL_SHAPE = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
-private val WIDE_SHAPE = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
+private val TALL_SHAPE = RoundedCornerShape(bottomStart = Layout.cardCorner, bottomEnd = Layout.cardCorner)
+private val WIDE_SHAPE = RoundedCornerShape(topEnd = Layout.cardCorner, bottomEnd = Layout.cardCorner)
 
 /**
  * The scene with the check, the cover and the book's title, author and read
@@ -294,17 +296,20 @@ private fun FinishBook(
         }
         // Over the scene and the color below it, so no seam shows between them.
         if (dark) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.28f)))
-        Column(Modifier.fillMaxWidth().padding(sides).padding(top = top, bottom = 20.dp)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxWidth().padding(sides).padding(top = top, bottom = Space.l)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = Layout.touchTarget), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = actions.onBack, modifier = controlTarget) {
                     Icon(VersoIcons.Back, tr("reader-back"), tint = colors.deep)
                 }
                 Spacer(Modifier.weight(1f))
-                Surface(shape = Layout.pill, color = Color.White, contentColor = colors.deep) {
+                Surface(
+                    onClick = actions.onUndo,
+                    modifier = Modifier.heightIn(min = Layout.controlHeight).semantics { role = Role.Button },
+                    shape = Layout.controlShape, color = Color.White, contentColor = colors.deep,
+                ) {
                     Row(
-                        Modifier.heightIn(min = Layout.touchTarget).clickable(role = Role.Button, onClick = actions.onUndo)
-                            .padding(horizontal = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        Modifier.padding(horizontal = Space.m, vertical = Space.s),
+                        horizontalArrangement = Arrangement.spacedBy(Space.s),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(VersoIcons.Undo, null, Modifier.size(18.dp))
@@ -329,10 +334,10 @@ private fun FinishBook(
                 if (largeText) {
                     Column {
                         cover(Modifier)
-                        FinishTitle(finish, title, authors, colors.sky, Modifier.padding(top = 16.dp))
+                        FinishTitle(finish, title, authors, colors.sky, Modifier.padding(top = Space.l))
                     }
                 } else {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.l)) {
                         cover(Modifier.align(Alignment.Bottom))
                         FinishTitle(
                             finish, title, authors, colors.sky, Modifier.weight(1f).padding(top = sceneHeight - 60.dp),
@@ -341,7 +346,7 @@ private fun FinishBook(
                 }
                 // The scene's sun, drawn as the finished check.
                 Box(
-                    Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 8.dp).size(52.dp)
+                    Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = Space.s).size(52.dp)
                         .clip(CircleShape).background(colors.sun),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -382,14 +387,14 @@ private fun FinishTitle(finish: ReaderFinish, title: String, authors: String, sk
                     fontSize = 26.sp, lineHeight = 29.sp, letterSpacing = (-0.04).em,
                 )
             },
-            modifier = Modifier.padding(top = 3.dp).semantics { heading() },
+            modifier = Modifier.padding(top = Space.xs).semantics { heading() },
         )
         if (authors.isNotBlank()) {
             Text(
                 authors,
                 color = Color.White,
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(top = 4.dp),
+                modifier = Modifier.padding(top = Space.xs),
             )
         }
         val dates = finishDates(strings, finish)
@@ -398,7 +403,7 @@ private fun FinishTitle(finish: ReaderFinish, title: String, authors: String, sk
                 dates,
                 color = Color.White,
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 3.dp),
+                modifier = Modifier.padding(top = Space.xs),
             )
         }
     }
@@ -441,11 +446,11 @@ private fun FinishFigures(finish: ReaderFinish) {
         strings.t("finish-average-session") to strings.duration(figures.averageMinutes),
     )
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        Modifier.fillMaxWidth().padding(horizontal = Space.xs),
+        verticalArrangement = Arrangement.spacedBy(Space.l),
     ) {
         cells.chunked(2).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                 row.forEach { (label, value) -> FinishFigure(label, value, Modifier.weight(1f)) }
                 if (row.size == 1) Box(Modifier.weight(1f))
             }
@@ -457,10 +462,11 @@ private fun FinishFigures(finish: ReaderFinish) {
 @Composable
 private fun FinishSeeAllStatistics(onClick: () -> Unit) {
     TextButton(
+        shape = Layout.controlShape,
         onClick = onClick,
         modifier = Modifier.heightIn(min = Layout.touchTarget),
         // Lines up with the figures above.
-        contentPadding = PaddingValues(horizontal = 4.dp),
+        contentPadding = PaddingValues(horizontal = Space.xs),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -518,17 +524,17 @@ private fun FinishNext(
             tr(if (next.kind == NextBookKind.Series) "finish-next-series" else "finish-next-folder"),
             color = MaterialTheme.colorScheme.primary,
             style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.padding(top = space, bottom = 8.dp).semantics { heading() },
+            modifier = Modifier.padding(top = space, bottom = Space.s).semantics { heading() },
         )
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = Layout.cardShape,
             color = MaterialTheme.colorScheme.surfaceVariant,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
                 Modifier.fillMaxWidth().clickable(role = Role.Button) { actions.onNext(book.id) }
-                    .padding(start = 10.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    .padding(start = Space.m, end = Space.l, top = Space.m, bottom = Space.m),
+                horizontalArrangement = Arrangement.spacedBy(Space.m),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BookCover(
@@ -563,7 +569,7 @@ private fun FinishNext(
                             line,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 3.dp),
+                            modifier = Modifier.padding(top = Space.xs),
                         )
                     }
                     nextBookStatus(strings, book.status, book.progress)?.let { status ->
@@ -571,7 +577,7 @@ private fun FinishNext(
                             status,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 3.dp),
+                            modifier = Modifier.padding(top = Space.xs),
                         )
                     }
                 }

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
@@ -52,6 +51,8 @@ import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.SearchHitMark
 import app.versoreader.shared.core.SearchMatch
 import app.versoreader.shared.core.SearchSnapshot
+import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
 
@@ -118,16 +119,17 @@ internal fun ReaderSearchScreen(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .imePadding()
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = Space.s),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = Space.xs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onBack) {
                     Icon(VersoIcons.ArrowBack, contentDescription = tr("reader-back"))
                 }
                 OutlinedTextField(
+                    shape = Layout.controlShape,
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.weight(1f).focusRequester(focusRequester),
@@ -151,7 +153,7 @@ internal fun ReaderSearchScreen(
             } else {
                 0
             }
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = Space.s, vertical = Space.s)) {
                 when {
                     snapshot?.error != null -> Text(
                         text = tr("reader-search-error"),
@@ -167,7 +169,7 @@ internal fun ReaderSearchScreen(
                         } else {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(Space.s))
                         Text(
                             text = tr("reader-search-searching", mapOf("percent" to percent.toString())),
                             style = MaterialTheme.typography.labelMedium,
@@ -239,11 +241,11 @@ private fun SearchResultRow(match: SearchMatch, current: Boolean, onClick: () ->
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .padding(horizontal = Space.s, vertical = 2.dp)
+            .clip(Layout.itemShape)
             .background(if (current) colors.primaryContainer else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = Space.m, vertical = Space.m),
     ) {
         Text(
             text = tr(

@@ -40,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -76,6 +77,8 @@ import androidx.compose.ui.unit.sp
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.SHORT_MS
 import app.versoreader.shared.STANDARD_MS
+import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.tr
@@ -91,8 +94,6 @@ private const val STACKED_FONT_SCALE = 1.3f
 /** How much of a bar's own color covers the page, where its text stays readable. */
 private const val BAR_ALPHA = 0.95f
 private const val BAR_TEXT_CONTRAST = 4.5f
-
-private val CORNER = 24.dp
 
 /** Where a bar sits: against an edge of the screen, or over the page by itself. */
 internal enum class ReaderBarEdge { Top, Bottom, None }
@@ -120,7 +121,7 @@ internal fun ReaderBarSurface(edge: ReaderBarEdge, modifier: Modifier = Modifier
     val scheme = MaterialTheme.colorScheme
     val alpha = remember(scheme) { barAlpha(scheme) }
     val line = scheme.outlineVariant
-    val corner = with(LocalDensity.current) { CORNER.toPx() }
+    val corner = with(LocalDensity.current) { Layout.cardCorner.toPx() }
     Surface(
         modifier = modifier
             .blockPointerInput()
@@ -133,8 +134,8 @@ internal fun ReaderBarSurface(edge: ReaderBarEdge, modifier: Modifier = Modifier
             },
         shape = when (edge) {
             ReaderBarEdge.Top -> RectangleShape
-            ReaderBarEdge.Bottom -> RoundedCornerShape(topStart = CORNER, topEnd = CORNER)
-            ReaderBarEdge.None -> RoundedCornerShape(50)
+            ReaderBarEdge.Bottom -> RoundedCornerShape(topStart = Layout.cardCorner, topEnd = Layout.cardCorner)
+            ReaderBarEdge.None -> Layout.cardShape
         },
         color = scheme.surface.copy(alpha = alpha),
         contentColor = scheme.onSurface,
@@ -162,7 +163,7 @@ private fun ReaderPlaceLine(
     val chapterText: @Composable (Modifier) -> Unit = { modifier ->
         Box(
             modifier = modifier
-                .heightIn(min = 48.dp)
+                .heightIn(min = Layout.touchTarget)
                 .clickable(onClickLabel = tr("reader-contents"), role = Role.Button, onClick = onContents),
             contentAlignment = Alignment.Center,
         ) {
@@ -177,15 +178,15 @@ private fun ReaderPlaceLine(
     }
     if (stacked) chapterText(Modifier.fillMaxWidth())
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = Layout.touchTarget),
+        horizontalArrangement = Arrangement.spacedBy(Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (page.isNotEmpty()) {
             Box(
                 modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .widthIn(min = 48.dp)
+                    .heightIn(min = Layout.touchTarget)
+                    .widthIn(min = Layout.touchTarget)
                     .clickable(onClickLabel = tr("reader-go-to"), role = Role.Button, onClick = onGoTo),
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -302,11 +303,11 @@ internal fun ReaderBars(
                         .fillMaxWidth()
                         .padding(insets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal).asPaddingValues())
                         .height(TOP_BAR_HEIGHT)
-                        .padding(horizontal = 10.dp),
+                        .padding(horizontal = Space.m),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(Space.s),
                 ) {
-                    IconButton(onClick = actions.onBack, modifier = Modifier.size(48.dp)) {
+                    IconButton(onClick = actions.onBack, modifier = Modifier.size(Layout.touchTarget)) {
                         Icon(VersoIcons.Back, contentDescription = tr("reader-back"))
                     }
                     Text(
@@ -316,13 +317,13 @@ internal fun ReaderBars(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    IconButton(onClick = actions.onSearch, modifier = Modifier.size(48.dp)) {
+                    IconButton(onClick = actions.onSearch, modifier = Modifier.size(Layout.touchTarget)) {
                         Icon(VersoIcons.Search, contentDescription = tr("reader-search"))
                     }
                     IconButton(
                         onClick = actions.onBookmark,
                         enabled = canBookmark,
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(Layout.touchTarget),
                     ) {
                         Icon(
                             if (bookmarked) VersoIcons.BookmarkFilled else VersoIcons.Bookmark,
@@ -358,7 +359,7 @@ internal fun ReaderBars(
                         page = page,
                         onReturn = actions.onGoBack,
                         onClose = actions.onClearReturn,
-                        modifier = Modifier.padding(bottom = 8.dp),
+                        modifier = Modifier.padding(bottom = Space.s),
                     )
                 }
                 ReaderBarSurface(ReaderBarEdge.Bottom, Modifier.fillMaxWidth()) {
@@ -366,7 +367,7 @@ internal fun ReaderBars(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(insets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal).asPaddingValues())
-                            .padding(start = gutter, end = gutter, top = 2.dp, bottom = 14.dp),
+                            .padding(start = gutter, end = gutter, top = 2.dp, bottom = Space.m),
                     ) {
                         ReaderPlaceLine(
                             page = if (page != null && layout != null) {
@@ -391,7 +392,7 @@ internal fun ReaderBars(
                                 IconButton(
                                     onClick = actions.onPreviousChapter,
                                     enabled = hasPreviousChapter,
-                                    modifier = Modifier.size(48.dp),
+                                    modifier = Modifier.size(Layout.touchTarget),
                                 ) {
                                     Icon(
                                         VersoIcons.ChevronLeft,
@@ -444,13 +445,13 @@ internal fun ReaderBars(
                                     },
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(48.dp)
+                                        .height(Layout.touchTarget)
                                         .semantics { contentDescription = progressLabel },
                                 )
                                 IconButton(
                                     onClick = actions.onNextChapter,
                                     enabled = hasNextChapter,
-                                    modifier = Modifier.size(48.dp),
+                                    modifier = Modifier.size(Layout.touchTarget),
                                 ) {
                                     Icon(
                                         VersoIcons.ChevronRight,
@@ -465,23 +466,23 @@ internal fun ReaderBars(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            IconButton(onClick = actions.onContents, modifier = Modifier.size(48.dp)) {
+                            IconButton(onClick = actions.onContents, modifier = Modifier.size(Layout.touchTarget)) {
                                 Icon(VersoIcons.List, contentDescription = tr("reader-contents"))
                             }
                             if (layout?.fixed == true) {
                                 Surface(
                                     onClick = actions.onView,
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                    shape = RoundedCornerShape(26.dp),
+                                    modifier = Modifier.heightIn(min = Layout.controlHeight),
+                                    shape = Layout.controlShape,
                                     color = MaterialTheme.colorScheme.primaryContainer,
                                     contentColor = MaterialTheme.colorScheme.primary,
                                 ) {
                                     Row(
                                         modifier = Modifier
-                                            .padding(horizontal = 15.dp)
-                                            .heightIn(min = 48.dp),
+                                            .padding(horizontal = Space.l)
+                                            .heightIn(min = Layout.controlHeight),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(Space.s),
                                     ) {
                                         Icon(
                                             VersoIcons.Maximize,
@@ -499,17 +500,17 @@ internal fun ReaderBars(
                             } else {
                                 Surface(
                                     onClick = actions.onSettings,
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                    shape = RoundedCornerShape(26.dp),
+                                    modifier = Modifier.heightIn(min = Layout.controlHeight),
+                                    shape = Layout.controlShape,
                                     color = MaterialTheme.colorScheme.primaryContainer,
                                     contentColor = MaterialTheme.colorScheme.primary,
                                 ) {
                                     Row(
                                         modifier = Modifier
-                                            .padding(horizontal = 15.dp)
-                                            .heightIn(min = 48.dp),
+                                            .padding(horizontal = Space.l)
+                                            .heightIn(min = Layout.controlHeight),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(Space.s),
                                     ) {
                                         Text(
                                             text = "Aa",
@@ -529,10 +530,10 @@ internal fun ReaderBars(
                                     }
                                 }
                             }
-                            IconButton(onClick = actions.onSavedPassages, modifier = Modifier.size(48.dp)) {
+                            IconButton(onClick = actions.onSavedPassages, modifier = Modifier.size(Layout.touchTarget)) {
                                 Icon(VersoIcons.Notes, contentDescription = tr("reader-saved-passages"))
                             }
-                            IconButton(onClick = actions.onMore, modifier = Modifier.size(48.dp)) {
+                            IconButton(onClick = actions.onMore, modifier = Modifier.size(Layout.touchTarget)) {
                                 Icon(VersoIcons.More, contentDescription = tr("reader-more"))
                             }
                         }
@@ -552,29 +553,31 @@ internal fun ReaderReturnPill(
     modifier: Modifier = Modifier,
 ) {
     Surface(
+        // A floating control: drawn as high as any other, with the whole touch height around it.
         modifier = modifier
-            .height(48.dp)
+            .minimumInteractiveComponentSize()
+            .height(Layout.controlHeight)
             .blockPointerInput(),
-        shape = RoundedCornerShape(24.dp),
+        shape = Layout.controlShape,
         color = MaterialTheme.colorScheme.primaryContainer,
         contentColor = MaterialTheme.colorScheme.primary,
         shadowElevation = 2.dp,
     ) {
         Row(
-            modifier = Modifier.height(48.dp),
+            modifier = Modifier.height(Layout.controlHeight),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
                 modifier = Modifier
                     // Large text shortens the label, never the close button.
                     .weight(1f, fill = false)
-                    .height(48.dp)
+                    .height(Layout.controlHeight)
                     .clickable(role = Role.Button, onClick = onReturn)
-                    .padding(start = 14.dp, end = 4.dp),
+                    .padding(start = Space.m, end = Space.xs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(VersoIcons.Undo, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(7.dp))
+                Spacer(Modifier.width(Space.s))
                 Text(
                     text = tr("reader-return-page", mapOf("page" to page)),
                     style = MaterialTheme.typography.labelLarge,
@@ -584,7 +587,7 @@ internal fun ReaderReturnPill(
             }
             IconButton(
                 onClick = onClose,
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(Layout.touchTarget, Layout.controlHeight),
             ) {
                 Icon(VersoIcons.Close, contentDescription = tr("reader-return-close"), modifier = Modifier.size(18.dp))
             }

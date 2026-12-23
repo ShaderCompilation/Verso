@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -23,6 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
+import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
 
@@ -58,10 +59,10 @@ internal fun ReaderFootnotePopup(
         modifier = Modifier
             .fillMaxSize()
             .padding(
-                start = startInset + 10.dp,
-                top = topInset + 8.dp,
-                end = endInset + 10.dp,
-                bottom = bottomInset + 8.dp,
+                start = startInset + Space.m,
+                top = topInset + Space.s,
+                end = endInset + Space.m,
+                bottom = bottomInset + Space.s,
             ),
     ) {
         Surface(
@@ -70,12 +71,12 @@ internal fun ReaderFootnotePopup(
                 .fillMaxWidth()
                 .heightIn(max = maxHeight)
                 .blockPointerInput(),
-            shape = RoundedCornerShape(16.dp),
+            shape = Layout.cardShape,
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 3.dp,
             shadowElevation = 8.dp,
         ) {
-            Column(modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 6.dp)) {
+            Column(modifier = Modifier.padding(start = Space.l, end = Space.s, top = Space.s, bottom = Space.s)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = title,
@@ -92,14 +93,14 @@ internal fun ReaderFootnotePopup(
                         text = tr("reader-footnote-empty"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp, end = 8.dp, bottom = 8.dp),
+                        modifier = Modifier.padding(start = Space.xs, end = Space.s, bottom = Space.s),
                     )
                 } else {
                     Column(
                         modifier = Modifier
                             .weight(1f, fill = false)
                             .verticalScroll(rememberScrollState())
-                            .padding(start = 4.dp, end = 8.dp),
+                            .padding(start = Space.xs, end = Space.s),
                     ) {
                         paragraphs.forEachIndexed { index, paragraph ->
                             Text(
@@ -114,7 +115,7 @@ internal fun ReaderFootnotePopup(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                 ) {
-                    TextButton(onClick = onGoTo) {
+                    TextButton(shape = Layout.controlShape, onClick = onGoTo) {
                         Text(tr("reader-footnote-go-to"))
                     }
                 }

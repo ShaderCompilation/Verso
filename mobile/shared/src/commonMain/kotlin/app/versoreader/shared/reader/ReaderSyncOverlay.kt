@@ -18,10 +18,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,6 +50,8 @@ import app.versoreader.shared.core.ReaderSyncOffer
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.SyncOfferForm
 import app.versoreader.shared.design.AccessibilityAnnouncement
+import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.motionMillis
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.isolateBidi
@@ -204,7 +206,7 @@ internal fun SyncOfferHost(
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(Space.s),
     ) {
         if (returnPage != null) {
             ReaderReturnPill(page = returnPage, onReturn = onReturn, onClose = onClearReturn)
@@ -257,7 +259,7 @@ private fun SyncQuestionCard(
             if (wide) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(Space.l),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     CardText(copy, large = false, modifier = Modifier.weight(1f))
@@ -270,7 +272,7 @@ private fun SyncQuestionCard(
                     )
                 }
             } else {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.m)) {
                     CardText(copy, large = large)
                     CardButtons(
                         large = large,
@@ -299,7 +301,7 @@ private fun SyncMovedNotice(
             if (sideBySide) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(Space.l),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     MovedTitle(copy, large = false, modifier = Modifier.weight(1f))
@@ -312,7 +314,7 @@ private fun SyncMovedNotice(
                     )
                 }
             } else {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.m)) {
                     MovedTitle(copy, large = large)
                     SyncCardButton(
                         label = back,
@@ -338,12 +340,12 @@ private fun SyncCardFrame(interactive: Boolean, content: @Composable () -> Unit)
             .fillMaxWidth()
             .then(if (interactive) Modifier.blockPointerInput() else Modifier)
             .semantics { isTraversalGroup = true },
-        shape = RoundedCornerShape(22.dp),
+        shape = Layout.cardShape,
         color = syncCardSurface(paper, ink),
         contentColor = ink,
         border = BorderStroke(1.dp, ink.copy(alpha = 0.14f)),
     ) {
-        Box(Modifier.padding(start = 18.dp, end = 14.dp, top = 12.dp, bottom = 12.dp)) {
+        Box(Modifier.padding(start = Space.l, end = Space.m, top = Space.m, bottom = Space.m)) {
             content()
         }
     }
@@ -466,12 +468,12 @@ private fun CardButtons(
     val stay = tr("sync-offer-stay")
     val go = tr("sync-offer-go")
     if (large) {
-        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.s)) {
             SyncCardButton(stay, primary = false, interactive = interactive, onClick = onStay, modifier = Modifier.fillMaxWidth())
             SyncCardButton(go, primary = true, interactive = interactive, onClick = onGo, modifier = Modifier.fillMaxWidth())
         }
     } else {
-        Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             SyncCardButton(stay, primary = false, interactive = interactive, onClick = onStay, modifier = Modifier.weight(1f))
             SyncCardButton(go, primary = true, interactive = interactive, onClick = onGo, modifier = Modifier.weight(1f))
         }
@@ -489,17 +491,19 @@ private fun SyncCardButton(
     val scheme = MaterialTheme.colorScheme
     val paper = scheme.background
     val ink = scheme.onBackground
-    val shape = RoundedCornerShape(26.dp)
+    val shape = Layout.controlShape
     val click = if (interactive) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier
     Surface(
-        modifier = modifier.heightIn(min = 48.dp).clip(shape).then(click),
+        // Drawn as high as any control; the touch area stays a finger high.
+        modifier = modifier.minimumInteractiveComponentSize().heightIn(min = Layout.controlHeight)
+            .clip(shape).then(click),
         shape = shape,
         color = if (primary) ink else Color.Transparent,
         contentColor = if (primary) paper else ink,
         border = if (primary) null else BorderStroke(1.dp, ink.copy(alpha = 0.35f)),
     ) {
         Box(
-            modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.heightIn(min = Layout.controlHeight).padding(horizontal = Space.l, vertical = Space.s),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -524,11 +528,12 @@ private fun SyncPill(
     val ink = scheme.onBackground
     val copy = syncPillCopy(LocalStrings.current, offer)
     val large = LocalDensity.current.fontScale > 1.3f
-    val shape = RoundedCornerShape(26.dp)
+    val shape = Layout.controlShape
     val click = if (interactive) Modifier.clickable(role = Role.Button, onClick = onGo) else Modifier
     Surface(
         modifier = Modifier
             .widthIn(max = 680.dp)
+            .minimumInteractiveComponentSize()
             .then(if (interactive) Modifier.blockPointerInput() else Modifier),
         shape = shape,
         color = ink,
@@ -537,10 +542,10 @@ private fun SyncPill(
     ) {
         Row(
             modifier = Modifier
-                .heightIn(min = 48.dp)
+                .heightIn(min = Layout.controlHeight)
                 .clip(shape)
                 .then(click)
-                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .padding(horizontal = Space.l, vertical = Space.s)
                 .semantics(mergeDescendants = true) { contentDescription = copy.text },
             verticalAlignment = Alignment.CenterVertically,
         ) {

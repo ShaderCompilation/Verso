@@ -46,10 +46,13 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -65,11 +68,13 @@ import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.design.AccessibilityAnnouncement
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoRow
 import app.versoreader.shared.design.VersoSection
 import app.versoreader.shared.design.VersoToggle
 import app.versoreader.shared.design.controlTarget
+import app.versoreader.shared.design.versoControlFill
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
@@ -78,32 +83,44 @@ import app.versoreader.shared.i18n.tr
 @Composable
 internal fun SettingsSearchOpener(modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Row(
-        modifier.fillMaxWidth().heightIn(min = Layout.touchTarget)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 0.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Surface(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth().heightIn(min = Layout.controlHeight).semantics { role = Role.Button },
+        shape = Layout.controlShape,
+        color = colors.primaryContainer,
     ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().heightIn(min = Layout.touchTarget),
-            shape = Layout.pill,
-            color = colors.primaryContainer,
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.s),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = Layout.touchTarget).padding(start = 14.dp, end = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(VersoIcons.Search, null, tint = colors.primary)
-                Text(
-                    tr("settings-search"),
-                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                    color = colors.onSurfaceVariant,
-                )
-            }
+            Icon(VersoIcons.Search, null, tint = colors.primary)
+            Text(
+                tr("settings-search"),
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                color = colors.onSurfaceVariant,
+            )
         }
     }
 }
+
+/**
+ * A search field's fill, drawn like any control's: [Layout.controlHeight] high in its touch area,
+ * with a ring around it while it has focus.
+ */
+internal fun Modifier.searchFieldFill(fill: Color, ring: Color, focused: Boolean): Modifier =
+    versoControlFill(fill).drawBehind {
+        if (!focused) return@drawBehind
+        val gap = 3.dp.toPx()
+        val inset = Layout.controlInset.toPx()
+        drawRoundRect(
+            color = ring,
+            topLeft = Offset(-gap, inset - gap),
+            size = Size(size.width + 2 * gap, size.height - 2 * inset + 2 * gap),
+            cornerRadius = CornerRadius(Layout.controlCorner.toPx() + gap),
+            style = Stroke(width = 2.dp.toPx()),
+        )
+    }
 
 /** Settings search over the current settings, with its query and saved scroll. */
 @Composable
@@ -170,7 +187,7 @@ internal fun SettingsSearchScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(start = gutter, end = gutter, bottom = 24.dp),
+                contentPadding = PaddingValues(start = gutter, end = gutter, bottom = Space.xl),
             ) {
                 if (!typed) {
                     item(key = "popular-heading") { VersoSection(tr("settings-search-often")) }
@@ -225,27 +242,13 @@ private fun SearchTopBar(
         IconButton(onClick = onBack, modifier = controlTarget) {
             Icon(VersoIcons.Back, contentDescription = tr("library-back"))
         }
-        Surface(
-            modifier = Modifier.weight(1f).heightIn(min = Layout.touchTarget).drawBehind {
-                if (focused) {
-                    drawRoundRect(
-                        color = colors.primary,
-                        topLeft = Offset(-3.dp.toPx(), -3.dp.toPx()),
-                        size = Size(size.width + 6.dp.toPx(), size.height + 6.dp.toPx()),
-                        cornerRadius = CornerRadius(26.dp.toPx()),
-                        style = Stroke(width = 2.dp.toPx()),
-                    )
-                }
-            },
-            shape = Layout.pill,
-            color = colors.primaryContainer,
-        ) {
+        Box(Modifier.weight(1f).searchFieldFill(colors.primaryContainer, colors.primary, focused)) {
             Row(
-                Modifier.fillMaxWidth().heightIn(min = Layout.touchTarget).padding(start = 14.dp),
+                Modifier.fillMaxWidth().heightIn(min = Layout.touchTarget).padding(start = Space.m),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(VersoIcons.Search, null, tint = colors.primary)
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(Space.s))
                 BasicTextField(
                     value = text,
                     onValueChange = {
@@ -264,7 +267,10 @@ private fun SearchTopBar(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { onSearchAction() }),
                     decorationBox = { innerTextField ->
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                        Box(
+                                Modifier.fillMaxWidth().padding(vertical = Layout.controlInset),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
                             if (text.isEmpty()) {
                                 Text(
                                     tr("settings-search"),
@@ -281,7 +287,7 @@ private fun SearchTopBar(
                         Icon(VersoIcons.Close, contentDescription = tr("settings-search-clear"), tint = colors.primary)
                     }
                 } else {
-                    Spacer(Modifier.width(14.dp))
+                    Spacer(Modifier.width(Space.m))
                 }
             }
         }
@@ -325,7 +331,7 @@ private fun SearchResultRow(entry: SettingsSearchEntry, tokens: List<String>, ac
 @Composable
 private fun SearchEmptyState(query: String) {
     Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 26.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = Space.xl),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
@@ -333,7 +339,7 @@ private fun SearchEmptyState(query: String) {
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(Space.xs))
         Text(
             text = tr("settings-search-try"),
             style = MaterialTheme.typography.bodySmall,

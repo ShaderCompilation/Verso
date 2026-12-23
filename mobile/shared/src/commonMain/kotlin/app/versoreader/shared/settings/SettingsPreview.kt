@@ -88,6 +88,8 @@ import app.versoreader.shared.core.ReaderChrome
 import app.versoreader.shared.core.TextAlignment
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.TypographySettings
+import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.dimAlpha
 import app.versoreader.shared.design.highlightFill
 import app.versoreader.shared.design.highlightLine
@@ -133,15 +135,15 @@ private fun PreviewCard(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = minHeight)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(Layout.cardShape)
             .drawWithContent {
                 drawContent()
                 if (dim > 0f) drawRect(Color.Black.copy(alpha = dim))
             }
             .background(background)
-            .border(1.dp, border, RoundedCornerShape(18.dp))
+            .border(1.dp, border, Layout.cardShape)
             .padding(vertical = padding),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(Space.xs),
         content = content,
     )
 }
@@ -218,7 +220,7 @@ internal fun PageLayoutPreview(
     val fixed = preview?.fixed == true
     val window = LocalWindowInfo.current.containerDpSize
     val height = (window.height * 0.3f).coerceIn(140.dp, 260.dp)
-    BoxWithConstraints(modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
+    BoxWithConstraints(modifier.fillMaxWidth().padding(top = Space.xs, bottom = Space.xs)) {
         val density = LocalDensity.current
         val pageWidth = bitmap?.let { with(density) { it.width.toDp() } } ?: window.width
         val scale = (maxWidth / pageWidth).coerceAtMost(1f)
@@ -437,7 +439,7 @@ internal fun TextPreview(
     val brightness = draft?.brightness ?: settings.brightness
     val colors = paperPreviewColors(settings.readingTheme(appDark))
     val height = (LocalWindowInfo.current.containerDpSize.height * 0.28f).coerceIn(110.dp, 240.dp)
-    Box(modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
+    Box(modifier.fillMaxWidth().padding(top = Space.xs, bottom = Space.xs)) {
         PreviewCard(colors.background, colors.text.copy(alpha = 0.16f), 0.dp, dimAlpha(brightness)) {
             Box(Modifier.fillMaxWidth().height(height).clipToBounds()) {
                 if (preview != null) {
@@ -607,7 +609,7 @@ internal fun HighlightsPreview(
     }
     val line = highlightLine(mark.color, dark)
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    Box(modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
+    Box(modifier.fillMaxWidth().padding(top = Space.xs, bottom = Space.xs)) {
         PreviewCard(colors.background, colors.text.copy(alpha = 0.16f), 88.dp, dimAlpha(settings.brightness)) {
             Text(
                 text = text,

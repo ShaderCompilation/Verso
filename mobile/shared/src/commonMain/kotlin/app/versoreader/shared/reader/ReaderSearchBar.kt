@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +44,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.SearchHitMark
 import app.versoreader.shared.core.SelectionRect
+import app.versoreader.shared.design.Layout as Sizes
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
 import kotlin.math.roundToInt
@@ -134,7 +135,7 @@ internal fun ReaderSearchBar(
     val closeLabel = tr("common-close")
 
     val next: @Composable (Modifier) -> Unit = { modifier ->
-        IconButton(onClick = onNext, enabled = canNext, modifier = modifier.size(48.dp)) {
+        IconButton(onClick = onNext, enabled = canNext, modifier = modifier.size(Sizes.touchTarget)) {
             Icon(VersoIcons.ChevronRight, contentDescription = nextLabel)
         }
     }
@@ -152,7 +153,7 @@ internal fun ReaderSearchBar(
                             bottom = with(density) { viewport.bottom.toDp() },
                         )
                         .height(barHeight)
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = Space.s),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.weight(1f)) {
@@ -165,11 +166,11 @@ internal fun ReaderSearchBar(
                             onClick = onShowResults,
                         )
                     }
-                    IconButton(onClick = onPrevious, enabled = canPrevious, modifier = Modifier.size(48.dp)) {
+                    IconButton(onClick = onPrevious, enabled = canPrevious, modifier = Modifier.size(Sizes.touchTarget)) {
                         Icon(VersoIcons.ChevronLeft, contentDescription = previousLabel)
                     }
                     next(Modifier)
-                    IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
+                    IconButton(onClick = onClose, modifier = Modifier.size(Sizes.touchTarget)) {
                         Icon(VersoIcons.Close, contentDescription = closeLabel)
                     }
                 }
@@ -188,7 +189,7 @@ internal fun ReaderSearchBar(
                 content = {
                     ReaderBarSurface(ReaderBarEdge.None) {
                         Row(
-                            modifier = Modifier.height(barHeight).padding(horizontal = 4.dp),
+                            modifier = Modifier.height(barHeight).padding(horizontal = Space.xs),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             SearchCount(
@@ -231,17 +232,17 @@ private fun SearchCount(
     TextButton(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(50),
+        shape = Sizes.controlShape,
         colors = ButtonDefaults.textButtonColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         ),
-        contentPadding = PaddingValues(horizontal = 14.dp),
-        modifier = modifier.heightIn(min = 40.dp),
+        contentPadding = PaddingValues(horizontal = Space.m),
+        modifier = modifier.heightIn(min = Sizes.controlHeight),
     ) {
         if (icon) {
             Icon(VersoIcons.List, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(Space.s))
         }
         Text(text = counter, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }

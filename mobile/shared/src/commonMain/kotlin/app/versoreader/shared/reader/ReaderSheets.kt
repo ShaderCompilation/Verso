@@ -28,7 +28,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -93,6 +92,7 @@ import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReaderPageWords
 import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.TextSettingsLimits
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.design.VersoControlLabel
 import app.versoreader.shared.design.VersoRange
@@ -168,7 +168,7 @@ internal fun ReaderSheetsHost(
         dragHandle = {
             if (quickSheet) {
                 Surface(
-                    Modifier.padding(vertical = 8.dp).size(36.dp, 4.dp), shape = Layout.pill,
+                    Modifier.padding(vertical = Space.s).size(36.dp, 4.dp), shape = Layout.itemShape,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .45f),
                 ) {}
             } else {
@@ -339,9 +339,9 @@ private fun HighlightPaletteSheet(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp)
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = Space.xl)
+            .padding(bottom = Space.xl),
+        verticalArrangement = Arrangement.spacedBy(Space.m),
     ) {
         SheetHeader(tr("reader-highlight-palette-title"), onDismiss)
         HighlightColorDots(
@@ -351,18 +351,20 @@ private fun HighlightPaletteSheet(
         )
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
+            verticalArrangement = Arrangement.spacedBy(Space.xs),
         ) {
             HighlightStyle.entries.forEach { style ->
                 FilterChip(
+                    shape = Layout.controlShape,
+                    modifier = Modifier.heightIn(min = Layout.controlHeight),
                     selected = palette.style == style,
                     onClick = { onStyle(style) },
                     label = { Text(tr(styleLabel(style)), maxLines = 1) },
                 )
             }
         }
-        Button(onClick = onSave, enabled = canSave, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Button(shape = Layout.controlShape, onClick = onSave, enabled = canSave, modifier = Modifier.fillMaxWidth().padding(top = Space.xs)) {
             Text(tr("reader-selection-highlight"))
         }
     }
@@ -371,7 +373,7 @@ private fun HighlightPaletteSheet(
 @Composable
 private fun SheetHeader(title: String, onDismiss: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -432,8 +434,8 @@ private fun ContentsSheet(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp)
-            .padding(bottom = 24.dp),
+            .padding(horizontal = Space.xl)
+            .padding(bottom = Space.xl),
     ) {
         // At large text a long name shrinks rather than lose letters.
         val tabName: @Composable (String) -> Unit = { name ->
@@ -466,7 +468,7 @@ private fun ContentsSheet(
         // Beside the buttons, large text would cut both tab names to a few letters.
         val tabsBelow = LocalDensity.current.fontScale > 1.3f
         Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = Space.s),
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -477,7 +479,7 @@ private fun ContentsSheet(
                 }
             }
             if (tab == ContentsTab.Annotations) {
-                TextButton(onClick = onAnnotationsExport, enabled = canExport) {
+                TextButton(shape = Layout.controlShape, onClick = onAnnotationsExport, enabled = canExport) {
                     Text(tr("reader-annotations-export"))
                 }
             }
@@ -485,7 +487,7 @@ private fun ContentsSheet(
                 Icon(VersoIcons.Close, contentDescription = tr("common-close"))
             }
         }
-        if (tabsBelow) tabs(Modifier.fillMaxWidth().padding(bottom = 8.dp))
+        if (tabsBelow) tabs(Modifier.fillMaxWidth().padding(bottom = Space.s))
         VersoSwap(
             target = tab,
             modifier = Modifier.fillMaxWidth(),
@@ -549,7 +551,7 @@ private fun ContentsTabContent(
                 text = if (spec.args.isEmpty()) tr(spec.id) else tr(spec.id, spec.args),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(bottom = Space.s),
             )
         }
         if (pending) {
@@ -557,9 +559,9 @@ private fun ContentsTabContent(
                 text = tr("reader-contents-loading"),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(bottom = Space.s),
             )
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(bottom = Space.s))
         }
         if (entries.isEmpty()) {
             if (!pending) {
@@ -567,7 +569,7 @@ private fun ContentsTabContent(
                     text = tr("reader-contents-empty"),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 24.dp),
+                    modifier = Modifier.padding(vertical = Space.xl),
                 )
             }
         } else {
@@ -628,7 +630,7 @@ private fun ContentsTabContent(
                             text = tr("reader-contents-counted", (contents?.mainPages ?: 0).toLong()),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = moving().padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 6.dp),
+                            modifier = moving().padding(start = Space.s, end = Space.s, top = Space.m, bottom = Space.s),
                         )
                     }
                 }
@@ -734,8 +736,8 @@ private fun ContentsEntryRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .heightIn(min = Layout.touchTarget)
+                .clip(Layout.itemShape)
                 .background(
                     if (current) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
                 )
@@ -762,7 +764,7 @@ private fun ContentsEntryRow(
                         depth == 0 -> 8
                         else -> 28 + indent
                     }.dp,
-                    end = 12.dp,
+                    end = Space.m,
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -784,10 +786,10 @@ private fun ContentsEntryRow(
                 color = ink,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(vertical = 10.dp),
+                modifier = Modifier.weight(1f).padding(vertical = Space.m),
             )
             if (!open && entry.hasChildren && currentInside) {
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(Space.s))
                 Text(
                     text = tr("reader-contents-reading-here"),
                     style = MaterialTheme.typography.labelSmall,
@@ -795,7 +797,7 @@ private fun ContentsEntryRow(
                     maxLines = 1,
                 )
             } else if (current) {
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(Space.s))
                 Icon(
                     imageVector = DesignIcons.Check,
                     contentDescription = null,
@@ -803,7 +805,7 @@ private fun ContentsEntryRow(
                     modifier = Modifier.size(16.dp),
                 )
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(Space.m))
             Text(
                 text = entry.label,
                 style = MaterialTheme.typography.labelSmall,
@@ -833,10 +835,10 @@ private fun ContentsNotesSwitch(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .heightIn(min = Layout.touchTarget)
+            .clip(Layout.itemShape)
             .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
-            .padding(start = 8.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+            .padding(start = Space.s, end = Space.m, top = Space.m, bottom = Space.m),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -845,7 +847,7 @@ private fun ContentsNotesSwitch(
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(Space.m))
         Text(
             text = tr(if (checked) "settings-switch-on" else "settings-switch-off"),
             style = MaterialTheme.typography.labelSmall,
@@ -896,12 +898,13 @@ private fun GoToSheet(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp)
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = Space.xl)
+            .padding(bottom = Space.xl),
+        verticalArrangement = Arrangement.spacedBy(Space.m),
     ) {
         SheetHeader(tr("reader-go-to-title"), onDismiss)
         OutlinedTextField(
+            shape = Layout.controlShape,
             value = input,
             onValueChange = { next ->
                 input = next.filter { it.isDigit() || it == '%' }
@@ -927,6 +930,7 @@ private fun GoToSheet(
             keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { submit() }),
         )
         Button(
+            shape = Layout.controlShape,
             onClick = submit,
             enabled = hasLayout,
             modifier = Modifier.fillMaxWidth(),
@@ -959,9 +963,9 @@ private fun ViewSheet(
             .fillMaxWidth()
             .heightIn(max = quickSheetMaxHeight())
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp)
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = Space.xl)
+            .padding(bottom = Space.xl),
+        verticalArrangement = Arrangement.spacedBy(Space.s),
     ) {
         SheetHeader(tr("settings-fixed-view"), onDismiss)
         if (settings != null && limits != null) {
@@ -971,7 +975,7 @@ private fun ViewSheet(
             when (row) {
                 is SettingChoice -> {
                     val selected = row.options.firstOrNull { it.value == row.selected } ?: row.options.first()
-                    VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = 6.dp))
+                    VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = Space.s))
                     VersoChoices(
                         options = row.options,
                         selected = selected,
@@ -1063,9 +1067,9 @@ private fun MoreSheet(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp)
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = Space.xl)
+            .padding(bottom = Space.xl),
+        verticalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
         SheetHeader(tr("reader-more"), onDismiss)
         if (layout?.fixed != true) {
@@ -1119,9 +1123,9 @@ private fun SelectTextSheet(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp)
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = Space.xl)
+            .padding(bottom = Space.xl),
+        verticalArrangement = Arrangement.spacedBy(Space.m),
     ) {
         SheetHeader(tr("reader-selection-select-text"), onDismiss)
         Text(
@@ -1154,11 +1158,13 @@ private fun SelectTextSheet(
                             .fillMaxWidth()
                             .heightIn(max = 360.dp)
                             .verticalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(Space.s),
+                        verticalArrangement = Arrangement.spacedBy(Space.xs),
                     ) {
                         fresh.words.forEachIndexed { index, word ->
                             FilterChip(
+                                shape = Layout.controlShape,
+                                modifier = Modifier.heightIn(min = Layout.controlHeight),
                                 selected = false,
                                 onClick = { onSelectWord(index) },
                                 label = { Text(word, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -1192,9 +1198,9 @@ private fun PageTextSheet(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp)
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = Space.xl)
+            .padding(bottom = Space.xl),
+        verticalArrangement = Arrangement.spacedBy(Space.m),
     ) {
         SheetHeader(title, onDismiss)
         when (content.status) {
@@ -1223,12 +1229,12 @@ private fun PageTextSheet(
             PageTextStatus.Available -> {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(Space.s),
                 ) {
-                    TextButton(onClick = onCopy) {
+                    TextButton(shape = Layout.controlShape, onClick = onCopy) {
                         Text(tr("reader-page-text-copy"))
                     }
-                    TextButton(onClick = onShare) {
+                    TextButton(shape = Layout.controlShape, onClick = onShare) {
                         Text(tr("reader-page-text-share"))
                     }
                 }
@@ -1241,7 +1247,7 @@ private fun PageTextSheet(
                                 .fillMaxWidth()
                                 .heightIn(max = 420.dp)
                                 .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(Space.m),
                         ) {
                             for (paragraph in content.paragraphs) {
                                 Text(
@@ -1279,8 +1285,8 @@ private fun DirectionSheet(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp)
-            .padding(bottom = 24.dp),
+            .padding(horizontal = Space.xl)
+            .padding(bottom = Space.xl),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         SheetHeader(tr("settings-reading-direction"), onDismiss)
@@ -1304,7 +1310,7 @@ private fun DirectionSheet(
             text = tr("settings-direction-note"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 10.dp),
+            modifier = Modifier.padding(top = Space.m),
         )
     }
 }
@@ -1321,7 +1327,7 @@ private fun DirectionChoice(
             .fillMaxWidth()
             .heightIn(min = Layout.rowHeight(hint != null))
             .selectable(selected, role = Role.RadioButton, onClick = onClick)
-            .padding(vertical = 6.dp),
+            .padding(vertical = Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {

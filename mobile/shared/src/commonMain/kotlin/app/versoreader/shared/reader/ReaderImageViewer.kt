@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.ui.VersoIcons
 import kotlin.math.min
@@ -73,7 +74,7 @@ internal fun ReaderImageViewerOverlay(
             onClick = onClose,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = topInset + 8.dp, end = endInset + 8.dp),
+                .padding(top = topInset + Space.s, end = endInset + Space.s),
         ) {
             Icon(VersoIcons.Close, contentDescription = tr("reader-image-close"), tint = Color.White)
         }

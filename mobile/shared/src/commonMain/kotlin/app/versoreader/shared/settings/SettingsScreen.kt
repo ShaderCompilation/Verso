@@ -28,7 +28,6 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
@@ -97,6 +96,7 @@ import app.versoreader.shared.design.Layout
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.design.PaperPreviewChoices
 import app.versoreader.shared.design.RowAction
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.TapZonePreviewChoices
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoChoices
@@ -241,7 +241,7 @@ fun SettingsScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(start = gutter, end = gutter, bottom = 24.dp),
+                contentPadding = PaddingValues(start = gutter, end = gutter, bottom = Space.xl),
             ) {
                 if (page == SettingsPage.SkippedFiles) {
                     val failures = discovery.scan.failures
@@ -252,7 +252,7 @@ fun SettingsScreen(
                                 text = tr("discovery-skipped-none"),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 16.dp),
+                                modifier = Modifier.padding(top = Space.l),
                             )
                         }
                     } else {
@@ -268,7 +268,7 @@ fun SettingsScreen(
                                     ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                                    modifier = Modifier.padding(top = Space.m, bottom = Space.xs),
                                 )
                             }
                         }
@@ -279,8 +279,8 @@ fun SettingsScreen(
                 } else if ((settings == null || (page == SettingsPage.Text && limits == null)) && data.rows.isEmpty()) {
                     item(key = "loading") {
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = Space.l),
+                            verticalArrangement = Arrangement.spacedBy(Space.m),
                         ) {
                             Text(
                                 text = tr("reader-settings-loading"),
@@ -294,7 +294,7 @@ fun SettingsScreen(
                     if (page == SettingsPage.Root) {
                         item(key = "search-opener") {
                             SettingsSearchOpener(
-                                Modifier.padding(top = 2.dp, bottom = 6.dp),
+                                Modifier.padding(top = 2.dp, bottom = Space.s),
                                 onClick = actions.onOpenSearch,
                             )
                         }
@@ -342,7 +342,7 @@ fun SettingsScreen(
                                         color = tintColor.copy(alpha = tintAlpha.value),
                                         topLeft = Offset(-10.dp.toPx(), 0f),
                                         size = Size(size.width + 20.dp.toPx(), size.height),
-                                        cornerRadius = CornerRadius(14.dp.toPx()),
+                                        cornerRadius = CornerRadius(Layout.controlCorner.toPx()),
                                     )
                                 } else Modifier
                                 Column {
@@ -422,7 +422,7 @@ private fun ReadestSignInSheet(readest: ReadestSignIn, actions: SettingsActions)
                         letterSpacing = 0.08.em,
                     ),
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = Space.s),
                 )
                 Text(
                     text = tr("sync-readest-waiting"),
@@ -468,7 +468,7 @@ private fun SyncFieldRow(
     OutlinedTextField(
         value = if (row.secret) password else row.value,
         onValueChange = { if (row.secret) onPassword(it) else actions.onField(row.id, it) },
-        modifier = Modifier.fillMaxWidth().padding(top = 6.dp).focusRequester(requester),
+        modifier = Modifier.fillMaxWidth().padding(top = Space.s).focusRequester(requester),
         singleLine = true,
         label = { Text(row.name.resolve(strings)) },
         placeholder = row.placeholder?.let { text -> { Text(text.resolve(strings)) } },
@@ -485,7 +485,7 @@ private fun SyncFieldRow(
         ),
         keyboardActions = KeyboardActions(onDone = { actions.onSyncTest(password) }),
         supportingText = row.hint?.let { text -> { Text(text.resolve(strings)) } },
-        shape = MaterialTheme.shapes.medium,
+        shape = Layout.controlShape,
     )
 }
 
@@ -496,7 +496,7 @@ private fun SkippedFailureRow(failure: LinkedFailure) {
     val spec = importErrorSpec(failure.error)
     val reason = if (spec.args.isEmpty()) strings.t(spec.id) else strings.fmt(spec.id, spec.args)
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(true)).padding(vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(true)).padding(vertical = Space.s),
         horizontalArrangement = Arrangement.spacedBy(Layout.gap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -574,7 +574,7 @@ private fun SettingRowView(
                 onDropped = actions.onRangeDropped,
                 enabled = row.enabled,
                 hint = row.hint?.resolve(strings),
-                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                modifier = Modifier.padding(top = Space.s, bottom = Space.xs),
             )
         }
         is SettingStepper -> {
@@ -588,7 +588,7 @@ private fun SettingRowView(
                 decreaseLabel = tr("reader-settings-smaller"),
                 increaseLabel = tr("reader-settings-larger"),
                 onStep = { delta -> actions.onStep(row.id, delta * row.step) },
-                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                modifier = Modifier.padding(top = Space.s, bottom = Space.xs),
             )
         }
         is SettingHeading -> VersoSection(row.name.resolve(strings))
@@ -596,17 +596,17 @@ private fun SettingRowView(
             text = row.name.resolve(strings),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(vertical = 6.dp),
+            modifier = Modifier.padding(vertical = Space.s),
         )
         is SettingParagraph -> Text(
             text = row.name.resolve(strings),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = Space.s, bottom = Space.m),
         )
         is SettingInfo -> {
             Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(true)).padding(vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(true)).padding(vertical = Space.s),
                 horizontalArrangement = Arrangement.spacedBy(Layout.gap),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -672,7 +672,7 @@ private fun SelectRow(row: SettingSelect, strings: Strings, actions: SettingsAct
     val selectedText = row.options.firstOrNull { it.value == row.selected }?.name?.resolve(strings) ?: row.selected
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(false)).padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.m),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -683,14 +683,14 @@ private fun SelectRow(row: SettingSelect, strings: Strings, actions: SettingsAct
         Box {
             Surface(
                 onClick = { open = true },
-                shape = RoundedCornerShape(14.dp),
+                shape = Layout.controlShape,
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.heightIn(min = 48.dp).widthIn(max = 220.dp),
+                modifier = Modifier.heightIn(min = Layout.controlHeight).widthIn(max = 220.dp),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = Space.m),
+                    horizontalArrangement = Arrangement.spacedBy(Space.s),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -741,7 +741,7 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
                     Row(
                         modifier = Modifier.fillMaxWidth().heightIn(min = Layout.rowHeight(option.hint != null))
                             .selectable(selected, role = Role.RadioButton, onClick = { select(option) })
-                            .padding(vertical = 6.dp),
+                            .padding(vertical = Space.s),
                         horizontalArrangement = Arrangement.spacedBy(Layout.gap),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -773,18 +773,18 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
                 val cellWidth = (maxWidth - 12.dp * (columns - 1)) / columns.toFloat()
                 val sceneHeight = (cellWidth * 0.31f).coerceIn(90.dp, 156.dp)
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp).selectableGroup(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = Space.xs).selectableGroup(),
+                    verticalArrangement = Arrangement.spacedBy(Space.m),
                 ) {
                     row.options.chunked(columns).forEach { rowOptions ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(Space.m),
                         ) {
                             rowOptions.forEach { option ->
                                 val selected = option.value == row.selected
                                 val palette = option.themeSample ?: AppearancePalette.Modern
-                                val shape = RoundedCornerShape(18.dp)
+                                val shape = Layout.cardShape
                                 Column(
                                     modifier = Modifier.weight(1f).clip(shape)
                                         .background(
@@ -797,12 +797,12 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
                                             shape,
                                         )
                                         .selectable(selected, role = Role.RadioButton, onClick = { select(option) })
-                                        .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 12.dp),
+                                        .padding(start = Space.s, end = Space.s, top = Space.s, bottom = Space.m),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
                                     Box(
                                         modifier = Modifier.fillMaxWidth().heightIn(min = sceneHeight, max = sceneHeight)
-                                            .clip(RoundedCornerShape(12.dp)),
+                                            .clip(Layout.controlShape),
                                     ) {
                                         VersoScene(palette, Modifier.fillMaxSize())
                                         Text(
@@ -814,7 +814,7 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
                                                 letterSpacing = (-0.05).em,
                                                 fontWeight = FontWeight.ExtraBold,
                                             ),
-                                            modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 10.dp),
+                                            modifier = Modifier.align(Alignment.BottomStart).padding(start = Space.m, bottom = Space.m),
                                         )
                                     }
                                     Text(
@@ -822,7 +822,7 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                         textAlign = TextAlign.Center,
-                                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp, start = 2.dp, end = 2.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(top = Space.m, start = 2.dp, end = 2.dp),
                                     )
                                 }
                             }
@@ -850,7 +850,7 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
                 themeFromSettingValue(option.value)?.let { it to labels.getValue(option) }
             }.toMap()
             val selected = themeFromSettingValue(row.selected) ?: Theme.Light
-            VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = 8.dp, bottom = 6.dp))
+            VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = Space.s, bottom = Space.s))
             PaperPreviewChoices(
                 selected = selected,
                 label = { themeLabels[it].orEmpty() },
@@ -861,20 +861,20 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
             val colors = row.options.mapNotNull { option ->
                 option.swatch?.let { it to labels.getValue(option) }
             }
-            VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = 8.dp, bottom = 4.dp))
+            VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = Space.s, bottom = Space.xs))
             HighlightColorDots(
                 selected = highlightColorFromSettingValue(row.selected) ?: HighlightColor.Yellow,
                 labels = { color -> colors.firstOrNull { it.first == color }?.second.orEmpty() },
                 onPick = { color -> actions.onChoice(row.id, color.settingValue()) },
-                modifier = Modifier.padding(horizontal = 4.dp),
+                modifier = Modifier.padding(horizontal = Space.xs),
             )
         }
         else -> {
             val selected = row.options.firstOrNull { it.value == row.selected } ?: row.options.firstOrNull() ?: return
             if (!row.bare) {
-                VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = 8.dp, bottom = 4.dp))
+                VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = Space.s, bottom = Space.xs))
             } else {
-                Spacer(Modifier.padding(top = 4.dp))
+                Spacer(Modifier.padding(top = Space.xs))
             }
             VersoChoices(row.options, selected, labels::getValue, select)
         }

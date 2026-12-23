@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
@@ -47,6 +48,7 @@ import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoRange
 import app.versoreader.shared.design.VersoStepper
@@ -100,10 +102,10 @@ internal fun QuickSheet(
             .fillMaxWidth()
             .heightIn(max = quickSheetMaxHeight())
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 8.dp)
+            .padding(horizontal = Space.l)
+            .padding(bottom = Space.s)
             .semantics { paneTitle = title },
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
         when {
             settings == null || limits == null -> {
@@ -126,9 +128,9 @@ internal fun QuickSheet(
                 val screen = LocalWindowInfo.current.containerDpSize
                 // A short, wide screen puts them side by side, so the page stays in view.
                 if (screen.width > screen.height && screen.height < 480.dp) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) { text() }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) { look() }
+                    Row(horizontalArrangement = Arrangement.spacedBy(Space.l)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) { text() }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) { look() }
                     }
                 } else {
                     text()
@@ -187,7 +189,7 @@ private fun TextRows(settings: PhoneSettings, limits: TextSettingsLimits, action
         spacing(Modifier)
         margin(Modifier)
     } else {
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
             spacing(Modifier.weight(1f))
             margin(Modifier.weight(1f))
         }
@@ -218,7 +220,7 @@ private fun TypefaceRow(
         LazyRow(
             state = state,
             modifier = Modifier.weight(1f).selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
             items(choices, key = { it.name }) { font -> TypefaceChoice(font, font.name == active, actions.onFont) }
         }
@@ -233,13 +235,14 @@ private fun TypefaceChoice(font: BookFont, selected: Boolean, onFont: (String) -
     val colors = MaterialTheme.colorScheme
     val publisher = font.name == PUBLISHER_FONT
     Surface(
-        modifier = Modifier.heightIn(min = Layout.touchTarget)
-            .selectable(selected, role = Role.RadioButton, onClick = { onFont(font.name) }),
-        shape = Layout.pill,
+        selected = selected,
+        onClick = { onFont(font.name) },
+        modifier = Modifier.heightIn(min = Layout.controlHeight).semantics { role = Role.RadioButton },
+        shape = Layout.controlShape,
         color = if (selected) colors.primary else colors.primaryContainer,
         contentColor = if (selected) colors.onPrimary else colors.onPrimaryContainer,
     ) {
-        Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.padding(horizontal = Space.l), contentAlignment = Alignment.Center) {
             Text(
                 text = if (publisher) tr("reader-settings-publisher-font") else font.name,
                 fontFamily = if (publisher) null else rememberBookFontFamily(font),

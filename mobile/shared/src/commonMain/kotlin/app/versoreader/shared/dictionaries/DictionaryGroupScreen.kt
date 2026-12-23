@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.DictionaryLanguage
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoConfirmation
 import app.versoreader.shared.design.VersoHeader
 import app.versoreader.shared.design.VersoIcons
@@ -63,7 +64,7 @@ fun DictionaryGroupScreen(state: DictionariesUiState, actions: DictionariesActio
                 VersoHeader(group.name, tr("library-back"), actions.onCloseGroup)
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f),
-                    contentPadding = PaddingValues(start = gutter, end = gutter, bottom = 24.dp),
+                    contentPadding = PaddingValues(start = gutter, end = gutter, bottom = Space.xl),
                 ) {
                     item(key = "note") { Note(tr("dictionaries-group-use-note")) }
                     item(key = "rename") {
@@ -220,6 +221,7 @@ private fun GroupLanguagesSheet(
         scrolls = false,
     ) {
         OutlinedTextField(
+            shape = Layout.controlShape,
             value = query,
             onValueChange = { query = it },
             modifier = Modifier.fillMaxWidth(),
@@ -246,7 +248,7 @@ private fun GroupLanguagesSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Checkbox(checked = chosen, onCheckedChange = null)
-                    Column(Modifier.weight(1f).padding(start = 12.dp, top = 6.dp, bottom = 6.dp)) {
+                    Column(Modifier.weight(1f).padding(start = Space.m, top = Space.s, bottom = Space.s)) {
                         Text(language.name, style = MaterialTheme.typography.titleMedium)
                         if (hint.isNotEmpty()) {
                             Text(
@@ -327,7 +329,7 @@ private fun GroupDictionaryRow(
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+        Column(Modifier.weight(1f).padding(end = Space.s)) {
             Text(
                 dictionary.name,
                 style = MaterialTheme.typography.titleMedium,

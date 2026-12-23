@@ -179,7 +179,7 @@ data class SettingChoice(
     override val kind: SettingKind = SettingKind.Choice
 }
 
-/** A compact label-and-pill dropdown, like the prototype's selects. */
+/** A compact label-and-field dropdown, like the prototype's selects. */
 data class SettingSelect(
     override val id: String,
     override val name: SettingText,

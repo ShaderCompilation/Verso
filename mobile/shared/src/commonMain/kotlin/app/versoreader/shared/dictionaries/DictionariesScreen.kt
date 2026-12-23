@@ -69,6 +69,7 @@ import app.versoreader.shared.core.PackKind
 import app.versoreader.shared.core.PackStep
 import app.versoreader.shared.core.TranslationProvider
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoConfirmation
@@ -188,7 +189,7 @@ fun DictionariesScreen(
                 VersoHeader(tr("dictionaries-page-title"), tr("library-back"), actions.onBack)
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f),
-                    contentPadding = PaddingValues(start = gutter, end = gutter, bottom = 24.dp),
+                    contentPadding = PaddingValues(start = gutter, end = gutter, bottom = Space.xl),
                 ) {
                     // Opened to get one language: its downloads come first.
                     if (state.downloadLanguage != null) downloads(state, actions)
@@ -355,7 +356,7 @@ private fun InstalledRow(
                 modifier = Modifier.weight(1f).heightIn(min = Layout.rowHeight(true)).then(toggle),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Column(Modifier.weight(1f).padding(end = Space.s)) {
                     Text(
                         entry.name,
                         style = MaterialTheme.typography.titleMedium,
@@ -394,6 +395,7 @@ private fun InstalledRow(
         if (packId != null) {
             if (entry.updateAvailable && entry.job == null) {
                 OutlinedButton(
+                    shape = Layout.controlShape,
                     onClick = { actions.onInstall(packId) },
                     modifier = Modifier.padding(start = Layout.touchTarget),
                 ) { Text(tr("dictionaries-update")) }
@@ -410,6 +412,8 @@ private fun LazyListScope.downloads(state: DictionariesUiState, actions: Diction
         item(key = "downloads-language") {
             val clear = tr("dictionaries-filter-clear")
             FilterChip(
+                shape = Layout.controlShape,
+                modifier = Modifier.heightIn(min = Layout.controlHeight),
                 selected = true,
                 onClick = actions.onClearDownloadLanguage,
                 label = { Text(language.name, maxLines = 1) },
@@ -441,7 +445,7 @@ private fun AvailableRow(pack: PackInfo, job: PackJob?, actions: DictionariesAct
         Modifier.clickable(onClickLabel = download, role = Role.Button) { actions.onInstall(pack.id) }
     }
     Row(
-        modifier = Modifier.fillMaxWidth().then(tap).heightIn(min = Layout.rowHeight(true)).padding(vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth().then(tap).heightIn(min = Layout.rowHeight(true)).padding(vertical = Space.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(Layout.touchTarget), contentAlignment = Alignment.Center) {
@@ -452,7 +456,7 @@ private fun AvailableRow(pack: PackInfo, job: PackJob?, actions: DictionariesAct
             }
         }
         Column(
-            modifier = Modifier.weight(1f).padding(start = 4.dp, end = 4.dp),
+            modifier = Modifier.weight(1f).padding(start = Space.xs, end = Space.xs),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(pack.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -503,7 +507,7 @@ private fun AvailableRow(pack: PackInfo, job: PackJob?, actions: DictionariesAct
             }
         }
         if (working) {
-            TextButton(onClick = { actions.onCancel(pack.id) }) { Text(tr("common-cancel")) }
+            TextButton(shape = Layout.controlShape, onClick = { actions.onCancel(pack.id) }) { Text(tr("common-cancel")) }
         }
     }
 }
@@ -568,7 +572,7 @@ private fun JobStatus(packId: String, job: PackJob?, actions: DictionariesAction
 
 @Composable
 private fun ProgressRow(label: String, fraction: Float?, packId: String, actions: DictionariesActions?) {
-    Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().padding(top = Space.xs)) {
         if (fraction == null) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         } else {
@@ -582,7 +586,7 @@ private fun ProgressRow(label: String, fraction: Float?, packId: String, actions
                 modifier = Modifier.weight(1f),
             )
             if (actions != null) {
-                TextButton(onClick = { actions.onCancel(packId) }) { Text(tr("common-cancel")) }
+                TextButton(shape = Layout.controlShape, onClick = { actions.onCancel(packId) }) { Text(tr("common-cancel")) }
             }
         }
     }
@@ -595,9 +599,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.catalogStatus(
     if (!state.catalogLoaded && state.fetching) {
         item(key = "catalog-loading") {
             Row(
-                modifier = Modifier.padding(vertical = 12.dp),
+                modifier = Modifier.padding(vertical = Space.m),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(Space.m),
             ) {
                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 Text(tr("dictionaries-loading"), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -607,9 +611,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.catalogStatus(
     val error = state.catalogError
     if (error != null && !state.fetching) {
         item(key = "catalog-error") {
-            Column(modifier = Modifier.padding(vertical = 8.dp)) {
+            Column(modifier = Modifier.padding(vertical = Space.s)) {
                 ErrorText(packErrorSpec(error))
-                TextButton(onClick = actions.onRefresh) { Text(tr("dictionaries-retry")) }
+                TextButton(shape = Layout.controlShape, onClick = actions.onRefresh) { Text(tr("dictionaries-retry")) }
             }
         }
     } else if (state.catalogLoaded && state.downloads.isEmpty()) {
@@ -630,9 +634,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.catalogStatus(
 @Composable
 private fun DownloadSearchField(query: String, onQuery: (String) -> Unit) {
     OutlinedTextField(
+        shape = Layout.controlShape,
         value = query,
         onValueChange = onQuery,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = Space.xs),
         singleLine = true,
         placeholder = { Text(tr("dictionaries-search-placeholder")) },
         leadingIcon = { Icon(VersoIcons.Search, contentDescription = null) },
@@ -659,7 +664,7 @@ private fun DefinitionSettings(options: DefinitionOptions, actions: Dictionaries
     }
     val standard = tr("dictionaries-definition-standard")
     val large = tr("dictionaries-definition-large")
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
         VersoControlLabel(tr("dictionaries-definition-position"))
         VersoChoices(
             options = DefinitionPosition.entries,
@@ -667,7 +672,7 @@ private fun DefinitionSettings(options: DefinitionOptions, actions: Dictionaries
             label = { positions.getValue(it) },
             onSelect = actions.onDefinitionPosition,
         )
-        VersoControlLabel(tr("dictionaries-definition-size"), Modifier.padding(top = 4.dp))
+        VersoControlLabel(tr("dictionaries-definition-size"), Modifier.padding(top = Space.xs))
         VersoChoices(
             options = listOf(false, true),
             selected = options.large,
@@ -694,7 +699,7 @@ private fun TranslationSettings(
     val providerLabels = TranslationProvider.entries.associateWith {
         tr(if (it == TranslationProvider.DeepL) "dictionaries-translation-deepl" else "dictionaries-translation-google")
     }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
         VersoRow(
             title = tr("dictionaries-translation-into"),
             hint = languages.firstOrNull { it.code == target }?.name,
@@ -710,7 +715,7 @@ private fun TranslationSettings(
                 showArrow = false,
             ) { actions.onAddKey() }
             else -> {
-                VersoControlLabel(tr("dictionaries-translation-service"), Modifier.padding(top = 4.dp))
+                VersoControlLabel(tr("dictionaries-translation-service"), Modifier.padding(top = Space.xs))
                 VersoChoices(
                     options = TranslationProvider.entries,
                     selected = options.provider,
@@ -783,7 +788,7 @@ internal fun LanguagePickerSheet(
                     Text(
                         name,
                         style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 10.dp),
+                        modifier = Modifier.padding(start = Space.s, top = Space.m, bottom = Space.m),
                     )
                 }
             }
@@ -819,6 +824,7 @@ private fun DeepLKeySheet(
         onDismiss = onDismiss,
     ) {
         OutlinedTextField(
+            shape = Layout.controlShape,
             value = key,
             onValueChange = {
                 edited = edited || it != key
@@ -881,7 +887,7 @@ private fun CategoryHeading(category: PackCategory) {
         ),
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(top = Layout.sectionSpace, bottom = 4.dp),
+        modifier = Modifier.padding(top = Layout.sectionSpace, bottom = Space.xs),
     )
 }
 
@@ -908,7 +914,7 @@ internal fun BookGroupDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RadioButton(selected = automatic, onClick = { onChoose(null) })
-                    Column(Modifier.padding(start = 8.dp, top = 10.dp, bottom = 10.dp)) {
+                    Column(Modifier.padding(start = Space.s, top = Space.m, bottom = Space.m)) {
                         Text(tr("dictionaries-group-automatic"), style = MaterialTheme.typography.titleMedium)
                         if (automaticHint.isNotEmpty()) {
                             Text(
@@ -931,7 +937,7 @@ internal fun BookGroupDialog(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(selected = group.id == chosen, onClick = { onChoose(group.id) })
-                        Column(Modifier.padding(start = 8.dp, top = 10.dp, bottom = 10.dp)) {
+                        Column(Modifier.padding(start = Space.s, top = Space.m, bottom = Space.m)) {
                             Text(group.name, style = MaterialTheme.typography.titleMedium)
                             if (group.hint.isNotEmpty()) {
                                 Text(
@@ -945,7 +951,7 @@ internal fun BookGroupDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("common-done")) } },
+        confirmButton = { TextButton(shape = Layout.controlShape, onClick = onDismiss) { Text(tr("common-done")) } },
     )
 }
 
@@ -975,6 +981,7 @@ internal fun GroupNameSheet(
     }
     VersoSheet(title = title, closeLabel = tr("common-close"), onDismiss = onDismiss) {
         OutlinedTextField(
+            shape = Layout.controlShape,
             value = name,
             onValueChange = { name = it },
             modifier = Modifier.fillMaxWidth(),
@@ -1001,7 +1008,7 @@ internal fun Note(text: String) {
         text = text,
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(vertical = 8.dp),
+        modifier = Modifier.padding(vertical = Space.s),
     )
 }
 

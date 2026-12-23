@@ -85,6 +85,8 @@ import app.versoreader.shared.core.SelectionAdjust
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.dimAlpha
 import app.versoreader.shared.design.showAction
 import app.versoreader.shared.design.showUndo
@@ -1080,7 +1082,7 @@ private fun ReaderScreenBody(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(
-                    bottom = 8.dp + when {
+                    bottom = Space.s + when {
                         controlsVisible -> with(density) { toolsHeight.toDp() }
                         state.search != null -> bottomInset + searchBarHeight(density.fontScale)
                         else -> bottomInset + footerRoom.dp
@@ -1132,7 +1134,7 @@ private fun ReaderScreenBody(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(start = sideStart + 12.dp, end = sideEnd + 12.dp, bottom = syncBottom),
+                .padding(start = sideStart + Space.m, end = sideEnd + Space.m, bottom = syncBottom),
         )
         val footnote = state.footnote
         if (footnote != null) {
@@ -1241,12 +1243,12 @@ private fun ReaderScreenBody(
                 title = { Text(tr("reader-note-keep-title")) },
                 text = { Text(tr("reader-note-keep-body")) },
                 confirmButton = {
-                    TextButton(onClick = actions.onNoteKeepEditing) {
+                    TextButton(shape = Layout.controlShape, onClick = actions.onNoteKeepEditing) {
                         Text(tr("reader-note-keep-editing"))
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = actions.onNoteDiscard) {
+                    TextButton(shape = Layout.controlShape, onClick = actions.onNoteDiscard) {
                         Text(tr("reader-note-discard"), color = MaterialTheme.colorScheme.error)
                     }
                 },
@@ -1257,7 +1259,7 @@ private fun ReaderScreenBody(
                 onDismissRequest = actions.onBookmarkConfirmDismiss,
                 title = { Text(tr("reader-bookmark-confirm-title")) },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
                         Text(tr("reader-bookmark-confirm-body"))
                         annotations.bookmarkConfirmNotes.forEach { note ->
                             Text(
@@ -1271,12 +1273,12 @@ private fun ReaderScreenBody(
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = actions.onBookmarkConfirm) {
+                    TextButton(shape = Layout.controlShape, onClick = actions.onBookmarkConfirm) {
                         Text(tr("reader-bookmark-confirm-remove"))
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = actions.onBookmarkConfirmEdit) {
+                    TextButton(shape = Layout.controlShape, onClick = actions.onBookmarkConfirmEdit) {
                         Text(tr("reader-bookmark-confirm-edit"))
                     }
                 },
@@ -1291,20 +1293,21 @@ private fun ReaderScreenBody(
                     Column {
                         Text(externalLink, style = MaterialTheme.typography.bodyMedium)
                         TextButton(
+                            shape = Layout.controlShape,
                             onClick = actions.onExternalLinkCopy,
-                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = Space.s),
                         ) {
                             Text(tr("reader-external-link-copy"))
                         }
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = actions.onExternalLinkOpen) {
+                    TextButton(shape = Layout.controlShape, onClick = actions.onExternalLinkOpen) {
                         Text(tr("reader-external-link-open"))
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = actions.onExternalLinkDismiss) {
+                    TextButton(shape = Layout.controlShape, onClick = actions.onExternalLinkDismiss) {
                         Text(tr("common-cancel"))
                     }
                 },
