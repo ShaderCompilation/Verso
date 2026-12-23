@@ -544,7 +544,6 @@ fun App(
                             onAllReadingSettings = { fromReader(settingsViewModel::openReading) },
                             onAppSettings = { fromReader(settingsViewModel::openRootFromReader) },
                             onTypefaces = { fromReader(settingsViewModel::openTypeface) },
-                            onReadingTheme = { fromReader(settingsViewModel::openReadingTheme) },
                             onFont = readerViewModel::setFont,
                             onLineSpacingStep = readerViewModel::stepLineSpacing,
                             onSideMarginStep = readerViewModel::stepSideMargin,

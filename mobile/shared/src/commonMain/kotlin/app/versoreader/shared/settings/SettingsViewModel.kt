@@ -183,10 +183,6 @@ class SettingsViewModel(
         publish(SettingsPage.PageLayout, query = "", focusToken = 0L, mark = mark)
     }
 
-    /** Opens Reading theme directly, for a link from the reader. */
-    fun openReadingTheme(fixed: Boolean = false) =
-        show(SettingsPage.ReadingTheme, SettingsOrigin(fromReader = true, fixedPage = fixed))
-
     /** Opens the typeface page directly, used by the reader's quick sheet. */
     fun openTypeface(fixed: Boolean = false) =
         show(SettingsPage.Typeface, SettingsOrigin(fromReader = true, fixedPage = fixed))

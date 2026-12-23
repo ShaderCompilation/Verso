@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -53,6 +54,7 @@ import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoRange
 import app.versoreader.shared.design.VersoStepper
 import app.versoreader.shared.design.paperPreviewColors
+import app.versoreader.shared.design.paperRows
 import app.versoreader.shared.design.rememberBookFontFamily
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.settings.MARGIN_RANGE_MM
@@ -76,7 +78,6 @@ internal class QuickSheetActions(
     val onBrightnessPreview: (Int) -> Unit,
     val onAllSettings: () -> Unit,
     val onTypefaces: () -> Unit,
-    val onReadingTheme: () -> Unit,
 )
 
 /**
@@ -122,7 +123,7 @@ internal fun QuickSheet(
                 val text: @Composable () -> Unit = { TextRows(settings, limits, actions) }
                 val look: @Composable () -> Unit = {
                     TypefaceRow(settings, fonts, publisherFonts, limits, actions)
-                    ThemeRow(settings.readingTheme(appDark), actions)
+                    ThemeRows(settings.readingTheme(appDark), actions)
                     QuickBrightness(settings, limits, actions.onBrightnessChange, actions.onBrightnessPreview)
                 }
                 val screen = LocalWindowInfo.current.containerDpSize
@@ -253,48 +254,47 @@ private fun TypefaceChoice(font: BookFont, selected: Boolean, onFont: (String) -
     }
 }
 
-/** The papers as dots in their own colours; the row scrolls, and ends at Reading theme. */
+/** The papers as dots in their own colours: a row of light ones over a row of dark ones. */
 @Composable
-private fun ThemeRow(selected: Theme, actions: QuickSheetActions) {
-    // Opens with the chosen paper in view, not at the far end of the row.
-    val state = rememberLazyListState(initialFirstVisibleItemIndex = (Theme.entries.indexOf(selected) - 2).coerceAtLeast(0))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        LazyRow(state = state, modifier = Modifier.weight(1f).selectableGroup()) {
-            items(Theme.entries, key = { it.name }) { theme ->
-                val paper = paperPreviewColors(theme)
-                val chosen = theme == selected
-                val name = tr(theme.nameKey())
-                Box(
-                    Modifier.size(Layout.touchTarget)
-                        .selectable(chosen, role = Role.RadioButton, onClick = { if (!chosen) actions.onThemeChange(theme) })
-                        .semantics { contentDescription = name },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Surface(
-                        modifier = Modifier.size(40.dp),
-                        shape = CircleShape,
-                        color = paper.background,
-                        contentColor = paper.text,
-                        border = BorderStroke(
-                            if (chosen) 3.dp else 1.dp,
-                            if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                        ),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            // Sized in dp: the dot doesn't grow with the text, and large letters would be cut.
-                            Text(
-                                "Aa",
-                                Modifier.clearAndSetSemantics {},
-                                style = MaterialTheme.typography.labelMedium,
-                                fontSize = with(LocalDensity.current) { 14.dp.toSp() },
-                            )
-                        }
-                    }
-                }
+private fun ThemeRows(selected: Theme, actions: QuickSheetActions) {
+    Column(Modifier.fillMaxWidth().selectableGroup()) {
+        paperRows.forEach { themes ->
+            Row(Modifier.fillMaxWidth()) {
+                themes.forEach { theme -> ThemeDot(theme, theme == selected, actions, Modifier.weight(1f)) }
             }
         }
-        IconButton(onClick = actions.onReadingTheme, modifier = Modifier.size(Layout.touchTarget)) {
-            Icon(VersoIcons.Palette, contentDescription = tr("settings-reading-theme"))
+    }
+}
+
+@Composable
+private fun ThemeDot(theme: Theme, chosen: Boolean, actions: QuickSheetActions, modifier: Modifier) {
+    val paper = paperPreviewColors(theme)
+    val name = tr(theme.nameKey())
+    Box(
+        modifier.height(Layout.touchTarget)
+            .selectable(chosen, role = Role.RadioButton, onClick = { if (!chosen) actions.onThemeChange(theme) })
+            .semantics { contentDescription = name },
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            modifier = Modifier.size(40.dp),
+            shape = CircleShape,
+            color = paper.background,
+            contentColor = paper.text,
+            border = BorderStroke(
+                if (chosen) 3.dp else 1.dp,
+                if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+            ),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                // Sized in dp: the dot doesn't grow with the text, and large letters would be cut.
+                Text(
+                    "Aa",
+                    Modifier.clearAndSetSemantics {},
+                    style = MaterialTheme.typography.labelMedium,
+                    fontSize = with(LocalDensity.current) { 14.dp.toSp() },
+                )
+            }
         }
     }
 }

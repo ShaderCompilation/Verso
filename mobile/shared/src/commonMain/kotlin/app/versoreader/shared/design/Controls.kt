@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -714,6 +712,12 @@ private fun DrawScope.drawTapZone(zone: TapZone, base: Color, ink: Color, accent
     drawRoundRect(ink.copy(alpha = 0.28f), page.topLeft, page.size, corner, style = Stroke(width = 1.5f * sx))
 }
 
+/** The reading themes as the pickers lay them out: the light ones, then the dark ones. */
+internal val paperRows: List<List<Theme>> = listOf(
+    listOf(Theme.Light, Theme.Sepia, Theme.NordLight, Theme.DraculaAlucard, Theme.GitHubLight, Theme.TokyoNightLight),
+    listOf(Theme.Dark, Theme.Black, Theme.Nord, Theme.Dracula, Theme.GitHubDark, Theme.TokyoNight),
+)
+
 /** One paper in [PaperPreviewChoices]. */
 @Composable
 private fun PaperPreviewCard(
@@ -794,8 +798,7 @@ private fun PaperPreviewCard(
 
 /**
  * Each reading theme's small page preview drawn in its real paper and text
- * colors, in a row that scrolls sideways: there are too many for a grid to
- * leave the page or the other settings in view.
+ * colors, in a grid that keeps the light and the dark ones apart.
  */
 @Composable
 fun PaperPreviewChoices(
@@ -804,18 +807,19 @@ fun PaperPreviewChoices(
     onSelect: (Theme) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Wider with large type, so a paper's name isn't cut inside a word.
-    val width = 104.dp * LocalDensity.current.fontScale.coerceIn(1f, 2f)
-    val gap = 8.dp
-    val before = with(LocalDensity.current) { ((width + gap) * Theme.entries.indexOf(selected)).roundToPx() }
-    // Opens with the chosen paper in view; a later choice leaves the row where it is.
-    val scroll = rememberScrollState(initial = before)
-    Row(
-        modifier = modifier.fillMaxWidth().horizontalScroll(scroll).height(IntrinsicSize.Max).selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(gap),
-    ) {
-        Theme.entries.forEach { theme ->
-            PaperPreviewCard(theme, selected, label, onSelect, Modifier.width(width).fillMaxHeight())
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        // Wider with large type, so a paper's name isn't cut inside a word.
+        val width = 92.dp * LocalDensity.current.fontScale.coerceIn(1f, 2f)
+        val gap = Space.s
+        val columns = listOf(6, 3).firstOrNull { (maxWidth - gap * (it - 1)) / it >= width } ?: 2
+        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(gap)) {
+            paperRows.flatMap { it.chunked(columns) }.forEach { themes ->
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    themes.forEach { theme ->
+                        PaperPreviewCard(theme, selected, label, onSelect, Modifier.weight(1f).fillMaxHeight())
+                    }
+                }
+            }
         }
     }
 }

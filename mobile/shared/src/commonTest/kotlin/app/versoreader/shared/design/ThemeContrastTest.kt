@@ -49,6 +49,15 @@ class ThemeContrastTest {
         }
     }
 
+    /** A theme left out of the rows could not be picked. */
+    @Test
+    fun thePickersListEveryReadingThemeOnceAsLightOrDark() {
+        assertEquals(Theme.entries.sortedBy { it.ordinal }, paperRows.flatten().sortedBy { it.ordinal })
+        val (light, dark) = paperRows
+        for (theme in light) assertTrue(luminance(paperPreviewColors(theme).background) > 0.5, "$theme is light")
+        for (theme in dark) assertTrue(luminance(paperPreviewColors(theme).background) < 0.5, "$theme is dark")
+    }
+
     /** The sync card asks over the page in every reading paper, and its pill is its inverse. */
     @Test
     fun syncOverlayStaysReadableInEveryReadingTheme() {
