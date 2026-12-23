@@ -1,6 +1,7 @@
 package app.versoreader.shared.library
 
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookDetails
 import app.versoreader.shared.core.BookFolder
 import app.versoreader.shared.core.BookItem
@@ -96,46 +97,33 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun finishedRepliesOnlyApplyToTheirRequest() = runTest(dispatcher) {
+    fun aBookActionReloadsTheOpenDetails() = runTest(dispatcher) {
         val core = FakeVersoCore()
+        val first = book("a", "First")
         core.librarySnapshot.value = LibrarySnapshot(
             revision = 1,
             partial = false,
             cached = false,
-            books = listOf(book("a", "First")),
+            books = listOf(first),
         )
         val viewModel = LibraryViewModel(core)
         advanceUntilIdle()
-        viewModel.openBook(book("a", "First"))
+        viewModel.openBook(first)
         advanceUntilIdle()
         assertEquals(false, viewModel.state.value.details?.finished)
 
-        viewModel.markFinished(true)
-        advanceUntilIdle()
-        val request = core.lastFinishRequest!!
-        assertEquals(true, viewModel.state.value.details?.finished)
-
+        core.detailsById["a"] =
+            BookDetails(first, BookStatus.Finished, progress = 10_000, lastOpened = 0, finished = true)
         core.libraryEvents.tryEmit(
-            LibraryEvent.Finished(
-                requestId = request + 1000,
-                finished = false,
-                changed = emptyList(),
-                error = "another request",
+            LibraryEvent.Action(
+                requestId = 1,
+                action = BookAction.MarkFinished,
+                changed = listOf("a"),
+                error = null,
             ),
         )
         advanceUntilIdle()
         assertEquals(true, viewModel.state.value.details?.finished)
-
-        core.libraryEvents.tryEmit(
-            LibraryEvent.Finished(
-                requestId = request,
-                finished = false,
-                changed = emptyList(),
-                error = "failed to save",
-            ),
-        )
-        advanceUntilIdle()
-        assertEquals(false, viewModel.state.value.details?.finished)
         viewModel.viewModelScope.cancel()
     }
 

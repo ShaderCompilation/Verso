@@ -697,15 +697,6 @@ class AndroidVersoCore(
         }
     }
 
-    override suspend fun markFinished(ids: List<String>, finished: Boolean): Long? = onDispatcher {
-        try {
-            library?.markFinished(ids, finished)?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "mark_finished failed: $e")
-            null
-        }
-    }
-
     override suspend fun applyBookAction(action: BookAction, ids: List<String>): Long? = onDispatcher {
         try {
             library?.applyBookAction(action.toRust(), ids)?.toLong()
@@ -2866,12 +2857,6 @@ private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
         deleted = deleted.toLong(),
         removedBooks = removedBooks,
         errors = errors,
-    )
-    is RustLibraryEvent.Finished -> LibraryEvent.Finished(
-        requestId = requestId.toLong(),
-        finished = finished,
-        changed = changed,
-        error = error,
     )
     is RustLibraryEvent.BookAction -> LibraryEvent.Action(
         requestId = requestId.toLong(),

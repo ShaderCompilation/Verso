@@ -245,7 +245,6 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     /** Tabs whose cached listing must be reloaded when shown or preloaded. */
     private val staleTabs = LibraryBrowse.entries.toMutableSet()
     private val pendingDeletes = mutableMapOf<String, PendingDelete>()
-    private val pendingFinishes = mutableMapOf<Long, String>()
 
     /** Scroll positions by [viewKey]; kept out of state so scrolling doesn't recompose. */
     private val scrollPositions = mutableMapOf<String, LibraryPosition>()
@@ -1046,24 +1045,6 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         _state.update { if (it.deleteFailedTitle == null) it else it.copy(deleteFailedTitle = null) }
     }
 
-    fun markFinished(finished: Boolean) {
-        val details = _state.value.details ?: return
-        val id = details.book.id
-        _state.update { current ->
-            current.copy(
-                details = current.details?.let { if (it.book.id == id) it.copy(finished = finished) else it },
-            )
-        }
-        viewModelScope.launch {
-            val requestId = core.markFinished(listOf(id), finished)
-            if (requestId == null) {
-                reloadDetails(id)
-            } else {
-                pendingFinishes[requestId] = id
-            }
-        }
-    }
-
     private fun onLibraryEvent(event: LibraryEvent) {
         when (event) {
             is LibraryEvent.Deleted -> {
@@ -1086,20 +1067,6 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 if (restore) {
                     staleTabs += LibraryBrowse.entries
                     refreshListing()
-                }
-            }
-            is LibraryEvent.Finished -> {
-                val id = pendingFinishes.remove(event.requestId) ?: return
-                if (event.changed.contains(id) || event.error != null) {
-                    _state.update { current ->
-                        val currentDetails = current.details
-                        if (currentDetails?.book?.id != id) {
-                            current
-                        } else {
-                            current.copy(details = currentDetails.copy(finished = event.finished))
-                        }
-                    }
-                    reloadDetails(id)
                 }
             }
             is LibraryEvent.Home -> {

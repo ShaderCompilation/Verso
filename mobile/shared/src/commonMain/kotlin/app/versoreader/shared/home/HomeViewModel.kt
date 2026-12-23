@@ -89,7 +89,6 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
                     is LibraryEvent.Action,
                     is LibraryEvent.Undo,
                     is LibraryEvent.Deleted,
-                    is LibraryEvent.Finished,
                     -> if (_state.value.search.active) refreshSearch()
                     else -> {}
                 }

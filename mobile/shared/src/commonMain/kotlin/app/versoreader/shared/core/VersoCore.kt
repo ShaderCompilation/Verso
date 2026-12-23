@@ -127,9 +127,6 @@ interface VersoCore {
     /** Deletes books by id through the library worker; returns the request id. */
     suspend fun deleteBooks(ids: List<String>): Long?
 
-    /** Marks books finished (or unfinished) through the shared book actions; returns the request id. */
-    suspend fun markFinished(ids: List<String>, finished: Boolean): Long?
-
     /** Applies a shared status, pin or hide action to [ids]; returns the request id. */
     suspend fun applyBookAction(action: BookAction, ids: List<String>): Long?
 
@@ -742,12 +739,6 @@ sealed interface LibraryEvent {
         val deleted: Long,
         val removedBooks: List<String>,
         val errors: List<String>,
-    ) : LibraryEvent
-    data class Finished(
-        val requestId: Long,
-        val finished: Boolean,
-        val changed: List<String>,
-        val error: String?,
     ) : LibraryEvent
     data class Action(
         val requestId: Long,

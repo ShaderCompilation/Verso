@@ -107,7 +107,6 @@ class FakeVersoCore : VersoCore {
     val listingQueries = mutableListOf<LibraryQuery>()
     val listingSources = mutableListOf<LibraryQuerySource>()
     val deletedBatches = mutableListOf<List<String>>()
-    val finishedMarks = mutableListOf<Pair<List<String>, Boolean>>()
     val bookActions = mutableListOf<Pair<BookAction, List<String>>>()
     val undoRequests = mutableListOf<Long>()
     val finishUndos = mutableListOf<FinishUndo>()
@@ -124,7 +123,6 @@ class FakeVersoCore : VersoCore {
     val collectionMoves = mutableListOf<Triple<String, String, List<String>>>()
     val collectionUndoRequests = mutableListOf<Long>()
     var lastDeleteRequest: Long? = null
-    var lastFinishRequest: Long? = null
     var lastActionRequest: Long? = null
     var lastUndoRequest: Long? = null
     var lastCollectionRequest: Long? = null
@@ -437,13 +435,6 @@ class FakeVersoCore : VersoCore {
         deletedBatches += ids
         val request = ++nextRequest
         lastDeleteRequest = request
-        return request
-    }
-
-    override suspend fun markFinished(ids: List<String>, finished: Boolean): Long? {
-        finishedMarks += ids to finished
-        val request = ++nextRequest
-        lastFinishRequest = request
         return request
     }
 

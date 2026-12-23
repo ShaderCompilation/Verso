@@ -680,12 +680,6 @@ pub enum LibraryEvent {
         removed_books: Vec<String>,
         errors: Vec<String>,
     },
-    Finished {
-        request_id: u64,
-        finished: bool,
-        changed: Vec<String>,
-        error: Option<String>,
-    },
     /// A shared book menu action finished changing the same status, hidden
     /// and pin fields every menu uses.
     BookAction {
@@ -933,12 +927,6 @@ enum LibraryJob {
         rebuild: bool,
     },
     LoadOpened,
-    Finished {
-        request_id: u64,
-        ids: Vec<String>,
-        finished: bool,
-        since: u64,
-    },
     Action {
         request_id: u64,
         action: BookAction,
@@ -1089,22 +1077,6 @@ impl Library {
                 }
                 LibraryJob::LoadOpened => {
                     ranks = store.opened().map(|opened| opened.ranks()).unwrap_or_default();
-                }
-                LibraryJob::Finished { request_id, ids, finished, since } => {
-                    let action = if finished { BookAction::MarkFinished } else { BookAction::MarkUnfinished };
-                    let index = worker.current();
-                    let run = run_book_action(&store, &index, action, &ids, since);
-                    last_action = Some((request_id, run.undo, since));
-                    post_home_update(&store, &worker, &bridge, &ready_home);
-                    bridge.post_always(LibraryEvent::Finished {
-                        request_id,
-                        finished,
-                        changed: run.changed,
-                        error: run.error.map(|error| match error {
-                            BookActionError::PinLimit => "up to three books can be pinned".into(),
-                            BookActionError::Failed { message } => message,
-                        }),
-                    });
                 }
                 LibraryJob::Action { request_id, action, ids, since } => {
                     let index = worker.current();
@@ -1611,7 +1583,7 @@ impl Library {
         self.guarded("Library::status", || Ok(self.state.lock_unpoisoned().status.clone()))
     }
 
-    /// Takes every ready reply and event, applying delete/finished side effects.
+    /// Takes every ready reply and event, applying delete side effects.
     pub fn drain(&self) -> Result<Vec<LibraryEvent>, MobileError> {
         self.drain_inner(false)
     }
@@ -2043,17 +2015,6 @@ impl Library {
             let seq = self.next_request();
             self.worker.delete_files(DeleteRequest { seq, operation: DeleteOperation::Folder(path) });
             Ok(seq)
-        })
-    }
-
-    /// Marks books finished (or unfinished) through the shared book action rules.
-    pub fn mark_finished(&self, ids: Vec<String>, finished: bool) -> Result<u64, MobileError> {
-        self.guarded("Library::mark_finished", || {
-            let since = self.store.book_saves();
-            self.validate_book_ids(&ids)?;
-            let request_id = self.next_request();
-            self.jobs.send(LibraryJob::Finished { request_id, ids, finished, since })?;
-            Ok(request_id)
         })
     }
 
@@ -4247,8 +4208,7 @@ pub(crate) mod tests {
         assert_eq!(details.status, BookStatus::Unread);
         assert!(!details.finished);
 
-        let seq = library.mark_finished(vec![id.clone()], true).unwrap();
-        wait_event(&library, |event| matches!(event, LibraryEvent::Finished { request_id, .. } if *request_id == seq));
+        apply_action(&library, BookAction::MarkFinished, std::slice::from_ref(&id));
         let request = library.request_details(id).unwrap();
         let events = wait_event(
             &library,
