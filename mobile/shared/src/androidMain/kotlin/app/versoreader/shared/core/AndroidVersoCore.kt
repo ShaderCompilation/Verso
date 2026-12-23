@@ -92,7 +92,7 @@ class AndroidVersoCore(
 
     private var app: App? = null
 
-    /** The saved logins' object and their waiting requests; on the dispatcher. */
+    /** The saved logins' object; on the dispatcher. */
     private val credentials: BridgeObject<RustCredentials> =
         BridgeObject("credentials", { app?.openCredentials(secretsDir, secretCipher) }) { onCredentialsLost() }
 
@@ -100,6 +100,8 @@ class AndroidVersoCore(
     private var secretsLoaded = false
     private val savedDeepLKey = MutableStateFlow<SavedDeepLKey?>(null)
     override val deepLKey: StateFlow<SavedDeepLKey?> = savedDeepLKey.asStateFlow()
+
+    /** The DeepL key changes that wait for their answer, by request id; on the dispatcher. */
     private val pendingDeepLKeys = mutableMapOf<Long, CancellableContinuation<DeepLKeyResult>>()
     private val activeReader = MutableStateFlow<AndroidReaderSession?>(null)
     private var rustStrings: RustStrings? = null

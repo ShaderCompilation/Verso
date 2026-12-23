@@ -4,7 +4,10 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -12,6 +15,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import uniffi.verso_mobile.Dictionary as RustDictionary
 import uniffi.verso_mobile.DictionaryEvent as Event
+import uniffi.verso_mobile.DictionaryManageError as RustDictionaryManageError
 import uniffi.verso_mobile.LookupResult as RustResult
 import uniffi.verso_mobile.LookupState as RustState
 import uniffi.verso_mobile.MobileException
@@ -25,6 +29,11 @@ class AndroidDictionariesTest {
         var ready = emptyList<Event>()
 
         override fun lookup(text: String, bookLanguage: String?): ULong {
+            if (panics) throw MobileException.Panicked("test")
+            return next++
+        }
+
+        override fun setDictionaryEnabled(dictionaryId: String, enabled: Boolean): ULong {
             if (panics) throw MobileException.Panicked("test")
             return next++
         }
@@ -86,7 +95,10 @@ class AndroidDictionariesTest {
             drain { panics = true }
             assertEquals(Triple(2L, LookupState.Error, true), next())
 
-            // The new object numbers its lookups from 1 again.
+            // Each new object numbers its lookups from 1 again.
+            assertEquals(1, dictionaries.lookupWord("fox"))
+            dispatcher.call { dictionaries.close() }
+            assertEquals(Triple(1L, LookupState.Error, true), next())
             assertEquals(1, dictionaries.lookupWord("fox"))
             drain { ready = listOf(answer(1u, RustState.NOT_FOUND, true)) }
             assertEquals(Triple(1L, LookupState.NotFound, true), next())
@@ -94,6 +106,47 @@ class AndroidDictionariesTest {
             assertNull(dictionaries.lookupWord("wolf"))
             assertNull(answers.tryReceive().getOrNull(), "an answered lookup doesn't fail afterwards")
             coroutineContext.cancelChildren()
+        }
+    }
+
+    /** Sends an edit and returns once it was handed over. */
+    private suspend fun CoroutineScope.edit() =
+        async(start = CoroutineStart.UNDISPATCHED) { dictionaries.setDictionaryEnabled("a.ifo", false) }
+            .also { dispatcher.call {} }
+
+    @Test
+    fun everyEditGetsItsOwnOutcomeAlsoWhenTheObjectIsLostOrClosed() = runBlocking {
+        withTimeout(5_000) {
+            val edits = List(4) { edit() }
+            drain {
+                val failed = RustDictionaryManageError.PreferencesSave("disk full")
+                ready = listOf(
+                    Event.Edited(1u, "default", null),
+                    Event.EditRefused(2u, RustDictionaryManageError.UnknownDictionary),
+                    Event.Edited(3u, "default", failed),
+                    Event.WorkerGone,
+                )
+            }
+            assertEquals(
+                listOf(
+                    DictionaryEditResult.Edited("default", saved = true),
+                    DictionaryEditResult.Refused(DictionaryManageError.UnknownDictionary),
+                    DictionaryEditResult.Edited("default", saved = false),
+                    DictionaryEditResult.Lost,
+                ),
+                edits.awaitAll(),
+            )
+
+            val waiting = edit()
+            assertEquals(2, opened.size)
+            dispatcher.call { dictionaries.close() }
+            assertEquals(DictionaryEditResult.Lost, waiting.await())
+
+            edit().let { made ->
+                drain { panics = true }
+                assertEquals(DictionaryEditResult.Lost, made.await())
+            }
+            assertNull(edit().await(), "nothing takes an edit while the object rests")
         }
     }
 }

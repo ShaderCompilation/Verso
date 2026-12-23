@@ -9,6 +9,11 @@
 //! old reply never reaches `drain`. Pack progress and cancellation stay in
 //! core's `Downloads`; its revision changes are paced by the core's pacer.
 //!
+//! That mailbox is also why edits go to the core one at a time (`send_next`):
+//! a second request would drop the first one's reply. Each edit is answered
+//! once, with its own outcome. Catalog requests share the worker, and wait for
+//! the edits.
+//!
 //! Children: `types` (flat records and enums), `lookup` (lookup replies),
 //! `packs` (catalog, installed packs, download errors and dictionaries).
 
@@ -18,6 +23,7 @@ mod packs;
 pub(crate) mod tests;
 mod types;
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -26,7 +32,7 @@ use verso_core::dictionary::ContextWindow;
 use verso_core::dictionary::downloads::Source;
 use verso_core::dictionary::languages::{all_languages, native_name};
 use verso_core::dictionary::sets::{DEFAULT, Edit, Selection};
-use verso_core::dictionary::worker::{Reply, Worker};
+use verso_core::dictionary::worker::{Reply, Service, Worker};
 use verso_core::lock::MutexExt;
 use verso_core::store::Store;
 use verso_update::Version;
@@ -54,14 +60,24 @@ struct ActiveLookup {
     selection: Selection,
     context: Option<ContextWindow>,
     /// The core worker's revision when it ran; another one means its session
-    /// can no longer open a match.
+    /// can no longer open a match, and a search still running is dropped.
     revision: u64,
+    /// The last reply said that the search is over.
+    complete: bool,
     /// A miss shown before the saved catalog was read, with the reply that
     /// found nothing, to show again with the hint.
     miss: Option<(LookupResult, Reply)>,
 }
 
+/// What the manage worker was asked and hasn't answered.
+enum Managing {
+    Catalog,
+    /// Its request id and the set it is about.
+    Edit(u64, String),
+}
+
 struct State {
+    /// Counts lookups and edits.
     next_request: u64,
     latest_request: u64,
     active_lookup: Option<ActiveLookup>,
@@ -77,8 +93,12 @@ struct State {
     packs_revision: u64,
     last_downloads_revision: Option<u64>,
     installed_signature: Vec<(String, String)>,
-    manage_pending: bool,
+    managing: Option<Managing>,
+    /// Edits waiting for their turn, by request id.
+    edits: VecDeque<(u64, Edit)>,
     catalog_wanted: bool,
+    /// The lists' last save failed, and that was reported.
+    save_failed: bool,
     dictionaries_dirty: bool,
     /// The saved catalog and records had been read at the last snapshot.
     downloads_loaded: bool,
@@ -105,6 +125,10 @@ impl Dictionary {
         source: Source,
         waker: Arc<dyn Waker>,
     ) -> Result<Arc<Self>, MobileError> {
+        // The object before this one may have ended with the thread.
+        Service::shared(&store)
+            .revive(&store)
+            .map_err(|e| MobileError::Io { message: format!("starting the dictionary thread: {e}") })?;
         let downloads = store.dictionary_downloads(app, source);
         let core_waker = bridge::core_waker(waker.clone());
         let lookup = Worker::new(store.clone(), core_waker.clone());
@@ -125,8 +149,10 @@ impl Dictionary {
             packs_revision: 0,
             last_downloads_revision: Some(status.revision),
             installed_signature: packs::installed_signature(&status.installed),
-            manage_pending: false,
+            managing: None,
+            edits: VecDeque::new(),
             catalog_wanted: false,
+            save_failed: false,
             dictionaries_dirty: false,
             downloads_loaded: status.loaded,
             page_asked: false,
@@ -142,6 +168,27 @@ impl Dictionary {
             state: Mutex::new(state),
             closed: AtomicBool::new(false),
         }))
+    }
+
+    /// Goes on from `closed`, the object this one replaces: its lists stay
+    /// shown until the core has read them again, and lookups keep the open
+    /// book's set and language.
+    pub(crate) fn take_over(&self, closed: &Self) {
+        let old = closed.state.lock_unpoisoned();
+        let mut state = self.state.lock_unpoisoned();
+        state.prepared_book_set = old.prepared_book_set.clone();
+        state.prepared_language = old.prepared_language.clone();
+        state.dictionaries = old.dictionaries.clone();
+        state.sets = old.sets.clone();
+        state.warnings = old.warnings.clone();
+        state.packs_revision = old.packs_revision + 1;
+        state.packs = packs::build_snapshot(
+            &self.downloads.status(),
+            &state.dictionaries,
+            &state.sets,
+            &state.warnings,
+            state.packs_revision,
+        );
     }
 
     pub(crate) fn is_closed(&self) -> bool {
@@ -172,14 +219,65 @@ impl Dictionary {
         self.state.lock_unpoisoned().prepared_language.clone()
     }
 
-    /// Queues a dictionary-set edit and marks the snapshot to refresh; the
-    /// reply (or its failure) arrives in `drain`.
-    fn edit_set(&self, what: &str, edit: Edit) -> Result<(), MobileError> {
+    /// Queues an edit of the lists and returns its request id. `drain` hands
+    /// out its outcome (`Edited` or `EditRefused`) and the lists after it.
+    fn edit(&self, what: &str, edit: Edit) -> Result<u64, MobileError> {
         self.guarded(what, || {
-            self.manage.edit(edit);
-            self.state.lock_unpoisoned().manage_pending = true;
-            Ok(())
+            let mut state = self.state.lock_unpoisoned();
+            state.next_request += 1;
+            let request_id = state.next_request;
+            state.edits.push_back((request_id, edit));
+            self.send_next(&mut state);
+            Ok(request_id)
         })
+    }
+
+    /// Sends the next edit once the one before it is answered, else the
+    /// catalog request that waits. An edit doesn't wait for a catalog request:
+    /// it takes its place, and its reply has the catalog as well.
+    fn send_next(&self, state: &mut State) {
+        if matches!(state.managing, Some(Managing::Edit(..))) {
+            return;
+        }
+        if let Some((request_id, edit)) = state.edits.pop_front() {
+            state.managing = Some(Managing::Edit(request_id, edit.set().to_owned()));
+            self.manage.edit(edit);
+        } else if state.managing.is_none() && state.catalog_wanted {
+            state.catalog_wanted = false;
+            state.managing = Some(Managing::Catalog);
+            self.manage.catalog_in(DEFAULT, false);
+        }
+    }
+
+    /// The events for a reply of the manage worker. The reply's `save_error`
+    /// stays until a save works, so it is only told to the edit that ran into
+    /// it, or once when no edit did.
+    fn push_outcome(state: &mut State, reply: &Reply, events: &mut Vec<DictionaryEvent>) {
+        let save_error = reply.save_error.as_ref().map(packs::manage_error_from_prefs);
+        let mut told = std::mem::replace(&mut state.save_failed, save_error.is_some());
+        if let Some(Managing::Edit(request_id, set)) = state.managing.take() {
+            events.push(match &reply.change_error {
+                Some(error) => {
+                    DictionaryEvent::EditRefused { request_id, error: packs::manage_error_from_change(error) }
+                }
+                None => {
+                    told = true;
+                    DictionaryEvent::Edited { request_id, set, save_error: save_error.clone() }
+                }
+            });
+        }
+        if let Some(error) = save_error.filter(|_| !told) {
+            events.push(DictionaryEvent::SaveFailed { error });
+        }
+    }
+
+    /// Runs a lookup again in the core, keeping its request id: what changed
+    /// the dictionaries since has ended it there.
+    fn look_up_again(&self, active: &mut ActiveLookup) {
+        let context = active.context.clone();
+        active.core_id = self.lookup.lookup_context(active.query.clone(), false, active.selection.clone(), context);
+        active.revision = self.lookup.revision();
+        active.complete = false;
     }
 
     fn start_lookup(&self, text: &str, language: Option<String>, context: Option<ContextWindow>) -> u64 {
@@ -211,8 +309,16 @@ impl Dictionary {
         };
         let core_id = self.lookup.lookup_context(query.clone(), false, selection.clone(), context.clone());
         let revision = self.lookup.revision();
-        state.active_lookup =
-            Some(ActiveLookup { request_id, core_id, query, selection, context, revision, miss: None });
+        state.active_lookup = Some(ActiveLookup {
+            request_id,
+            core_id,
+            query,
+            selection,
+            context,
+            revision,
+            complete: false,
+            miss: None,
+        });
         request_id
     }
 
@@ -268,13 +374,7 @@ impl Dictionary {
             let revision = self.lookup.revision();
             if let Some(active) = state.active_lookup.as_mut() {
                 if active.revision != revision {
-                    active.core_id = self.lookup.lookup_context(
-                        active.query.clone(),
-                        false,
-                        active.selection.clone(),
-                        active.context.clone(),
-                    );
-                    active.revision = self.lookup.revision();
+                    self.look_up_again(active);
                 }
                 self.lookup.open(&dictionary_id);
             }
@@ -306,9 +406,12 @@ impl Dictionary {
         })
     }
 
-    /// Takes every ready lookup result and pack/dictionary snapshot change.
+    /// Takes every ready lookup result, edit outcome and pack/dictionary
+    /// snapshot change.
     pub fn drain(&self) -> Result<Vec<DictionaryEvent>, MobileError> {
         self.guarded("Dictionary::drain", || {
+            // Asked first, so that a dead thread's last replies are all in.
+            let stopped = self.manage.is_stopped();
             let mut events = Vec::new();
             let mut state = self.state.lock_unpoisoned();
             if let Some(result) = state.pending_lookup.take()
@@ -317,25 +420,12 @@ impl Dictionary {
                 events.push(DictionaryEvent::Lookup { result });
             }
             if let Some(reply) = self.manage.receive() {
-                state.manage_pending = false;
                 let (dictionaries, sets, warnings) = packs::manage_reply_parts(&reply);
                 state.dictionaries = dictionaries;
                 state.sets = sets;
                 state.warnings = warnings;
                 state.dictionaries_dirty = true;
-                let error = reply
-                    .change_error
-                    .as_ref()
-                    .map(packs::manage_error_from_change)
-                    .or_else(|| reply.save_error.as_ref().map(packs::manage_error_from_prefs));
-                if let Some(error) = error {
-                    events.push(DictionaryEvent::ManageFailed { error });
-                }
-            }
-            if state.catalog_wanted && !state.manage_pending {
-                state.manage_pending = true;
-                state.catalog_wanted = false;
-                let _ = self.manage.catalog_in(DEFAULT, false);
+                Self::push_outcome(&mut state, &reply, &mut events);
             }
             if let Some(reply) = self.lookup.receive() {
                 let matching = state
@@ -348,6 +438,7 @@ impl Dictionary {
                     // The lookup stays active after it completes: `show` opens
                     // another match in the same core session and answers with the
                     // same core id.
+                    let reply_complete = reply.complete;
                     let mut result = lookup::result_from_reply(request_id, query, &language, &reply);
                     let missed = matches!(
                         result.state,
@@ -364,6 +455,7 @@ impl Dictionary {
                     }
                     if let Some(active) = state.active_lookup.as_mut() {
                         active.miss = miss;
+                        active.complete = reply_complete;
                     }
                     events.push(DictionaryEvent::Lookup { result });
                 }
@@ -416,10 +508,16 @@ impl Dictionary {
                     events.push(DictionaryEvent::Packs { packs: snapshot });
                 }
             }
-            if state.catalog_wanted && !state.manage_pending {
-                state.manage_pending = true;
-                state.catalog_wanted = false;
-                let _ = self.manage.catalog_in(DEFAULT, false);
+            if stopped {
+                // The app opens another object, which starts the thread again.
+                self.closed.store(true, Ordering::SeqCst);
+                events.push(DictionaryEvent::WorkerGone);
+                return Ok(events);
+            }
+            self.send_next(&mut state);
+            let revision = self.lookup.revision();
+            if let Some(active) = state.active_lookup.as_mut().filter(|a| !a.complete && a.revision != revision) {
+                self.look_up_again(active);
             }
             Ok(events)
         })
@@ -433,11 +531,7 @@ impl Dictionary {
             let mut state = self.state.lock_unpoisoned();
             state.page_asked = true;
             state.catalog_wanted = true;
-            if !state.manage_pending {
-                state.manage_pending = true;
-                state.catalog_wanted = false;
-                let _ = self.manage.catalog_in(DEFAULT, false);
-            }
+            self.send_next(&mut state);
             drop(state);
             self.waker.wake();
             Ok(())
@@ -496,56 +590,45 @@ impl Dictionary {
         })
     }
 
-    /// Turns one installed dictionary on or off in the default set.
-    pub fn set_dictionary_enabled(&self, dictionary_id: String, enabled: bool) -> Result<(), MobileError> {
-        self.guarded("Dictionary::set_dictionary_enabled", || {
-            let edit = Edit::Disabled { set: DEFAULT.into(), dictionary: dictionary_id, disabled: !enabled };
-            self.manage.edit(edit);
-            self.state.lock_unpoisoned().manage_pending = true;
-            Ok(())
-        })
+    /// Turns one installed dictionary on or off in the default set. Like every
+    /// edit below, it returns a request id, and `Edited` or `EditRefused`
+    /// follows in `drain`.
+    pub fn set_dictionary_enabled(&self, dictionary_id: String, enabled: bool) -> Result<u64, MobileError> {
+        let edit = Edit::Disabled { set: DEFAULT.into(), dictionary: dictionary_id, disabled: !enabled };
+        self.edit("Dictionary::set_dictionary_enabled", edit)
     }
 
     /// Moves one installed dictionary to `position` in the default set.
-    pub fn move_dictionary(&self, dictionary_id: String, position: u32) -> Result<(), MobileError> {
-        self.guarded("Dictionary::move_dictionary", || {
-            let position = usize::try_from(position).unwrap_or(usize::MAX);
-            let edit = Edit::MoveDictionary { set: DEFAULT.into(), dictionary: dictionary_id, position };
-            self.manage.edit(edit);
-            self.state.lock_unpoisoned().manage_pending = true;
-            Ok(())
-        })
+    pub fn move_dictionary(&self, dictionary_id: String, position: u32) -> Result<u64, MobileError> {
+        let position = usize::try_from(position).unwrap_or(usize::MAX);
+        let edit = Edit::MoveDictionary { set: DEFAULT.into(), dictionary: dictionary_id, position };
+        self.edit("Dictionary::move_dictionary", edit)
     }
 
-    /// Creates a group named `name` and returns its id. The group follows
+    /// Creates a group named `name`; `Edited` has its id. The group follows
     /// the main list's order until one of its dictionaries is moved.
-    pub fn create_dictionary_set(&self, name: String) -> Result<String, MobileError> {
-        self.guarded("Dictionary::create_dictionary_set", || {
-            let id = format!(
-                "set-{}",
-                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()
-            );
-            self.manage.edit(Edit::Create { id: id.clone(), name });
-            self.manage.edit(Edit::InheritOrder { set: id.clone() });
-            self.state.lock_unpoisoned().manage_pending = true;
-            Ok(id)
-        })
+    pub fn create_dictionary_set(&self, name: String) -> Result<u64, MobileError> {
+        let id = format!(
+            "set-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()
+        );
+        self.edit("Dictionary::create_dictionary_set", Edit::CreateFollowing { id, name })
     }
 
     /// Renames group `id`.
-    pub fn rename_dictionary_set(&self, id: String, name: String) -> Result<(), MobileError> {
-        self.edit_set("Dictionary::rename_dictionary_set", Edit::Rename { set: id, name })
+    pub fn rename_dictionary_set(&self, id: String, name: String) -> Result<u64, MobileError> {
+        self.edit("Dictionary::rename_dictionary_set", Edit::Rename { set: id, name })
     }
 
     /// Deletes group `id`; the main list can't be deleted.
-    pub fn delete_dictionary_set(&self, id: String) -> Result<(), MobileError> {
-        self.edit_set("Dictionary::delete_dictionary_set", Edit::Delete { set: id })
+    pub fn delete_dictionary_set(&self, id: String) -> Result<u64, MobileError> {
+        self.edit("Dictionary::delete_dictionary_set", Edit::Delete { set: id })
     }
 
     /// Adds or removes one of the languages group `id` is for. Adding takes it
     /// from any group that had it.
-    pub fn set_dictionary_set_language(&self, id: String, language: String, chosen: bool) -> Result<(), MobileError> {
-        self.edit_set("Dictionary::set_dictionary_set_language", Edit::Language { set: id, language, chosen })
+    pub fn set_dictionary_set_language(&self, id: String, language: String, chosen: bool) -> Result<u64, MobileError> {
+        self.edit("Dictionary::set_dictionary_set_language", Edit::Language { set: id, language, chosen })
     }
 
     /// Includes or excludes one dictionary in a group; excluding keeps its
@@ -555,23 +638,23 @@ impl Dictionary {
         set: String,
         dictionary_id: String,
         enabled: bool,
-    ) -> Result<(), MobileError> {
+    ) -> Result<u64, MobileError> {
         let edit = Edit::Disabled { set, dictionary: dictionary_id, disabled: !enabled };
-        self.edit_set("Dictionary::set_group_dictionary_enabled", edit)
+        self.edit("Dictionary::set_group_dictionary_enabled", edit)
     }
 
     /// Moves one dictionary inside a group; the group keeps its own order
     /// from then on instead of following the main list.
-    pub fn move_group_dictionary(&self, set: String, dictionary_id: String, position: u32) -> Result<(), MobileError> {
+    pub fn move_group_dictionary(&self, set: String, dictionary_id: String, position: u32) -> Result<u64, MobileError> {
         let position = usize::try_from(position).unwrap_or(usize::MAX);
-        self.edit_set(
+        self.edit(
             "Dictionary::move_group_dictionary",
             Edit::MoveDictionary { set, dictionary: dictionary_id, position },
         )
     }
 
     /// The group follows the main list's order again.
-    pub fn reset_dictionary_set_order(&self, set: String) -> Result<(), MobileError> {
-        self.edit_set("Dictionary::reset_dictionary_set_order", Edit::InheritOrder { set })
+    pub fn reset_dictionary_set_order(&self, set: String) -> Result<u64, MobileError> {
+        self.edit("Dictionary::reset_dictionary_set_order", Edit::InheritOrder { set })
     }
 }

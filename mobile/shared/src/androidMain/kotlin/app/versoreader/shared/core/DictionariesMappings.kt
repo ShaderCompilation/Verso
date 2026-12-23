@@ -189,5 +189,6 @@ private fun RustPackError.toModel(): PackError = when (this) {
 internal fun RustDictionaryManageError.toModel(): DictionaryManageError = when (this) {
     is RustDictionaryManageError.UnknownDictionary, is RustDictionaryManageError.UnknownSet ->
         DictionaryManageError.UnknownDictionary
-    else -> DictionaryManageError.SaveFailed
+    is RustDictionaryManageError.PreferencesSave -> DictionaryManageError.SaveFailed
+    else -> DictionaryManageError.NotChanged
 }

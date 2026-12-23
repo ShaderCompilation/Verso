@@ -368,7 +368,7 @@ impl App {
     }
 
     /// The dictionary object for this app: one per `App`, created lazily and
-    /// reopened only after a panic closed it.
+    /// reopened only after a panic or `WorkerGone` closed it.
     pub fn dictionary(&self) -> Result<Arc<Dictionary>, MobileError> {
         self.guarded("App::dictionary", || {
             let mut slot = self.dictionary.lock_unpoisoned();
@@ -381,7 +381,9 @@ impl App {
                 verso_core::dictionary::downloads::Source::public(),
                 self.waker.clone(),
             )?;
-            *slot = Some(dictionary.clone());
+            if let Some(closed) = slot.replace(dictionary.clone()) {
+                dictionary.take_over(&closed);
+            }
             Ok(dictionary)
         })
     }

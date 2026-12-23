@@ -1,7 +1,9 @@
 package app.versoreader.shared.dictionaries
 
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.DictionaryEditResult
 import app.versoreader.shared.core.DictionaryLanguage
+import app.versoreader.shared.core.DictionaryManageError
 import app.versoreader.shared.core.BatteryReading
 import app.versoreader.shared.core.DeepLKeyResult
 import app.versoreader.shared.core.DeepLTier
@@ -564,6 +566,22 @@ class DictionariesViewModelTest {
         viewModel.setGroupLanguage("g", "en", true)
         advanceUntilIdle()
         assertEquals(listOf(Triple("g", "de", true), Triple("g", "en", true)), core.dictionaries.languageChanges)
+        assertNull(viewModel.state.value.notice)
+
+        // One that wasn't made is taken back; one that only wasn't saved stays.
+        fun choose(code: String, failure: DictionaryEditResult): DictionaryManageError? {
+            core.dictionaries.packs.value = core.dictionaries.packs.value!!.copy(revision = 3, sets = listOf(group(listOf("fr"))))
+            advanceUntilIdle()
+            core.dictionaries.editFailure = failure
+            viewModel.setGroupLanguage("g", code, true)
+            advanceUntilIdle()
+            return viewModel.state.value.notice.also { viewModel.noticeShown() }
+        }
+        val refused = DictionaryEditResult.Refused(DictionaryManageError.NotChanged)
+        assertEquals(DictionaryManageError.NotChanged, choose("de", refused))
+        assertEquals(listOf("fr"), viewModel.state.value.groups.single().languages)
+        assertEquals(DictionaryManageError.SaveFailed, choose("de", DictionaryEditResult.Edited("g", saved = false)))
+        assertEquals(listOf("fr", "de"), viewModel.state.value.groups.single().languages)
         viewModel.viewModelScope.cancel()
     }
 

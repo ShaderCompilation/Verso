@@ -1001,13 +1001,16 @@ fn presented_prepares_dictionaries_for_the_book_language() {
     assert_eq!(dictionary.prepared_language_for_test(), None);
     present(&session, &page);
     assert!(dictionary.prepared_language_for_test().is_some());
-    // A dictionary reopened after a panic is prepared for the open book too.
+    // A dictionary reopened after a panic knows the language at once, and is
+    // prepared for the open book too.
+    let language = dictionary.prepared_language_for_test();
     dictionary.close_for_test();
     let fresh = shelf.app.dictionary().unwrap();
     assert!(!Arc::ptr_eq(&dictionary, &fresh));
-    assert_eq!(fresh.prepared_language_for_test(), None);
+    assert_eq!(fresh.prepared_language_for_test(), language);
+    fresh.prepare(None, String::new());
     present(&session, &page);
-    assert!(fresh.prepared_language_for_test().is_some());
+    assert_eq!(fresh.prepared_language_for_test(), language);
     session.close_book().unwrap();
     closed(&session);
 }

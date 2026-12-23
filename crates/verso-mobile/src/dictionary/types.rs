@@ -374,7 +374,30 @@ pub enum DictionaryManageError {
 /// Events the dictionary object hands out from `drain`.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum DictionaryEvent {
-    Lookup { result: LookupResult },
-    Packs { packs: PacksSnapshot },
-    ManageFailed { error: DictionaryManageError },
+    Lookup {
+        result: LookupResult,
+    },
+    Packs {
+        packs: PacksSnapshot,
+    },
+    /// Edit `request_id` is made, in set `set`. With a `save_error` it counts
+    /// in the app, but the file doesn't have it until a later save works.
+    Edited {
+        request_id: u64,
+        set: String,
+        save_error: Option<DictionaryManageError>,
+    },
+    /// Edit `request_id` changed nothing.
+    EditRefused {
+        request_id: u64,
+        error: DictionaryManageError,
+    },
+    /// Saving a change that no edit asked for failed, such as a new pack's
+    /// place in the lists. Not repeated until a save has worked.
+    SaveFailed {
+        error: DictionaryManageError,
+    },
+    /// The dictionary thread died; requests that weren't answered never will
+    /// be. The object is closed: `App.dictionary` opens another.
+    WorkerGone,
 }

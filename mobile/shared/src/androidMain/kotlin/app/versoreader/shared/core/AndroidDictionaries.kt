@@ -22,15 +22,22 @@ internal class AndroidDictionaries(
     /** The open book's session, for the phrase around its held word. */
     private val reader: () -> RustReaderSession?,
 ) : Dictionaries {
-    private val handle: BridgeObject<RustDictionary> = BridgeObject("dictionary", open) { failLookup() }
+    private val handle: BridgeObject<RustDictionary> = BridgeObject("dictionary", open) { onLost() }
 
     /** The lookup without its last answer, by request id, and its text. */
     private var pendingLookup: Pair<Long, String>? = null
+
+    /** Rust makes the edits one after another, in the order they were sent. */
+    private val operations = Operations<RustDictionary, DictionaryEditResult>(
+        dispatcher,
+        { call -> handle.use(call) },
+        DictionaryEditResult.Lost,
+    )
     private val lookups = MutableSharedFlow<LookupResult>(extraBufferCapacity = 32)
     private val packsFlow = MutableStateFlow<PacksSnapshot?>(null)
-    private val manageFailures = MutableSharedFlow<DictionaryManageError>(extraBufferCapacity = 16)
+    private val saveFailures = MutableSharedFlow<DictionaryManageError>(extraBufferCapacity = 16)
     override val packs: StateFlow<PacksSnapshot?> = packsFlow.asStateFlow()
-    override val failures: SharedFlow<DictionaryManageError> = manageFailures.asSharedFlow()
+    override val failures: SharedFlow<DictionaryManageError> = saveFailures.asSharedFlow()
     override val lookupResults: SharedFlow<LookupResult> = lookups.asSharedFlow()
 
     override suspend fun lookupWord(text: String, selected: Boolean): Long? = dispatcher.call {
@@ -69,16 +76,18 @@ internal class AndroidDictionaries(
     }
 
     override suspend fun refreshPacks() {
-        dispatcher.call {
-            try {
-                handle.use {
-                    // The snapshot shows what is saved before the fresh catalog arrives.
-                    packsFlow.value = it.packs().toModel()
-                    it.refresh()
-                }
-            } catch (e: MobileException) {
-                VersoLog.e("VersoCore", "refresh packs failed: $e")
+        dispatcher.call { refresh() }
+    }
+
+    private fun refresh() {
+        try {
+            handle.use {
+                // The snapshot shows what is saved before the fresh catalog arrives.
+                packsFlow.value = it.packs().toModel()
+                it.refresh()
             }
+        } catch (e: MobileException) {
+            VersoLog.e("VersoCore", "refresh packs failed: $e")
         }
     }
 
@@ -132,98 +141,46 @@ internal class AndroidDictionaries(
         }
     }
 
-    override suspend fun setDictionaryEnabled(dictionaryId: String, enabled: Boolean) {
-        dispatcher.call {
-            try {
-                handle.use { it.setDictionaryEnabled(dictionaryId, enabled) }
-            } catch (e: MobileException) {
-                VersoLog.e("VersoCore", "set_dictionary_enabled failed: $e")
-            }
-        }
-    }
+    override suspend fun setDictionaryEnabled(dictionaryId: String, enabled: Boolean): DictionaryEditResult? =
+        operations.request("set_dictionary_enabled") { it.setDictionaryEnabled(dictionaryId, enabled) }
 
-    override suspend fun moveDictionary(dictionaryId: String, position: Int) {
-        dispatcher.call {
-            try {
-                handle.use { it.moveDictionary(dictionaryId, position.coerceAtLeast(0).toUInt()) }
-            } catch (e: MobileException) {
-                VersoLog.e("VersoCore", "move_dictionary failed: $e")
-            }
-        }
-    }
+    override suspend fun moveDictionary(dictionaryId: String, position: Int): DictionaryEditResult? =
+        operations.request("move_dictionary") { it.moveDictionary(dictionaryId, position.coerceAtLeast(0).toUInt()) }
 
-    override suspend fun createDictionarySet(name: String): String? = dispatcher.call {
-        try {
-            handle.use { it.createDictionarySet(name) }
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "create_dictionary_set failed: $e")
-            null
-        }
-    }
+    override suspend fun createDictionarySet(name: String): DictionaryEditResult? =
+        operations.request("create_dictionary_set") { it.createDictionarySet(name) }
 
-    override suspend fun renameDictionarySet(id: String, name: String) {
-        dispatcher.call {
-            try {
-                handle.use { it.renameDictionarySet(id, name) }
-            } catch (e: MobileException) {
-                VersoLog.e("VersoCore", "rename_dictionary_set failed: $e")
-            }
-        }
-    }
+    override suspend fun renameDictionarySet(id: String, name: String): DictionaryEditResult? =
+        operations.request("rename_dictionary_set") { it.renameDictionarySet(id, name) }
 
-    override suspend fun deleteDictionarySet(id: String) {
-        dispatcher.call {
-            try {
-                handle.use { it.deleteDictionarySet(id) }
-            } catch (e: MobileException) {
-                VersoLog.e("VersoCore", "delete_dictionary_set failed: $e")
-            }
-        }
-    }
+    override suspend fun deleteDictionarySet(id: String): DictionaryEditResult? =
+        operations.request("delete_dictionary_set") { it.deleteDictionarySet(id) }
 
     override suspend fun languages(): List<DictionaryLanguage> = dispatcher.call {
         uniffi.verso_mobile.dictionaryLanguages().map { DictionaryLanguage(it.code, it.name, it.nativeName) }
     }.orEmpty()
 
-    override suspend fun setDictionarySetLanguage(id: String, code: String, chosen: Boolean) {
-        dispatcher.call {
-            try {
-                handle.use { it.setDictionarySetLanguage(id, code, chosen) }
-            } catch (e: MobileException) {
-                VersoLog.e("VersoCore", "set_dictionary_set_language failed: $e")
-            }
-        }
+    override suspend fun setDictionarySetLanguage(id: String, code: String, chosen: Boolean): DictionaryEditResult? =
+        operations.request("set_dictionary_set_language") { it.setDictionarySetLanguage(id, code, chosen) }
+
+    override suspend fun setGroupDictionaryEnabled(
+        setId: String,
+        dictionaryId: String,
+        enabled: Boolean,
+    ): DictionaryEditResult? = operations.request("set_group_dictionary_enabled") {
+        it.setGroupDictionaryEnabled(setId, dictionaryId, enabled)
     }
 
-    override suspend fun setGroupDictionaryEnabled(setId: String, dictionaryId: String, enabled: Boolean) {
-        dispatcher.call {
-            try {
-                handle.use { it.setGroupDictionaryEnabled(setId, dictionaryId, enabled) }
-            } catch (e: MobileException) {
-                VersoLog.e("VersoCore", "set_group_dictionary_enabled failed: $e")
-            }
-        }
+    override suspend fun moveGroupDictionary(
+        setId: String,
+        dictionaryId: String,
+        position: Int,
+    ): DictionaryEditResult? = operations.request("move_group_dictionary") {
+        it.moveGroupDictionary(setId, dictionaryId, position.coerceAtLeast(0).toUInt())
     }
 
-    override suspend fun moveGroupDictionary(setId: String, dictionaryId: String, position: Int) {
-        dispatcher.call {
-            try {
-                handle.use { it.moveGroupDictionary(setId, dictionaryId, position.coerceAtLeast(0).toUInt()) }
-            } catch (e: MobileException) {
-                VersoLog.e("VersoCore", "move_group_dictionary failed: $e")
-            }
-        }
-    }
-
-    override suspend fun resetDictionarySetOrder(setId: String) {
-        dispatcher.call {
-            try {
-                handle.use { it.resetDictionarySetOrder(setId) }
-            } catch (e: MobileException) {
-                VersoLog.e("VersoCore", "reset_dictionary_set_order failed: $e")
-            }
-        }
-    }
+    override suspend fun resetDictionarySetOrder(setId: String): DictionaryEditResult? =
+        operations.request("reset_dictionary_set_order") { it.resetDictionarySetOrder(setId) }
 
     /** Makes the object if there is none, as opening a book needs it; on the dispatcher. */
     fun start() {
@@ -252,14 +209,36 @@ internal class AndroidDictionaries(
                 publish(result)
             }
             is RustDictionaryEvent.Packs -> packsFlow.value = event.packs.toModel()
-            is RustDictionaryEvent.ManageFailed -> if (!manageFailures.tryEmit(event.error.toModel())) {
+            is RustDictionaryEvent.Edited -> {
+                event.saveError?.let { VersoLog.w("VersoCore", "a dictionary edit isn't saved: $it") }
+                operations.answer(event.requestId.toLong(), DictionaryEditResult.Edited(event.set, event.saveError == null))
+            }
+            is RustDictionaryEvent.EditRefused -> {
+                VersoLog.w("VersoCore", "a dictionary edit was refused: ${event.error}")
+                operations.answer(event.requestId.toLong(), DictionaryEditResult.Refused(event.error.toModel()))
+            }
+            is RustDictionaryEvent.SaveFailed -> if (!saveFailures.tryEmit(event.error.toModel())) {
                 VersoLog.w("VersoCore", "dictionary failure dropped: a collector is behind")
             }
+            RustDictionaryEvent.WorkerGone -> handle.lose()
         }
     }
 
     private fun publish(result: LookupResult) {
         if (!lookups.tryEmit(result)) VersoLog.w("VersoCore", "lookup result dropped: a collector is behind")
+    }
+
+    private fun onLost() {
+        settle()
+        // The lists and downloads on screen go on with the next object, in a turn of its own:
+        // this one may be inside the call that lost the object.
+        if (packsFlow.value != null) dispatcher.post { refresh() }
+    }
+
+    /** Ends what a lost object will never answer. */
+    private fun settle() {
+        failLookup()
+        operations.lose()
     }
 
     /** The dictionary was lost before the lookup's last answer. */
@@ -283,6 +262,7 @@ internal class AndroidDictionaries(
     /** Lets go of the object at the app's end; on the dispatcher. */
     fun close() {
         handle.close()
+        settle()
         packsFlow.value = null
     }
 }

@@ -28,7 +28,7 @@ internal fun packErrorSpec(error: PackError): MessageSpec? = when (error) {
 
 internal fun manageErrorSpec(error: DictionaryManageError): MessageSpec = when (error) {
     DictionaryManageError.UnknownDictionary -> MessageSpec("dictionaries-error-unknown")
-    DictionaryManageError.SaveFailed -> MessageSpec("dictionaries-error-save")
+    DictionaryManageError.NotChanged, DictionaryManageError.SaveFailed -> MessageSpec("dictionaries-error-save")
 }
 
 /** A size in decimal units with one digit after the point: 850 KB, 12.3 MB, 1.2 GB. */

@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BatteryMonitor
 import app.versoreader.shared.core.DeepLKeyResult
+import app.versoreader.shared.core.Dictionaries
+import app.versoreader.shared.core.DictionaryEditResult
 import app.versoreader.shared.core.DictionaryLanguage
 import app.versoreader.shared.core.DictionaryManageError
 import app.versoreader.shared.core.DictionarySet
@@ -251,13 +253,30 @@ class DictionariesViewModel(
         viewModelScope.launch { core.dictionaries.discardRemovedPack(removed.id) }
     }
 
+    /** Makes [change] and shows a notice unless it was made and saved. */
+    private fun edit(change: suspend Dictionaries.() -> DictionaryEditResult?) {
+        viewModelScope.launch {
+            val result = core.dictionaries.change()
+            val notice = when (result) {
+                is DictionaryEditResult.Edited -> if (result.saved) return@launch else DictionaryManageError.SaveFailed
+                is DictionaryEditResult.Refused -> result.reason
+                DictionaryEditResult.Lost, null -> DictionaryManageError.NotChanged
+            }
+            _state.update {
+                // Without a change no new snapshot takes back what is shown already.
+                val shown = if (result is DictionaryEditResult.Edited) it else core.dictionaries.packs.value.toState(it)
+                shown.copy(notice = notice)
+            }
+        }
+    }
+
     fun setEnabled(dictionaryId: String, enabled: Boolean) {
-        viewModelScope.launch { core.dictionaries.setDictionaryEnabled(dictionaryId, enabled) }
+        edit { setDictionaryEnabled(dictionaryId, enabled) }
     }
 
     /** Moves one dictionary to [position] in the main list. */
     fun moveDictionary(dictionaryId: String, position: Int) {
-        viewModelScope.launch { core.dictionaries.moveDictionary(dictionaryId, position) }
+        edit { moveDictionary(dictionaryId, position) }
     }
 
     /** What the download search looks for; an empty query shows everything offered. */
@@ -282,15 +301,15 @@ class DictionariesViewModel(
     }
 
     fun createGroup(name: String) {
-        viewModelScope.launch { core.dictionaries.createDictionarySet(name) }
+        edit { createDictionarySet(name) }
     }
 
     fun renameGroup(id: String, name: String) {
-        viewModelScope.launch { core.dictionaries.renameDictionarySet(id, name) }
+        edit { renameDictionarySet(id, name) }
     }
 
     fun deleteGroup(id: String) {
-        viewModelScope.launch { core.dictionaries.deleteDictionarySet(id) }
+        edit { deleteDictionarySet(id) }
     }
 
     /** Adds or removes one of group [id]'s languages, taking an added one from any group that had it. */
@@ -311,22 +330,22 @@ class DictionariesViewModel(
                 },
             )
         }
-        viewModelScope.launch { core.dictionaries.setDictionarySetLanguage(id, code, chosen) }
+        edit { setDictionarySetLanguage(id, code, chosen) }
     }
 
     /** Includes or excludes one dictionary in a group; excluding keeps its place. */
     fun setGroupEnabled(setId: String, dictionaryId: String, enabled: Boolean) {
-        viewModelScope.launch { core.dictionaries.setGroupDictionaryEnabled(setId, dictionaryId, enabled) }
+        edit { setGroupDictionaryEnabled(setId, dictionaryId, enabled) }
     }
 
     /** Moves one dictionary inside a group; the group keeps its own order from then on. */
     fun moveGroupDictionary(setId: String, dictionaryId: String, position: Int) {
-        viewModelScope.launch { core.dictionaries.moveGroupDictionary(setId, dictionaryId, position) }
+        edit { moveGroupDictionary(setId, dictionaryId, position) }
     }
 
     /** The group follows the main list's order again. */
     fun resetGroupOrder(setId: String) {
-        viewModelScope.launch { core.dictionaries.resetDictionarySetOrder(setId) }
+        edit { resetDictionarySetOrder(setId) }
     }
 
     fun noticeShown() {

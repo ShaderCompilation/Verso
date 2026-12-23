@@ -154,6 +154,195 @@ fn complete_lookup(events: &[DictionaryEvent], request_id: u64) -> Option<Lookup
     })
 }
 
+/// Waits for edit `request`'s outcome: the set it is in, and whether it was saved.
+fn edited(dictionary: &Dictionary, request: u64) -> (String, bool) {
+    let events = wait_dictionary(
+        dictionary,
+        |event| matches!(event, DictionaryEvent::Edited { request_id, .. } if *request_id == request),
+    );
+    events
+        .into_iter()
+        .find_map(|event| match event {
+            DictionaryEvent::Edited { request_id, set, save_error } if request_id == request => {
+                Some((set, save_error.is_none()))
+            }
+            _ => None,
+        })
+        .unwrap()
+}
+
+/// The outcomes in the events: each edit's id and what became of it, and the
+/// failed saves of nobody's edit.
+fn outcomes(events: &[DictionaryEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            DictionaryEvent::Edited { request_id, save_error: None, .. } => Some(format!("{request_id} saved")),
+            DictionaryEvent::Edited { request_id, .. } => Some(format!("{request_id} unsaved")),
+            DictionaryEvent::EditRefused { request_id, error } => Some(format!("{request_id} {error:?}")),
+            DictionaryEvent::SaveFailed { .. } => Some("save failed".into()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn overlapping_edits_each_get_their_own_outcome() {
+    let (dir, app) = test_app(TestWaker::new());
+    write_stardict(&dir.path().join("files/verso/dictionaries/a.ifo"), "Alpha", &[("a", "first")]);
+    let dictionary = app.dictionary().unwrap();
+    dictionary.refresh().unwrap();
+    wait_dictionary(
+        &dictionary,
+        |event| matches!(event, DictionaryEvent::Packs { packs } if !packs.dictionaries.is_empty()),
+    );
+    dictionary.refresh().unwrap();
+    let off = dictionary.set_dictionary_enabled("a.ifo".into(), false).unwrap();
+    let unnamed = dictionary.create_dictionary_set("  ".into()).unwrap();
+    dictionary.refresh().unwrap();
+    let created = dictionary.create_dictionary_set("At sea".into()).unwrap();
+    let unknown = dictionary.rename_dictionary_set("gone".into(), "Ashore".into()).unwrap();
+    let last = dictionary.move_dictionary("a.ifo".into(), 0).unwrap();
+    let events = wait_dictionary(
+        &dictionary,
+        |event| matches!(event, DictionaryEvent::Edited { request_id, .. } if *request_id == last),
+    );
+    assert_eq!(
+        outcomes(&events),
+        [
+            format!("{off} saved"),
+            format!("{unnamed} Other {{ detail: \"Set name is empty\" }}"),
+            format!("{created} saved"),
+            format!("{unknown} UnknownSet"),
+            format!("{last} saved"),
+        ]
+    );
+    let packs = last_packs(&events);
+    assert!(!packs.dictionaries[0].enabled);
+    assert_eq!(packs.sets.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Default", "At sea"]);
+}
+
+#[test]
+fn a_lasting_save_failure_is_told_once_or_to_the_edit_that_met_it() {
+    let (dir, app) = test_app(TestWaker::new());
+    let folder = dir.path().join("files/verso/dictionaries");
+    write_stardict(&folder.join("a.ifo"), "Alpha", &[("a", "first")]);
+    let dictionary = app.dictionary().unwrap();
+    let file = dir.path().join("files/verso/dictionaries.json");
+    dictionary.refresh().unwrap();
+    wait_dictionary(
+        &dictionary,
+        |event| matches!(event, DictionaryEvent::Packs { packs } if !packs.dictionaries.is_empty()),
+    );
+    let saved = dictionary.set_dictionary_enabled("a.ifo".into(), true).unwrap();
+    assert_eq!(edited(&dictionary, saved), (DEFAULT.into(), true));
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+
+    // Listing a new dictionary fails to save. Asking again doesn't repeat that,
+    // and an edit gets its own error instead of it.
+    write_stardict(&folder.join("b.ifo"), "Beta", &[("b", "second")]);
+    app.store.dictionary_service_started().unwrap().rescan();
+    let mut events = Vec::new();
+    for _ in 0..3 {
+        dictionary.refresh().unwrap();
+        events.extend(wait_dictionary(
+            &dictionary,
+            |event| matches!(event, DictionaryEvent::Packs { packs } if packs.dictionaries.len() == 2),
+        ));
+    }
+    let unknown = dictionary.delete_dictionary_set("gone".into()).unwrap();
+    // This one is made all the same.
+    let unsaved = dictionary.set_dictionary_enabled("b.ifo".into(), false).unwrap();
+    events.extend(wait_dictionary(
+        &dictionary,
+        |event| matches!(event, DictionaryEvent::Edited { request_id, .. } if *request_id == unsaved),
+    ));
+    assert_eq!(
+        outcomes(&events),
+        ["save failed".into(), format!("{unknown} UnknownSet"), format!("{unsaved} unsaved")]
+    );
+    assert!(last_packs(&events).dictionaries.iter().any(|d| d.id == "b.ifo" && !d.enabled));
+
+    // The next save that works has it too.
+    fs::remove_dir(&file).unwrap();
+    let next = dictionary.set_dictionary_enabled("a.ifo".into(), false).unwrap();
+    assert_eq!(edited(&dictionary, next), (DEFAULT.into(), true));
+    let saved = fs::read_to_string(&file).unwrap();
+    assert_eq!(saved.matches(r#""disabled":true"#).count(), 2, "{saved}");
+}
+
+#[test]
+fn a_dead_dictionary_thread_is_reported_and_the_next_object_goes_on() {
+    let (dir, app) = test_app(TestWaker::new());
+    write_stardict(&dir.path().join("files/verso/dictionaries/a.ifo"), "Alpha", &[("a", "first")]);
+    let dictionary = app.dictionary().unwrap();
+    dictionary.prepare(None, "en".into());
+    let created = dictionary.create_dictionary_set("At sea".into()).unwrap();
+    edited(&dictionary, created);
+
+    app.store.dictionary_service_started().unwrap().kill_for_test();
+    dictionary.lookup("a".into(), None).unwrap();
+    dictionary.set_dictionary_enabled("a.ifo".into(), false).unwrap();
+    dictionary.refresh().unwrap();
+    let events = wait_dictionary(&dictionary, |event| *event == DictionaryEvent::WorkerGone);
+    assert!(outcomes(&events).is_empty() && !events.iter().any(|e| matches!(e, DictionaryEvent::Lookup { .. })));
+    assert!(matches!(dictionary.refresh(), Err(MobileError::Closed)));
+
+    let reopened = app.dictionary().unwrap();
+    // The page isn't emptied meanwhile: a group's open editor would close.
+    let shown = reopened.packs().unwrap();
+    assert_eq!((shown.dictionaries.len(), shown.sets.len()), (1, 2));
+    assert_eq!(reopened.prepared_language_for_test().as_deref(), Some("en"));
+    let request = reopened.lookup("a".into(), None).unwrap();
+    let events = wait_dictionary(
+        &reopened,
+        |event| matches!(event, DictionaryEvent::Lookup { result } if result.request_id == request && result.complete),
+    );
+    assert_eq!(complete_lookup(&events, request).unwrap().state, LookupState::Found);
+    let off = reopened.set_dictionary_enabled("a.ifo".into(), false).unwrap();
+    assert_eq!(edited(&reopened, off), (DEFAULT.into(), true));
+}
+
+/// Holds the dictionary thread at its first wake until `go` is dropped.
+struct HoldingWaker {
+    held: std::sync::mpsc::Sender<()>,
+    go: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl Waker for HoldingWaker {
+    fn wake(&self) {
+        if std::thread::current().name() == Some("verso-dictionary") {
+            let _ = self.held.send(());
+            let _ = self.go.lock_unpoisoned().recv();
+        }
+    }
+}
+
+#[test]
+fn a_lookup_that_an_edit_cancels_is_answered_all_the_same() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::at(root.path().to_path_buf());
+    write_stardict(&root.path().join("dictionaries/a.ifo"), "Alpha", &[("cat", "first")]);
+    let source = Source { url: String::new(), keys: Vec::new() };
+    let (held, holding) = std::sync::mpsc::channel();
+    let (release, go) = std::sync::mpsc::channel();
+    let waker = Arc::new(HoldingWaker { held, go: Mutex::new(go) });
+    let dictionary = Dictionary::open(store, crate::app::app_version().unwrap(), source, waker).unwrap();
+    dictionary.rename_dictionary_set(DEFAULT.into(), "Main".into()).unwrap();
+    holding.recv_timeout(Duration::from_secs(5)).unwrap();
+    // The first edit is answered, and the thread is still busy.
+    let request = dictionary.lookup("cat".into(), Some("en".into())).unwrap();
+    dictionary.rename_dictionary_set(DEFAULT.into(), "All".into()).unwrap();
+    dictionary.drain().unwrap();
+    drop(release);
+    let events = wait_dictionary(
+        &dictionary,
+        |event| matches!(event, DictionaryEvent::Lookup { result } if result.request_id == request && result.complete),
+    );
+    assert_eq!(complete_lookup(&events, request).unwrap().state, LookupState::Found);
+}
+
 #[test]
 fn lookup_finds_a_fixture_word_and_its_base_form() {
     let waker = TestWaker::new();
@@ -737,6 +926,8 @@ fn groups_are_created_inheriting_and_moving_one_customizes_it() {
     let beta = packs.dictionaries.iter().find(|d| d.name == "Beta").unwrap().id.clone();
 
     let set = dictionary.create_dictionary_set("At sea".into()).unwrap();
+    let (set, _) = edited(&dictionary, set);
+    dictionary.refresh().unwrap();
     let group = |packs: &PacksSnapshot| packs.sets.iter().find(|s| s.id == set).cloned().unwrap();
     let events = wait_dictionary(&dictionary, |event| match event {
         DictionaryEvent::Packs { packs } => packs.sets.iter().any(|s| s.id == set && s.dictionaries.len() == 2),
@@ -809,6 +1000,8 @@ fn group_edits_leave_the_main_list_on_defaults_flags_and_order() {
 
     // A new group holds every dictionary turned off; the main list is untouched.
     let set = dictionary.create_dictionary_set("At sea".into()).unwrap();
+    let (set, _) = edited(&dictionary, set);
+    dictionary.refresh().unwrap();
     let events = wait_dictionary(&dictionary, |event| match event {
         DictionaryEvent::Packs { packs } => packs.sets.iter().any(|s| s.id == set && s.dictionaries.len() == 2),
         _ => false,

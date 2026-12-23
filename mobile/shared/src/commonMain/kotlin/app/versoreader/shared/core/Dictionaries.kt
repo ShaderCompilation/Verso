@@ -3,7 +3,13 @@ package app.versoreader.shared.core
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** The installed dictionaries and their groups, the packs to download, and word lookup. */
+/**
+ * The installed dictionaries and their groups, the packs to download, and word lookup.
+ *
+ * An edit of the lists or groups returns its own outcome, or null when it was refused before it
+ * was sent and changes nothing. Edits are made in the order they were called, whether or not the
+ * caller stays, and [packs] follows them.
+ */
 interface Dictionaries {
     /** Lookup results as they are drained: progressive replies, then the complete one. */
     val lookupResults: SharedFlow<LookupResult>
@@ -26,7 +32,10 @@ interface Dictionaries {
     /** The latest pack catalog, installed packs, dictionaries and jobs; null until the dictionaries start. */
     val packs: StateFlow<PacksSnapshot?>
 
-    /** Why changing a dictionary's setting failed, as drained. */
+    /**
+     * A change that no edit asked for couldn't be saved, such as a new pack's place in the lists.
+     * Told once until a save has worked again; edits have their own outcome.
+     */
     val failures: SharedFlow<DictionaryManageError>
 
     /**
@@ -54,34 +63,34 @@ interface Dictionaries {
     suspend fun discardRemovedPack(id: String)
 
     /** Turns one installed dictionary on or off. */
-    suspend fun setDictionaryEnabled(dictionaryId: String, enabled: Boolean)
+    suspend fun setDictionaryEnabled(dictionaryId: String, enabled: Boolean): DictionaryEditResult?
 
     /** Moves one installed dictionary to [position] in the main list. */
-    suspend fun moveDictionary(dictionaryId: String, position: Int)
+    suspend fun moveDictionary(dictionaryId: String, position: Int): DictionaryEditResult?
 
-    /** Creates a group named [name]; it follows the main list until customized. Returns its id. */
-    suspend fun createDictionarySet(name: String): String?
+    /** Creates a group named [name]; it follows the main list until customized. */
+    suspend fun createDictionarySet(name: String): DictionaryEditResult?
 
     /** Renames group [id]. */
-    suspend fun renameDictionarySet(id: String, name: String)
+    suspend fun renameDictionarySet(id: String, name: String): DictionaryEditResult?
 
     /** Deletes group [id]; the main list can't be deleted. */
-    suspend fun deleteDictionarySet(id: String)
+    suspend fun deleteDictionarySet(id: String): DictionaryEditResult?
 
     /** Every language a group can be for, by name. */
     suspend fun languages(): List<DictionaryLanguage>
 
     /** Adds or removes one of group [id]'s languages; adding takes it from any group that had it. */
-    suspend fun setDictionarySetLanguage(id: String, code: String, chosen: Boolean)
+    suspend fun setDictionarySetLanguage(id: String, code: String, chosen: Boolean): DictionaryEditResult?
 
     /** Includes or excludes one dictionary in a group; excluding keeps its place. */
-    suspend fun setGroupDictionaryEnabled(setId: String, dictionaryId: String, enabled: Boolean)
+    suspend fun setGroupDictionaryEnabled(setId: String, dictionaryId: String, enabled: Boolean): DictionaryEditResult?
 
     /** Moves one dictionary inside a group; the group keeps its own order from then on. */
-    suspend fun moveGroupDictionary(setId: String, dictionaryId: String, position: Int)
+    suspend fun moveGroupDictionary(setId: String, dictionaryId: String, position: Int): DictionaryEditResult?
 
     /** The group follows the main list's order again. */
-    suspend fun resetDictionarySetOrder(setId: String)
+    suspend fun resetDictionarySetOrder(setId: String): DictionaryEditResult?
 }
 
 /** What a dictionary lookup shows, matching the core's lookup states. */
@@ -176,8 +185,29 @@ data class LookupMatch(
     val headwords: List<String>,
 )
 
+/** What became of an edit of the lists or groups. */
+sealed interface DictionaryEditResult {
+    /**
+     * It was made, in group [setId]. When it isn't [saved] it counts all the same, but is gone
+     * after a restart unless a later save works.
+     */
+    data class Edited(val setId: String, val saved: Boolean) : DictionaryEditResult
+
+    /** It changed nothing. */
+    data class Refused(val reason: DictionaryManageError) : DictionaryEditResult
+
+    /** The dictionaries stopped before they answered; it may be made and saved. */
+    data object Lost : DictionaryEditResult
+}
+
 /** Why changing a dictionary's preferences failed. */
-enum class DictionaryManageError { UnknownDictionary, SaveFailed }
+enum class DictionaryManageError {
+    UnknownDictionary,
+
+    /** Refused for another reason, such as a name without letters or too many groups. */
+    NotChanged,
+    SaveFailed,
+}
 
 /** The phone's battery, passed with each pack install; the core refuses a download on a low one. */
 data class BatteryReading(val percent: Int, val charging: Boolean)
