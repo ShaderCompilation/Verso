@@ -17,6 +17,7 @@ class AndroidReaderSessionTest {
         override fun background(): ULong = 1u
         override fun closeBook() = Unit
         override fun drain(): List<RustReaderEvent> = next().also { next = { emptyList() } }
+        override fun close() = throw IllegalStateException("letting it go panicked too")
     }
 
     private val rust = FakeSession()

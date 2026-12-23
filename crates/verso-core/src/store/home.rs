@@ -9,6 +9,7 @@ use crate::library::{
     home::{self, Entry, LibraryScope, Status, Summary},
     previews::Opened,
 };
+use crate::lock::MutexExt;
 use anyhow::{Result, ensure};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -41,12 +42,12 @@ impl Store {
     /// Stage display metadata without changing recency. Failed opens therefore
     /// never enter Home. The first successful presented-position save adds it.
     pub fn select_home_book(&self, book: &Book) {
-        self.selected_home.lock().unwrap().replace(book.clone());
+        self.selected_home.lock_unpoisoned().replace(book.clone());
     }
 
     /// The book staged by an opening reader, before its first position save.
     pub fn selected_home_book(&self) -> Option<Book> {
-        self.selected_home.lock().unwrap().clone()
+        self.selected_home.lock_unpoisoned().clone()
     }
 
     /// Only reads the small opened-order file; None when missing or invalid.
@@ -87,7 +88,7 @@ impl Store {
             // A save writes its authoritative record before taking this lock. If
             // its cache update has landed, the revision change makes us retry. If
             // it is still waiting, we persist first and its update lands after us.
-            let revision = *SUMMARY_WRITE.lock().unwrap();
+            let revision = *SUMMARY_WRITE.lock_unpoisoned();
             // Refresh the listing on a retry: a concurrent first save may have
             // created a record that the previous pass did not know to read.
             let saved = saved.clone().unwrap_or_else(|| self.saved_book_ids());
@@ -107,7 +108,7 @@ impl Store {
             let books = winners.into_iter().map(|(book, status)| Entry::with_status(book, status)).collect();
             let mut summary = Summary { books, ..Default::default() };
             if stopped.get() || cancelled() {
-                let mut guard = SUMMARY_WRITE.lock().unwrap();
+                let mut guard = SUMMARY_WRITE.lock_unpoisoned();
                 *guard += 1;
                 self.invalidate_home_locked();
                 anyhow::bail!("Home rebuild cancelled");
@@ -115,7 +116,7 @@ impl Store {
             summary.complete = true;
             summary.set_library_counts(counts);
             summary.library_scope = Some(scope.clone());
-            let mut guard = SUMMARY_WRITE.lock().unwrap();
+            let mut guard = SUMMARY_WRITE.lock_unpoisoned();
             if *guard != revision {
                 continue;
             }
@@ -155,7 +156,7 @@ impl Store {
         counts: (usize, usize, usize),
         scope: &LibraryScope,
     ) -> Result<Option<(Summary, bool)>> {
-        let mut guard = SUMMARY_WRITE.lock().unwrap();
+        let mut guard = SUMMARY_WRITE.lock_unpoisoned();
         *guard += 1;
         let Some(original) = self.home_summary().filter(|s| s.complete && !s.library_counts_stale(scope)) else {
             return Ok(None);
@@ -199,7 +200,7 @@ impl Store {
     fn invalidate_home_locked(&self) {
         let _ = std::fs::remove_file(self.paths.data.join("home.json"));
         let _ = std::fs::remove_file(self.paths.data.join("opened.json"));
-        *self.opened_leader.lock().unwrap() = None;
+        *self.opened_leader.lock_unpoisoned() = None;
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn rebuild_home_summary(&self, index: &LibraryIndex) -> Result<Summary> {
@@ -214,7 +215,7 @@ impl Store {
     /// Confirmed cover/metadata changes need only update the bounded selection.
     /// Availability/identity changes use a full background rebuild instead.
     pub fn refresh_home_metadata(&self, index: &LibraryIndex) -> Result<Option<Summary>> {
-        let mut guard = SUMMARY_WRITE.lock().unwrap();
+        let mut guard = SUMMARY_WRITE.lock_unpoisoned();
         *guard += 1;
         let Some(original) = self.home_summary() else { return Ok(None) };
         if !original.complete {
@@ -244,7 +245,7 @@ impl Store {
     /// Returns whether the file changed.
     fn persist_opened(&self, opened: &Opened) -> bool {
         if self.opened().as_ref() == Some(opened) {
-            *self.opened_leader.lock().unwrap() = opened.leader().map(str::to_owned);
+            *self.opened_leader.lock_unpoisoned() = opened.leader().map(str::to_owned);
             return false;
         }
         self.write_opened(opened);
@@ -260,7 +261,7 @@ impl Store {
             ensure!(bytes.len() as u64 <= MAX_OPENED_BYTES, "opened order exceeds display-cache limit");
             super::atomic_bytes(&path, &bytes)
         });
-        let mut leader = self.opened_leader.lock().unwrap();
+        let mut leader = self.opened_leader.lock_unpoisoned();
         *leader = match result {
             Ok(()) => opened.leader().map(str::to_owned),
             Err(error) => {
@@ -277,7 +278,7 @@ impl Store {
     fn update_opened_after_saves<'a>(&self, saved: impl IntoIterator<Item = (&'a str, &'a BookState)>) {
         let mut opened: Option<Opened> = None;
         let mut changed = false;
-        let leader = self.opened_leader.lock().unwrap().clone();
+        let leader = self.opened_leader.lock_unpoisoned().clone();
         for (id, state) in saved {
             if state.last_opened == 0 {
                 continue;
@@ -294,16 +295,16 @@ impl Store {
             if changed {
                 self.write_opened(&opened);
             } else {
-                *self.opened_leader.lock().unwrap() = opened.leader().map(str::to_owned);
+                *self.opened_leader.lock_unpoisoned() = opened.leader().map(str::to_owned);
             }
         }
     }
 
     pub(super) fn update_home_after_save(&self, id: &str, state: &BookState) -> Result<()> {
-        let mut guard = SUMMARY_WRITE.lock().unwrap();
+        let mut guard = SUMMARY_WRITE.lock_unpoisoned();
         *guard += 1;
         self.update_opened_after_saves([(id, state)]);
-        let selected = self.selected_home.lock().unwrap();
+        let selected = self.selected_home.lock_unpoisoned();
         self.update_home_locked(std::iter::once((id, state, selected.as_ref().filter(|book| book.id == id))))
     }
 
@@ -323,7 +324,7 @@ impl Store {
         if saved.is_empty() {
             return Ok(());
         }
-        let mut guard = SUMMARY_WRITE.lock().unwrap();
+        let mut guard = SUMMARY_WRITE.lock_unpoisoned();
         *guard += 1;
         self.update_opened_after_saves(saved.iter().map(|(id, state)| (id.as_str(), state)));
         self.update_home_locked(saved.iter().map(|(id, state)| (id.as_str(), state, books.get(id.as_str()).copied())))
@@ -406,6 +407,24 @@ mod tests {
         store.rebuild_home_summary(&index)?;
         assert_eq!(store.book(&book.id).position, state.position);
         std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_thread_that_died_updating_home_does_not_stop_later_saves() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let dying = store.clone();
+        let died = std::thread::spawn(move || {
+            let _home = SUMMARY_WRITE.lock();
+            let _selected = dying.selected_home.lock();
+            let _leader = dying.opened_leader.lock();
+            panic!("died updating Home");
+        });
+        assert!(died.join().is_err());
+        store.select_home_book(&book(1));
+        store.save_book("1", &BookState { last_opened: 5, ..Default::default() })?;
+        assert!(store.home_summary().is_some());
         Ok(())
     }
 

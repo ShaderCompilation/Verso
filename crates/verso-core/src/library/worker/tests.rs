@@ -645,9 +645,27 @@ fn a_dead_worker_starts_again_for_every_clone_without_its_queued_deletes() -> Re
     wakes.recv_timeout(Duration::from_secs(5))?;
     assert!(worker.is_stopped());
     let clone = worker.clone();
+    // Waits for an edit the dying thread had taken, and doesn't wake before the new one runs.
+    worker.state().stop = false;
+    let (late, folder) = (worker.clone(), books.join("empty"));
+    let (done, ended) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        late.apply_sync(vec![PathChange::AddEmpty(folder)]);
+        let _ = done.send(());
+    });
+    loop {
+        let mut state = worker.state();
+        if !std::mem::take(&mut state.changes).is_empty() {
+            state.stop = true;
+            break;
+        }
+        drop(state);
+        std::thread::sleep(Duration::from_millis(1));
+    }
     worker.delete_files(DeleteRequest { seq: 1, operation: DeleteOperation::Folder(books.clone()) });
 
     assert!(worker.revive(store.clone(), waker.clone()));
+    ended.recv_timeout(Duration::from_secs(5))?;
     assert!(!worker.revive(store, waker), "a running worker isn't started again");
     let deadline = Instant::now() + Duration::from_secs(10);
     while clone.scanned().is_none() {

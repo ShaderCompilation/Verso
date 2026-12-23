@@ -25,7 +25,7 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -217,12 +217,15 @@ impl Worker {
         if !self.is_stopped() {
             return false;
         }
-        let Some(dead) = join.take() else { return false };
-        let _ = dead.join();
+        // None when the last try couldn't start a thread.
+        if let Some(dead) = join.take() {
+            let _ = dead.join();
+        }
         shared.state.clear_poison();
         {
             let mut state = self.state();
             state.stop = false;
+            state.revivals += 1;
             state.requested = true;
             state.delete_requests.clear();
             state.changes.retain(|(_, change, _)| !matches!(change, PathChange::Linked { .. }));
@@ -328,7 +331,7 @@ impl Worker {
     fn wait_for_index(&self) -> MutexGuard<'_, Shared> {
         let mut state = self.state();
         while state.current.is_none() && !state.stop {
-            state = self.inner.shared.applied.wait(state).unwrap();
+            state = self.inner.shared.applied.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
         state
     }
@@ -358,8 +361,11 @@ impl Worker {
         }
         let target = state.revision;
         self.inner.shared.wake.notify_all();
-        while state.applied_revision < target && !state.stop {
-            state = self.inner.shared.applied.wait(state).unwrap();
+        // A thread that died may have taken the edits with it, and the next one
+        // may run before this wakes.
+        let life = state.revivals;
+        while state.applied_revision < target && !state.stop && state.revivals == life {
+            state = self.inner.shared.applied.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
         target
     }

@@ -391,7 +391,8 @@ internal class AndroidReaderSession(
     fun end(saved: Boolean) {
         val handle = handle ?: return
         this.handle = null
-        handle.close()
+        // After a panic, letting it go may panic too; whoever waits is still answered.
+        attempt("letting go", Unit) { handle.close() }
         pendingFlushes.values.forEach { it.complete(false) }
         pendingFlushes.clear()
         onEnded(this)

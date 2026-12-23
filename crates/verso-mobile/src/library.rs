@@ -118,9 +118,6 @@ impl Library {
             let (store, bridge, links, books_dir) = (store.clone(), bridge.clone(), links.clone(), books_dir.clone());
             let (covers, ready_home, worker) = (covers.clone(), ready_home.clone(), worker.clone());
             RestartingWorker::open(move |again| {
-                if again {
-                    covers.lock_unpoisoned().clear();
-                }
                 let jobs = Self::spawn_jobs(&store, &bridge, &links, &books_dir, &covers, &ready_home, &worker)?;
                 // A dead thread may have changed a book without updating Home.
                 jobs.send(LibraryJob::LoadHome { rebuild: again })?;
@@ -331,7 +328,11 @@ impl Library {
             events.extend(self.bridge.drain());
             for event in &events {
                 match event {
-                    LibraryEvent::WorkerGone { worker: LibraryWorker::Job } => self.jobs.reported(),
+                    LibraryEvent::WorkerGone { worker: LibraryWorker::Job } => {
+                        // Here, not at the restart: the request that restarts it may be a cover's.
+                        self.covers.lock_unpoisoned().clear();
+                        self.jobs.reported();
+                    }
                     LibraryEvent::WorkerGone { worker: LibraryWorker::Import } => self.import_jobs.reported(),
                     _ => {}
                 }

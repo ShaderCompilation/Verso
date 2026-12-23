@@ -149,6 +149,8 @@ impl DeleteResult {
 #[derive(Default)]
 pub(super) struct Shared {
     pub(super) stop: bool,
+    /// Counts the threads started after one died ([`Worker::revive`]).
+    pub(super) revivals: u64,
     pub(super) requested: bool,
     /// Counts [`Worker::rescan`] calls; see [`Status::rescan`].
     pub(super) rescans: u64,

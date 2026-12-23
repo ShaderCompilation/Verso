@@ -332,6 +332,16 @@ fn a_dead_job_or_import_thread_is_started_again_once_its_death_was_drained() {
 }
 
 #[test]
+fn a_cover_request_that_starts_the_job_thread_again_is_answered() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let library = app.library().unwrap();
+    library.jobs.send(jobs::LibraryJob::Die).unwrap();
+    wait_event(&library, gone(LibraryWorker::Job));
+    let cover = library.request_cover("none".into(), true).unwrap();
+    wait_event(&library, |event| matches!(event, LibraryEvent::Cover { request_id, .. } if *request_id == cover));
+}
+
+#[test]
 fn a_dead_core_worker_is_reported_once_and_started_again_by_the_next_request() {
     struct PanickingWork;
     impl verso_core::library::app_work::AppWork for PanickingWork {
