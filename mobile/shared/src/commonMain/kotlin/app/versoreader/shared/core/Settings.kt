@@ -57,6 +57,9 @@ enum class TapZone { Standard, Mirrored, Halves, SwipeOnly }
 /** How the reader's screen turns while reading. */
 enum class Rotation { FollowPhone, Portrait, Landscape }
 
+/** The first-launch screens a new install goes through, in this order. */
+enum class FirstLaunchStep { Welcome, Look, Reading, Guide }
+
 /** How paragraphs are set apart. */
 enum class ParagraphsMode { Book, Indented, Spaced }
 
@@ -245,6 +248,8 @@ data class PhoneSettings(
     val language: String,
     /** Whether the first-launch screen was completed or skipped. */
     val firstLaunchDone: Boolean = false,
+    /** Where a new install stopped; null outside first launch and on installs from before the steps. */
+    val firstLaunchStep: FirstLaunchStep? = null,
     /** Show Home's weekly statistics card. Hiding it keeps history and the goal. */
     val showReadingStats: Boolean = true,
     /** Library group previews: a mosaic of covers or a stack. */

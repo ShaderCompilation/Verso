@@ -80,6 +80,8 @@ import app.versoreader.shared.dictionaries.manageErrorSpec
 import app.versoreader.shared.discovery.DiscoveryNotice
 import app.versoreader.shared.discovery.DiscoveryViewModel
 import app.versoreader.shared.design.VersoConfirmation
+import app.versoreader.shared.core.FirstLaunchStep
+import app.versoreader.shared.firstlaunch.FirstLaunchPage
 import app.versoreader.shared.firstlaunch.FirstLaunchScreen
 import app.versoreader.shared.firstlaunch.FirstLaunchViewModel
 import app.versoreader.shared.home.HomeScreen
@@ -739,7 +741,8 @@ fun App(
                     SideEffect { readerViewModel.setAppDark(dark) }
                     readerDisplay.systemBarAppearance(
                         when {
-                            firstLaunchShow == true && !importing -> true
+                            firstLaunchShow == true && !importing &&
+                                firstLaunchState.step == FirstLaunchStep.Welcome -> true
                             target.destination == Destination.Reader ->
                                 if (readerState.finish != null) !dark else readerState.paper.isLight
                             else -> !dark
@@ -857,6 +860,8 @@ fun App(
                     }
                     LaunchedEffect(importState.openBook?.id) {
                         val book = importState.openBook ?: return@LaunchedEffect
+                        // A quick import can be over before first launch knows it shows.
+                        firstLaunchViewModel.importStarted()
                         tab = tab.returnTab(importState.externalEntry)
                         if (importState.externalEntry) {
                             dictionariesViewModel.close()
@@ -868,6 +873,14 @@ fun App(
                         importViewModel.openBookHandled()
                     }
                     when {
+                        firstLaunchShow == true && !importing &&
+                            firstLaunchState.step != FirstLaunchStep.Welcome -> {
+                            FirstLaunchPage(
+                                step = firstLaunchState.step,
+                                onNext = firstLaunchViewModel::next,
+                                onSkip = firstLaunchViewModel::skip,
+                            )
+                        }
                         firstLaunchShow == true && !importing -> {
                             FirstLaunchScreen(
                                 palette = palette,

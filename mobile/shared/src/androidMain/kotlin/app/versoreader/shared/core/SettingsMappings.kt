@@ -5,6 +5,7 @@ import uniffi.verso_mobile.AppearancePalette as RustAppearancePalette
 import uniffi.verso_mobile.BarItem as RustBarItem
 import uniffi.verso_mobile.BarSettings as RustBarSettings
 import uniffi.verso_mobile.CollectionPreviews as RustCollectionPreviews
+import uniffi.verso_mobile.FirstLaunchStep as RustFirstLaunchStep
 import uniffi.verso_mobile.FixedCrop as RustFixedCrop
 import uniffi.verso_mobile.FixedFit as RustFixedFit
 import uniffi.verso_mobile.FixedLayout as RustFixedLayout
@@ -37,6 +38,7 @@ internal fun RustPhoneSettings.toModel() = PhoneSettings(
     appMode = appMode.toModel(),
     language = language,
     firstLaunchDone = firstLaunchDone,
+    firstLaunchStep = firstLaunchStep?.toModel(),
     showReadingStats = showReadingStats,
     collectionPreviews = collectionPreviews.toModel(),
     stretchCovers = stretchCovers,
@@ -70,6 +72,7 @@ internal fun PhoneSettings.toRust() = RustPhoneSettings(
     appMode = appMode.toRust(),
     language = language,
     firstLaunchDone = firstLaunchDone,
+    firstLaunchStep = firstLaunchStep?.toRust(),
     showReadingStats = showReadingStats,
     collectionPreviews = collectionPreviews.toRust(),
     stretchCovers = stretchCovers,
@@ -426,6 +429,20 @@ private fun Rotation.toRust(): RustRotation = when (this) {
     Rotation.FollowPhone -> RustRotation.FOLLOW_PHONE
     Rotation.Portrait -> RustRotation.PORTRAIT
     Rotation.Landscape -> RustRotation.LANDSCAPE
+}
+
+private fun RustFirstLaunchStep.toModel(): FirstLaunchStep = when (this) {
+    RustFirstLaunchStep.WELCOME -> FirstLaunchStep.Welcome
+    RustFirstLaunchStep.LOOK -> FirstLaunchStep.Look
+    RustFirstLaunchStep.READING -> FirstLaunchStep.Reading
+    RustFirstLaunchStep.GUIDE -> FirstLaunchStep.Guide
+}
+
+private fun FirstLaunchStep.toRust(): RustFirstLaunchStep = when (this) {
+    FirstLaunchStep.Welcome -> RustFirstLaunchStep.WELCOME
+    FirstLaunchStep.Look -> RustFirstLaunchStep.LOOK
+    FirstLaunchStep.Reading -> RustFirstLaunchStep.READING
+    FirstLaunchStep.Guide -> RustFirstLaunchStep.GUIDE
 }
 
 private fun RustParagraphsMode.toModel(): ParagraphsMode = when (this) {

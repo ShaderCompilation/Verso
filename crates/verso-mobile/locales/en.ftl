@@ -403,6 +403,13 @@ first-launch-body = Choose a folder to read its books in place. A book opened fr
 first-launch-choose-folder = Choose a folder
 first-launch-open-book = Open a book
 first-launch-skip = Skip
+first-launch-next = Next
+first-launch-look-title = Make it yours
+first-launch-look-body = You can choose light or dark and a theme in Settings, under Appearance.
+first-launch-reading-title = Comfortable reading
+first-launch-reading-body = While reading, open the controls and tap Aa to change the font and text size.
+first-launch-guide-title = In a book
+first-launch-guide-body = Tap the sides of the page to turn it, and the middle to show the controls. Hold a word to look it up or highlight it.
 first-launch-temporary-title = Can't keep this folder
 first-launch-temporary-body = A temporary grant can't be linked. To keep the books in “{ $name }”, Verso would have to import a copy. Open the books you want instead, or choose another folder.
 

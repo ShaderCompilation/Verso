@@ -8,8 +8,8 @@ use verso_core::page_layout::ProgressLine;
 use verso_core::stats::goal::GoalKind;
 
 use crate::settings::{
-    AppearanceMode, AppearancePalette, CollectionPreviews, PageNumberSource, ProgressScope, Rotation, SavedSettings,
-    SettingsFile, TapZone, Theme,
+    AppearanceMode, AppearancePalette, CollectionPreviews, FirstLaunchStep, PageNumberSource, ProgressScope, Rotation,
+    SavedSettings, SettingsFile, TapZone, Theme,
 };
 
 fn phone_test_paths(root: &std::path::Path) -> Arc<CorePaths> {
@@ -250,6 +250,7 @@ fn old_settings_files_keep_their_values_and_gain_defaulted_appearance() {
     assert_eq!(loaded.app_palette, AppearancePalette::Modern);
     assert_eq!(loaded.app_mode, AppearanceMode::System);
     assert!(!loaded.first_launch_done, "a file from before this key leaves the choice to the library check");
+    assert_eq!(loaded.first_launch_step, None, "an existing install never gets the first-launch pages");
     assert!(loaded.show_reading_stats, "older files show the Home statistics card");
     assert_eq!(loaded.collection_previews, CollectionPreviews::Mosaics);
     assert!(!loaded.stretch_covers, "older files keep covers' own shape");
@@ -287,6 +288,7 @@ fn appearance_settings_round_trip_and_language_choices_normalize() {
     assert_eq!(fresh.app_mode, AppearanceMode::System);
     assert_eq!(fresh.theme, Theme::Light, "reading paper is independent");
     assert_eq!(fresh.theme_dark, Theme::Dark, "new installs follow dark mode with dark paper");
+    assert_eq!(fresh.first_launch_step, Some(FirstLaunchStep::Welcome));
 
     let saved = SavedSettings::load(paths.clone());
     saved
@@ -311,8 +313,16 @@ fn appearance_settings_round_trip_and_language_choices_normalize() {
     assert_eq!(raw["theme"], "light");
     assert_eq!(raw["theme_dark"], "dark");
     assert_eq!(raw["first_launch_done"], true);
-    let reloaded = SavedSettings::load(paths).get();
+    let reloaded = SavedSettings::load(paths.clone()).get();
     assert_eq!(reloaded, updated);
+
+    // A step this build doesn't know drops out of first launch, alone.
+    let mut raw = raw;
+    raw["first_launch_step"] = "tour".into();
+    std::fs::write(paths.data.join("settings.json"), raw.to_string()).unwrap();
+    let damaged = SavedSettings::load(paths).get();
+    assert_eq!(damaged.first_launch_step, None);
+    assert_eq!(damaged.app_palette, AppearancePalette::Warm);
 }
 
 #[test]

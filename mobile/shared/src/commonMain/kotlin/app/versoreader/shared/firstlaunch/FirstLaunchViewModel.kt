@@ -2,6 +2,7 @@ package app.versoreader.shared.firstlaunch
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.FirstLaunchStep
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.imports.FolderPick
 import app.versoreader.shared.imports.Importer
@@ -18,14 +19,18 @@ import kotlinx.coroutines.launch
 data class FirstLaunchState(
     /** Null while the library and saved settings are still loading. */
     val show: Boolean? = null,
+    /** The screen to show while [show] is true. */
+    val step: FirstLaunchStep = FirstLaunchStep.Welcome,
     /** A picked folder whose grant was only temporary, named for the explanation. */
     val temporaryFolder: String? = null,
 )
 
 /**
- * Decides whether this install still needs the first-launch screen. A saved
- * install with managed or linked books is never shown as new; choosing a
- * folder, opening a book, importing a shared file or Skip marks it done.
+ * Decides whether this install still needs first launch, and walks a new one
+ * through its screens. A new install has a saved step and continues from it.
+ * Without one, an install with managed or linked books is never shown as new,
+ * and the welcome screen is the only one. Opening a book, importing a shared
+ * file or Skip ends it anywhere; choosing a folder moves on.
  */
 class FirstLaunchViewModel(
     private val core: VersoCore,
@@ -47,6 +52,11 @@ class FirstLaunchViewModel(
             _state.update { it.copy(show = false) }
             return
         }
+        // Books and folders may already be there by now, so a saved step goes first.
+        saved.firstLaunchStep?.let { step ->
+            _state.update { if (it.show != null) it else it.copy(show = true, step = step) }
+            return
+        }
         // A partial listing may still be empty although the install has books.
         val snapshot = core.library.librarySnapshot.filterNotNull().first { it.books.isNotEmpty() || !it.partial }
         val seen = snapshot.books.isNotEmpty() || core.linked.linkedFolders().isNotEmpty()
@@ -55,7 +65,15 @@ class FirstLaunchViewModel(
         _state.update { if (it.show != null) it else it.copy(show = !seen) }
     }
 
-    /** Skips the first-launch screen and keeps it skipped. */
+    /** Leaves a page for the one after it; the last one ends first launch. */
+    fun next() {
+        val current = _state.value
+        if (current.show != true) return
+        val step = FirstLaunchStep.entries.getOrNull(current.step.ordinal + 1)
+        viewModelScope.launch { if (step == null) complete() else goTo(step) }
+    }
+
+    /** Ends first launch and keeps it ended. */
     fun skip() {
         viewModelScope.launch { complete() }
     }
@@ -77,7 +95,7 @@ class FirstLaunchViewModel(
                 is FolderPick.Linked -> {
                     core.linked.saveLinkedFolder(pick.folder)
                     core.linked.scanLinkedFolders(listOf(pick.folder))
-                    complete()
+                    afterFolder()
                     onLinked()
                 }
                 is FolderPick.Temporary -> _state.update { it.copy(temporaryFolder = pick.name) }
@@ -88,7 +106,14 @@ class FirstLaunchViewModel(
 
     /** A folder arrived from a picker whose caller was gone (for example after a restart). */
     fun folderLinked() {
-        viewModelScope.launch { complete() }
+        viewModelScope.launch {
+            val saved = settings.load()
+            when (saved?.firstLaunchStep) {
+                null, FirstLaunchStep.Welcome -> afterFolder()
+                // Already past the folder.
+                else -> Unit
+            }
+        }
     }
 
     fun folderTemporary(name: String) {
@@ -99,14 +124,29 @@ class FirstLaunchViewModel(
         _state.update { it.copy(temporaryFolder = null) }
     }
 
+    /** A new install goes to the pages; any other is done. */
+    private suspend fun afterFolder() {
+        val saved = settings.load()
+        if (saved?.firstLaunchDone == false && saved.firstLaunchStep != null) {
+            goTo(FirstLaunchStep.Look)
+        } else {
+            complete()
+        }
+    }
+
+    private suspend fun goTo(step: FirstLaunchStep) {
+        _state.update { it.copy(show = true, step = step, temporaryFolder = null) }
+        settings.edit { it.copy(firstLaunchStep = step) }
+    }
+
     private suspend fun complete() {
-        markSeen()
         _state.update { it.copy(show = false, temporaryFolder = null) }
+        markSeen()
     }
 
     private suspend fun markSeen() {
         if (settings.load()?.firstLaunchDone != true) {
-            settings.edit { it.copy(firstLaunchDone = true) }
+            settings.edit { it.copy(firstLaunchDone = true, firstLaunchStep = null) }
         }
     }
 }

@@ -136,6 +136,16 @@ pub enum TapZone {
     SwipeOnly,
 }
 
+/// The first-launch screen a new install is on, in the order they're shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum FirstLaunchStep {
+    Welcome,
+    Look,
+    Reading,
+    Guide,
+}
+
 /// How the reader's screen turns while reading.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "snake_case")]
@@ -654,6 +664,9 @@ pub struct PhoneSettings {
     pub app_mode: AppearanceMode,
     pub language: String,
     pub first_launch_done: bool,
+    /// Where a new install stopped. None outside first launch, also on every
+    /// install that predates the steps, so those never see its pages.
+    pub first_launch_step: Option<FirstLaunchStep>,
     /// Show the weekly statistics card on Home. Hiding it keeps history and the goal.
     pub show_reading_stats: bool,
     /// Library group previews: a mosaic of covers or a stack.
@@ -937,6 +950,7 @@ pub(crate) struct SettingsFile {
     pub app_mode: AppearanceMode,
     pub language: String,
     pub first_launch_done: bool,
+    pub first_launch_step: Option<FirstLaunchStep>,
     pub show_reading_stats: bool,
     pub collection_previews: CollectionPreviews,
     pub stretch_covers: bool,
@@ -1018,6 +1032,7 @@ impl SettingsFile {
         settings.hide_notes = true;
         settings.volume_buttons = true;
         settings.stretch_covers = true;
+        settings.first_launch_step = Some(FirstLaunchStep::Welcome);
         settings
     }
 }
@@ -1036,6 +1051,7 @@ impl Default for SettingsFile {
             app_mode: AppearanceMode::default(),
             language: crate::strings::FOLLOW_PHONE.to_owned(),
             first_launch_done: false,
+            first_launch_step: None,
             show_reading_stats: true,
             collection_previews: CollectionPreviews::Mosaics,
             stretch_covers: false,
@@ -1136,6 +1152,7 @@ impl From<&SettingsFile> for PhoneSettings {
             app_mode: settings.app_mode,
             language: settings.language.clone(),
             first_launch_done: settings.first_launch_done,
+            first_launch_step: settings.first_launch_step,
             show_reading_stats: settings.show_reading_stats,
             collection_previews: settings.collection_previews,
             stretch_covers: settings.stretch_covers,
@@ -1179,6 +1196,7 @@ impl SettingsFile {
         self.app_mode = settings.app_mode;
         self.language = settings.language.clone();
         self.first_launch_done = settings.first_launch_done;
+        self.first_launch_step = settings.first_launch_step;
         self.show_reading_stats = settings.show_reading_stats;
         self.collection_previews = settings.collection_previews;
         self.stretch_covers = settings.stretch_covers;
@@ -1211,7 +1229,7 @@ const MAX_PAGE_CHARS: u32 = 5_000;
 const BRIGHTNESS: Steps = Steps::new(25, 100, 1);
 const MAX_BRIGHTNESS: u32 = BRIGHTNESS.max as u32;
 
-const KNOWN_KEYS: [&str; 36] = [
+const KNOWN_KEYS: [&str; 37] = [
     "typography",
     "page_layout",
     "brightness",
@@ -1223,6 +1241,7 @@ const KNOWN_KEYS: [&str; 36] = [
     "app_mode",
     "language",
     "first_launch_done",
+    "first_launch_step",
     "show_reading_stats",
     "collection_previews",
     "stretch_covers",
@@ -1300,6 +1319,9 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     "language" => serde_json::from_value(value.clone()).map(|v| settings.language = v).is_ok(),
                     "first_launch_done" => {
                         serde_json::from_value(value.clone()).map(|v| settings.first_launch_done = v).is_ok()
+                    }
+                    "first_launch_step" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.first_launch_step = v).is_ok()
                     }
                     "show_reading_stats" => {
                         serde_json::from_value(value.clone()).map(|v| settings.show_reading_stats = v).is_ok()

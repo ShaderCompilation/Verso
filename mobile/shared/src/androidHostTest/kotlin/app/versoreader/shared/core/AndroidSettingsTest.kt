@@ -85,6 +85,7 @@ class AndroidSettingsTest {
             appMode = pick(AppearanceMode.entries),
             language = "language $seed",
             firstLaunchDone = flag(),
+            firstLaunchStep = pick(FirstLaunchStep.entries),
             showReadingStats = flag(),
             collectionPreviews = pick(CollectionPreviews.entries),
             stretchCovers = flag(),

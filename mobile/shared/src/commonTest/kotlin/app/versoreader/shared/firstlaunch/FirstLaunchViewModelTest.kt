@@ -2,6 +2,7 @@ package app.versoreader.shared.firstlaunch
 
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BookItem
+import app.versoreader.shared.core.FirstLaunchStep
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.imports.FolderPick
@@ -49,6 +50,83 @@ class FirstLaunchViewModelTest {
         coverKey = null,
         available = true,
     )
+
+    private fun newInstall(step: FirstLaunchStep = FirstLaunchStep.Welcome) = FakeVersoCore().apply {
+        settings.phoneSettings = settings.phoneSettings.copy(firstLaunchStep = step)
+        library.librarySnapshot.value = LibrarySnapshot(revision = 0, partial = false, cached = false, books = emptyList())
+    }
+
+    @Test
+    fun aRestartContinuesFromTheSavedStepWithoutLookingAtBooks() = runTest(dispatcher) {
+        for (step in FirstLaunchStep.entries) {
+            // What the chosen folder left behind, still loading.
+            val core = newInstall(step).apply {
+                linked.savedFolders += LinkedFolder("content://books/tree/root", "books", "Books")
+                library.librarySnapshot.value = LibrarySnapshot(revision = 1, partial = true, cached = false, books = emptyList())
+            }
+            val viewModel = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
+            advanceUntilIdle()
+            assertEquals(true, viewModel.state.value.show, "$step")
+            assertEquals(step, viewModel.state.value.step)
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun aNewInstallGoesFromTheFolderThroughEveryPage() = runTest(dispatcher) {
+        val core = newInstall()
+        val folder = LinkedFolder("content://books/tree/root", "books", "Books")
+        val importer = FakeImporter().apply { folderPick = FolderPick.Linked(folder) }
+        val viewModel = FirstLaunchViewModel(core, importer, SettingsStore(core))
+        advanceUntilIdle()
+        viewModel.chooseFolder()
+        advanceUntilIdle()
+        for (step in FirstLaunchStep.entries.drop(1)) {
+            assertEquals(true, viewModel.state.value.show)
+            assertEquals(step, viewModel.state.value.step)
+            assertEquals(step, core.settings.phoneSettings.firstLaunchStep)
+            assertFalse(core.settings.phoneSettings.firstLaunchDone)
+            viewModel.next()
+            advanceUntilIdle()
+        }
+        assertEquals(false, viewModel.state.value.show)
+        assertEquals(true, core.settings.phoneSettings.firstLaunchDone)
+        assertNull(core.settings.phoneSettings.firstLaunchStep)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun skipOrABookFromAnotherAppEndsItOnAnyStep() = runTest(dispatcher) {
+        for (leave in listOf(FirstLaunchViewModel::skip, FirstLaunchViewModel::importStarted)) {
+            for (step in FirstLaunchStep.entries) {
+                val core = newInstall(step)
+                val viewModel = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
+                advanceUntilIdle()
+                leave(viewModel)
+                advanceUntilIdle()
+                assertEquals(false, viewModel.state.value.show, "$step")
+                assertEquals(true, core.settings.phoneSettings.firstLaunchDone)
+                assertNull(core.settings.phoneSettings.firstLaunchStep)
+                viewModel.viewModelScope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun aFolderPickedAcrossARestartGoesToTheNextPageOnce() = runTest(dispatcher) {
+        for ((saved, shown) in listOf(
+            FirstLaunchStep.Welcome to FirstLaunchStep.Look,
+            FirstLaunchStep.Reading to FirstLaunchStep.Reading,
+        )) {
+            val core = newInstall(saved)
+            val viewModel = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
+            viewModel.folderLinked()
+            advanceUntilIdle()
+            assertEquals(shown, viewModel.state.value.step)
+            assertEquals(shown, core.settings.phoneSettings.firstLaunchStep)
+            viewModel.viewModelScope.cancel()
+        }
+    }
 
     @Test
     fun freshInstallShowsWelcomeAndSkipIsKept() = runTest(dispatcher) {
