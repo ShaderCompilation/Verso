@@ -86,8 +86,8 @@ class VersoApplication : Application() {
             override fun onStart(owner: LifecycleOwner) {
                 val core = androidCore
                 // Returning to the app may find files changed or a folder's grant gone.
-                if (startedOnce && core != null && !core.linkedScan.value.running) {
-                    core.scanLinkedFolders(automatic = true)
+                if (startedOnce && core != null && !core.linked.linkedScan.value.running) {
+                    core.linked.scanLinkedFolders(automatic = true)
                 }
                 // The open book is checked first, then the others; a start does it by itself.
                 core?.reader?.value?.foreground(appReturned = startedOnce)

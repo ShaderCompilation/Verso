@@ -778,7 +778,7 @@ class SettingsViewModelTest {
     fun languageChangeLeavesBooksAndOtherSettingsUntouched() = runTest(dispatcher) {
         val core = FakeVersoCore().apply {
             locales = listOf(LocaleInfo("en", "English"), LocaleInfo("es", "Español"))
-            librarySnapshot.value = LibrarySnapshot(
+            library.librarySnapshot.value = LibrarySnapshot(
                 revision = 1, partial = false, cached = false,
                 books = listOf(
                     BookItem(
@@ -803,7 +803,7 @@ class SettingsViewModelTest {
         advanceUntilIdle()
         assertEquals("en", core.phoneSettings.language)
         assertEquals("en", settings.language.value.effective)
-        val snapshot = core.librarySnapshot.value
+        val snapshot = core.library.librarySnapshot.value
         assertEquals("Dune", snapshot?.books?.first()?.title, "book titles stay as they are")
         assertEquals("Frank Herbert", snapshot?.books?.first()?.authors)
         assertEquals(Theme.Sepia, core.phoneSettings.theme)

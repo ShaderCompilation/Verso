@@ -77,7 +77,7 @@ class DiscoveryViewModel(
     init {
         viewModelScope.launch { refreshFolders() }
         viewModelScope.launch {
-            core.linkedScan.collect { next ->
+            core.linked.linkedScan.collect { next ->
                 val wasRunning = _state.value.settings.scan.running
                 onScan(next)
                 edit { it.copy(settings = it.settings.copy(scan = next)) }
@@ -85,7 +85,7 @@ class DiscoveryViewModel(
             }
         }
         viewModelScope.launch {
-            core.librarySnapshot.collect { snapshot ->
+            core.library.librarySnapshot.collect { snapshot ->
                 val count: Int?
                 val linked: Int?
                 val managed: Int?
@@ -129,7 +129,7 @@ class DiscoveryViewModel(
             statusVisible = false
             hideReady()
             readyAnnounced = false
-            core.dismissedUnreadable.scanStarted(next.automatic)
+            core.linked.dismissedUnreadable.scanStarted(next.automatic)
             unreadableIsThisScan = false
             // An automatic scan doesn't read refused files again, so its result can't clear them.
             if (!next.automatic) unreadable = null
@@ -174,7 +174,7 @@ class DiscoveryViewModel(
     private fun onDone(status: ImportStatus.Done, scan: LinkedScan, first: Boolean) {
         if (status.failed > 0) {
             hideReady()
-            if (!core.dismissedUnreadable.covers(scan)) {
+            if (!core.linked.dismissedUnreadable.covers(scan)) {
                 unreadable = status
                 unreadableScan = scan
                 unreadableIsThisScan = true
@@ -214,13 +214,13 @@ class DiscoveryViewModel(
     fun dismissUnreadable() {
         if (unreadable == null) return
         unreadable = null
-        unreadableScan?.let(core.dismissedUnreadable::dismiss)
+        unreadableScan?.let(core.linked.dismissedUnreadable::dismiss)
         publishImportStatus()
     }
 
     private suspend fun refreshFolders() {
         val folders = try {
-            core.linkedFolders()
+            core.linked.linkedFolders()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
@@ -273,14 +273,14 @@ class DiscoveryViewModel(
                 }
                 viewModelScope.launch {
                     val saved = try {
-                        core.saveLinkedFolder(pick.folder)
+                        core.linked.saveLinkedFolder(pick.folder)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Throwable) {
                         false
                     }
                     if (saved) refreshFolders()
-                    core.scanLinkedFolders(listOf(pick.folder))
+                    core.linked.scanLinkedFolders(listOf(pick.folder))
                 }
             }
             is FolderPick.Temporary -> edit {
@@ -292,12 +292,12 @@ class DiscoveryViewModel(
 
     /** Scans every chosen folder again. */
     fun rescan() {
-        core.scanLinkedFolders()
+        core.linked.scanLinkedFolders()
     }
 
     /** Stops the running scan; books found so far stay. */
     fun stop() {
-        core.stopLinkedScan()
+        core.linked.stopLinkedScan()
     }
 
     fun askUnlink(folder: LinkedFolder) {
@@ -319,7 +319,7 @@ class DiscoveryViewModel(
             // Once confirmed, the unlink and its grant release must finish even if the view model goes.
             val saved = withContext(NonCancellable) {
                 val ok = try {
-                    core.unlinkLinkedFolder(folder.uri)
+                    core.linked.unlinkLinkedFolder(folder.uri)
                 } catch (_: Throwable) {
                     false
                 }

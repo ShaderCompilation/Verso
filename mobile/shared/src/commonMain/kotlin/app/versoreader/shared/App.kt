@@ -692,7 +692,7 @@ fun App(
                         // The notice belongs to Home or Library: it waits for one of them, then shows once.
                         snapshotFlow { readerState.visible to tab }
                             .first { (visible, front) -> !visible && (front == Tab.Home || front == Tab.Library) }
-                        val title = core.librarySnapshot.value?.books?.firstOrNull { it.id == undo.bookId }?.title
+                        val title = core.library.librarySnapshot.value?.books?.firstOrNull { it.id == undo.bookId }?.title
                         val message = if (title.isNullOrBlank()) {
                             currentStrings.t("finish-marked-finished-unknown")
                         } else {

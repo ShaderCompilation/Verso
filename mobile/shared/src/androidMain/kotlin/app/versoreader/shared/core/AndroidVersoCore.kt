@@ -1,7 +1,6 @@
 package app.versoreader.shared.core
 
 import android.content.res.AssetManager
-import android.os.ParcelFileDescriptor
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
@@ -14,11 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellableContinuation
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.thread
@@ -33,19 +28,10 @@ import uniffi.verso_mobile.AppearanceMode as RustAppearanceMode
 import uniffi.verso_mobile.AppearancePalette as RustAppearancePalette
 import uniffi.verso_mobile.BarItem as RustBarItem
 import uniffi.verso_mobile.BarSettings as RustBarSettings
-import uniffi.verso_mobile.BookDetails as RustBookDetails
 import uniffi.verso_mobile.BookFont as RustBookFont
-import uniffi.verso_mobile.BookFolder as RustBookFolder
-import uniffi.verso_mobile.BookItem as RustBookItem
-import uniffi.verso_mobile.BookLink as RustBookLink
-import uniffi.verso_mobile.BookStatus as RustBookStatus
 import uniffi.verso_mobile.BatteryReading as RustBatteryReading
-import uniffi.verso_mobile.CollectionAction as RustCollectionAction
-import uniffi.verso_mobile.CollectionChange as RustCollectionChange
-import uniffi.verso_mobile.CollectionError as RustCollectionError
 import uniffi.verso_mobile.CollectionPreviews as RustCollectionPreviews
 import uniffi.verso_mobile.DefinitionPosition as RustDefinitionPosition
-import uniffi.verso_mobile.CollectionSummary as RustCollectionSummary
 import uniffi.verso_mobile.Dictionary as RustDictionary
 import uniffi.verso_mobile.DictionaryManageError as RustDictionaryManageError
 import uniffi.verso_mobile.DictionarySet as RustDictionarySet
@@ -59,49 +45,19 @@ import uniffi.verso_mobile.PackVariant as RustPackVariant
 import uniffi.verso_mobile.PacksSnapshot as RustPacksSnapshot
 import uniffi.verso_mobile.SetDictionary as RustSetDictionary
 import uniffi.verso_mobile.DictionaryEvent as RustDictionaryEvent
-import uniffi.verso_mobile.HomeBook as RustHomeBook
-import uniffi.verso_mobile.HomeSnapshot as RustHomeSnapshot
-import uniffi.verso_mobile.ImportException
-import uniffi.verso_mobile.LibraryBrowse as RustLibraryBrowse
-import uniffi.verso_mobile.LibraryEvent as RustLibraryEvent
-import uniffi.verso_mobile.LibraryGroup as RustLibraryGroup
-import uniffi.verso_mobile.LibraryGroupCover as RustLibraryGroupCover
-import uniffi.verso_mobile.LibraryGroupSort as RustLibraryGroupSort
-import uniffi.verso_mobile.LibraryHandle
-import uniffi.verso_mobile.LibraryListing as RustLibraryListing
-import uniffi.verso_mobile.LibraryQuery as RustLibraryQuery
-import uniffi.verso_mobile.LibraryQuerySource as RustLibraryQuerySource
-import uniffi.verso_mobile.LibrarySnapshot as RustLibrarySnapshot
-import uniffi.verso_mobile.LibrarySort as RustLibrarySort
-import uniffi.verso_mobile.LibraryStatus as RustLibraryStatus
-import uniffi.verso_mobile.LibraryWorker as RustLibraryWorker
-import uniffi.verso_mobile.LinkFailure as RustLinkFailure
-import uniffi.verso_mobile.LinkedBookCheck as RustLinkedBookCheck
-import uniffi.verso_mobile.LinkedDocument as RustLinkedDocument
-import uniffi.verso_mobile.LinkedFileChange as RustLinkedFileChange
-import uniffi.verso_mobile.LinkedFileEdit as RustLinkedFileEdit
-import uniffi.verso_mobile.LinkedFileError as RustLinkedFileError
-import uniffi.verso_mobile.LinkedFileFailure as RustLinkedFileFailure
-import uniffi.verso_mobile.LinkedFileTarget as RustLinkedFileTarget
-import uniffi.verso_mobile.LinkedFolder as RustLinkedFolder
 import uniffi.verso_mobile.LanguageResolution as RustLanguageResolution
-import uniffi.verso_mobile.LinkedListing as RustLinkedListing
 import uniffi.verso_mobile.LocaleInfo as RustLocaleInfo
 import uniffi.verso_mobile.LookupBlock as RustLookupBlock
 import uniffi.verso_mobile.LookupBlockKind as RustLookupBlockKind
 import uniffi.verso_mobile.LookupDictionary as RustLookupDictionary
 import uniffi.verso_mobile.LookupEntry as RustLookupEntry
-import uniffi.verso_mobile.HighlightColor as RustHighlightColor
 import uniffi.verso_mobile.HighlightMark as RustHighlightMark
-import uniffi.verso_mobile.HighlightStyle as RustHighlightStyle
 import uniffi.verso_mobile.LookupError as RustLookupError
 import uniffi.verso_mobile.LookupMatch as RustLookupMatch
 import uniffi.verso_mobile.LookupResult as RustLookupResult
 import uniffi.verso_mobile.LookupSpan as RustLookupSpan
 import uniffi.verso_mobile.LookupState as RustLookupState
 import uniffi.verso_mobile.MobileException
-import uniffi.verso_mobile.NextBook as RustNextBook
-import uniffi.verso_mobile.NextBookKind as RustNextBookKind
 import uniffi.verso_mobile.NoteEntry as RustNoteEntry
 import uniffi.verso_mobile.Notes as RustNotes
 import uniffi.verso_mobile.NotesBook as RustNotesBook
@@ -126,7 +82,6 @@ import uniffi.verso_mobile.PhoneSettings as RustPhoneSettings
 import uniffi.verso_mobile.ProgressLineMode as RustProgressLineMode
 import uniffi.verso_mobile.ProgressScope as RustProgressScope
 import uniffi.verso_mobile.Rotation as RustRotation
-import uniffi.verso_mobile.SizeLimit as RustSizeLimit
 import uniffi.verso_mobile.Stats as RustStats
 import uniffi.verso_mobile.StatsBar as RustStatsBar
 import uniffi.verso_mobile.StatsBook as RustStatsBook
@@ -169,9 +124,6 @@ import uniffi.verso_mobile.textSettingsLimits as rustTextSettingsLimits
 
 private const val FONTS_WAIT_MS = 10_000L
 
-private fun collectionUnavailable(reason: String): CollectionResult.Failed =
-    CollectionResult.Failed(CollectionError.Failed(reason))
-
 /**
  * [VersoCore] over the UniFFI objects. The App and Library are opened on the
  * bridge dispatcher, never on the main thread; Rust's waker posts to the same
@@ -190,10 +142,6 @@ class AndroidVersoCore(
     /** Android's `isLowRamDevice`. */
     private val lowRam: Boolean = false,
 ) : VersoCore {
-    private val snapshot = MutableStateFlow<LibrarySnapshot?>(null)
-    private val status = MutableStateFlow<LibraryStatus?>(null)
-    private val home = MutableStateFlow<HomeSnapshot?>(null)
-    private val events = MutableSharedFlow<LibraryEvent>(extraBufferCapacity = 64)
     private val stringsFlow = MutableStateFlow<Strings?>(null)
     private val openErrorFlow = MutableStateFlow<String?>(null)
     private val fontsReady = MutableStateFlow<List<BookFont>>(emptyList())
@@ -204,14 +152,8 @@ class AndroidVersoCore(
 
     override val strings: StateFlow<Strings?> = stringsFlow.asStateFlow()
     override val openError: StateFlow<String?> = openErrorFlow.asStateFlow()
-    override val librarySnapshot: StateFlow<LibrarySnapshot?> = snapshot.asStateFlow()
-    override val libraryStatus: StateFlow<LibraryStatus?> = status.asStateFlow()
-    override val homeSnapshot: StateFlow<HomeSnapshot?> = home.asStateFlow()
-    override val libraryEvents: SharedFlow<LibraryEvent> = events.asSharedFlow()
 
     private var app: App? = null
-    @Volatile
-    private var library: LibraryHandle? = null
 
     /** The features' objects and their waiting requests; on the dispatcher. */
     private val dictionary: BridgeObject<RustDictionary> =
@@ -247,87 +189,6 @@ class AndroidVersoCore(
     private val retiredStrings = mutableListOf<RustStrings>()
     override val reader: StateFlow<ReaderSession?> = activeReader.asStateFlow()
     private val closed = AtomicBoolean(false)
-    private val pendingListings =
-        mutableMapOf<LibraryQuerySource, MutableMap<Long, CancellableContinuation<LibraryListing?>>>()
-    private val pendingDetails = mutableMapOf<Long, CancellableContinuation<BookDetails?>>()
-    private val pendingScopeBooks = mutableMapOf<Long, CancellableContinuation<List<BookItem>?>>()
-    private val pendingNextBooks = mutableMapOf<Long, CancellableContinuation<NextBook?>>()
-    private val pendingCovers = mutableMapOf<Long, CancellableContinuation<ByteArray?>>()
-    private val pendingImports = mutableMapOf<Long, CancellableContinuation<ImportResult>>()
-    private val editReplies = LinkReplies(LinkedFileResult(0, null, LinkedFileError.Failed("worker stopped")))
-    private val pendingUnlinks = mutableMapOf<Long, CancellableContinuation<Boolean>>()
-    private val pendingLinkedBooks = mutableMapOf<Long, CancellableContinuation<BookItem?>>()
-    private val pendingLinkedChecks = mutableMapOf<Long, CancellableContinuation<LinkedBookCheck>>()
-    private val pendingFolderSaves = mutableMapOf<Long, CancellableContinuation<Boolean>>()
-    private val pendingCollections =
-        mutableMapOf<Long, CancellableContinuation<CollectionResult<List<CollectionSummary>>>>()
-    private val pendingCollectionsHolding =
-        mutableMapOf<Long, CancellableContinuation<CollectionResult<List<String>>>>()
-
-    private val linkReplies = LinkReplies<LinkedReply>(LinkedReply.Failed(ImportError.WorkerGone))
-
-    /** Held while a listing is handed over, so that the library isn't closed under it. */
-    private val linkLock = Any()
-    private var deferringSnapshot = false
-
-    private val linkedLibrary = object : LinkedLibrary {
-        override suspend fun beginScan() {
-            onDispatcher { library?.beginLinkedScan() }
-        }
-
-        override suspend fun folders(): List<LinkedFolder> = onDispatcher {
-            try {
-                library?.linkedFolders()?.map { it.toModel() }
-            } catch (e: MobileException) {
-                VersoLog.w("VersoCore", "linked_folders failed: $e")
-                null
-            }
-        }.orEmpty()
-
-        override suspend fun reconcile(listings: List<LinkedListing>, retry: Boolean): LinkedReply {
-            // Lowering a full listing (the complete one has every document) would hold up the
-            // bridge dispatcher for hundreds of ms. This call only queues the job on the
-            // thread-safe Library; the reply is still received and resumed on the dispatcher.
-            val records = listings.map { it.toRust() }
-            return suspendCancellableCoroutine { continuation ->
-                val request = synchronized(linkLock) {
-                    linkReplies.send({
-                        try {
-                            if (closed.get()) null else library?.reconcileLinks(records, retry)?.toLong()
-                        } catch (e: MobileException) {
-                            VersoLog.e("VersoCore", "reconcile_links failed: $e")
-                            null
-                        }
-                    }) { if (continuation.isActive) continuation.resume(it) }
-                }
-                if (request != null) continuation.invokeOnCancellation { linkReplies.forget(request) }
-            }
-        }
-
-        override fun stopReading() {
-            dispatcher.post {
-                try {
-                    library?.stopLinking()
-                } catch (e: MobileException) {
-                    VersoLog.w("VersoCore", "stop_linking failed: $e")
-                }
-            }
-        }
-    }
-
-    /** It lives as long as the core, so no activity starts, ends or repeats a scan. */
-    private val scanner = bookSource?.let {
-        LinkedScanner(
-            tree = AndroidLinkedTree(it.resolver),
-            library = linkedLibrary,
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1)),
-        )
-    }
-    override val linkedScan: StateFlow<LinkedScan> = scanner?.state ?: MutableStateFlow(LinkedScan())
-    override val dismissedUnreadable = DismissedUnreadable()
-
-    /** Whether the app's own scan was started, or there was nothing to scan. */
-    private var scannedAtStart = false
 
     private val waker = object : Waker {
         override fun wake() {
@@ -336,9 +197,11 @@ class AndroidVersoCore(
     }
 
     private val dispatcher = BridgeDispatcher(::drain)
-    private val bookEdits =
-        AndroidBookActions(dispatcher, { library }) { publish(LibraryEvent.BooksEdited) }
-    override val bookActions: BookActions get() = bookEdits
+    private val books =
+        AndroidLibrary(dispatcher, bookSource?.let { AndroidLinkedTree(it.resolver) }) { activeReader.value != null }
+    override val library: Library get() = books
+    override val linked: LinkedFolders get() = books.linkedFolders
+    override val bookActions: BookActions get() = books.bookActions
     private val lookupsOnline = AndroidOnline(dispatcher) { app }
     override val online: OnlineLookups get() = lookupsOnline
     private val progressSync = AndroidProgressSync(dispatcher) { app }
@@ -346,472 +209,6 @@ class AndroidVersoCore(
 
     init {
         dispatcher.post { open() }
-    }
-
-    override fun rescan() {
-        dispatcher.post {
-            try {
-                library?.rescan()
-            } catch (e: MobileException) {
-                VersoLog.e("VersoCore", "rescan failed: $e")
-            }
-        }
-    }
-
-    override suspend fun linkedFolders(): List<LinkedFolder> = linkedLibrary.folders()
-
-    override suspend fun saveLinkedFolder(folder: LinkedFolder): Boolean =
-        suspendCancellableCoroutine { continuation ->
-            val posted = dispatcher.post {
-                if (!continuation.isActive) return@post
-                val request = try {
-                    library?.addLinkedFolder(RustLinkedFolder(folder.uri, folder.authority, folder.label))?.toLong()
-                } catch (e: MobileException) {
-                    VersoLog.w("VersoCore", "add_linked_folder failed: $e")
-                    null
-                }
-                if (request == null) {
-                    if (continuation.isActive) continuation.resume(false)
-                } else {
-                    pendingFolderSaves[request] = continuation
-                    continuation.invokeOnCancellation {
-                        dispatcher.post { if (pendingFolderSaves[request] === continuation) pendingFolderSaves.remove(request) }
-                    }
-                }
-            }
-            if (!posted && continuation.isActive) continuation.resume(false)
-        }
-
-    override suspend fun linkedBook(authority: String, documentId: String): BookItem? =
-        suspendCancellableCoroutine { continuation ->
-            val posted = dispatcher.post {
-                if (!continuation.isActive) return@post
-                val request = try {
-                    library?.linkedBookFor(authority, documentId)?.toLong()
-                } catch (e: MobileException) {
-                    VersoLog.w("VersoCore", "linked_book_for failed: $e")
-                    null
-                }
-                if (request == null) {
-                    if (continuation.isActive) continuation.resume(null)
-                } else {
-                    pendingLinkedBooks[request] = continuation
-                    continuation.invokeOnCancellation {
-                        dispatcher.post { if (pendingLinkedBooks[request] === continuation) pendingLinkedBooks.remove(request) }
-                    }
-                }
-            }
-            if (!posted && continuation.isActive) continuation.resume(null)
-        }
-
-    override suspend fun checkLinkedBook(bookId: String): LinkedBookCheck =
-        suspendCancellableCoroutine { continuation ->
-            val posted = dispatcher.post {
-                if (!continuation.isActive) return@post
-                val request = try {
-                    library?.checkLinkedBook(bookId)?.toLong()
-                } catch (e: MobileException) {
-                    VersoLog.w("VersoCore", "check_linked_book failed: $e")
-                    null
-                }
-                if (request == null) {
-                    if (continuation.isActive) continuation.resume(LinkedBookCheck.Open)
-                } else {
-                    pendingLinkedChecks[request] = continuation
-                    continuation.invokeOnCancellation {
-                        dispatcher.post { if (pendingLinkedChecks[request] === continuation) pendingLinkedChecks.remove(request) }
-                    }
-                }
-            }
-            if (!posted && continuation.isActive) continuation.resume(LinkedBookCheck.Open)
-        }
-
-    override suspend fun rescanLinkedFolders(folders: List<LinkedFolder>) {
-        scanner?.scanAndWait(folders.ifEmpty { null })
-    }
-
-    override fun scanLinkedFolders(folders: List<LinkedFolder>?, retry: Boolean, automatic: Boolean) {
-        scanner?.scan(folders, retry, automatic)
-    }
-
-    override fun stopLinkedScan() {
-        scanner?.stop()
-    }
-
-    override suspend fun unlinkLinkedFolder(uri: String): Boolean {
-        val scanner = scanner ?: return unlinkOnDispatcher(uri)
-        // Stop handing over batches before removing the folder on the import thread; a running
-        // scan resumes afterwards.
-        return scanner.stopForEdit {
-            val ok = unlinkOnDispatcher(uri)
-            if (ok) scanner.forget(uri)
-            ok
-        }
-    }
-
-    private suspend fun unlinkOnDispatcher(uri: String): Boolean = suspendCancellableCoroutine { continuation ->
-        val posted = dispatcher.post {
-            if (!continuation.isActive) return@post
-            val request = try {
-                library?.unlinkFolder(uri)?.toLong()
-            } catch (e: MobileException) {
-                VersoLog.e("VersoCore", "unlink_folder failed: $e")
-                null
-            }
-            if (request == null) {
-                if (continuation.isActive) continuation.resume(false)
-            } else {
-                pendingUnlinks[request] = continuation
-                continuation.invokeOnCancellation { dispatcher.post { pendingUnlinks.remove(request) } }
-            }
-        }
-        if (!posted && continuation.isActive) continuation.resume(false)
-    }
-
-    private suspend fun editOriginal(action: () -> Long?): LinkedFileResult? {
-        val scanner = scanner ?: return fileReply(action = action)
-        val finished = CompletableDeferred<Unit>()
-        var submitted = false
-        return try {
-            scanner.stopForEdit(finished) {
-                submitted = true
-                fileReply(finished, action)
-            }
-        } finally {
-            // Cancellation while waiting for the scanner never reached fileReply.
-            if (!submitted) finished.complete(Unit)
-        }
-    }
-
-    private suspend fun fileReply(
-        finished: CompletableDeferred<Unit>? = null,
-        action: () -> Long?,
-    ): LinkedFileResult? = suspendCancellableCoroutine { continuation ->
-        // A throw would leave the caller and the held scans waiting for ever.
-        fun request(): Long? = try {
-            action()
-        } catch (t: Throwable) {
-            VersoLog.e("VersoCore", "file operation failed to start: $t")
-            null
-        }
-
-        // Once queued, the worker owns the scan hold even if the caller leaves.
-        fun complete(result: LinkedFileResult?) {
-            finished?.complete(Unit)
-            if (continuation.isActive) continuation.resume(result)
-        }
-        val posted = dispatcher.post {
-            if (continuation.isActive) editReplies.send(::request, ::complete) else complete(null)
-        }
-        if (!posted) complete(null)
-    }
-
-    override suspend fun createLinkedFolder(parent: String, name: String): LinkedFileResult? = editOriginal {
-        try {
-            library?.createLinkedFolder(parent, name)?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "create_linked_folder failed: $e")
-            null
-        }
-    }
-
-    override suspend fun renameLinkedFolder(folder: String, name: String): LinkedFileResult? = editOriginal {
-        try {
-            library?.renameLinkedFolder(folder, name)?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "rename_linked_folder failed: $e")
-            null
-        }
-    }
-
-    override suspend fun moveLinkedItems(items: List<LinkedFileTarget>, destination: String): LinkedFileResult? = editOriginal {
-        try {
-            library?.moveLinkedItems(items.map { it.toRust() }, destination)?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "move_linked_items failed: $e")
-            null
-        }
-    }
-
-    override suspend fun previewLinkedDelete(items: List<LinkedFileTarget>): LinkedFileResult? = fileReply {
-        try {
-            library?.previewLinkedDelete(items.map { it.toRust() })?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "preview_linked_delete failed: $e")
-            null
-        }
-    }
-
-    override suspend fun confirmLinkedDelete(confirmation: Long): LinkedFileResult? = editOriginal {
-        try {
-            library?.confirmLinkedDelete(confirmation.toULong())?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "confirm_linked_delete failed: $e")
-            null
-        }
-    }
-
-    override suspend fun undoLinkedFileAction(actionRequestId: Long): LinkedFileResult? = editOriginal {
-        try {
-            library?.undoLinkedFileAction(actionRequestId.coerceAtLeast(0L).toULong())?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "undo_linked_file_action failed: $e")
-            null
-        }
-    }
-
-    override suspend fun requestCover(key: String, small: Boolean): ByteArray? =
-        suspendCancellableCoroutine { continuation ->
-            val requestId = java.util.concurrent.atomic.AtomicLong(0L)
-            continuation.invokeOnCancellation {
-                val id = requestId.get()
-                if (id != 0L) {
-                    dispatcher.post {
-                        pendingCovers.remove(id)
-                        cancelCover(id)
-                    }
-                }
-            }
-            val posted = dispatcher.post {
-                if (!continuation.isActive) return@post
-                val request = try {
-                    library?.requestCover(key, small)?.toLong()
-                } catch (e: MobileException) {
-                    VersoLog.e("VersoCore", "request_cover failed: $e")
-                    null
-                }
-                if (request == null) {
-                    if (continuation.isActive) continuation.resume(null)
-                } else {
-                    requestId.set(request)
-                    pendingCovers[request] = continuation
-                    if (!continuation.isActive) {
-                        pendingCovers.remove(request)
-                        cancelCover(request)
-                    }
-                }
-            }
-            if (!posted && continuation.isActive) continuation.resume(null)
-        }
-
-    private fun cancelCover(requestId: Long) {
-        try {
-            library?.cancelCover(requestId.toULong())
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "cancel_cover failed: $e")
-        }
-    }
-
-    override suspend fun libraryListing(query: LibraryQuery, source: LibraryQuerySource): LibraryListing? =
-        suspendCancellableCoroutine { continuation ->
-            val posted = dispatcher.post {
-                val pending = pendingListings.getOrPut(source) { mutableMapOf() }
-                pending.values.forEach { if (it.isActive) it.resume(null) }
-                pending.clear()
-                if (!continuation.isActive) return@post
-                val request = try {
-                    library?.requestListing(query.toRust(), source.toRust())?.toLong()
-                } catch (e: MobileException) {
-                    VersoLog.e("VersoCore", "request_listing failed: $e")
-                    null
-                }
-                if (request == null) {
-                    if (continuation.isActive) continuation.resume(null)
-                } else {
-                    pending[request] = continuation
-                }
-            }
-            if (!posted && continuation.isActive) continuation.resume(null)
-        }
-
-    private fun resumeAllListings() {
-        pendingListings.values.forEach { pending ->
-            pending.values.forEach { if (it.isActive) it.resume(null) }
-        }
-        pendingListings.clear()
-    }
-
-    private fun takePendingListing(requestId: Long): CancellableContinuation<LibraryListing?>? {
-        for (pending in pendingListings.values) {
-            pending.remove(requestId)?.let { return it }
-        }
-        return null
-    }
-
-    override suspend fun scopeBooks(query: LibraryQuery): List<BookItem>? =
-        suspendCancellableCoroutine { continuation ->
-            val posted = dispatcher.post {
-                if (!continuation.isActive) return@post
-                val request = try {
-                    library?.requestScopeBooks(query.toRust())?.toLong()
-                } catch (e: MobileException) {
-                    VersoLog.e("VersoCore", "request_scope_books failed: $e")
-                    null
-                }
-                if (request == null) {
-                    if (continuation.isActive) continuation.resume(null)
-                } else {
-                    pendingScopeBooks[request] = continuation
-                    continuation.invokeOnCancellation {
-                        dispatcher.post { pendingScopeBooks.remove(request) }
-                    }
-                }
-            }
-            if (!posted && continuation.isActive) continuation.resume(null)
-        }
-
-    override suspend fun bookDetails(id: String): BookDetails? =
-        suspendCancellableCoroutine { continuation ->
-            val posted = dispatcher.post {
-                pendingDetails.values.forEach { if (it.isActive) it.resume(null) }
-                pendingDetails.clear()
-                if (!continuation.isActive) return@post
-                val request = try {
-                    library?.requestDetails(id)?.toLong()
-                } catch (e: MobileException) {
-                    VersoLog.e("VersoCore", "request_details failed: $e")
-                    null
-                }
-                if (request == null) {
-                    if (continuation.isActive) continuation.resume(null)
-                } else {
-                    pendingDetails[request] = continuation
-                }
-            }
-            if (!posted && continuation.isActive) continuation.resume(null)
-        }
-
-    override suspend fun nextBook(bookId: String): NextBook? =
-        suspendCancellableCoroutine { continuation ->
-            val posted = dispatcher.post {
-                pendingNextBooks.values.forEach { if (it.isActive) it.resume(null) }
-                pendingNextBooks.clear()
-                if (!continuation.isActive) return@post
-                val request = try {
-                    library?.requestNextBook(bookId)?.toLong()
-                } catch (e: MobileException) {
-                    VersoLog.e("VersoCore", "request_next_book failed: $e")
-                    null
-                }
-                if (request == null) {
-                    if (continuation.isActive) continuation.resume(null)
-                } else {
-                    pendingNextBooks[request] = continuation
-                }
-            }
-            if (!posted && continuation.isActive) continuation.resume(null)
-        }
-
-    override suspend fun deleteBooks(ids: List<String>): Long? = onDispatcher {
-        try {
-            library?.delete(ids)?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "delete failed: $e")
-            null
-        }
-    }
-
-    override suspend fun collections(): CollectionResult<List<CollectionSummary>> =
-        suspendCancellableCoroutine { continuation ->
-            val posted = dispatcher.post {
-                if (!continuation.isActive) return@post
-                val request = try {
-                    library?.requestCollections()?.toLong()
-                } catch (e: MobileException) {
-                    VersoLog.e("VersoCore", "request_collections failed: $e")
-                    null
-                }
-                if (request == null) {
-                    if (continuation.isActive) continuation.resume(collectionUnavailable("the library is not available"))
-                } else {
-                    pendingCollections[request] = continuation
-                    continuation.invokeOnCancellation { dispatcher.post { pendingCollections.remove(request) } }
-                }
-            }
-            if (!posted && continuation.isActive) continuation.resume(collectionUnavailable("the library is not available"))
-        }
-
-    override suspend fun collectionsHolding(bookIds: List<String>): CollectionResult<List<String>> =
-        suspendCancellableCoroutine { continuation ->
-            val posted = dispatcher.post {
-                if (!continuation.isActive) return@post
-                val request = try {
-                    library?.requestCollectionsHolding(bookIds)?.toLong()
-                } catch (e: MobileException) {
-                    VersoLog.e("VersoCore", "request_collections_holding failed: $e")
-                    null
-                }
-                if (request == null) {
-                    if (continuation.isActive) continuation.resume(collectionUnavailable("the library is not available"))
-                } else {
-                    pendingCollectionsHolding[request] = continuation
-                    continuation.invokeOnCancellation { dispatcher.post { pendingCollectionsHolding.remove(request) } }
-                }
-            }
-            if (!posted && continuation.isActive) continuation.resume(collectionUnavailable("the library is not available"))
-        }
-
-    override suspend fun createCollection(name: String, bookIds: List<String>): Long? = onDispatcher {
-        try {
-            library?.createCollection(name, bookIds)?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "create_collection failed: $e")
-            null
-        }
-    }
-
-    override suspend fun renameCollection(id: String, name: String): Long? = onDispatcher {
-        try {
-            library?.renameCollection(id, name)?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "rename_collection failed: $e")
-            null
-        }
-    }
-
-    override suspend fun deleteCollection(id: String): Long? = onDispatcher {
-        try {
-            library?.deleteCollection(id)?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "delete_collection failed: $e")
-            null
-        }
-    }
-
-    override suspend fun addToCollection(id: String, bookIds: List<String>): Long? = onDispatcher {
-        try {
-            library?.addToCollection(id, bookIds)?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "add_to_collection failed: $e")
-            null
-        }
-    }
-
-    override suspend fun removeFromCollection(id: String, bookIds: List<String>): Long? = onDispatcher {
-        try {
-            library?.removeFromCollection(id, bookIds)?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "remove_from_collection failed: $e")
-            null
-        }
-    }
-
-    override suspend fun moveToCollection(fromId: String, toId: String, bookIds: List<String>): Long? = onDispatcher {
-        try {
-            library?.moveToCollection(fromId, toId, bookIds)?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "move_to_collection failed: $e")
-            null
-        }
-    }
-
-    override suspend fun undoCollectionAction(actionRequestId: Long): Long? = onDispatcher {
-        try {
-            library?.undoCollectionAction(actionRequestId.coerceAtLeast(0L).toULong())?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "undo_collection_action failed: $e")
-            null
-        }
     }
 
     override suspend fun settings(): PhoneSettings? = onDispatcher {
@@ -930,41 +327,6 @@ class AndroidVersoCore(
             fontsReady.first { it.isNotEmpty() || closed.get() }
         }.orEmpty()
     }
-
-    override suspend fun importBook(fd: Int, displayName: String, mimeType: String?): ImportResult =
-        suspendCancellableCoroutine { continuation ->
-            val posted = dispatcher.post {
-                if (!continuation.isActive) {
-                    closeFd(fd)
-                    return@post
-                }
-                val handle = library
-                if (handle == null) {
-                    closeFd(fd)
-                    if (continuation.isActive) continuation.resume(ImportResult.Failed(ImportError.WorkerGone))
-                    return@post
-                }
-                val request = try {
-                    handle.`import`(fd, displayName, mimeType).toLong()
-                } catch (e: MobileException) {
-                    // Rust takes ownership of the descriptor before it can fail.
-                    VersoLog.e("VersoCore", "import failed: $e")
-                    null
-                }
-                if (request == null) {
-                    if (continuation.isActive) continuation.resume(ImportResult.Failed(ImportError.WorkerGone))
-                } else {
-                    pendingImports[request] = continuation
-                    continuation.invokeOnCancellation {
-                        dispatcher.post { if (pendingImports[request] === continuation) pendingImports.remove(request) }
-                    }
-                }
-            }
-            if (!posted) {
-                closeFd(fd)
-                if (continuation.isActive) continuation.resume(ImportResult.Failed(ImportError.WorkerGone))
-            }
-        }
 
     override suspend fun lookupWord(text: String, selected: Boolean): Long? = onDispatcher {
         try {
@@ -1399,7 +761,7 @@ class AndroidVersoCore(
                 VersoLog.w("VersoCore", "dictionary start failed: $e")
             }
             val session = AndroidReaderSession(bookId, app.openReader(bookId, screen.toRust(), appDark), dispatcher, {
-                scanAgain(bookId)
+                books.linkedFolders.scanAgain(bookId)
             }) { ended ->
                 if (activeReader.value === ended) activeReader.value = null
                 // Frees Hunspell and the lookup's memory; the next lookup loads them again.
@@ -1408,7 +770,7 @@ class AndroidVersoCore(
                 } catch (e: MobileException) {
                     VersoLog.w("VersoCore", "reader_closed failed: $e")
                 }
-                if (deferringSnapshot) dispatcher.post { drainLibrary() }
+                if (books.deferringSnapshot) dispatcher.post { books.drain() }
             }
             activeReader.value = session
             OpenReaderResult.Opened(session)
@@ -1423,77 +785,22 @@ class AndroidVersoCore(
         }
     }
 
-    /** Lists the folders of a book whose file changed; until then it stays refused. */
-    private fun scanAgain(bookId: String) {
-        val folders = try {
-            library?.linkedFoldersOf(bookId)?.map { it.toModel() }
-        } catch (e: MobileException) {
-            VersoLog.w("VersoCore", "linked_folders_of failed: $e")
-            null
-        }
-        // Any of them may have it when its own isn't known.
-        scanner?.scan(folders?.takeIf { it.isNotEmpty() }, retry = false, automatic = true)
-    }
-
-    /** Called for every wake: the folders are known once the import thread has read them. */
-    private fun scanAtStart() {
-        val library = library
-        if (scannedAtStart || library == null) return
-        val folders = try {
-            library.linkedFolders()
-        } catch (_: MobileException.NotReady) {
-            return
-        } catch (e: MobileException) {
-            VersoLog.w("VersoCore", "linked folders can't be read: $e")
-            emptyList()
-        }
-        scannedAtStart = true
-        if (folders.isNotEmpty()) scanner?.scan(null, retry = false, automatic = true)
-    }
-
-    private fun closeFd(fd: Int) {
-        if (fd < 0) return
-        try {
-            ParcelFileDescriptor.adoptFd(fd).close()
-        } catch (e: Exception) {
-            VersoLog.w("VersoCore", "closing import descriptor $fd failed: $e")
-        }
-    }
-
-    private suspend fun <T> onDispatcher(block: () -> T): T? = suspendCancellableCoroutine { continuation ->
-        val posted = dispatcher.post {
-            if (continuation.isActive) {
-                // A caller left waiting would hang its screen.
-                val result = try {
-                    block()
-                } catch (t: Throwable) {
-                    VersoLog.e("VersoCore", "bridge call failed: $t")
-                    null
-                }
-                continuation.resume(result)
-            }
-        }
-        if (!posted && continuation.isActive) continuation.resume(null)
-    }
+    private suspend fun <T> onDispatcher(block: () -> T): T? = dispatcher.call(block)
 
     /** Closes the Rust objects on the dispatcher and stops the dispatcher. */
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         val done = CountDownLatch(1)
-        scanner?.close()
+        books.linkedFolders.stop()
         network?.stop()
         val posted = dispatcher.post {
-            settleLibraryJobs("the library is closed")
-            settleImports()
+            books.settle()
             failDeepLKeys()
             try {
                 // Saves the open book, if any.
                 activeReader.value?.end(saved = true)
                 activeReader.value = null
-                synchronized(linkLock) {
-                    library?.close()
-                    library = null
-                }
+                books.close()
                 dictionary.close()
                 stats.close()
                 notes.close()
@@ -1509,7 +816,6 @@ class AndroidVersoCore(
                 currentLanguageCode = null
                 stringsFlow.value = null
                 packsFlow.value = null
-                home.value = null
             } finally {
                 done.countDown()
             }
@@ -1562,7 +868,7 @@ class AndroidVersoCore(
             rustStrings = strings
             currentLanguageCode = strings.code()
             stringsFlow.value = RustStringsAdapter(strings)
-            library = app.library()
+            books.open(app.library())
             network?.let { monitor ->
                 app.setNetworkLink(monitor.current())
                 monitor.start { link -> dispatcher.post { this.app?.setNetworkLink(link) } }
@@ -1579,7 +885,7 @@ class AndroidVersoCore(
 
     private fun closeOpenObjects() {
         try {
-            library?.close()
+            books.close()
         } catch (_: Exception) {
         }
         dictionary.close()
@@ -1596,7 +902,6 @@ class AndroidVersoCore(
             rustStrings?.close()
         } catch (_: Exception) {
         }
-        library = null
         app = null
         rustStrings = null
         currentLanguageCode = null
@@ -1622,8 +927,8 @@ class AndroidVersoCore(
             VersoLog.e("VersoCore", "font drain failed: $t")
         }
         try {
-            drainLibrary()
-            scanAtStart()
+            books.drain()
+            books.linkedFolders.scanAtStart()
         } catch (t: Throwable) {
             VersoLog.e("VersoCore", "library drain failed: $t")
         }
@@ -1632,9 +937,9 @@ class AndroidVersoCore(
         } catch (t: Throwable) {
             VersoLog.e("VersoCore", "reader drain failed: $t")
         }
-        if (activeReader.value == null && deferringSnapshot) {
+        if (activeReader.value == null && books.deferringSnapshot) {
             try {
-                drainLibrary()
+                books.drain()
             } catch (t: Throwable) {
                 VersoLog.e("VersoCore", "deferred snapshot drain failed: $t")
             }
@@ -1798,160 +1103,6 @@ class AndroidVersoCore(
         )
     }
 
-    private fun drainLibrary() {
-        val library = library ?: return
-        val defer = activeReader.value != null
-        deferringSnapshot = defer
-        try {
-            (if (defer) library.drainWhileReading() else library.drain()).forEach(::deliver)
-        } catch (t: Throwable) {
-            VersoLog.e("VersoCore", "library drain failed: $t")
-            // The answers taken with the failure are lost, whichever worker gave them.
-            LibraryWorker.entries.forEach { publish(LibraryEvent.WorkerGone(it)) }
-        }
-    }
-
-    private fun deliver(event: RustLibraryEvent) {
-        when (event) {
-            is RustLibraryEvent.Cover -> {
-                pendingCovers.remove(event.requestId.toLong())?.let { if (it.isActive) it.resume(event.png) }
-            }
-            // The snapshot carries the resulting books.
-            is RustLibraryEvent.Linked -> linkReplies.answer(
-                event.requestId.toLong(),
-                LinkedReply.Saved(
-                    event.failures.map { it.toModel() },
-                    event.waiting.toInt(),
-                    event.found.toInt(),
-                    event.unread.toLong(),
-                ),
-            )
-            is RustLibraryEvent.LinkedBook -> pendingLinkedBooks.remove(event.requestId.toLong())?.let {
-                if (it.isActive) it.resume(event.book?.toModel())
-            }
-            is RustLibraryEvent.LinkedCheck -> pendingLinkedChecks.remove(event.requestId.toLong())?.let {
-                if (it.isActive) it.resume(event.check.toModel())
-            }
-            is RustLibraryEvent.LinkedFolderSaved -> pendingFolderSaves.remove(event.requestId.toLong())?.let {
-                if (it.isActive) it.resume(event.error == null)
-            }
-            is RustLibraryEvent.LinkedFileEdited -> {
-                val id = event.requestId.toLong()
-                editReplies.answer(id, LinkedFileResult(id, event.change?.toModel(), event.error?.toModel()))
-            }
-            is RustLibraryEvent.Unlinked -> pendingUnlinks.remove(event.requestId.toLong())?.let {
-                if (it.isActive) it.resume(event.error == null)
-            }
-            RustLibraryEvent.LinkedRescan -> scanner?.scan(null, retry = true, automatic = true)
-            is RustLibraryEvent.LinkedRead ->
-                scanner?.onRead(event.remaining.toLong(), event.failures.map { it.toModel() }, event.error?.toModel())
-            is RustLibraryEvent.Imported -> {
-                pendingImports.remove(event.requestId.toLong())?.let {
-                    if (it.isActive) it.resume(ImportResult.Imported(event.book.toModel()))
-                }
-            }
-            is RustLibraryEvent.ImportFailed -> {
-                pendingImports.remove(event.requestId.toLong())?.let {
-                    if (it.isActive) it.resume(ImportResult.Failed(event.error.toModel()))
-                }
-                linkReplies.answer(event.requestId.toLong(), LinkedReply.Failed(event.error.toModel()))
-            }
-            is RustLibraryEvent.NextBook -> {
-                pendingNextBooks.remove(event.requestId.toLong())?.let {
-                    if (it.isActive) it.resume(event.next.toModel())
-                }
-            }
-            is RustLibraryEvent.BookAction -> bookEdits.answer(event)
-            is RustLibraryEvent.Undo -> bookEdits.answer(event)
-            else -> publish(event.toModel())
-        }
-    }
-
-    /** Fails every request the library's job thread will never answer. */
-    private fun settleLibraryJobs(why: String) {
-        resumeAllListings()
-        settle(pendingDetails, null)
-        settle(pendingScopeBooks, null)
-        settle(pendingNextBooks, null)
-        settle(pendingCovers, null)
-        settle(pendingCollections, collectionUnavailable(why))
-        settle(pendingCollectionsHolding, collectionUnavailable(why))
-        bookEdits.lose()
-    }
-
-    /** Fails every request the import thread will never answer. */
-    private fun settleImports() {
-        settle(pendingImports, ImportResult.Failed(ImportError.WorkerGone))
-        settle(pendingUnlinks, false)
-        settle(pendingLinkedBooks, null)
-        settle(pendingLinkedChecks, LinkedBookCheck.Open)
-        settle(pendingFolderSaves, false)
-        editReplies.failAll()
-        linkReplies.failAll()
-    }
-
-    private fun <T> settle(pending: MutableMap<Long, CancellableContinuation<T>>, answer: T) {
-        val waiting = pending.values.toList()
-        pending.clear()
-        waiting.forEach { if (it.isActive) it.resume(answer) }
-    }
-
-    private fun publish(event: LibraryEvent) {
-        when (event) {
-            is LibraryEvent.Snapshot -> snapshot.value = event.snapshot
-            is LibraryEvent.Status -> status.value = event.status
-            is LibraryEvent.Home -> home.value = event.home
-            is LibraryEvent.Listing -> {
-                takePendingListing(event.requestId)?.let { if (it.isActive) it.resume(event.listing) }
-            }
-            is LibraryEvent.ScopeBooks -> {
-                pendingScopeBooks.remove(event.requestId)?.let { if (it.isActive) it.resume(event.books) }
-            }
-            is LibraryEvent.Details -> {
-                pendingDetails.remove(event.requestId)?.let { if (it.isActive) it.resume(event.details) }
-            }
-            is LibraryEvent.Collections -> {
-                if (event.error != null) VersoLog.w("VersoCore", "reading collections failed: ${event.error}")
-                pendingCollections.remove(event.requestId)?.let {
-                    if (it.isActive) {
-                        val result = if (event.error == null) {
-                            CollectionResult.Loaded(event.collections)
-                        } else {
-                            CollectionResult.Failed(event.error)
-                        }
-                        it.resume(result)
-                    }
-                }
-            }
-            is LibraryEvent.CollectionsHolding -> {
-                if (event.error != null) VersoLog.w("VersoCore", "reading collections failed: ${event.error}")
-                pendingCollectionsHolding.remove(event.requestId)?.let {
-                    if (it.isActive) {
-                        val result = if (event.error == null) {
-                            CollectionResult.Loaded(event.ids)
-                        } else {
-                            CollectionResult.Failed(event.error)
-                        }
-                        it.resume(result)
-                    }
-                }
-            }
-            is LibraryEvent.WorkerGone -> when (event.worker) {
-                LibraryWorker.Job -> settleLibraryJobs("the library worker stopped")
-                LibraryWorker.Import -> {
-                    settleImports()
-                    // Books still unread wait for the next thread; nothing counts them down now.
-                    if (linkedScan.value.unread > 0) scanner?.onRead(0, emptyList(), ImportError.WorkerGone)
-                }
-                // Nothing waits on it here: a delete's answer is an event.
-                LibraryWorker.Core -> Unit
-            }
-            else -> {}
-        }
-        if (!events.tryEmit(event)) {
-            VersoLog.w("VersoCore", "library event dropped: a collector is behind")
-        }
-    }
 }
 
 private fun RustLookupResult.toModel() = LookupResult(
@@ -2472,323 +1623,7 @@ private class RustStringsAdapter(private val strings: RustStrings) : Strings {
     override fun count(id: String, count: Long): String = strings.count(id, count.coerceAtLeast(0L).toULong())
 }
 
-private fun RustBookItem.toModel() = BookItem(
-    id = id,
-    title = title,
-    authors = authors,
-    series = series,
-    seriesIndex = seriesIndex,
-    seriesNumber = seriesNumber,
-    format = format,
-    coverKey = coverKey,
-    available = available,
-    status = status.toModel(),
-    progress = progress.toInt(),
-    linked = linked,
-    pinned = pinned,
-    hidden = hidden,
-)
-
-private fun RustNextBook.toModel() = NextBook(
-    book = book?.toModel(),
-    kind = kind?.toModel(),
-    ended = ended,
-    series = series,
-    folder = folder,
-)
-
-private fun RustNextBookKind.toModel(): NextBookKind = when (this) {
-    RustNextBookKind.SERIES -> NextBookKind.Series
-    RustNextBookKind.FOLDER -> NextBookKind.Folder
-}
-
-private fun LibrarySort.toRust(): RustLibrarySort = when (this) {
-    LibrarySort.Title -> RustLibrarySort.TITLE
-    LibrarySort.Author -> RustLibrarySort.AUTHOR
-    LibrarySort.Series -> RustLibrarySort.SERIES
-    LibrarySort.RecentlyRead -> RustLibrarySort.RECENTLY_READ
-    LibrarySort.RecentlyAdded -> RustLibrarySort.RECENTLY_ADDED
-}
-
-private fun LibraryBrowse.toRust(): RustLibraryBrowse = when (this) {
-    LibraryBrowse.AllBooks -> RustLibraryBrowse.ALL_BOOKS
-    LibraryBrowse.Folders -> RustLibraryBrowse.FOLDERS
-    LibraryBrowse.Authors -> RustLibraryBrowse.AUTHORS
-    LibraryBrowse.Series -> RustLibraryBrowse.SERIES
-    LibraryBrowse.Genres -> RustLibraryBrowse.GENRES
-    LibraryBrowse.Status -> RustLibraryBrowse.STATUS
-    LibraryBrowse.Collections -> RustLibraryBrowse.COLLECTIONS
-}
-
-private fun LibraryGroupSort.toRust(): RustLibraryGroupSort = when (this) {
-    LibraryGroupSort.Name -> RustLibraryGroupSort.NAME
-    LibraryGroupSort.RecentlyRead -> RustLibraryGroupSort.RECENTLY_READ
-    LibraryGroupSort.RecentlyAdded -> RustLibraryGroupSort.RECENTLY_ADDED
-    LibraryGroupSort.MostBooks -> RustLibraryGroupSort.MOST_BOOKS
-}
-
-private fun LibraryQuerySource.toRust(): RustLibraryQuerySource = when (this) {
-    LibraryQuerySource.Library -> RustLibraryQuerySource.LIBRARY
-    LibraryQuerySource.Home -> RustLibraryQuerySource.HOME
-    LibraryQuerySource.Files -> RustLibraryQuerySource.FILES
-}
-
-private fun LibraryQuery.toRust() = RustLibraryQuery(
-    query = query,
-    sort = sort.toRust(),
-    groupSort = groupSort.toRust(),
-    browse = browse.toRust(),
-    folder = folder,
-    group = group,
-    series = series,
-)
-
-private fun RustLibraryGroupCover.toModel() = LibraryGroupCover(
-    coverKey = coverKey,
-    title = title,
-)
-
-private fun RustLibraryGroup.toModel() = LibraryGroup(
-    key = key,
-    name = name,
-    bookCount = bookCount.toInt(),
-    covers = covers.map { it.toModel() },
-    linked = linked,
-)
-
-private fun RustLibraryListing.toModel() = LibraryListing(
-    books = books.map { it.toModel() },
-    groups = groups.map { it.toModel() },
-    seriesOrder = seriesOrder,
-    folder = folder,
-)
-
-private fun RustBookStatus.toModel() = when (this) {
-    RustBookStatus.READING -> BookStatus.Reading
-    RustBookStatus.UNREAD -> BookStatus.Unread
-    RustBookStatus.FINISHED -> BookStatus.Finished
-    RustBookStatus.DID_NOT_FINISH -> BookStatus.DidNotFinish
-}
-
-private fun RustBookLink.toModel() = BookLink(key = key, name = name)
-
-private fun RustBookFolder.toModel() = BookFolder(
-    name = name,
-    segments = segments.map { it.toModel() },
-)
-
 private fun RustBookFont.toModel() = BookFont(name = name, file = file, index = index.toInt())
-
-private fun RustBookDetails.toModel() = BookDetails(
-    book = book.toModel(),
-    status = status.toModel(),
-    progress = progress.toInt(),
-    lastOpened = lastOpened.toLong(),
-    finished = finished,
-    pinned = pinned,
-    hidden = hidden,
-    synopsis = synopsis,
-    annotations = annotations.toInt(),
-    authors = authors.map { it.toModel() },
-    series = series?.toModel(),
-    genres = genres.map { it.toModel() },
-    folder = folder?.toModel(),
-    fileName = fileName,
-    fileSize = fileSize.toLong(),
-    language = language,
-    addedDay = addedDay,
-)
-
-private fun RustLibrarySnapshot.toModel() = LibrarySnapshot(
-    revision = revision.toLong(),
-    partial = partial,
-    cached = cached,
-    books = books.map { it.toModel() },
-)
-
-private fun RustHomeBook.toModel() = HomeBook(
-    book = book.toModel(),
-    progress = progress.toInt(),
-    lastOpened = lastOpened.toLong(),
-    pinned = pinned,
-    finished = finished,
-    started = started,
-)
-
-private fun RustHomeSnapshot.toModel() = HomeSnapshot(
-    current = current?.toModel(),
-    others = others.map { it.toModel() },
-)
-
-private fun RustCollectionAction.toModel(): CollectionAction = when (this) {
-    RustCollectionAction.CREATE -> CollectionAction.Create
-    RustCollectionAction.RENAME -> CollectionAction.Rename
-    RustCollectionAction.DELETE -> CollectionAction.Delete
-    RustCollectionAction.ADD_BOOKS -> CollectionAction.AddBooks
-    RustCollectionAction.REMOVE_BOOKS -> CollectionAction.RemoveBooks
-    RustCollectionAction.MOVE_BOOKS -> CollectionAction.MoveBooks
-    RustCollectionAction.UNDO -> CollectionAction.Undo
-}
-
-private fun RustCollectionError.toModel(): CollectionError = when (this) {
-    is RustCollectionError.InvalidName -> CollectionError.InvalidName
-    is RustCollectionError.DuplicateName -> CollectionError.DuplicateName
-    is RustCollectionError.NotFound -> CollectionError.NotFound
-    is RustCollectionError.TooManyCollections -> CollectionError.TooManyCollections
-    is RustCollectionError.TooManyBooks -> CollectionError.TooManyBooks
-    is RustCollectionError.Failed -> CollectionError.Failed(message)
-}
-
-private fun RustCollectionSummary.toModel() = CollectionSummary(
-    id = id,
-    name = name,
-    availableCount = availableCount.toInt(),
-    coverKeys = coverKeys,
-)
-
-private fun RustCollectionChange.toModel() = CollectionChange(
-    action = action.toModel(),
-    id = id,
-    otherId = otherId,
-    name = name,
-    books = books,
-    collections = collections.map { it.toModel() },
-)
-
-private fun RustLibraryStatus.toModel() = LibraryStatus(
-    scanning = scanning,
-    working = working,
-    errors = errors,
-    missing = missing,
-    rescan = rescan.toLong(),
-)
-
-private fun RustSizeLimit.toModel() = when (this) {
-    RustSizeLimit.MARKDOWN -> SizeLimit.Markdown
-    RustSizeLimit.FB2_OR_TEXT -> SizeLimit.Fb2OrText
-    RustSizeLimit.BOOK -> SizeLimit.Book
-}
-
-private fun ImportException.toModel(): ImportError = when (this) {
-    is ImportException.InvalidName -> ImportError.InvalidName
-    is ImportException.UnsupportedFormat -> ImportError.UnsupportedFormat
-    is ImportException.NameTooLong -> ImportError.NameTooLong
-    is ImportException.InvalidBook -> ImportError.InvalidBook(detail)
-    is ImportException.TooLarge -> ImportError.TooLarge(limit.toModel())
-    is ImportException.HiddenText -> ImportError.HiddenText
-    is ImportException.Duplicate -> ImportError.Duplicate(bookId)
-    is ImportException.NoSpace -> ImportError.NoSpace
-    is ImportException.Io -> ImportError.Io(detail)
-    is ImportException.WorkerGone -> ImportError.WorkerGone
-}
-
-private fun RustLinkedFolder.toModel() = LinkedFolder(uri = uri, authority = authority, label = label)
-
-private fun LinkedFileTarget.toRust(): RustLinkedFileTarget = when (this) {
-    is LinkedFileTarget.Folder -> RustLinkedFileTarget.Folder(path)
-    is LinkedFileTarget.Book -> RustLinkedFileTarget.Book(id)
-}
-
-private fun RustLinkedFileTarget.toModel(): LinkedFileTarget = when (this) {
-    is RustLinkedFileTarget.Folder -> LinkedFileTarget.Folder(path)
-    is RustLinkedFileTarget.Book -> LinkedFileTarget.Book(id)
-}
-
-private fun RustLinkedFileError.toModel(): LinkedFileError = when (this) {
-    RustLinkedFileError.NotLinked -> LinkedFileError.NotLinked
-    RustLinkedFileError.InvalidName -> LinkedFileError.InvalidName
-    RustLinkedFileError.RootProtected -> LinkedFileError.RootProtected
-    RustLinkedFileError.AlreadyExists -> LinkedFileError.AlreadyExists
-    RustLinkedFileError.AlreadyHere -> LinkedFileError.AlreadyHere
-    RustLinkedFileError.Unsupported -> LinkedFileError.Unsupported
-    RustLinkedFileError.InsideItself -> LinkedFileError.InsideItself
-    RustLinkedFileError.NotFound -> LinkedFileError.NotFound
-    RustLinkedFileError.Access -> LinkedFileError.Access
-    RustLinkedFileError.Unverifiable -> LinkedFileError.Unverifiable
-    RustLinkedFileError.Stale -> LinkedFileError.Stale
-    is RustLinkedFileError.Failed -> LinkedFileError.Failed(message)
-}
-
-private fun RustLinkedFileChange.toModel() = LinkedFileChange(
-    preview = preview?.let { LinkedDeletePreview(it.books.toInt(), it.folders.toInt(), it.confirmation?.toLong()) },
-    deletedIds = deletedIds,
-    edits = edits.map { LinkedFileEdit(it.target.toModel(), it.result.toModel()) },
-    failures = failures.map { LinkedFileFailure(it.target.toModel(), it.error.toModel()) },
-    undo = undo?.toLong(),
-)
-
-private fun RustLinkedBookCheck.toModel(): LinkedBookCheck = when (this) {
-    RustLinkedBookCheck.Open -> LinkedBookCheck.Open
-    is RustLinkedBookCheck.Changed -> LinkedBookCheck.Changed(folders.map { it.toModel() })
-    is RustLinkedBookCheck.LostAccess -> LinkedBookCheck.LostAccess(folder?.toModel())
-}
-
-private fun RustLinkFailure.toModel() = LinkedFailure(authority, id, name, error.toModel())
-
-private fun LinkedListing.toRust() = RustLinkedListing(
-    folder = RustLinkedFolder(uri = folder.uri, authority = folder.authority, label = folder.label),
-    complete = complete,
-    directories = directories,
-    documents = documents.map {
-        RustLinkedDocument(it.id, it.folders, it.name, it.size?.toULong(), it.modifiedMs?.toULong(), it.mimeType)
-    },
-)
-
-private fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
-    is RustLibraryEvent.Snapshot -> LibraryEvent.Snapshot(snapshot.toModel())
-    is RustLibraryEvent.Status -> LibraryEvent.Status(status.toModel())
-    is RustLibraryEvent.Home -> LibraryEvent.Home(home.toModel())
-    is RustLibraryEvent.Listing -> LibraryEvent.Listing(requestId.toLong(), listing.toModel())
-    is RustLibraryEvent.ScopeBooks -> LibraryEvent.ScopeBooks(requestId.toLong(), books.map { it.toModel() })
-    is RustLibraryEvent.Details -> LibraryEvent.Details(requestId.toLong(), details.toModel())
-    RustLibraryEvent.LinkedRescan, is RustLibraryEvent.Linked, is RustLibraryEvent.LinkedRead, is RustLibraryEvent.Imported,
-    is RustLibraryEvent.ImportFailed, is RustLibraryEvent.Unlinked, is RustLibraryEvent.LinkedBook,
-    is RustLibraryEvent.LinkedCheck, is RustLibraryEvent.LinkedFolderSaved, is RustLibraryEvent.LinkedFileEdited,
-    -> error("import replies are handled directly")
-    is RustLibraryEvent.Cover -> error("cover replies are handled directly")
-    is RustLibraryEvent.NextBook -> error("next book replies are handled directly")
-    is RustLibraryEvent.BookAction, is RustLibraryEvent.Undo -> error("book action replies are handled directly")
-    is RustLibraryEvent.Deleted -> LibraryEvent.Deleted(
-        requestId = requestId.toLong(),
-        deleted = deleted.toLong(),
-        removedBooks = removedBooks,
-        errors = errors,
-    )
-    is RustLibraryEvent.Collections -> LibraryEvent.Collections(
-        requestId = requestId.toLong(),
-        collections = collections.map { it.toModel() },
-        error = error?.toModel(),
-    )
-    is RustLibraryEvent.CollectionsHolding -> LibraryEvent.CollectionsHolding(
-        requestId = requestId.toLong(),
-        ids = ids,
-        error = error?.toModel(),
-    )
-    is RustLibraryEvent.CollectionEdited -> LibraryEvent.CollectionEdited(
-        requestId = requestId.toLong(),
-        change = change?.toModel(),
-        error = error?.toModel(),
-    )
-    is RustLibraryEvent.CollectionUndo -> LibraryEvent.CollectionUndo(
-        requestId = requestId.toLong(),
-        change = change?.toModel(),
-        error = error?.toModel(),
-    )
-    is RustLibraryEvent.Contents -> LibraryEvent.Contents(
-        requestId = requestId.toLong(),
-        books = books.toLong(),
-        folders = folders.toLong(),
-        otherFiles = otherFiles.toLong(),
-        error = error,
-    )
-    is RustLibraryEvent.WorkerGone -> LibraryEvent.WorkerGone(
-        when (worker) {
-            RustLibraryWorker.JOB -> LibraryWorker.Job
-            RustLibraryWorker.IMPORT -> LibraryWorker.Import
-            RustLibraryWorker.CORE -> LibraryWorker.Core
-        },
-    )
-}
 
 private fun RustPhoneSettings.toModel() = PhoneSettings(
     typography = typography.toModel(),

@@ -1,5 +1,7 @@
 package app.versoreader.shared.core
 
+import kotlinx.coroutines.flow.StateFlow
+
 /** A folder the user chose, whose books are read where they are. */
 data class LinkedFolder(
     /** The platform's address of the folder, opaque to shared code. */
@@ -130,3 +132,112 @@ data class LinkedFailure(
     val name: String,
     val error: ImportError,
 )
+
+/** One original folder or linked book selected for a linked file operation. */
+sealed interface LinkedFileTarget {
+    /** A folder's library path below its chosen folder, never the root itself. */
+    data class Folder(val path: String) : LinkedFileTarget
+    /** A linked book's library id. */
+    data class Book(val id: String) : LinkedFileTarget
+}
+
+/** Why a linked file operation, an item in it or its Undo didn't apply. */
+sealed interface LinkedFileError {
+    data object NotLinked : LinkedFileError
+    data object InvalidName : LinkedFileError
+    data object RootProtected : LinkedFileError
+    data object AlreadyExists : LinkedFileError
+    data object AlreadyHere : LinkedFileError
+    data object Unsupported : LinkedFileError
+    data object InsideItself : LinkedFileError
+    data object NotFound : LinkedFileError
+    data object Access : LinkedFileError
+    data object Unverifiable : LinkedFileError
+    data object Stale : LinkedFileError
+    data class Failed(val message: String) : LinkedFileError
+}
+
+/** One item that failed in a batch. */
+data class LinkedFileFailure(val target: LinkedFileTarget, val error: LinkedFileError)
+
+/** The reply to one operation on originals, or to its Undo. */
+data class LinkedFileResult(val requestId: Long, val change: LinkedFileChange?, val error: LinkedFileError?)
+
+/** Where one item started and where it actually ended up. */
+data class LinkedFileEdit(val target: LinkedFileTarget, val result: LinkedFileTarget)
+
+/** A null confirmation means the selection cannot be deleted safely. */
+data class LinkedDeletePreview(val books: Int, val folders: Int, val confirmation: Long?)
+
+/** What a linked file operation actually changed. */
+data class LinkedFileChange(
+    val preview: LinkedDeletePreview?,
+    val deletedIds: List<String>,
+    val edits: List<LinkedFileEdit>,
+    val failures: List<LinkedFileFailure>,
+    /** The operation's request id while Undo is available for it. */
+    val undo: Long?,
+)
+
+/** The chosen folders whose books are read in place: scanning them, their books and their original files. */
+interface LinkedFolders {
+    /** The running or last scan of the chosen folders. */
+    val linkedScan: StateFlow<LinkedScan>
+
+    val dismissedUnreadable: DismissedUnreadable
+
+    /** The folders books were linked from; empty until the library is ready. */
+    suspend fun linkedFolders(): List<LinkedFolder>
+
+    /** Saves a newly picked folder in the core at once, before its first scan batch. */
+    suspend fun saveLinkedFolder(folder: LinkedFolder): Boolean
+
+    /** The available linked book that shows the provider document, if any. */
+    suspend fun linkedBook(authority: String, documentId: String): BookItem?
+
+    /** Checks off the bridge dispatcher whether a matched linked book can open now. */
+    suspend fun checkLinkedBook(bookId: String): LinkedBookCheck
+
+    /** Lists the folders again and waits until the scan has finished. */
+    suspend fun rescanLinkedFolders(folders: List<LinkedFolder>)
+
+    /**
+     * Scans [folders] for books, or every known one for null; a folder not known yet is added.
+     * Its platform permission must be held already. Scans also start by themselves with the app,
+     * and for the folder of a book that changed since it was listed; those pass [automatic].
+     * With [retry], files refused before are read again.
+     */
+    fun scanLinkedFolders(
+        folders: List<LinkedFolder>? = null,
+        retry: Boolean = false,
+        automatic: Boolean = false,
+    )
+
+    /** Stops scanning and reading what was found. The next scan or app start goes on. */
+    fun stopLinkedScan()
+
+    /**
+     * Unlinks the chosen folder [uri] without touching its files. Its books leave the library;
+     * their reading state, annotations and history stay and come back if it is linked again.
+     * True once the core has saved the unlink.
+     */
+    suspend fun unlinkLinkedFolder(uri: String): Boolean
+
+    /**
+     * Creates an empty folder in a chosen folder. This and the operations below wait for the
+     * library worker, which finishes even when the caller leaves; null when it wasn't asked.
+     */
+    suspend fun createLinkedFolder(parent: String, name: String): LinkedFileResult?
+
+    /** Renames an original folder in a chosen folder. */
+    suspend fun renameLinkedFolder(folder: String, name: String): LinkedFileResult?
+
+    /** Moves original folders and linked books within one chosen folder. */
+    suspend fun moveLinkedItems(items: List<LinkedFileTarget>, destination: String): LinkedFileResult?
+
+    suspend fun previewLinkedDelete(items: List<LinkedFileTarget>): LinkedFileResult?
+    suspend fun confirmLinkedDelete(confirmation: Long): LinkedFileResult?
+
+    /** Undoes the last linked rename or move if still latest. */
+    suspend fun undoLinkedFileAction(actionRequestId: Long): LinkedFileResult?
+}

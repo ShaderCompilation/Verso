@@ -57,14 +57,14 @@ class HomeViewModelTest {
     @Test
     fun continueReadingFollowsTheLastOpenedBook() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        core.homeSnapshot.value = HomeSnapshot(
+        core.library.homeSnapshot.value = HomeSnapshot(
             current = HomeBook(book("a", "First"), progress = 2500, lastOpened = 10),
         )
         val viewModel = HomeViewModel(core)
         advanceUntilIdle()
         assertEquals("a", viewModel.state.value.current?.book?.id)
 
-        core.homeSnapshot.value = HomeSnapshot(
+        core.library.homeSnapshot.value = HomeSnapshot(
             current = HomeBook(book("b", "Second"), progress = 6000, lastOpened = 20, started = false),
         )
         advanceUntilIdle()
@@ -85,7 +85,7 @@ class HomeViewModelTest {
             finished = true,
         )
         val recent = HomeBook(book("r", "Recent"), progress = 7500, lastOpened = 20)
-        core.homeSnapshot.value = HomeSnapshot(
+        core.library.homeSnapshot.value = HomeSnapshot(
             current = HomeBook(book("a", "First"), progress = 2500, lastOpened = 10),
             others = listOf(pinned, recent),
         )
@@ -97,7 +97,7 @@ class HomeViewModelTest {
         assertEquals(true, viewModel.state.value.others.first().finished)
         assertEquals(false, viewModel.state.value.others.last().pinned)
 
-        core.homeSnapshot.value = HomeSnapshot(
+        core.library.homeSnapshot.value = HomeSnapshot(
             current = HomeBook(book("b", "Second"), progress = 6000, lastOpened = 40),
         )
         advanceUntilIdle()
@@ -113,13 +113,13 @@ class HomeViewModelTest {
         advanceUntilIdle()
         assertEquals(false, viewModel.state.value.discoveryFailed)
 
-        core.linkedScan.value = LinkedScan(running = true, total = 1, automatic = false)
+        core.linked.linkedScan.value = LinkedScan(running = true, total = 1, automatic = false)
         runCurrent()
         advanceTimeBy(2_000)
         runCurrent()
         assertEquals(false, viewModel.state.value.discoveryFailed)
 
-        core.linkedScan.value = LinkedScan(running = false, total = 7, automatic = false)
+        core.linked.linkedScan.value = LinkedScan(running = false, total = 7, automatic = false)
         runCurrent()
         assertEquals(false, viewModel.state.value.discoveryFailed)
         viewModel.viewModelScope.cancel()
@@ -131,7 +131,7 @@ class HomeViewModelTest {
         val viewModel = HomeViewModel(core)
         advanceUntilIdle()
         fun scan(scan: LinkedScan): Boolean {
-            core.linkedScan.value = scan
+            core.linked.linkedScan.value = scan
             runCurrent()
             return viewModel.state.value.discoveryFailed
         }
@@ -195,13 +195,13 @@ class HomeViewModelTest {
         val viewModel = HomeViewModel(core)
         advanceUntilIdle()
         assertEquals(null, viewModel.state.value.hasBooks)
-        core.librarySnapshot.value = LibrarySnapshot(0, partial = true, cached = false, books = emptyList())
+        core.library.librarySnapshot.value = LibrarySnapshot(0, partial = true, cached = false, books = emptyList())
         advanceUntilIdle()
         assertEquals(null, viewModel.state.value.hasBooks, "a partial empty listing doesn't say the library is empty")
-        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(book("a", "A")))
+        core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(book("a", "A")))
         advanceUntilIdle()
         assertEquals(true, viewModel.state.value.hasBooks)
-        core.librarySnapshot.value = LibrarySnapshot(2, partial = false, cached = false, books = emptyList())
+        core.library.librarySnapshot.value = LibrarySnapshot(2, partial = false, cached = false, books = emptyList())
         advanceUntilIdle()
         assertEquals(false, viewModel.state.value.hasBooks)
         viewModel.viewModelScope.cancel()
@@ -213,7 +213,7 @@ class HomeViewModelTest {
         val homeGate = CompletableDeferred<LibraryListing>()
         val libraryGate = CompletableDeferred<LibraryListing>()
         val queries = mutableListOf<Pair<LibraryQuery, LibraryQuerySource>>()
-        core.onLibraryListing = { query, source ->
+        core.library.onLibraryListing = { query, source ->
             queries += query to source
             when (source) {
                 LibraryQuerySource.Home -> {
@@ -264,7 +264,7 @@ class HomeViewModelTest {
     fun homeSearchDropsStaleRepliesAndClosesCleanly() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val oldGate = CompletableDeferred<LibraryListing>()
-        core.onLibraryListing = { query, source ->
+        core.library.onLibraryListing = { query, source ->
             assertEquals(LibraryQuerySource.Home, source)
             if (query.query == "old") {
                 withContext(NonCancellable) { oldGate.await() }
@@ -301,7 +301,7 @@ class HomeViewModelTest {
     fun homeSearchRefreshesOnLibrarySnapshotAndBookActionEvents() = runTest(dispatcher) {
         val core = FakeVersoCore()
         var currentBooks = listOf(book("b1", "Dune"))
-        core.onLibraryListing = { _, _ -> LibraryListing(currentBooks, emptyList()) }
+        core.library.onLibraryListing = { _, _ -> LibraryListing(currentBooks, emptyList()) }
         val model = HomeViewModel(core)
         model.openSearch()
         advanceUntilIdle()
@@ -309,19 +309,19 @@ class HomeViewModelTest {
 
         // Updating librarySnapshot (without homeSnapshot changing) refreshes active Home search.
         currentBooks = listOf(book("b1", "Dune"), book("b2", "Dune Messiah"))
-        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = currentBooks)
+        core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = currentBooks)
         advanceUntilIdle()
         assertEquals(listOf("b1", "b2"), model.state.value.search.books?.map { it.id })
 
         // A book action event refreshes active Home search even for books not in HomeSnapshot.
         currentBooks = listOf(book("b1", "Dune Updated"))
-        core.libraryEvents.emit(LibraryEvent.BooksEdited)
+        core.library.libraryEvents.emit(LibraryEvent.BooksEdited)
         advanceUntilIdle()
         assertEquals(listOf("Dune Updated"), model.state.value.search.books?.map { it.title })
 
         // A deletion event refreshes active Home search.
         currentBooks = emptyList()
-        core.libraryEvents.emit(
+        core.library.libraryEvents.emit(
             LibraryEvent.Deleted(
                 requestId = 2L,
                 deleted = 1,

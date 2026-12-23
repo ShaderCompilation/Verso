@@ -54,21 +54,21 @@ class ImportViewModelTest {
 
         viewModel.importFromPicker()
         advanceUntilIdle()
-        assertEquals(1, core.importCalls.size)
-        assertEquals("duplicate.epub", core.importCalls[0].displayName)
+        assertEquals(1, core.library.importCalls.size)
+        assertEquals("duplicate.epub", core.library.importCalls[0].displayName)
         assertEquals(ImportProgress(done = 1, total = 3, currentFile = "duplicate.epub"), viewModel.state.value.progress)
 
-        core.completeImport(
-            core.importCalls[0].requestId,
+        core.library.completeImport(
+            core.library.importCalls[0].requestId,
             ImportResult.Failed(ImportError.Duplicate("existing")),
         )
         advanceUntilIdle()
-        assertEquals(2, core.importCalls.size)
-        assertEquals("good.epub", core.importCalls[1].displayName)
+        assertEquals(2, core.library.importCalls.size)
+        assertEquals("good.epub", core.library.importCalls[1].displayName)
         assertEquals(ImportProgress(done = 2, total = 3, currentFile = "good.epub"), viewModel.state.value.progress)
 
-        core.completeImport(
-            core.importCalls[1].requestId,
+        core.library.completeImport(
+            core.library.importCalls[1].requestId,
             ImportResult.Imported(book("good", "Good Book")),
         )
         advanceUntilIdle()
@@ -99,9 +99,9 @@ class ImportViewModelTest {
 
         viewModel.importFromPicker()
         advanceUntilIdle()
-        assertEquals("application/epub+zip", core.importCalls.single().mimeType)
-        core.completeImport(
-            core.importCalls.single().requestId,
+        assertEquals("application/epub+zip", core.library.importCalls.single().mimeType)
+        core.library.completeImport(
+            core.library.importCalls.single().requestId,
             ImportResult.Imported(book("one", "One")),
         )
         advanceUntilIdle()
@@ -125,11 +125,11 @@ class ImportViewModelTest {
 
         viewModel.importFromPicker()
         advanceUntilIdle()
-        assertEquals(1, core.importCalls.size)
+        assertEquals(1, core.library.importCalls.size)
         assertNull(viewModel.state.value.summary)
 
-        core.completeImport(
-            core.importCalls.single().requestId,
+        core.library.completeImport(
+            core.library.importCalls.single().requestId,
             ImportResult.Failed(ImportError.WorkerGone),
         )
         advanceUntilIdle()
@@ -155,17 +155,17 @@ class ImportViewModelTest {
 
         viewModel.importFromPicker()
         advanceUntilIdle()
-        assertEquals(listOf("first.epub"), core.importCalls.map { it.displayName })
+        assertEquals(listOf("first.epub"), core.library.importCalls.map { it.displayName })
         viewModel.cancelBatch()
         assertEquals(true, viewModel.state.value.progress?.cancelling)
 
-        core.completeImport(
-            core.importCalls.single().requestId,
+        core.library.completeImport(
+            core.library.importCalls.single().requestId,
             ImportResult.Imported(book("first", "First")),
         )
         advanceUntilIdle()
 
-        assertEquals(1, core.importCalls.size)
+        assertEquals(1, core.library.importCalls.size)
         val state = viewModel.state.value
         assertNull(state.progress)
         assertEquals(1, state.summary?.imported)
@@ -180,15 +180,15 @@ class ImportViewModelTest {
     fun aSingleDuplicateOpensTheExistingBook() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val existing = book("existing", "Existing")
-        core.librarySnapshot.value = LibrarySnapshot(revision = 1, partial = false, cached = false, books = listOf(existing))
+        core.library.librarySnapshot.value = LibrarySnapshot(revision = 1, partial = false, cached = false, books = listOf(existing))
         val importer = FakeImporter()
         importer.picked = listOf(FakeImportSource("existing.epub"))
         val viewModel = ImportViewModel(core, importer)
 
         viewModel.importFromPicker()
         advanceUntilIdle()
-        core.completeImport(
-            core.importCalls.single().requestId,
+        core.library.completeImport(
+            core.library.importCalls.single().requestId,
             ImportResult.Failed(ImportError.Duplicate("existing")),
         )
         advanceUntilIdle()
@@ -210,8 +210,8 @@ class ImportViewModelTest {
 
         importer.incoming.tryEmit(listOf(FakeImportSource("one.epub")))
         advanceUntilIdle()
-        core.completeImport(
-            core.importCalls.single().requestId,
+        core.library.completeImport(
+            core.library.importCalls.single().requestId,
             ImportResult.Imported(book("one", "One")),
         )
         advanceUntilIdle()
@@ -219,12 +219,12 @@ class ImportViewModelTest {
 
         importer.incoming.tryEmit(listOf(FakeImportSource("two.epub")))
         advanceUntilIdle()
-        assertEquals(1, core.importCalls.size)
+        assertEquals(1, core.library.importCalls.size)
         assertEquals(1, viewModel.state.value.summary?.imported)
 
         viewModel.dismissSummary()
         advanceUntilIdle()
-        assertEquals(listOf("one.epub", "two.epub"), core.importCalls.map { it.displayName })
+        assertEquals(listOf("one.epub", "two.epub"), core.library.importCalls.map { it.displayName })
         viewModel.viewModelScope.cancel()
     }
 
@@ -236,8 +236,8 @@ class ImportViewModelTest {
 
         importer.incoming.tryEmit(listOf(FakeImportSource("shared.epub")))
         advanceUntilIdle()
-        assertEquals("shared.epub", core.importCalls.single().displayName)
-        core.completeImport(core.importCalls.single().requestId, ImportResult.Imported(book("shared", "Shared")))
+        assertEquals("shared.epub", core.library.importCalls.single().displayName)
+        core.library.completeImport(core.library.importCalls.single().requestId, ImportResult.Imported(book("shared", "Shared")))
         advanceUntilIdle()
         assertEquals(true, viewModel.state.value.externalEntry)
         viewModel.viewModelScope.cancel()
@@ -247,7 +247,7 @@ class ImportViewModelTest {
     fun aSharedFileAlreadyLinkedOpensThatBookWithoutImporting() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val existing = book("linked", "Linked Book")
-        core.linkedBooks["books" to "doc-1"] = existing
+        core.linked.linkedBooks["books" to "doc-1"] = existing
         val importer = FakeImporter()
         val linked = FakeImportSource(
             displayName = "Linked Book.epub",
@@ -258,8 +258,8 @@ class ImportViewModelTest {
 
         importer.incoming.tryEmit(listOf(linked))
         advanceUntilIdle()
-        assertEquals(listOf("books" to "doc-1"), core.linkedBookQueries)
-        assertEquals(emptyList(), core.importCalls)
+        assertEquals(listOf("books" to "doc-1"), core.linked.linkedBookQueries)
+        assertEquals(emptyList(), core.library.importCalls)
         assertEquals(emptyList(), importer.opened)
         assertEquals(emptyList(), importer.released)
         val state = viewModel.state.value
@@ -281,8 +281,8 @@ class ImportViewModelTest {
         val core = FakeVersoCore()
         val folder = LinkedFolder("content://books/tree/books", "books", "Books")
         val existing = book("linked", "Linked Book").copy(linked = true)
-        core.linkedBooks["books" to "doc-1"] = existing
-        core.linkedChecks[existing.id] = LinkedBookCheck.LostAccess(folder)
+        core.linked.linkedBooks["books" to "doc-1"] = existing
+        core.linked.linkedChecks[existing.id] = LinkedBookCheck.LostAccess(folder)
         val importer = FakeImporter().apply { folderPick = FolderPick.Linked(folder) }
         val shared = FakeImportSource(
             displayName = "Linked Book.epub",
@@ -295,18 +295,18 @@ class ImportViewModelTest {
         var state = viewModel.state.value
         assertEquals(ImportReconnect(existing, folder), state.reconnect)
         assertNull(state.openBook)
-        assertEquals(emptyList(), core.importCalls)
-        assertEquals(listOf(existing.id), core.linkedCheckCalls)
+        assertEquals(emptyList(), core.library.importCalls)
+        assertEquals(listOf(existing.id), core.linked.linkedCheckCalls)
 
-        core.linkedChecks[existing.id] = LinkedBookCheck.Open
+        core.linked.linkedChecks[existing.id] = LinkedBookCheck.Open
         viewModel.reconnect()
         advanceUntilIdle()
         state = viewModel.state.value
         assertNull(state.reconnect)
         assertEquals(existing.id, state.openBook?.id)
         assertNull(state.summary)
-        assertEquals(listOf(folder), core.savedFolders)
-        assertEquals(listOf<List<LinkedFolder>?>(listOf(folder)), core.linkedScans)
+        assertEquals(listOf(folder), core.linked.savedFolders)
+        assertEquals(listOf<List<LinkedFolder>?>(listOf(folder)), core.linked.linkedScans)
         assertEquals(1, importer.folderPicksRequested)
         viewModel.viewModelScope.cancel()
     }
@@ -317,12 +317,12 @@ class ImportViewModelTest {
         val folder = LinkedFolder("content://books/tree/books", "books", "Books")
         val parent = LinkedFolder("content://books/tree/parent", "books", "Parent")
         val existing = book("linked", "Linked Book").copy(linked = true)
-        core.linkedBooks["books" to "doc-1"] = existing
-        core.linkedChecks[existing.id] = LinkedBookCheck.LostAccess(folder)
+        core.linked.linkedBooks["books" to "doc-1"] = existing
+        core.linked.linkedChecks[existing.id] = LinkedBookCheck.LostAccess(folder)
         val scanned = CompletableDeferred<Unit>()
-        core.onLinkedRescan = {
+        core.linked.onLinkedRescan = {
             scanned.await()
-            core.linkedChecks[existing.id] = LinkedBookCheck.Open
+            core.linked.linkedChecks[existing.id] = LinkedBookCheck.Open
         }
         val importer = FakeImporter().apply { folderPick = FolderPick.Linked(parent) }
         val shared = FakeImportSource("Linked Book.epub", document = ImportDocument("books", "doc-1"))
@@ -332,7 +332,7 @@ class ImportViewModelTest {
         viewModel.reconnect()
         advanceUntilIdle()
         assertTrue(viewModel.state.value.reconnecting)
-        assertEquals(listOf(listOf(parent)), core.linkedRescans)
+        assertEquals(listOf(listOf(parent)), core.linked.linkedRescans)
 
         viewModel.cancelReconnect()
         advanceUntilIdle()
@@ -355,9 +355,9 @@ class ImportViewModelTest {
         val core = FakeVersoCore()
         val folder = LinkedFolder("content://books/tree/books", "books", "Books")
         val existing = book("linked", "Linked Book").copy(linked = true)
-        core.linkedBooks["books" to "doc-1"] = existing
-        core.linkedChecks[existing.id] = LinkedBookCheck.Changed(listOf(folder))
-        core.onLinkedRescan = { CompletableDeferred<Unit>().await() }
+        core.linked.linkedBooks["books" to "doc-1"] = existing
+        core.linked.linkedChecks[existing.id] = LinkedBookCheck.Changed(listOf(folder))
+        core.linked.onLinkedRescan = { CompletableDeferred<Unit>().await() }
         val importer = FakeImporter()
         val viewModel = ImportViewModel(core, importer)
         importer.incoming.tryEmit(listOf(FakeImportSource("Linked Book.epub", document = ImportDocument("books", "doc-1"))))
@@ -375,8 +375,8 @@ class ImportViewModelTest {
         val core = FakeVersoCore()
         val folder = LinkedFolder("content://books/tree/books", "books", "Books")
         val existing = book("linked", "Linked Book").copy(linked = true)
-        core.librarySnapshot.value = LibrarySnapshot(1, false, false, listOf(existing))
-        core.linkedChecks[existing.id] = LinkedBookCheck.LostAccess(folder)
+        core.library.librarySnapshot.value = LibrarySnapshot(1, false, false, listOf(existing))
+        core.linked.linkedChecks[existing.id] = LinkedBookCheck.LostAccess(folder)
         val importer = FakeImporter().apply {
             picked = listOf(FakeImportSource("copy.epub"))
             folderPick = FolderPick.Linked(folder)
@@ -384,17 +384,17 @@ class ImportViewModelTest {
         val viewModel = ImportViewModel(core, importer)
         viewModel.importFromPicker()
         advanceUntilIdle()
-        core.completeImport(
-            core.importCalls.single().requestId,
+        core.library.completeImport(
+            core.library.importCalls.single().requestId,
             ImportResult.Failed(ImportError.Duplicate(existing.id)),
         )
         advanceUntilIdle()
         var state = viewModel.state.value
         assertEquals(ImportReconnect(existing, folder), state.reconnect)
         assertNull(state.openBook)
-        assertEquals(listOf(existing.id), core.linkedCheckCalls)
+        assertEquals(listOf(existing.id), core.linked.linkedCheckCalls)
 
-        core.linkedChecks[existing.id] = LinkedBookCheck.Open
+        core.linked.linkedChecks[existing.id] = LinkedBookCheck.Open
         viewModel.reconnect()
         advanceUntilIdle()
         state = viewModel.state.value
@@ -408,8 +408,8 @@ class ImportViewModelTest {
         val core = FakeVersoCore()
         val folder = LinkedFolder("content://books/tree/books", "books", "Books")
         val existing = book("linked", "Linked Book").copy(linked = true)
-        core.linkedBooks["books" to "doc-1"] = existing
-        core.linkedChecks[existing.id] = LinkedBookCheck.Changed(listOf(folder))
+        core.linked.linkedBooks["books" to "doc-1"] = existing
+        core.linked.linkedChecks[existing.id] = LinkedBookCheck.Changed(listOf(folder))
         val importer = FakeImporter()
         val shared = FakeImportSource(
             displayName = "Linked Book.epub",
@@ -421,7 +421,7 @@ class ImportViewModelTest {
         val state = viewModel.state.value
         assertNull(state.reconnect)
         assertEquals(existing.id, state.openBook?.id)
-        assertEquals(listOf(listOf(folder)), core.linkedRescans)
+        assertEquals(listOf(listOf(folder)), core.linked.linkedRescans)
         viewModel.viewModelScope.cancel()
     }
 
@@ -433,7 +433,7 @@ class ImportViewModelTest {
         val viewModel = ImportViewModel(core, importer)
         importer.incoming.tryEmit(listOf(shared))
         advanceUntilIdle()
-        core.completeImport(core.importCalls.single().requestId, ImportResult.Imported(book("shared", "Shared")))
+        core.library.completeImport(core.library.importCalls.single().requestId, ImportResult.Imported(book("shared", "Shared")))
         advanceUntilIdle()
         val state = viewModel.state.value
         assertEquals(1, state.summary?.imported)
@@ -451,20 +451,20 @@ class ImportViewModelTest {
 
         importer.incoming.tryEmit(listOf(FakeImportSource("first.epub"), FakeImportSource("second.epub")))
         advanceUntilIdle()
-        core.completeImport(core.importCalls[0].requestId, ImportResult.Imported(book("first", "First")))
+        core.library.completeImport(core.library.importCalls[0].requestId, ImportResult.Imported(book("first", "First")))
         advanceUntilIdle()
-        core.completeImport(core.importCalls[1].requestId, ImportResult.Imported(book("second", "Second")))
+        core.library.completeImport(core.library.importCalls[1].requestId, ImportResult.Imported(book("second", "Second")))
         advanceUntilIdle()
         val first = viewModel.state.value
         assertEquals(2, first.summary?.imported)
         assertNull(first.openBook)
         viewModel.dismissSummary()
         advanceUntilIdle()
-        assertEquals(2, core.importCalls.size)
+        assertEquals(2, core.library.importCalls.size)
 
         importer.incoming.tryEmit(listOf(FakeImportSource("one.epub")))
         advanceUntilIdle()
-        core.completeImport(core.importCalls[2].requestId, ImportResult.Imported(book("one", "One")))
+        core.library.completeImport(core.library.importCalls[2].requestId, ImportResult.Imported(book("one", "One")))
         advanceUntilIdle()
         assertEquals("one", viewModel.state.value.openBook?.id)
         assertEquals(1, viewModel.state.value.summary?.imported)

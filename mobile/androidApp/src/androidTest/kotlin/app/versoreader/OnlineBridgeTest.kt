@@ -35,7 +35,7 @@ class OnlineBridgeTest {
         try {
             runBlocking {
                 withTimeout(15_000) {
-                    core.librarySnapshot.filterNotNull().first()
+                    core.library.librarySnapshot.filterNotNull().first()
                     val answer = async(start = CoroutineStart.UNDISPATCHED) { core.online.events.first() }
                     val id = core.online.wikipedia("𝄞".repeat(301), "en")
                     val refused = WikipediaResult.Failed(OnlineError.TooLong(301, 300), retryable = false)

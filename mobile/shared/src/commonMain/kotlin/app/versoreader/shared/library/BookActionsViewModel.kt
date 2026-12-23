@@ -296,7 +296,7 @@ class BookActionsViewModel(
     private val onAfterMutation: (deletedCollectionId: String?) -> Unit = {},
     private val onLinkedFilesChanged: (LinkedFileChange) -> Unit = {},
 ) : ViewModel() {
-    private val _state = MutableStateFlow(BookActionsUiState(home = core.homeSnapshot.value))
+    private val _state = MutableStateFlow(BookActionsUiState(home = core.library.homeSnapshot.value))
     val state: StateFlow<BookActionsUiState> = _state.asStateFlow()
 
     private var scopeJob: Job? = null
@@ -319,12 +319,12 @@ class BookActionsViewModel(
 
     init {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            core.homeSnapshot.collect { home ->
+            core.library.homeSnapshot.collect { home ->
                 _state.update { it.copy(home = home) }
             }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            core.libraryEvents.collect(::onLibraryEvent)
+            core.library.libraryEvents.collect(::onLibraryEvent)
         }
     }
 
@@ -386,7 +386,7 @@ class BookActionsViewModel(
             )
         }
         scopeJob = viewModelScope.launch {
-            val books = core.scopeBooks(query).orEmpty()
+            val books = core.library.scopeBooks(query).orEmpty()
             _state.update { current ->
                 val sheet = current.sheet as? ActionsSheet.GroupMenu ?: return@update current
                 if (sheet.group.key != group.key || sheet.browse != browse) return@update current
@@ -457,7 +457,7 @@ class BookActionsViewModel(
             val resolved = linkedMapOf<String, BookItem>()
             val groupBooks = linkedMapOf<String, List<BookItem>>()
             for (group in selectedGroups) {
-                val books = core.scopeBooks(groupScopeQuery(browse, path, group)).orEmpty()
+                val books = core.library.scopeBooks(groupScopeQuery(browse, path, group)).orEmpty()
                 groupBooks[group.key] = books
                 for (book in books) {
                     groupBookIds += book.id
@@ -617,8 +617,8 @@ class BookActionsViewModel(
             )
         }
         collectionsJob = viewModelScope.launch {
-            val listResult = core.collections()
-            val holdingResult = core.collectionsHolding(ids)
+            val listResult = core.library.collections()
+            val holdingResult = core.library.collectionsHolding(ids)
             _state.update { current ->
                 val sheet = current.sheet as? ActionsSheet.AddToCollection ?: return@update current
                 if (sheet.bookIds != ids) return@update current
@@ -718,7 +718,7 @@ class BookActionsViewModel(
             if (active.token != token) current else current.copy(sheet = active.copy(busy = true, error = null))
         }
         viewModelScope.launch {
-            val result = core.createLinkedFolder(sheet.parent, name)
+            val result = core.linked.createLinkedFolder(sheet.parent, name)
             onEdited(PendingLinkedEdit(LinkedEditKind.Create, token, sheet.returnToMove), result ?: UNAVAILABLE)
         }
     }
@@ -766,7 +766,7 @@ class BookActionsViewModel(
             if (active.token != token) current else current.copy(sheet = active.copy(busy = true, error = null))
         }
         viewModelScope.launch {
-            val result = core.renameLinkedFolder(sheet.folder, name)
+            val result = core.linked.renameLinkedFolder(sheet.folder, name)
             onEdited(PendingLinkedEdit(LinkedEditKind.Rename, token), result ?: UNAVAILABLE)
         }
     }
@@ -880,7 +880,7 @@ class BookActionsViewModel(
             if (active.token != token) current else current.copy(sheet = active.copy(busy = true, error = null))
         }
         viewModelScope.launch {
-            val result = core.moveLinkedItems(moving.map { it.target }, sheet.destination)
+            val result = core.linked.moveLinkedItems(moving.map { it.target }, sheet.destination)
             onEdited(PendingLinkedEdit(LinkedEditKind.Move, token), result ?: UNAVAILABLE)
         }
     }
@@ -889,7 +889,7 @@ class BookActionsViewModel(
         fileBrowseJob?.cancel()
         val sequence = ++moveLoadSeq
         fileBrowseJob = viewModelScope.launch {
-            val listing = core.libraryListing(
+            val listing = core.library.libraryListing(
                 LibraryQuery(
                     sort = LibrarySort.Title,
                     groupSort = LibraryGroupSort.Name,
@@ -924,7 +924,7 @@ class BookActionsViewModel(
             it.copy(sheet = ActionsSheet.PendingDelete(targets = targets, title = title, token = token))
         }
         viewModelScope.launch {
-            onPreviewed(token, title, targets, core.previewLinkedDelete(targets) ?: UNAVAILABLE)
+            onPreviewed(token, title, targets, core.linked.previewLinkedDelete(targets) ?: UNAVAILABLE)
         }
     }
 
@@ -933,7 +933,7 @@ class BookActionsViewModel(
         val confirmation = sheet.preview.confirmation ?: return
         dismissSheet()
         viewModelScope.launch {
-            onDeleteConfirmed(core.confirmLinkedDelete(confirmation) ?: UNAVAILABLE)
+            onDeleteConfirmed(core.linked.confirmLinkedDelete(confirmation) ?: UNAVAILABLE)
         }
     }
 
@@ -958,7 +958,7 @@ class BookActionsViewModel(
             return
         }
         viewModelScope.launch {
-            val requestId = core.createCollection(name, sheet.bookIds)
+            val requestId = core.library.createCollection(name, sheet.bookIds)
             if (requestId == null) {
                 _state.update { it.copy(sheet = sheet.copy(error = CollectionError.Failed("unavailable"))) }
             } else {
@@ -979,7 +979,7 @@ class BookActionsViewModel(
             return
         }
         viewModelScope.launch {
-            val requestId = core.renameCollection(sheet.collectionId, name)
+            val requestId = core.library.renameCollection(sheet.collectionId, name)
             if (requestId == null) {
                 _state.update { it.copy(sheet = sheet.copy(error = CollectionError.Failed("unavailable"))) }
             } else {
@@ -992,7 +992,7 @@ class BookActionsViewModel(
         val sheet = _state.value.sheet as? ActionsSheet.ConfirmDeleteCollection ?: return
         dismissSheet()
         viewModelScope.launch {
-            val requestId = core.deleteCollection(sheet.collectionId)
+            val requestId = core.library.deleteCollection(sheet.collectionId)
             if (requestId == null) {
                 postNotice("collection-error-failed")
             } else {
@@ -1007,9 +1007,9 @@ class BookActionsViewModel(
         dismissSheet()
         viewModelScope.launch {
             val requestId = if (removing) {
-                core.removeFromCollection(collectionId, sheet.bookIds)
+                core.library.removeFromCollection(collectionId, sheet.bookIds)
             } else {
-                core.addToCollection(collectionId, sheet.bookIds)
+                core.library.addToCollection(collectionId, sheet.bookIds)
             }
             if (requestId == null) {
                 postNotice("collection-error-failed")
@@ -1024,7 +1024,7 @@ class BookActionsViewModel(
         if (bookIds.isEmpty()) return
         dismissSheet()
         viewModelScope.launch {
-            val requestId = core.removeFromCollection(collectionId, bookIds.distinct())
+            val requestId = core.library.removeFromCollection(collectionId, bookIds.distinct())
             if (requestId == null) {
                 postNotice("collection-error-failed")
             } else {
@@ -1060,9 +1060,9 @@ class BookActionsViewModel(
                     onBooksUndone(core.bookActions.undoFinish(kind.undo))
                     return@launch
                 }
-                is UndoKind.Collection -> core.undoCollectionAction(kind.requestId)
+                is UndoKind.Collection -> core.library.undoCollectionAction(kind.requestId)
                 is UndoKind.File -> {
-                    onFileUndone(core.undoLinkedFileAction(kind.requestId) ?: UNAVAILABLE)
+                    onFileUndone(core.linked.undoLinkedFileAction(kind.requestId) ?: UNAVAILABLE)
                     return@launch
                 }
             }

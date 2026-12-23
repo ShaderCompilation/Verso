@@ -48,8 +48,8 @@ class FirstLaunchViewModel(
             return
         }
         // A partial listing may still be empty although the install has books.
-        val snapshot = core.librarySnapshot.filterNotNull().first { it.books.isNotEmpty() || !it.partial }
-        val seen = snapshot.books.isNotEmpty() || core.linkedFolders().isNotEmpty()
+        val snapshot = core.library.librarySnapshot.filterNotNull().first { it.books.isNotEmpty() || !it.partial }
+        val seen = snapshot.books.isNotEmpty() || core.linked.linkedFolders().isNotEmpty()
         if (seen) markSeen()
         // A late pick or skip may have completed while the library was being read.
         _state.update { if (it.show != null) it else it.copy(show = !seen) }
@@ -75,8 +75,8 @@ class FirstLaunchViewModel(
         viewModelScope.launch {
             when (val pick = importer.pickFolder()) {
                 is FolderPick.Linked -> {
-                    core.saveLinkedFolder(pick.folder)
-                    core.scanLinkedFolders(listOf(pick.folder))
+                    core.linked.saveLinkedFolder(pick.folder)
+                    core.linked.scanLinkedFolders(listOf(pick.folder))
                     complete()
                     onLinked()
                 }

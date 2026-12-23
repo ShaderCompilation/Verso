@@ -2428,7 +2428,7 @@ class ReaderViewModelTest {
             id = "book", title = "Dune", authors = "", series = "", seriesIndex = "",
             seriesNumber = "", format = "epub", coverKey = null, available = true,
         )
-        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(book))
+        core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(book))
         open(core, viewModel)
         advanceUntilIdle()
 
@@ -2438,7 +2438,7 @@ class ReaderViewModelTest {
         assertTrue(viewModel.state.value.visible)
 
         viewModel.setAppScreenCovered(true)
-        core.librarySnapshot.value =
+        core.library.librarySnapshot.value =
             LibrarySnapshot(2, partial = false, cached = false, books = listOf(book.copy(available = false)))
         viewModel.setAppScreenCovered(false)
         advanceUntilIdle()
@@ -3103,13 +3103,13 @@ class ReaderViewModelTest {
         advanceUntilIdle()
         assertNotNull(viewModel.state.value.finish)
         assertTrue(core.thisReadRequests.isEmpty(), "the figures wait for the flush")
-        assertTrue(core.nextBookIds.isEmpty(), "the next book waits for the flush")
+        assertTrue(core.library.nextBookIds.isEmpty(), "the next book waits for the flush")
 
         gate.complete(Unit)
         advanceUntilIdle()
         assertTrue(session.inBackground, "the page flushed the reader")
         assertEquals(listOf("book"), core.thisReadRequests)
-        assertEquals(listOf("book"), core.nextBookIds)
+        assertEquals(listOf("book"), core.library.nextBookIds)
         assertTrue(viewModel.state.value.finish?.nextLoaded == true)
         viewModel.viewModelScope.cancel()
     }

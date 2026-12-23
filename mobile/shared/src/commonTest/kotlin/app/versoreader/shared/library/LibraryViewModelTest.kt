@@ -63,7 +63,7 @@ class LibraryViewModelTest {
     @Test
     fun deleteRemovesTheBookFromTheVisibleListAtOnce() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        core.librarySnapshot.value = LibrarySnapshot(
+        core.library.librarySnapshot.value = LibrarySnapshot(
             revision = 1,
             partial = false,
             cached = false,
@@ -78,11 +78,11 @@ class LibraryViewModelTest {
 
         advanceUntilIdle()
         assertEquals(listOf("b"), viewModel.state.value.books?.map { it.id })
-        assertEquals(listOf(listOf("a")), core.deletedBatches)
+        assertEquals(listOf(listOf("a")), core.library.deletedBatches)
 
-        core.libraryEvents.tryEmit(
+        core.library.libraryEvents.tryEmit(
             LibraryEvent.Deleted(
-                requestId = core.lastDeleteRequest!!,
+                requestId = core.library.lastDeleteRequest!!,
                 deleted = 0,
                 removedBooks = emptyList(),
                 errors = listOf("permission denied"),
@@ -100,7 +100,7 @@ class LibraryViewModelTest {
     fun aBookActionReloadsTheOpenDetails() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val first = book("a", "First")
-        core.librarySnapshot.value = LibrarySnapshot(
+        core.library.librarySnapshot.value = LibrarySnapshot(
             revision = 1,
             partial = false,
             cached = false,
@@ -112,9 +112,9 @@ class LibraryViewModelTest {
         advanceUntilIdle()
         assertEquals(false, viewModel.state.value.details?.finished)
 
-        core.detailsById["a"] =
+        core.library.detailsById["a"] =
             BookDetails(first, BookStatus.Finished, progress = 10_000, lastOpened = 0, finished = true)
-        core.libraryEvents.tryEmit(LibraryEvent.BooksEdited)
+        core.library.libraryEvents.tryEmit(LibraryEvent.BooksEdited)
         advanceUntilIdle()
         assertEquals(true, viewModel.state.value.details?.finished)
         viewModel.viewModelScope.cancel()
@@ -123,7 +123,7 @@ class LibraryViewModelTest {
     @Test
     fun queryChangesAreDebouncedWhileSortIsImmediate() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        core.librarySnapshot.value = LibrarySnapshot(
+        core.library.librarySnapshot.value = LibrarySnapshot(
             revision = 1,
             partial = false,
             cached = false,
@@ -133,27 +133,27 @@ class LibraryViewModelTest {
         advanceUntilIdle()
         viewModel.openSearch()
         advanceUntilIdle()
-        val immediate = core.listingQueries.size
+        val immediate = core.library.listingQueries.size
 
         viewModel.setQuery("f")
         viewModel.setQuery("fi")
         advanceTimeBy(100)
-        assertEquals(immediate, core.listingQueries.size)
+        assertEquals(immediate, core.library.listingQueries.size)
         advanceUntilIdle()
-        assertEquals(immediate + 1, core.listingQueries.size)
-        assertEquals("fi", core.listingQueries.last().query)
+        assertEquals(immediate + 1, core.library.listingQueries.size)
+        assertEquals("fi", core.library.listingQueries.last().query)
 
         viewModel.setSort(LibrarySort.Author)
         advanceUntilIdle()
-        assertEquals(immediate + 2, core.listingQueries.size)
-        assertEquals(LibrarySort.Author, core.listingQueries.last().sort)
+        assertEquals(immediate + 2, core.library.listingQueries.size)
+        assertEquals(LibrarySort.Author, core.library.listingQueries.last().sort)
         viewModel.viewModelScope.cancel()
     }
 
     @Test
     fun groupSortIsPerViewWhileBookSortIsShared() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        core.librarySnapshot.value = LibrarySnapshot(
+        core.library.librarySnapshot.value = LibrarySnapshot(
             revision = 1,
             partial = false,
             cached = false,
@@ -161,29 +161,29 @@ class LibraryViewModelTest {
         )
         val model = LibraryViewModel(core)
         advanceUntilIdle()
-        assertEquals(LibraryQuerySource.Library, core.listingSources.last())
+        assertEquals(LibraryQuerySource.Library, core.library.listingSources.last())
 
         model.setBrowse(LibraryBrowse.Authors)
         model.setGroupSort(LibraryGroupSort.MostBooks)
         advanceUntilIdle()
-        assertEquals(LibraryGroupSort.MostBooks, core.listingQueries.last { it.browse == LibraryBrowse.Authors }.groupSort)
+        assertEquals(LibraryGroupSort.MostBooks, core.library.listingQueries.last { it.browse == LibraryBrowse.Authors }.groupSort)
 
         model.setBrowse(LibraryBrowse.Series)
         advanceUntilIdle()
         assertEquals(LibraryGroupSort.Name, model.state.value.groupSort)
-        assertEquals(LibraryGroupSort.Name, core.listingQueries.last { it.browse == LibraryBrowse.Series }.groupSort)
+        assertEquals(LibraryGroupSort.Name, core.library.listingQueries.last { it.browse == LibraryBrowse.Series }.groupSort)
         model.setGroupSort(LibraryGroupSort.RecentlyAdded)
         model.setSort(LibrarySort.Author)
         advanceUntilIdle()
 
         model.setBrowse(LibraryBrowse.Authors)
         advanceUntilIdle()
-        assertEquals(LibraryGroupSort.MostBooks, core.listingQueries.last { it.browse == LibraryBrowse.Authors }.groupSort)
-        assertEquals(LibrarySort.Author, core.listingQueries.last { it.browse == LibraryBrowse.Authors }.sort, "one book sort is shared by every view")
+        assertEquals(LibraryGroupSort.MostBooks, core.library.listingQueries.last { it.browse == LibraryBrowse.Authors }.groupSort)
+        assertEquals(LibrarySort.Author, core.library.listingQueries.last { it.browse == LibraryBrowse.Authors }.sort, "one book sort is shared by every view")
         model.setBrowse(LibraryBrowse.Series)
         advanceUntilIdle()
-        assertEquals(LibraryGroupSort.RecentlyAdded, core.listingQueries.last { it.browse == LibraryBrowse.Series }.groupSort)
-        assertEquals(LibrarySort.Author, core.listingQueries.last { it.browse == LibraryBrowse.Series }.sort)
+        assertEquals(LibraryGroupSort.RecentlyAdded, core.library.listingQueries.last { it.browse == LibraryBrowse.Series }.groupSort)
+        assertEquals(LibrarySort.Author, core.library.listingQueries.last { it.browse == LibraryBrowse.Series }.sort)
         model.viewModelScope.cancel()
     }
 
@@ -192,12 +192,12 @@ class LibraryViewModelTest {
         val core = FakeVersoCore()
         val item = book("a", "First")
         val before = BookDetails(item, BookStatus.Unread, progress = 0, lastOpened = 0, finished = false)
-        core.detailsById["a"] = before
+        core.library.detailsById["a"] = before
         val model = LibraryViewModel(core)
         model.openBook(item)
         advanceUntilIdle()
-        core.detailsById["a"] = before.copy(status = BookStatus.Reading, progress = 4200)
-        core.libraryEvents.tryEmit(LibraryEvent.Home(HomeSnapshot()))
+        core.library.detailsById["a"] = before.copy(status = BookStatus.Reading, progress = 4200)
+        core.library.libraryEvents.tryEmit(LibraryEvent.Home(HomeSnapshot()))
         advanceUntilIdle()
         assertEquals(4200, model.state.value.details?.progress)
         model.viewModelScope.cancel()
@@ -209,35 +209,35 @@ class LibraryViewModelTest {
         fun library(vararg ids: String) = LibrarySnapshot(1, partial = false, cached = false, books = ids.map { book(it, it) })
         // Unloaded: nothing may list while a book is already open.
         core.reader.value = FakeReaderSession("a")
-        core.librarySnapshot.value = library("a")
+        core.library.librarySnapshot.value = library("a")
         val model = LibraryViewModel(core)
         advanceUntilIdle()
         assertNull(model.state.value.books)
-        assertTrue(core.listingQueries.isEmpty(), "no tab lists under an open book before first load")
+        assertTrue(core.library.listingQueries.isEmpty(), "no tab lists under an open book before first load")
 
-        core.librarySnapshot.value = library("a", "b")
-        repeat(3) { core.libraryEvents.tryEmit(LibraryEvent.Home(HomeSnapshot())) }
+        core.library.librarySnapshot.value = library("a", "b")
+        repeat(3) { core.library.libraryEvents.tryEmit(LibraryEvent.Home(HomeSnapshot())) }
         advanceUntilIdle()
-        assertTrue(core.listingQueries.isEmpty())
+        assertTrue(core.library.listingQueries.isEmpty())
 
         // Closing the book lists the active tab and then preloads its neighbour.
         core.reader.value = null
         advanceUntilIdle()
         assertEquals(listOf("a", "b"), model.state.value.books?.map { it.id })
-        assertTrue(core.listingQueries.any { it.browse == LibraryBrowse.AllBooks })
+        assertTrue(core.library.listingQueries.any { it.browse == LibraryBrowse.AllBooks })
 
         // Loaded: opening a book again stops both refreshes and preloads until it closes.
-        val listed = core.listingQueries.size
+        val listed = core.library.listingQueries.size
         core.reader.value = FakeReaderSession("a")
-        core.librarySnapshot.value = library("a", "b", "c")
-        repeat(3) { core.libraryEvents.tryEmit(LibraryEvent.Home(HomeSnapshot())) }
+        core.library.librarySnapshot.value = library("a", "b", "c")
+        repeat(3) { core.library.libraryEvents.tryEmit(LibraryEvent.Home(HomeSnapshot())) }
         advanceUntilIdle()
-        assertEquals(listed, core.listingQueries.size, "no tab lists under an open book after loading")
+        assertEquals(listed, core.library.listingQueries.size, "no tab lists under an open book after loading")
 
         core.reader.value = null
         advanceUntilIdle()
         assertEquals(listOf("a", "b", "c"), model.state.value.books?.map { it.id })
-        assertTrue(core.listingQueries.size > listed)
+        assertTrue(core.library.listingQueries.size > listed)
         model.viewModelScope.cancel()
     }
 
@@ -245,21 +245,21 @@ class LibraryViewModelTest {
     fun allBookSearchDoesNotDiscardTheGroupUnderIt() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val group = LibraryGroup("author", "An Author", 1)
-        core.groups = listOf(group)
+        core.library.groups = listOf(group)
         val model = LibraryViewModel(core)
         model.setBrowse(LibraryBrowse.Authors)
         model.openGroup(group)
         advanceUntilIdle()
-        core.groups = emptyList()
+        core.library.groups = emptyList()
         model.openSearch()
         advanceUntilIdle()
-        core.groups = listOf(group)
-        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(book("a", "First")))
+        core.library.groups = listOf(group)
+        core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(book("a", "First")))
         advanceUntilIdle()
         model.closeSearch()
         assertNull(model.state.value.books, "search results would clamp the restored scroll")
         advanceUntilIdle()
-        assertEquals(group.key, core.listingQueries.last { it.browse == LibraryBrowse.Authors }.group)
+        assertEquals(group.key, core.library.listingQueries.last { it.browse == LibraryBrowse.Authors }.group)
         model.viewModelScope.cancel()
     }
 
@@ -268,7 +268,7 @@ class LibraryViewModelTest {
         val core = FakeVersoCore()
         val group = LibraryGroup("author", "An Author", 1)
         val item = book("a", "First")
-        core.onLibraryListing = { query, _ ->
+        core.library.onLibraryListing = { query, _ ->
             if (query.browse == LibraryBrowse.Authors && query.group == null) {
                 LibraryListing(emptyList(), listOf(group))
             } else {
@@ -313,7 +313,7 @@ class LibraryViewModelTest {
         val scifi = LibraryGroup("/books/Fiction/Science fiction", "Science fiction", 1)
         val author = LibraryGroup("frank", "Frank Herbert", 2)
         val series = LibraryGroup("dune-series", "Dune", 2)
-        core.onLibraryListing = { query, _ ->
+        core.library.onLibraryListing = { query, _ ->
             when (query.browse) {
                 LibraryBrowse.Folders -> when (query.folder) {
                     null -> LibraryListing(emptyList(), listOf(fiction))
@@ -333,32 +333,32 @@ class LibraryViewModelTest {
         advanceUntilIdle()
         model.setBrowse(LibraryBrowse.Folders)
         advanceUntilIdle()
-        assertEquals(null, core.listingQueries.last { it.browse == LibraryBrowse.Folders }.folder)
+        assertEquals(null, core.library.listingQueries.last { it.browse == LibraryBrowse.Folders }.folder)
 
         model.openGroup(fiction)
         advanceUntilIdle()
-        assertEquals(fiction.key, core.listingQueries.last { it.browse == LibraryBrowse.Folders }.folder)
+        assertEquals(fiction.key, core.library.listingQueries.last { it.browse == LibraryBrowse.Folders }.folder)
         assertEquals(listOf(fiction.key), model.state.value.path.map { it.key })
 
         model.openGroup(scifi)
         advanceUntilIdle()
-        assertEquals(scifi.key, core.listingQueries.last { it.browse == LibraryBrowse.Folders }.folder)
+        assertEquals(scifi.key, core.library.listingQueries.last { it.browse == LibraryBrowse.Folders }.folder)
         assertEquals(listOf(fiction.key, scifi.key), model.state.value.path.map { it.key })
         assertEquals(listOf("dune"), model.state.value.books?.map { it.id })
 
         model.closeGroup()
         advanceUntilIdle()
-        assertEquals(fiction.key, core.listingQueries.last { it.browse == LibraryBrowse.Folders }.folder)
+        assertEquals(fiction.key, core.library.listingQueries.last { it.browse == LibraryBrowse.Folders }.folder)
         assertEquals(listOf(fiction.key), model.state.value.path.map { it.key })
 
         model.openGroup(scifi)
         advanceUntilIdle()
         model.goToPath(1)
         advanceUntilIdle()
-        assertEquals(fiction.key, core.listingQueries.last { it.browse == LibraryBrowse.Folders }.folder)
+        assertEquals(fiction.key, core.library.listingQueries.last { it.browse == LibraryBrowse.Folders }.folder)
         model.goToPath(0)
         advanceUntilIdle()
-        assertEquals(null, core.listingQueries.last { it.browse == LibraryBrowse.Folders }.folder)
+        assertEquals(null, core.library.listingQueries.last { it.browse == LibraryBrowse.Folders }.folder)
         assertTrue(model.state.value.path.isEmpty())
         model.openGroup(fiction)
         advanceUntilIdle()
@@ -369,17 +369,17 @@ class LibraryViewModelTest {
         assertTrue(model.state.value.path.isEmpty())
         model.openGroup(author)
         advanceUntilIdle()
-        assertEquals(author.key, core.listingQueries.last { it.browse == LibraryBrowse.Authors }.group)
-        assertNull(core.listingQueries.last { it.browse == LibraryBrowse.Authors }.series)
+        assertEquals(author.key, core.library.listingQueries.last { it.browse == LibraryBrowse.Authors }.group)
+        assertNull(core.library.listingQueries.last { it.browse == LibraryBrowse.Authors }.series)
         model.openGroup(series)
         advanceUntilIdle()
-        assertEquals(author.key, core.listingQueries.last { it.browse == LibraryBrowse.Authors }.group)
-        assertEquals(series.key, core.listingQueries.last { it.browse == LibraryBrowse.Authors }.series)
+        assertEquals(author.key, core.library.listingQueries.last { it.browse == LibraryBrowse.Authors }.group)
+        assertEquals(series.key, core.library.listingQueries.last { it.browse == LibraryBrowse.Authors }.series)
         assertEquals(2, model.state.value.path.size)
         model.closeGroup()
         advanceUntilIdle()
-        assertEquals(author.key, core.listingQueries.last { it.browse == LibraryBrowse.Authors }.group)
-        assertNull(core.listingQueries.last { it.browse == LibraryBrowse.Authors }.series)
+        assertEquals(author.key, core.library.listingQueries.last { it.browse == LibraryBrowse.Authors }.group)
+        assertNull(core.library.listingQueries.last { it.browse == LibraryBrowse.Authors }.series)
         model.setBrowse(LibraryBrowse.Folders)
         advanceUntilIdle()
         assertEquals(listOf(fiction.key), model.state.value.path.map { it.key })
@@ -393,7 +393,7 @@ class LibraryViewModelTest {
     fun sortingKeepsTheViewIdentityAndStartsAtTheTop() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val group = LibraryGroup("author", "An Author", 1)
-        core.onLibraryListing = { query, _ ->
+        core.library.onLibraryListing = { query, _ ->
             if (query.browse == LibraryBrowse.Authors && query.group == null) {
                 LibraryListing(emptyList(), listOf(group))
             } else {
@@ -427,7 +427,7 @@ class LibraryViewModelTest {
         val authorGate = CompletableDeferred<LibraryListing>()
         val titleGate = CompletableDeferred<LibraryListing>()
         var allBookTitleQueries = 0
-        core.onLibraryListing = { query, _ ->
+        core.library.onLibraryListing = { query, _ ->
             if (query.browse != LibraryBrowse.AllBooks) {
                 LibraryListing(emptyList(), emptyList())
             } else {
@@ -445,7 +445,7 @@ class LibraryViewModelTest {
                 }
             }
         }
-        core.librarySnapshot.value = LibrarySnapshot(
+        core.library.librarySnapshot.value = LibrarySnapshot(
             revision = 1,
             partial = false,
             cached = false,
@@ -485,7 +485,7 @@ class LibraryViewModelTest {
         val core = FakeVersoCore()
         val item = book("a", "First")
         val group = LibraryGroup("/books/Fiction", "Fiction", 1)
-        core.onLibraryListing = { query, _ ->
+        core.library.onLibraryListing = { query, _ ->
             if (query.browse == LibraryBrowse.Folders && query.folder == null) {
                 LibraryListing(emptyList(), listOf(group))
             } else {
@@ -533,7 +533,7 @@ class LibraryViewModelTest {
         val core = FakeVersoCore()
         val huge = (0 until 5_000).map { book("id$it", "Title $it") }
         val gate = CompletableDeferred<Unit>()
-        core.onLibraryListing = { query, _ ->
+        core.library.onLibraryListing = { query, _ ->
             when (query.browse) {
                 LibraryBrowse.Folders -> {
                     if (query.folder == null) {
@@ -547,11 +547,11 @@ class LibraryViewModelTest {
                 else -> LibraryListing(huge, emptyList())
             }
         }
-        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = emptyList())
+        core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = emptyList())
         val model = LibraryViewModel(core)
         advanceUntilIdle()
         assertEquals(5_000, model.state.value.books?.size)
-        assertEquals(0, core.nextCoverRequest, "listing never fetches covers eagerly")
+        assertEquals(0, core.library.nextCoverRequest, "listing never fetches covers eagerly")
 
         model.setBrowse(LibraryBrowse.Folders)
         advanceUntilIdle()
@@ -564,7 +564,7 @@ class LibraryViewModelTest {
         assertEquals(listOf("a"), model.state.value.groups.map { it.key })
         assertEquals(LibraryBrowse.Authors, model.state.value.browse)
         assertNull(model.state.value.books?.firstOrNull { it.id == "old" })
-        assertEquals(0, core.nextCoverRequest)
+        assertEquals(0, core.library.nextCoverRequest)
         model.viewModelScope.cancel()
     }
 
@@ -572,7 +572,7 @@ class LibraryViewModelTest {
     fun librarySearchKeepsItsScopeAndCanBroadenToAllBooks() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val author = LibraryGroup("frank", "Frank Herbert", 2)
-        core.librarySnapshot.value = LibrarySnapshot(
+        core.library.librarySnapshot.value = LibrarySnapshot(
             revision = 1,
             partial = false,
             cached = false,
@@ -585,30 +585,30 @@ class LibraryViewModelTest {
         advanceUntilIdle()
         model.openSearch()
         advanceUntilIdle()
-        assertEquals(LibraryBrowse.Authors, core.listingQueries.last().browse)
-        assertEquals(author.key, core.listingQueries.last().group)
-        assertNull(core.listingQueries.last().series)
-        assertEquals(LibraryQuerySource.Library, core.listingSources.last())
+        assertEquals(LibraryBrowse.Authors, core.library.listingQueries.last().browse)
+        assertEquals(author.key, core.library.listingQueries.last().group)
+        assertNull(core.library.listingQueries.last().series)
+        assertEquals(LibraryQuerySource.Library, core.library.listingSources.last())
 
         model.setQuery("dune")
         advanceUntilIdle()
-        assertEquals("dune", core.listingQueries.last().query)
-        assertEquals(LibraryBrowse.Authors, core.listingQueries.last().browse)
-        assertEquals(author.key, core.listingQueries.last().group)
+        assertEquals("dune", core.library.listingQueries.last().query)
+        assertEquals(LibraryBrowse.Authors, core.library.listingQueries.last().browse)
+        assertEquals(author.key, core.library.listingQueries.last().group)
 
         model.setSearchAll(true)
         advanceUntilIdle()
         assertTrue(model.state.value.searchAll)
-        assertEquals("dune", core.listingQueries.last().query)
-        assertEquals(LibraryBrowse.AllBooks, core.listingQueries.last().browse)
-        assertNull(core.listingQueries.last().group)
-        assertNull(core.listingQueries.last().folder)
+        assertEquals("dune", core.library.listingQueries.last().query)
+        assertEquals(LibraryBrowse.AllBooks, core.library.listingQueries.last().browse)
+        assertNull(core.library.listingQueries.last().group)
+        assertNull(core.library.listingQueries.last().folder)
 
         model.setSearchAll(false)
         advanceUntilIdle()
         assertFalse(model.state.value.searchAll)
-        assertEquals(LibraryBrowse.Authors, core.listingQueries.last().browse)
-        assertEquals(author.key, core.listingQueries.last().group)
+        assertEquals(LibraryBrowse.Authors, core.library.listingQueries.last().browse)
+        assertEquals(author.key, core.library.listingQueries.last().group)
 
         // Folders and nested series keep their own scope too.
         val fiction = LibraryGroup("/books/Fiction", "Fiction", 1)
@@ -619,8 +619,8 @@ class LibraryViewModelTest {
         model.openSearch()
         model.setQuery("dune")
         advanceUntilIdle()
-        assertEquals(fiction.key, core.listingQueries.last().folder)
-        assertEquals("dune", core.listingQueries.last().query)
+        assertEquals(fiction.key, core.library.listingQueries.last().folder)
+        assertEquals("dune", core.library.listingQueries.last().query)
         model.viewModelScope.cancel()
     }
 
@@ -630,7 +630,7 @@ class LibraryViewModelTest {
         val author = LibraryGroup("frank", "Frank Herbert", 3)
         val series = LibraryGroup("dune", "Dune", 2)
         val books = listOf(book("dune", "Dune"), book("dosadi", "Dosadi"))
-        core.onLibraryListing = { query, _ ->
+        core.library.onLibraryListing = { query, _ ->
             when {
                 query.query.isNotEmpty() -> LibraryListing(books.filter { it.title.startsWith(query.query) }, listOf(series))
                 query.group != null -> LibraryListing(books, listOf(series))
@@ -670,13 +670,13 @@ class LibraryViewModelTest {
     fun staleSearchRepliesAreDropped() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val oldGate = CompletableDeferred<LibraryListing>()
-        core.librarySnapshot.value = LibrarySnapshot(
+        core.library.librarySnapshot.value = LibrarySnapshot(
             revision = 1,
             partial = false,
             cached = false,
             books = listOf(book("new", "New")),
         )
-        core.onLibraryListing = { query, _ ->
+        core.library.onLibraryListing = { query, _ ->
             if (query.query == "old") {
                 withContext(NonCancellable) { oldGate.await() }
                 LibraryListing(listOf(book("old", "Old")), emptyList())
@@ -718,7 +718,7 @@ class LibraryViewModelTest {
                 BookLink("/books/Fiction/Science fiction", "Science fiction"),
             ),
         )
-        core.detailsById["dune"] = BookDetails(
+        core.library.detailsById["dune"] = BookDetails(
             book = item,
             status = BookStatus.Reading,
             progress = 4200,
@@ -730,7 +730,7 @@ class LibraryViewModelTest {
             genres = listOf(genre),
             folder = folder,
         )
-        core.onLibraryListing = { query, _ ->
+        core.library.onLibraryListing = { query, _ ->
             if (query.query.isNotEmpty()) {
                 LibraryListing(listOf(item), emptyList())
             } else if (query.browse == LibraryBrowse.Folders && query.folder == null) {
@@ -755,7 +755,7 @@ class LibraryViewModelTest {
         assertEquals(LibraryBrowse.Authors, model.state.value.browse)
         assertEquals(listOf(author.key), model.state.value.path.map { it.key })
         assertTrue(model.state.value.fromDetails)
-        assertEquals(LibraryQuerySource.Library, core.listingSources.last())
+        assertEquals(LibraryQuerySource.Library, core.library.listingSources.last())
 
         model.closeGroup()
         advanceUntilIdle()
@@ -783,9 +783,9 @@ class LibraryViewModelTest {
         assertEquals("dune", model.state.value.query)
         assertEquals(LibraryBrowse.Folders, model.state.value.browse)
         assertEquals(listOf(fiction.key), model.state.value.path.map { it.key })
-        assertEquals("dune", core.listingQueries.last().query)
-        assertEquals(LibraryBrowse.Folders, core.listingQueries.last().browse)
-        assertEquals(fiction.key, core.listingQueries.last().folder)
+        assertEquals("dune", core.library.listingQueries.last().query)
+        assertEquals(LibraryBrowse.Folders, core.library.listingQueries.last().browse)
+        assertEquals(fiction.key, core.library.listingQueries.last().folder)
         assertFalse(model.closeDetails())
         model.viewModelScope.cancel()
     }
@@ -794,9 +794,9 @@ class LibraryViewModelTest {
     fun backFromATopLevelFolderLinkReturnsToDetails() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val item = book("a", "Top book")
-        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(item))
+        core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(item))
         val model = LibraryViewModel(core)
-        core.detailsById["a"] = BookDetails(
+        core.library.detailsById["a"] = BookDetails(
             item,
             BookStatus.Unread,
             progress = 0,
@@ -822,9 +822,9 @@ class LibraryViewModelTest {
     fun switchingTabsAfterOpeningAGroupFromDetailsClearsTheDrill() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val item = book("a", "Top book")
-        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(item))
+        core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(item))
         val model = LibraryViewModel(core)
-        core.detailsById["a"] = BookDetails(
+        core.library.detailsById["a"] = BookDetails(
             item,
             BookStatus.Unread,
             progress = 0,
@@ -856,9 +856,9 @@ class LibraryViewModelTest {
         val col = LibraryGroup("c1", "Favorites", bookCount = 2)
         var visibleBooks = listOf(a, b)
         val visibleGroups = listOf(col)
-        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(a, b))
-        core.detailsById["a"] = BookDetails(a, BookStatus.Unread, progress = 0, lastOpened = 0, finished = false)
-        core.onLibraryListing = { query, _ ->
+        core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(a, b))
+        core.library.detailsById["a"] = BookDetails(a, BookStatus.Unread, progress = 0, lastOpened = 0, finished = false)
+        core.library.onLibraryListing = { query, _ ->
             if (query.browse == LibraryBrowse.Collections && query.group == null) {
                 LibraryListing(emptyList(), visibleGroups)
             } else {
@@ -876,7 +876,7 @@ class LibraryViewModelTest {
         assertEquals(listOf(LibrarySegment("c1", "Favorites")), model.state.value.paths[LibraryBrowse.Collections])
 
         // Renaming the open collection updates path and paths; Undo restores the old name.
-        core.libraryEvents.emit(
+        core.library.libraryEvents.emit(
             LibraryEvent.CollectionEdited(
                 requestId = 10L,
                 change = CollectionChange(
@@ -894,7 +894,7 @@ class LibraryViewModelTest {
         assertEquals("Best Books", model.state.value.path.single().name)
         assertEquals("Best Books", model.state.value.paths[LibraryBrowse.Collections]?.single()?.name)
 
-        core.libraryEvents.emit(
+        core.library.libraryEvents.emit(
             LibraryEvent.CollectionUndo(
                 requestId = 11L,
                 change = CollectionChange(
@@ -917,7 +917,7 @@ class LibraryViewModelTest {
         model.toggleSelectBook("b")
         assertEquals(setOf("a", "b"), model.state.value.selectedBookIds)
         visibleBooks = listOf(a)
-        core.librarySnapshot.value = LibrarySnapshot(2, partial = false, cached = false, books = listOf(a))
+        core.library.librarySnapshot.value = LibrarySnapshot(2, partial = false, cached = false, books = listOf(a))
         advanceUntilIdle()
         assertEquals(setOf("a"), model.state.value.selectedBookIds)
 
@@ -926,7 +926,7 @@ class LibraryViewModelTest {
         advanceUntilIdle()
         assertEquals("a", model.state.value.detailsBook?.id)
         visibleBooks = emptyList()
-        core.librarySnapshot.value = LibrarySnapshot(3, partial = false, cached = false, books = emptyList())
+        core.library.librarySnapshot.value = LibrarySnapshot(3, partial = false, cached = false, books = emptyList())
         advanceUntilIdle()
         assertNull(model.state.value.detailsBook)
         assertNull(model.state.value.details)
@@ -934,8 +934,8 @@ class LibraryViewModelTest {
         // Delete failure preserves caller-supplied title even when book is not in current listing.
         model.deleteBooks(listOf("ghost"), mapOf("ghost" to "Home Book"))
         advanceUntilIdle()
-        val deleteReq = core.lastDeleteRequest!!
-        core.libraryEvents.emit(
+        val deleteReq = core.library.lastDeleteRequest!!
+        core.library.libraryEvents.emit(
             LibraryEvent.Deleted(
                 requestId = deleteReq,
                 deleted = 0,
@@ -964,7 +964,7 @@ class LibraryViewModelTest {
             BookDetails(item, BookStatus.Unread, progress = 0, lastOpened = 0, finished = false, synopsis = synopsis)
         fun change(deleted: List<String> = emptyList(), edits: List<LinkedFileEdit> = emptyList()) =
             LinkedFileChange(preview = null, deletedIds = deleted, edits = edits, failures = emptyList(), undo = null)
-        core.detailsById["a"] = details("before")
+        core.library.detailsById["a"] = details("before")
         val model = LibraryViewModel(core)
         model.setBrowse(LibraryBrowse.Folders)
         model.openGroup(LibraryGroup(a.key, a.name, bookCount = 1, linked = true))
@@ -975,7 +975,7 @@ class LibraryViewModelTest {
         advanceUntilIdle()
 
         val rename = LinkedFileEdit(LinkedFileTarget.Folder(a.key), LinkedFileTarget.Folder(renamed))
-        core.detailsById["a"] = details("after")
+        core.library.detailsById["a"] = details("after")
         model.onLinkedFileChange(change(edits = listOf(rename)))
         advanceUntilIdle()
         model.closeGroup()
@@ -1005,7 +1005,7 @@ class LibraryViewModelTest {
         val b = "$a/B"
         val moved = "$root/Moved/B2"
         val queries = mutableListOf<LibraryQuery>()
-        core.onLibraryListing = { query, _ ->
+        core.library.onLibraryListing = { query, _ ->
             queries += query
             if (query.browse != LibraryBrowse.Folders) {
                 LibraryListing(emptyList(), emptyList())
@@ -1102,7 +1102,7 @@ class LibraryViewModelTest {
         val authorGroup = LibraryGroup("auth-1", "Author", 1)
         val authorGate = CompletableDeferred<LibraryListing>()
         var allRefreshGate: CompletableDeferred<LibraryListing>? = null
-        core.onLibraryListing = { query, _ ->
+        core.library.onLibraryListing = { query, _ ->
             when (query.browse) {
                 LibraryBrowse.AllBooks -> allRefreshGate?.await() ?: LibraryListing(listOf(allBook), emptyList())
                 LibraryBrowse.Folders -> LibraryListing(emptyList(), listOf(folderGroup))
@@ -1110,7 +1110,7 @@ class LibraryViewModelTest {
                 else -> LibraryListing(emptyList(), emptyList())
             }
         }
-        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(allBook))
+        core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(allBook))
         val model = LibraryViewModel(core)
         advanceUntilIdle()
         assertEquals(listOf("all-1"), model.state.value.books?.map { it.id })
@@ -1143,20 +1143,20 @@ class LibraryViewModelTest {
 
         // Library change refreshes current tab (keeping old content) and marks others stale.
         allRefreshGate = CompletableDeferred()
-        core.librarySnapshot.value = LibrarySnapshot(2, partial = false, cached = false, books = listOf(allBook))
+        core.library.librarySnapshot.value = LibrarySnapshot(2, partial = false, cached = false, books = listOf(allBook))
         assertEquals(listOf("all-2"), model.state.value.books?.map { it.id }, "old content stays while refreshing")
         assertEquals(listOf("F"), model.state.value.tabListing(LibraryBrowse.Folders).groups.map { it.name })
         allRefreshGate.complete(LibraryListing(listOf(book("all-3", "Refreshed")), emptyList()))
         advanceUntilIdle()
         assertEquals(listOf("all-3"), model.state.value.books?.map { it.id })
         // Neighbour Folders was refreshed after AllBooks replied, and switching to a fresh tab stays instant.
-        assertEquals(LibraryBrowse.Folders, core.listingQueries.last().browse)
+        assertEquals(LibraryBrowse.Folders, core.library.listingQueries.last().browse)
 
         // New path starts empty.
         model.setBrowse(LibraryBrowse.Folders)
         advanceUntilIdle()
         allRefreshGate = null
-        core.onLibraryListing = { query, _ ->
+        core.library.onLibraryListing = { query, _ ->
             if (query.browse == LibraryBrowse.Folders && query.folder != null) {
                 CompletableDeferred<LibraryListing>().await()
             } else {
@@ -1177,7 +1177,7 @@ class LibraryViewModelTest {
         val firstFolderGate = CompletableDeferred<LibraryListing?>()
         val refreshGate = CompletableDeferred<LibraryListing>()
         var allCalls = 0
-        core.onLibraryListing = { query, _ ->
+        core.library.onLibraryListing = { query, _ ->
             inFlight++
             if (inFlight > maxInFlight) maxInFlight = inFlight
             try {
@@ -1200,7 +1200,7 @@ class LibraryViewModelTest {
                 inFlight--
             }
         }
-        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(book("a", "A")))
+        core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(book("a", "A")))
         val model = LibraryViewModel(core)
         runCurrent()
         // First AllBooks finished; Folders preload is now stalled in flight.
@@ -1209,7 +1209,7 @@ class LibraryViewModelTest {
         assertEquals(1, maxInFlight)
 
         // A newer request (refresh) cancels the Folders preload; once refresh replies, Folders is retried.
-        core.librarySnapshot.value = LibrarySnapshot(2, partial = false, cached = false, books = listOf(book("a", "A")))
+        core.library.librarySnapshot.value = LibrarySnapshot(2, partial = false, cached = false, books = listOf(book("a", "A")))
         firstFolderGate.complete(null)
         runCurrent()
         assertEquals(1, folderCalls, "retry waits for the newer request to reply")
@@ -1228,13 +1228,13 @@ class LibraryViewModelTest {
         val a = book("a", "Alpha")
         val b = book("b", "Beta")
         val preloadGate = CompletableDeferred<LibraryListing>()
-        core.onLibraryListing = { query, _ ->
+        core.library.onLibraryListing = { query, _ ->
             when (query.browse) {
                 LibraryBrowse.Folders -> preloadGate.await()
                 else -> LibraryListing(listOf(a, b), emptyList())
             }
         }
-        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(a, b))
+        core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(a, b))
         val model = LibraryViewModel(core)
         runCurrent()
         // Folders preload is in flight with stale data containing "a"; delete "a" now.
@@ -1258,19 +1258,19 @@ class LibraryViewModelTest {
     fun aDeleteLostWithItsWorkerBringsTheBookBack() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val books = listOf(book("a", "Alpha"), book("b", "Beta"))
-        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = books)
+        core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = books)
         val model = LibraryViewModel(core)
         advanceUntilIdle()
         model.deleteBook("a")
         advanceUntilIdle()
 
         for (other in listOf(LibraryWorker.Job, LibraryWorker.Import)) {
-            core.libraryEvents.tryEmit(LibraryEvent.WorkerGone(other))
+            core.library.libraryEvents.tryEmit(LibraryEvent.WorkerGone(other))
         }
         advanceUntilIdle()
         assertEquals(listOf("b"), model.state.value.books?.map { it.id }, "the delete is still on its way")
 
-        core.libraryEvents.tryEmit(LibraryEvent.WorkerGone(LibraryWorker.Core))
+        core.library.libraryEvents.tryEmit(LibraryEvent.WorkerGone(LibraryWorker.Core))
         advanceUntilIdle()
         assertEquals(listOf("a", "b"), model.state.value.books?.map { it.id })
         assertEquals("Alpha", model.state.value.deleteFailedTitle)
@@ -1282,7 +1282,7 @@ class LibraryViewModelTest {
         val core = FakeVersoCore()
         val sortGate = CompletableDeferred<LibraryListing>()
         var folderQueries = 0
-        core.onLibraryListing = { query, _ ->
+        core.library.onLibraryListing = { query, _ ->
             when {
                 query.browse == LibraryBrowse.AllBooks && query.sort == LibrarySort.Author -> sortGate.await()
                 query.browse == LibraryBrowse.Folders -> {
@@ -1292,7 +1292,7 @@ class LibraryViewModelTest {
                 else -> LibraryListing(listOf(book("a", "A")), emptyList())
             }
         }
-        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(book("a", "A")))
+        core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(book("a", "A")))
         val model = LibraryViewModel(core)
         advanceUntilIdle()
         assertEquals(1, folderQueries)
@@ -1318,7 +1318,7 @@ class LibraryViewModelTest {
         val core = FakeVersoCore()
         val a = book("a", "Alpha")
         val authorGroup = LibraryGroup("auth-1", "An Author", 1)
-        core.onLibraryListing = { query, _ ->
+        core.library.onLibraryListing = { query, _ ->
             when {
                 query.browse == LibraryBrowse.Authors && query.group == null ->
                     LibraryListing(emptyList(), listOf(authorGroup))
@@ -1327,7 +1327,7 @@ class LibraryViewModelTest {
                 else -> LibraryListing(listOf(a), emptyList())
             }
         }
-        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(a))
+        core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(a))
         val model = LibraryViewModel(core)
         advanceUntilIdle()
 
@@ -1359,7 +1359,7 @@ class LibraryViewModelTest {
         val fiction = LibraryGroup("/books/Fiction", "Fiction", 1)
         val author = LibraryGroup("auth-1", "Frank Herbert", 1)
         var nestedGate: CompletableDeferred<LibraryListing>? = null
-        core.onLibraryListing = { query, _ ->
+        core.library.onLibraryListing = { query, _ ->
             when {
                 query.browse == LibraryBrowse.Folders && query.folder == null ->
                     LibraryListing(emptyList(), listOf(fiction), folder = "/books")
@@ -1370,7 +1370,7 @@ class LibraryViewModelTest {
                 else -> LibraryListing(emptyList(), emptyList())
             }
         }
-        core.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(dune, authorBook))
+        core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(dune, authorBook))
         val model = LibraryViewModel(core)
         advanceUntilIdle()
 

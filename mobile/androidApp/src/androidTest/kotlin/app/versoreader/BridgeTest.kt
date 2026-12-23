@@ -28,7 +28,7 @@ class BridgeTest {
         )
         try {
             val snapshot = runBlocking {
-                withTimeout(15_000) { core.librarySnapshot.filterNotNull().first() }
+                withTimeout(15_000) { core.library.librarySnapshot.filterNotNull().first() }
             }
             assertTrue("an empty library snapshot reaches the StateFlow", snapshot.books.isEmpty())
         } finally {

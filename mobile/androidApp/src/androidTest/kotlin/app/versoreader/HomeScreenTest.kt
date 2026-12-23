@@ -45,7 +45,7 @@ class HomeScreenTest {
                 val core = coreRef ?: error("core")
                 val current = runBlocking {
                     withTimeout(20_000) {
-                        core.homeSnapshot.filterNotNull().first { it.current != null }
+                        core.library.homeSnapshot.filterNotNull().first { it.current != null }
                     }
                 }.current ?: error("current book")
                 awaitLabel("This week")
@@ -100,7 +100,7 @@ class HomeScreenTest {
                 val core = coreRef ?: error("core")
                 val current = runBlocking {
                     withTimeout(20_000) {
-                        core.homeSnapshot.filterNotNull().first { it.current != null }
+                        core.library.homeSnapshot.filterNotNull().first { it.current != null }
                     }
                 }.current ?: error("current book")
                 val node = awaitControl(current.book.title) { it.isClickable || it.isLongClickable }

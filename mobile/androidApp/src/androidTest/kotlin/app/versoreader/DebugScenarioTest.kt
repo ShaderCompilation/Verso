@@ -35,12 +35,12 @@ class DebugScenarioTest {
                     val app = activity.application as VersoApplication
                     val home = runBlocking {
                         withTimeout(15_000) {
-                            app.core.homeSnapshot.filterNotNull().first { it.current != null }
+                            app.core.library.homeSnapshot.filterNotNull().first { it.current != null }
                         }
                     }
                     val library = runBlocking {
                         withTimeout(15_000) {
-                            app.core.librarySnapshot.filterNotNull().first { it.books.size == 4 }
+                            app.core.library.librarySnapshot.filterNotNull().first { it.books.size == 4 }
                         }
                     }
                     assertEquals("The Waves", home.current?.book?.title)

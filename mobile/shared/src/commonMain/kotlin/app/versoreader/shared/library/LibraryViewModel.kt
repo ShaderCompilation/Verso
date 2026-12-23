@@ -254,10 +254,10 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
 
     init {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            core.libraryEvents.collect { event -> onLibraryEvent(event) }
+            core.library.libraryEvents.collect { event -> onLibraryEvent(event) }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            core.librarySnapshot.collect { snapshot ->
+            core.library.librarySnapshot.collect { snapshot ->
                 if (snapshot == null) return@collect
                 val present = snapshot.books.mapTo(HashSet()) { it.id }
                 pendingDeletes.keys.filter { it !in present }.forEach { pendingDeletes.remove(it) }
@@ -388,7 +388,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         val sequence = ++listingSequence
         listingJob?.cancel()
         listingJob = viewModelScope.launch {
-            val listing = core.libraryListing(query, LibraryQuerySource.Library) ?: return@launch
+            val listing = core.library.libraryListing(query, LibraryQuerySource.Library) ?: return@launch
             if (sequence != listingSequence) return@launch
             val visible = listing.books.filterNot { pendingDeletes.containsKey(it.id) }
             val visibleBookIds = visible.mapTo(HashSet()) { it.id }
@@ -455,7 +455,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 val sort = snapshot.sort
                 val groupSort = snapshot.groupSortFor(target)
                 val query = queryForTab(target, emptyList(), sort, groupSort)
-                val listing = core.libraryListing(query, LibraryQuerySource.Library) ?: return@launch
+                val listing = core.library.libraryListing(query, LibraryQuerySource.Library) ?: return@launch
                 if (sequence != listingSequence || core.reader.value != null) return@launch
                 applyTabListing(target, sort, groupSort, listing)
             }
@@ -970,7 +970,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             it.copy(detailsBook = book, details = null, detailsLoading = true, fromDetails = false)
         }
         viewModelScope.launch {
-            val details = core.bookDetails(book.id)
+            val details = core.library.bookDetails(book.id)
             if (sequence != detailsSequence) return@launch
             _state.update { current ->
                 if (current.detailsBook?.id != book.id) {
@@ -1025,7 +1025,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             )
         }
         viewModelScope.launch {
-            val requestId = core.deleteBooks(targets)
+            val requestId = core.library.deleteBooks(targets)
             if (requestId == null) {
                 for (id in targets) pendingDeletes.remove(id)
                 staleTabs += LibraryBrowse.entries
@@ -1139,7 +1139,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     private fun reloadDetails(id: String) {
         val sequence = ++detailsSequence
         viewModelScope.launch {
-            val details = core.bookDetails(id)
+            val details = core.library.bookDetails(id)
             if (sequence != detailsSequence) return@launch
             if (details == null) {
                 _state.update { current ->

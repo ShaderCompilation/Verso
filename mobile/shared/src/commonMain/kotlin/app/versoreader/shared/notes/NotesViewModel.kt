@@ -229,7 +229,7 @@ class NotesViewModel(
             core.reader.collect { refreshLabels() }
         }
         viewModelScope.launch {
-            core.librarySnapshot.collect { snapshot ->
+            core.library.librarySnapshot.collect { snapshot ->
                 val covers = snapshot?.books.orEmpty().associate { it.id to it.coverKey }
                 _state.update { if (it.covers == covers) it else it.copy(covers = covers) }
             }

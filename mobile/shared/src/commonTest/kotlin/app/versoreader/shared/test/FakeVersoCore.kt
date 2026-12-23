@@ -5,11 +5,8 @@ import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BarItem
 import app.versoreader.shared.core.BarSettings
 import app.versoreader.shared.core.BatteryReading
-import app.versoreader.shared.core.BookDetails
 import app.versoreader.shared.core.BookFont
-import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.DeepLKeyResult
-import app.versoreader.shared.core.DismissedUnreadable
 import app.versoreader.shared.core.DeepLTier
 import app.versoreader.shared.core.DictionaryLanguage
 import app.versoreader.shared.core.DictionaryManageError
@@ -21,33 +18,13 @@ import app.versoreader.shared.core.StatsDay
 import app.versoreader.shared.core.StatsEvent
 import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.StatsSpan
-import app.versoreader.shared.core.BookStatus
-import app.versoreader.shared.core.CollectionError
-import app.versoreader.shared.core.CollectionResult
-import app.versoreader.shared.core.CollectionSummary
 import app.versoreader.shared.core.FixedPageLimits
-import app.versoreader.shared.core.FixedPageView
-import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
-import app.versoreader.shared.core.ImportError
-import app.versoreader.shared.core.ImportResult
 import app.versoreader.shared.core.LibraryEvent
-import app.versoreader.shared.core.LibraryGroup
-import app.versoreader.shared.core.LibraryListing
-import app.versoreader.shared.core.LibraryQuery
-import app.versoreader.shared.core.LibraryQuerySource
-import app.versoreader.shared.core.LibrarySnapshot
-import app.versoreader.shared.core.LibraryStatus
-import app.versoreader.shared.core.LinkedBookCheck
-import app.versoreader.shared.core.LinkedFileResult
-import app.versoreader.shared.core.LinkedFileTarget
-import app.versoreader.shared.core.LinkedFolder
-import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.LocaleInfo
 import app.versoreader.shared.core.LanguageResolution
 import app.versoreader.shared.core.LookupResult
-import app.versoreader.shared.core.NextBook
 import app.versoreader.shared.core.NotesBookSort
 import app.versoreader.shared.core.NotesEvent
 import app.versoreader.shared.core.NotesExportFormat
@@ -71,21 +48,14 @@ import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.TypographySettings
 import app.versoreader.shared.core.VersoCore
-import kotlin.coroutines.resume
-import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.suspendCancellableCoroutine
 
 /** In-memory [VersoCore] for common view-model tests. */
 class FakeVersoCore : VersoCore {
     override val strings = MutableStateFlow<Strings?>(null)
     override val openError = MutableStateFlow<String?>(null)
-    override val librarySnapshot = MutableStateFlow<LibrarySnapshot?>(null)
-    override val libraryStatus = MutableStateFlow<LibraryStatus?>(null)
-    override val homeSnapshot = MutableStateFlow<HomeSnapshot?>(null)
-    override val libraryEvents = MutableSharedFlow<LibraryEvent>(extraBufferCapacity = 64)
 
     /** The current settings returned by [settings] and replaced by [updateSettings]. */
     var phoneSettings: PhoneSettings = defaultPhoneSettings()
@@ -95,188 +65,6 @@ class FakeVersoCore : VersoCore {
     /** Holds settings saves open until completed, for in-flight edit tests. */
     var settingsUpdateGate: CompletableDeferred<Unit>? = null
     var fonts: List<BookFont> = listOf(BookFont("Literata"), BookFont("Noto Serif"))
-
-    val rescans = MutableStateFlow(0)
-    var nextCoverRequest = 0L
-    var groups: List<LibraryGroup> = emptyList()
-    var listingSeriesOrder = false
-    /** Optional query-dependent listing reply for navigation and lazy-loading tests. */
-    var onLibraryListing: (suspend (LibraryQuery, LibraryQuerySource) -> LibraryListing?)? = null
-    val listingQueries = mutableListOf<LibraryQuery>()
-    val listingSources = mutableListOf<LibraryQuerySource>()
-    val deletedBatches = mutableListOf<List<String>>()
-    var collectionList: List<CollectionSummary> = emptyList()
-    var collectionError: CollectionError? = null
-    var collectionsHoldingResult: List<String> = emptyList()
-    var collectionsHoldingError: CollectionError? = null
-    val collectionQueries = mutableListOf<List<String>>()
-    val collectionCreates = mutableListOf<Pair<String, List<String>>>()
-    val collectionRenames = mutableListOf<Pair<String, String>>()
-    val collectionDeletes = mutableListOf<String>()
-    val collectionAdds = mutableListOf<Pair<String, List<String>>>()
-    val collectionRemoves = mutableListOf<Pair<String, List<String>>>()
-    val collectionMoves = mutableListOf<Triple<String, String, List<String>>>()
-    val collectionUndoRequests = mutableListOf<Long>()
-    var lastDeleteRequest: Long? = null
-    var lastCollectionRequest: Long? = null
-    val importCalls = mutableListOf<ImportCall>()
-    var importStarts = true
-    val detailsById = mutableMapOf<String, BookDetails>()
-    private var nextRequest = 100L
-    private var nextImport = 0L
-    private val pendingImports = mutableMapOf<Long, CancellableContinuation<ImportResult>>()
-
-    override fun rescan() {
-        rescans.value += 1
-    }
-
-    override val linkedScan = MutableStateFlow(LinkedScan())
-    override val dismissedUnreadable = DismissedUnreadable()
-    val linkedFoldersList = mutableListOf<LinkedFolder>()
-    val savedFolders = mutableListOf<LinkedFolder>()
-    var saveFolderGate: CompletableDeferred<Unit>? = null
-    var saveFolderResult = true
-    val linkedBooks = mutableMapOf<Pair<String, String>, BookItem>()
-    val linkedBookQueries = mutableListOf<Pair<String, String>>()
-    val linkedChecks = mutableMapOf<String, LinkedBookCheck>()
-    val linkedCheckCalls = mutableListOf<String>()
-    val linkedRescans = mutableListOf<List<LinkedFolder>>()
-    var onLinkedRescan: suspend () -> Unit = {}
-    val linkedScans = mutableListOf<List<LinkedFolder>?>()
-    val linkedScanAutomatic = mutableListOf<Boolean>()
-    var stopLinkedScans = 0
-    val unlinkCalls = mutableListOf<String>()
-    var unlinkResult = true
-    var unlinkGate: CompletableDeferred<Unit>? = null
-    val linkedFolderCreates = mutableListOf<Pair<String, String>>()
-    val linkedFolderRenames = mutableListOf<Pair<String, String>>()
-    val linkedItemMoves = mutableListOf<Pair<List<LinkedFileTarget>, String>>()
-    val linkedDeletePreviews = mutableListOf<List<LinkedFileTarget>>()
-    val linkedDeleteConfirms = mutableListOf<Long>()
-    val linkedFileUndos = mutableListOf<Long>()
-    var linkedFileRequestsAvailable = true
-    var lastLinkedCreateRequest: Long? = null
-    var lastLinkedRenameRequest: Long? = null
-    var lastLinkedMoveRequest: Long? = null
-    var lastLinkedPreviewRequest: Long? = null
-    var lastLinkedConfirmRequest: Long? = null
-    var lastLinkedUndoRequest: Long? = null
-
-    override suspend fun linkedFolders(): List<LinkedFolder> = linkedFoldersList.toList()
-
-    override suspend fun saveLinkedFolder(folder: LinkedFolder): Boolean {
-        saveFolderGate?.await()
-        savedFolders += folder
-        if (!saveFolderResult) return false
-        val index = linkedFoldersList.indexOfFirst { it.uri == folder.uri }
-        if (index >= 0) {
-            linkedFoldersList[index] = folder
-        } else {
-            linkedFoldersList += folder
-        }
-        return true
-    }
-
-    override suspend fun linkedBook(authority: String, documentId: String): BookItem? {
-        linkedBookQueries += authority to documentId
-        return linkedBooks[authority to documentId]
-    }
-
-    override suspend fun checkLinkedBook(bookId: String): LinkedBookCheck {
-        linkedCheckCalls += bookId
-        return linkedChecks[bookId] ?: LinkedBookCheck.Open
-    }
-
-    override suspend fun rescanLinkedFolders(folders: List<LinkedFolder>) {
-        linkedRescans += folders
-        onLinkedRescan()
-    }
-
-    override fun scanLinkedFolders(folders: List<LinkedFolder>?, retry: Boolean, automatic: Boolean) {
-        linkedScans += folders
-        linkedScanAutomatic += automatic
-    }
-
-    override fun stopLinkedScan() {
-        stopLinkedScans += 1
-    }
-
-    override suspend fun unlinkLinkedFolder(uri: String): Boolean {
-        unlinkCalls += uri
-        unlinkGate?.await()
-        if (unlinkResult) linkedFoldersList.removeAll { it.uri == uri }
-        return unlinkResult
-    }
-
-    private val fileReplies = mutableMapOf<Long, CompletableDeferred<LinkedFileResult>>()
-
-    private suspend fun awaitFileReply(id: Long): LinkedFileResult =
-        CompletableDeferred<LinkedFileResult>().also { fileReplies[id] = it }.await()
-
-    fun answerFile(result: LinkedFileResult) {
-        fileReplies.remove(result.requestId)!!.complete(result)
-    }
-
-    override suspend fun createLinkedFolder(parent: String, name: String): LinkedFileResult? {
-        linkedFolderCreates += parent to name
-        if (!linkedFileRequestsAvailable) return null
-        return awaitFileReply((++nextRequest).also { lastLinkedCreateRequest = it })
-    }
-
-    override suspend fun renameLinkedFolder(folder: String, name: String): LinkedFileResult? {
-        linkedFolderRenames += folder to name
-        if (!linkedFileRequestsAvailable) return null
-        return awaitFileReply((++nextRequest).also { lastLinkedRenameRequest = it })
-    }
-
-    override suspend fun moveLinkedItems(items: List<LinkedFileTarget>, destination: String): LinkedFileResult? {
-        linkedItemMoves += items to destination
-        if (!linkedFileRequestsAvailable) return null
-        return awaitFileReply((++nextRequest).also { lastLinkedMoveRequest = it })
-    }
-
-    override suspend fun previewLinkedDelete(items: List<LinkedFileTarget>): LinkedFileResult? {
-        linkedDeletePreviews += items
-        if (!linkedFileRequestsAvailable) return null
-        return awaitFileReply((++nextRequest).also { lastLinkedPreviewRequest = it })
-    }
-
-    override suspend fun confirmLinkedDelete(confirmation: Long): LinkedFileResult? {
-        linkedDeleteConfirms += confirmation
-        if (!linkedFileRequestsAvailable) return null
-        return awaitFileReply((++nextRequest).also { lastLinkedConfirmRequest = it })
-    }
-
-    override suspend fun undoLinkedFileAction(actionRequestId: Long): LinkedFileResult? {
-        linkedFileUndos += actionRequestId
-        if (!linkedFileRequestsAvailable) return null
-        return awaitFileReply((++nextRequest).also { lastLinkedUndoRequest = it })
-    }
-
-    override suspend fun requestCover(key: String, small: Boolean): ByteArray? {
-        nextCoverRequest += 1
-        return null
-    }
-
-    override suspend fun libraryListing(query: LibraryQuery, source: LibraryQuerySource): LibraryListing? {
-        listingQueries += query
-        listingSources += source
-        onLibraryListing?.let { return it(query, source) }
-        return LibraryListing(
-            books = librarySnapshot.value?.books.orEmpty(),
-            groups = groups,
-            seriesOrder = listingSeriesOrder,
-        )
-    }
-
-    var onScopeBooks: (suspend (LibraryQuery) -> List<BookItem>?)? = null
-    val scopeBookQueries = mutableListOf<LibraryQuery>()
-
-    override suspend fun scopeBooks(query: LibraryQuery): List<BookItem>? {
-        scopeBookQueries += query
-        onScopeBooks?.let { return it(query) }
-        return librarySnapshot.value?.books.orEmpty()
-    }
 
     var settingsUnreadable = false
 
@@ -402,90 +190,6 @@ class FakeVersoCore : VersoCore {
         val resolution = resolveIn(choice, phoneLocales)
         appliedLanguages += resolution.code
         return resolution
-    }
-
-    override suspend fun bookDetails(id: String): BookDetails? =
-        detailsById[id] ?: librarySnapshot.value?.books?.firstOrNull { it.id == id }?.let { book ->
-            BookDetails(
-                book = book,
-                status = BookStatus.Unread,
-                progress = 0,
-                lastOpened = 0,
-                finished = false,
-            )
-        }
-
-    /** Optional reply for [nextBook]; the default answers nothing. */
-    var onNextBook: (suspend (String) -> NextBook?)? = null
-    val nextBookIds = mutableListOf<String>()
-
-    override suspend fun nextBook(bookId: String): NextBook? {
-        nextBookIds += bookId
-        return onNextBook?.let { it(bookId) }
-    }
-
-    override suspend fun deleteBooks(ids: List<String>): Long? {
-        deletedBatches += ids
-        val request = ++nextRequest
-        lastDeleteRequest = request
-        return request
-    }
-
-    override suspend fun collections(): CollectionResult<List<CollectionSummary>> =
-        collectionError?.let { CollectionResult.Failed(it) }
-            ?: CollectionResult.Loaded(collectionList.toList())
-
-    override suspend fun collectionsHolding(bookIds: List<String>): CollectionResult<List<String>> {
-        collectionQueries += bookIds
-        return collectionsHoldingError?.let { CollectionResult.Failed(it) }
-            ?: CollectionResult.Loaded(collectionsHoldingResult)
-    }
-
-    override suspend fun createCollection(name: String, bookIds: List<String>): Long? {
-        collectionCreates += name to bookIds
-        return (++nextRequest).also { lastCollectionRequest = it }
-    }
-
-    override suspend fun renameCollection(id: String, name: String): Long? {
-        collectionRenames += id to name
-        return (++nextRequest).also { lastCollectionRequest = it }
-    }
-
-    override suspend fun deleteCollection(id: String): Long? {
-        collectionDeletes += id
-        return (++nextRequest).also { lastCollectionRequest = it }
-    }
-
-    override suspend fun addToCollection(id: String, bookIds: List<String>): Long? {
-        collectionAdds += id to bookIds
-        return (++nextRequest).also { lastCollectionRequest = it }
-    }
-
-    override suspend fun removeFromCollection(id: String, bookIds: List<String>): Long? {
-        collectionRemoves += id to bookIds
-        return (++nextRequest).also { lastCollectionRequest = it }
-    }
-
-    override suspend fun moveToCollection(fromId: String, toId: String, bookIds: List<String>): Long? {
-        collectionMoves += Triple(fromId, toId, bookIds)
-        return (++nextRequest).also { lastCollectionRequest = it }
-    }
-
-    override suspend fun undoCollectionAction(actionRequestId: Long): Long? {
-        collectionUndoRequests += actionRequestId
-        return ++nextRequest
-    }
-
-    override suspend fun importBook(fd: Int, displayName: String, mimeType: String?): ImportResult {
-        val requestId = ++nextImport
-        importCalls += ImportCall(fd, displayName, mimeType, requestId)
-        if (!importStarts) return ImportResult.Failed(ImportError.WorkerGone)
-        return suspendCancellableCoroutine { continuation ->
-            pendingImports[requestId] = continuation
-            continuation.invokeOnCancellation {
-                if (pendingImports[requestId] === continuation) pendingImports.remove(requestId)
-            }
-        }
     }
 
     override val lookupResults = MutableSharedFlow<LookupResult>(extraBufferCapacity = 16)
@@ -692,7 +396,9 @@ class FakeVersoCore : VersoCore {
         return goal
     }
 
-    override val bookActions = FakeBookActions { libraryEvents.tryEmit(LibraryEvent.BooksEdited) }
+    override val library = FakeLibrary()
+    override val linked = FakeLinkedFolders()
+    override val bookActions = FakeBookActions { library.libraryEvents.tryEmit(LibraryEvent.BooksEdited) }
     override val online = FakeOnlineLookups()
     override val sync = FakeProgressSync()
     override val deepLKey = MutableStateFlow<SavedDeepLKey?>(SavedDeepLKey(null))
@@ -797,18 +503,7 @@ class FakeVersoCore : VersoCore {
         reader.value = session
         return OpenReaderResult.Opened(session)
     }
-
-    fun completeImport(requestId: Long, result: ImportResult) {
-        pendingImports.remove(requestId)?.let { if (it.isActive) it.resume(result) }
-    }
 }
-
-data class ImportCall(
-    val fd: Int,
-    val displayName: String,
-    val mimeType: String?,
-    val requestId: Long,
-)
 
 private fun PhoneSettings.readingSettings() = ReadingSettings(
     typography = typography,

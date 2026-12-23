@@ -34,7 +34,7 @@ class HomeBridgeTest {
                     val core = (activity.application as VersoApplication).core
                     val initial = runBlocking {
                         withTimeout(15_000) {
-                            core.homeSnapshot.filterNotNull().first { it.current != null && it.others.size >= 2 }
+                            core.library.homeSnapshot.filterNotNull().first { it.current != null && it.others.size >= 2 }
                         }
                     }
                     assertEquals(true, initial.current?.started)
@@ -55,7 +55,7 @@ class HomeBridgeTest {
                     assertEquals(listOf(target.id), apply(BookAction.Pin).changed)
                     val pinned = runBlocking {
                         withTimeout(15_000) {
-                            core.homeSnapshot.filterNotNull().first { home ->
+                            core.library.homeSnapshot.filterNotNull().first { home ->
                                 home.others.any { it.book.id == target.id && it.pinned }
                             }
                         }
@@ -65,7 +65,7 @@ class HomeBridgeTest {
                     val finish = apply(BookAction.MarkFinished)
                     runBlocking {
                         withTimeout(15_000) {
-                            core.homeSnapshot.filterNotNull().first { home ->
+                            core.library.homeSnapshot.filterNotNull().first { home ->
                                 home.others.any { it.book.id == target.id && it.pinned && it.finished }
                             }
                         }
@@ -74,7 +74,7 @@ class HomeBridgeTest {
                     undo(finish)
                     runBlocking {
                         withTimeout(15_000) {
-                            core.homeSnapshot.filterNotNull().first { home ->
+                            core.library.homeSnapshot.filterNotNull().first { home ->
                                 home.others.any { it.book.id == target.id && it.pinned && !it.finished }
                             }
                         }
@@ -83,7 +83,7 @@ class HomeBridgeTest {
                     val hide = apply(BookAction.HideFromHome)
                     runBlocking {
                         withTimeout(15_000) {
-                            core.homeSnapshot.filterNotNull().first { home ->
+                            core.library.homeSnapshot.filterNotNull().first { home ->
                                 home.others.none { it.book.id == target.id } &&
                                     home.current?.book?.id != target.id
                             }
@@ -93,7 +93,7 @@ class HomeBridgeTest {
                     undo(hide)
                     runBlocking {
                         withTimeout(15_000) {
-                            core.homeSnapshot.filterNotNull().first { home ->
+                            core.library.homeSnapshot.filterNotNull().first { home ->
                                 home.others.any { it.book.id == target.id && it.pinned && !it.finished }
                             }
                         }

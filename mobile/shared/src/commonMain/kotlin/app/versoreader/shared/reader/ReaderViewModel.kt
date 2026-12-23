@@ -1675,7 +1675,7 @@ class ReaderViewModel(
     private fun leaveIfGone() {
         val bookId = openBookId ?: return
         viewModelScope.launch {
-            if (core.bookDetails(bookId)?.book?.available == false && openBookId == bookId) leave()
+            if (core.library.bookDetails(bookId)?.book?.available == false && openBookId == bookId) leave()
         }
     }
 
@@ -2401,7 +2401,7 @@ class ReaderViewModel(
      * reader's writers, and the stats files and the library both read them.
      */
     private fun openFinish(session: ReaderSession, notesFollow: Boolean) {
-        val coverKey = core.librarySnapshot.value?.books?.firstOrNull { it.id == session.bookId }?.coverKey
+        val coverKey = core.library.librarySnapshot.value?.books?.firstOrNull { it.id == session.bookId }?.coverKey
         _state.update { it.copy(finish = ReaderFinish(notesFollow, coverKey = coverKey)) }
         updateCovered()
         finishLoadToken++
@@ -2428,7 +2428,7 @@ class ReaderViewModel(
                     setFinishRead(early.read, loaded = true)
                 }
             }
-            val next = core.nextBook(session.bookId)
+            val next = core.library.nextBook(session.bookId)
             if (bound !== session || token != finishLoadToken) return@launch
             _state.update { state ->
                 val finish = state.finish ?: return@update state

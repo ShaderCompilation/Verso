@@ -163,7 +163,7 @@ class ImportViewModel(
                 }
                 if (pick !is FolderPick.Linked) return@launch
                 try {
-                    core.saveLinkedFolder(pick.folder)
+                    core.linked.saveLinkedFolder(pick.folder)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
@@ -171,10 +171,10 @@ class ImportViewModel(
                 var outcome = linkedOpen(request.book, document = null)
                 if (outcome is OpenOutcome.Reconnect) {
                     // Another folder that holds the book can open it only once it's listed.
-                    core.rescanLinkedFolders(listOf(pick.folder))
+                    core.linked.rescanLinkedFolders(listOf(pick.folder))
                     outcome = linkedOpen(request.book, document = null)
                 } else {
-                    core.scanLinkedFolders(listOf(pick.folder))
+                    core.linked.scanLinkedFolders(listOf(pick.folder))
                 }
                 when (outcome) {
                     null -> Unit
@@ -202,21 +202,21 @@ class ImportViewModel(
         var current = book
         var rescanned = false
         while (true) {
-            when (val check = core.checkLinkedBook(current.id)) {
+            when (val check = core.linked.checkLinkedBook(current.id)) {
                 LinkedBookCheck.Open -> return OpenOutcome.Open(current)
                 is LinkedBookCheck.LostAccess -> return OpenOutcome.Reconnect(current, check.folder)
                 is LinkedBookCheck.Changed -> {
                     if (rescanned) return OpenOutcome.Open(current)
                     rescanned = true
-                    val wait = viewModelScope.launch { core.rescanLinkedFolders(check.folders) }
+                    val wait = viewModelScope.launch { core.linked.rescanLinkedFolders(check.folders) }
                     rescanWait = wait
                     wait.join()
                     rescanWait = null
                     if (wait.isCancelled) return null
                     val refreshed = if (document != null) {
-                        core.linkedBook(document.authority, document.id)
+                        core.linked.linkedBook(document.authority, document.id)
                     } else {
-                        core.bookDetails(current.id)?.book
+                        core.library.bookDetails(current.id)?.book
                     }
                     if (refreshed == null) return OpenOutcome.Open(current)
                     current = refreshed
@@ -273,7 +273,7 @@ class ImportViewModel(
             var displayName = source.displayName
             var failure: ImportFailure? = null
             var imported: BookItem? = null
-            val alreadyLinked = source.document?.let { document -> core.linkedBook(document.authority, document.id) }
+            val alreadyLinked = source.document?.let { document -> core.linked.linkedBook(document.authority, document.id) }
             if (alreadyLinked != null) {
                 linkedBook = linkedBook ?: alreadyLinked
                 linkedDocument = linkedDocument ?: source.document
@@ -288,7 +288,7 @@ class ImportViewModel(
                         _state.value = _state.value.copy(
                             progress = _state.value.progress?.copy(currentFile = opened.displayName),
                         )
-                        when (val result = core.importBook(opened.fd, opened.displayName, opened.mimeType)) {
+                        when (val result = core.library.importBook(opened.fd, opened.displayName, opened.mimeType)) {
                             is ImportResult.Imported -> {
                                 imported = result.book
                                 if (source.temporary) copiedFromTemporary = true
@@ -325,7 +325,7 @@ class ImportViewModel(
         val candidate = when {
             total == 1 && importedBooks.size == 1 -> importedBooks.single()
             total == 1 && linkedBook != null -> linkedBook
-            duplicateBookId != null -> core.bookDetails(duplicateBookId)?.book
+            duplicateBookId != null -> core.library.bookDetails(duplicateBookId)?.book
             else -> null
         }
         val matchedByIdentity = total == 1 && candidate != null && linkedBook?.id == candidate.id

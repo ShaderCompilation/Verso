@@ -50,9 +50,9 @@ private fun LibrarySnapshot.knownBooks(): Boolean? = if (books.isEmpty() && part
 class HomeViewModel(private val core: VersoCore) : ViewModel() {
     private val _state = MutableStateFlow(
         HomeUiState(
-            current = core.homeSnapshot.value?.current,
-            others = core.homeSnapshot.value?.others.orEmpty(),
-            hasBooks = core.librarySnapshot.value?.knownBooks(),
+            current = core.library.homeSnapshot.value?.current,
+            others = core.library.homeSnapshot.value?.others.orEmpty(),
+            hasBooks = core.library.librarySnapshot.value?.knownBooks(),
         ),
     )
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
@@ -66,7 +66,7 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
 
     init {
         viewModelScope.launch {
-            core.homeSnapshot.collect { home ->
+            core.library.homeSnapshot.collect { home ->
                 _state.update {
                     it.copy(
                         current = home?.current,
@@ -77,13 +77,13 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
             }
         }
         viewModelScope.launch {
-            core.librarySnapshot.collect { snapshot ->
+            core.library.librarySnapshot.collect { snapshot ->
                 _state.update { it.copy(hasBooks = snapshot?.knownBooks() ?: it.hasBooks) }
                 if (_state.value.search.active) refreshSearch()
             }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            core.libraryEvents.collect { event ->
+            core.library.libraryEvents.collect { event ->
                 when (event) {
                     LibraryEvent.BooksEdited,
                     is LibraryEvent.Deleted,
@@ -93,7 +93,7 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
             }
         }
         viewModelScope.launch {
-            core.linkedScan.collect(::onScan)
+            core.linked.linkedScan.collect(::onScan)
         }
         // A book flushes its reading when it closes.
         viewModelScope.launch {
@@ -170,7 +170,7 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
             browse = LibraryBrowse.AllBooks,
         )
         searchListingJob = viewModelScope.launch {
-            val listing = core.libraryListing(query, LibraryQuerySource.Home) ?: return@launch
+            val listing = core.library.libraryListing(query, LibraryQuerySource.Home) ?: return@launch
             if (sequence != searchSequence) return@launch
             _state.update { current ->
                 if (!current.search.active || current.search.query != query.query) {

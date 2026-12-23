@@ -42,14 +42,14 @@ class CollectionsBridgeTest {
         var first = core(root, context)
         try {
             runBlocking {
-                withTimeout(15_000) { first.librarySnapshot.filterNotNull().first() }
+                withTimeout(15_000) { first.library.librarySnapshot.filterNotNull().first() }
                 coroutineScope {
                     val created = async(start = CoroutineStart.UNDISPATCHED) {
                         withTimeout(15_000) {
-                            first.libraryEvents.filterIsInstance<LibraryEvent.CollectionEdited>().first()
+                            first.library.libraryEvents.filterIsInstance<LibraryEvent.CollectionEdited>().first()
                         }
                     }
-                    val request = first.createCollection("  Favorites  ", emptyList()) ?: error("create request")
+                    val request = first.library.createCollection("  Favorites  ", emptyList()) ?: error("create request")
                     val event = created.await()
                     assertEquals(request, event.requestId)
                     assertNull(event.error)
@@ -59,20 +59,20 @@ class CollectionsBridgeTest {
 
                     val renamed = async(start = CoroutineStart.UNDISPATCHED) {
                         withTimeout(15_000) {
-                            first.libraryEvents.filterIsInstance<LibraryEvent.CollectionEdited>().first()
+                            first.library.libraryEvents.filterIsInstance<LibraryEvent.CollectionEdited>().first()
                         }
                     }
-                    val renameRequest = first.renameCollection(id, "Stories") ?: error("rename request")
+                    val renameRequest = first.library.renameCollection(id, "Stories") ?: error("rename request")
                     val renameEvent = renamed.await()
                     assertEquals(CollectionAction.Rename, renameEvent.change?.action)
                     assertEquals("Stories", renameEvent.change?.name)
 
                     val undone = async(start = CoroutineStart.UNDISPATCHED) {
                         withTimeout(15_000) {
-                            first.libraryEvents.filterIsInstance<LibraryEvent.CollectionUndo>().first()
+                            first.library.libraryEvents.filterIsInstance<LibraryEvent.CollectionUndo>().first()
                         }
                     }
-                    val undoRequest = first.undoCollectionAction(renameRequest) ?: error("undo request")
+                    val undoRequest = first.library.undoCollectionAction(renameRequest) ?: error("undo request")
                     val undoEvent = undone.await()
                     assertEquals(undoRequest, undoEvent.requestId)
                     assertNull(undoEvent.error)
@@ -81,9 +81,9 @@ class CollectionsBridgeTest {
 
                     assertEquals(
                         CollectionResult.Loaded(emptyList<String>()),
-                        first.collectionsHolding(emptyList()),
+                        first.library.collectionsHolding(emptyList()),
                     )
-                    val listedResult = first.collections()
+                    val listedResult = first.library.collections()
                     val listed = (listedResult as? CollectionResult.Loaded)?.value ?: error("collection list: $listedResult")
                     assertEquals(listOf("Favorites"), listed.map(CollectionSummary::name))
                     assertEquals(0, listed.single().availableCount)
@@ -96,8 +96,8 @@ class CollectionsBridgeTest {
         val second = core(root, context)
         try {
             runBlocking {
-                withTimeout(15_000) { second.librarySnapshot.filterNotNull().first() }
-                val listedResult = second.collections()
+                withTimeout(15_000) { second.library.librarySnapshot.filterNotNull().first() }
+                val listedResult = second.library.collections()
                 val listed =
                     (listedResult as? CollectionResult.Loaded)?.value ?: error("collection list after restart: $listedResult")
                 assertEquals(listOf("Favorites"), listed.map(CollectionSummary::name))
@@ -120,11 +120,11 @@ class CollectionsBridgeTest {
         val core = core(root, context)
         try {
             runBlocking {
-                withTimeout(15_000) { core.librarySnapshot.filterNotNull().first() }
-                val listed = withTimeout(15_000) { core.collections() }
+                withTimeout(15_000) { core.library.librarySnapshot.filterNotNull().first() }
+                val listed = withTimeout(15_000) { core.library.collections() }
                 val failed = listed as? CollectionResult.Failed ?: error("expected a failure: $listed")
                 assertTrue(failed.error is CollectionError.Failed)
-                val holding = withTimeout(15_000) { core.collectionsHolding(emptyList()) }
+                val holding = withTimeout(15_000) { core.library.collectionsHolding(emptyList()) }
                 val holdingFailed = holding as? CollectionResult.Failed ?: error("expected a failure: $holding")
                 assertTrue(holdingFailed.error is CollectionError.Failed)
                 assertEquals(newer, file.readText())

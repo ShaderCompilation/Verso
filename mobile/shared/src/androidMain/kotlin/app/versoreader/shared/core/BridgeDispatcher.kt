@@ -2,6 +2,8 @@ package app.versoreader.shared.core
 
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
  * The single bridge dispatcher: Rust threads only call [wake], and this one
@@ -50,6 +52,23 @@ internal class BridgeDispatcher(
 
     /** Runs [block] after everything already queued on the dispatcher; false once it is stopped. */
     fun post(block: () -> Unit): Boolean = admit(Task.Run(block))
+
+    /** Runs [block] on the dispatcher and returns its answer; null when it failed or the dispatcher is stopped. */
+    suspend fun <T> call(block: () -> T): T? = suspendCancellableCoroutine { continuation ->
+        val posted = post {
+            if (continuation.isActive) {
+                // A caller left waiting would hang its screen.
+                val result = try {
+                    block()
+                } catch (t: Throwable) {
+                    VersoLog.e("VersoCore", "bridge call failed: $t")
+                    null
+                }
+                continuation.resume(result)
+            }
+        }
+        if (!posted && continuation.isActive) continuation.resume(null)
+    }
 
     private fun admit(task: Task): Boolean = synchronized(admission) { !stopped && queue.offer(task) }
 
