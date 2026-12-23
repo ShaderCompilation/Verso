@@ -14,6 +14,7 @@ import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.StatsEvent
 import app.versoreader.shared.core.StatsHome
 import app.versoreader.shared.core.VersoCore
+import app.versoreader.shared.library.MergedRefresh
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -63,6 +64,7 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
     private var searchJob: Job? = null
     private var searchListingJob: Job? = null
     private var searchSequence = 0L
+    private val searchChanges = MergedRefresh(viewModelScope, ::refreshSearch)
 
     init {
         viewModelScope.launch {
@@ -73,13 +75,13 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
                         others = home?.others.orEmpty(),
                     )
                 }
-                if (_state.value.search.active) refreshSearch()
+                searchChanged()
             }
         }
         viewModelScope.launch {
             core.library.librarySnapshot.collect { snapshot ->
                 _state.update { it.copy(hasBooks = snapshot?.knownBooks() ?: it.hasBooks) }
-                if (_state.value.search.active) refreshSearch()
+                searchChanged()
             }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -87,7 +89,7 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
                 when (event) {
                     LibraryEvent.BooksEdited,
                     LibraryEvent.BooksDeleted,
-                    -> if (_state.value.search.active) refreshSearch()
+                    -> searchChanged()
                     else -> {}
                 }
             }
@@ -155,6 +157,10 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
             searchJob = null
             refreshSearch()
         }
+    }
+
+    private fun searchChanged() {
+        if (_state.value.search.active) searchChanges.request()
     }
 
     private fun refreshSearch() {

@@ -263,7 +263,7 @@ class BookActionsViewModelTest {
     fun undoOfAFinishLeftByTheReaderRefreshesOrSaysItFailed() = runTest(dispatcher) {
         val core = FakeVersoCore()
         var refreshes = 0
-        val viewModel = BookActionsViewModel(core, onAfterMutation = { refreshes++ })
+        val viewModel = BookActionsViewModel(core, onActionDone = { refreshes++ })
         val finish = FinishUndo("b1", finishedAt = 200)
 
         viewModel.undo(UndoKind.Finish(finish))
@@ -292,7 +292,7 @@ class BookActionsViewModelTest {
         )
         core.library.collectionsHoldingResult = listOf("c1")
         var deletedOpenCollection: String? = null
-        val viewModel = BookActionsViewModel(core, onAfterMutation = { deletedOpenCollection = it })
+        val viewModel = BookActionsViewModel(core, onActionDone = { deletedOpenCollection = it })
         fun change(action: CollectionAction, id: String, name: String? = null) =
             CollectionChange(action, id, name, books = listOf("b1"), collections = emptyList())
 
@@ -405,13 +405,23 @@ class BookActionsViewModelTest {
         assertFalse(library.state.value.selectionActive)
         assertEquals(0, library.state.value.selectedCount)
 
-        // Open the collection, then simulate deleting it: path pops back to Collections top.
+        // Deleting the open collection leads back to the top of Collections, listed once.
         library.openGroup(groupF)
         advanceUntilIdle()
         assertEquals("col-1", library.state.value.currentCollectionId)
-        library.onAfterMutation(deletedCollectionId = "col-1")
+        val actions = BookActionsViewModel(core, onActionDone = library::onActionDone)
+        core.library.listingQueries.clear()
+        actions.openDeleteCollection("col-1", "Favorites")
+        actions.confirmDeleteCollection()
+        val change = CollectionChange(CollectionAction.Delete, "col-1", null, books = emptyList(), collections = emptyList())
+        core.library.answerCollectionEdit(change)
         advanceUntilIdle()
         assertTrue(library.state.value.path.isEmpty())
+        assertEquals(
+            listOf(null),
+            core.library.listingQueries.filter { it.browse == LibraryBrowse.Collections }.map { it.group },
+        )
+        actions.viewModelScope.cancel()
         library.viewModelScope.cancel()
     }
 

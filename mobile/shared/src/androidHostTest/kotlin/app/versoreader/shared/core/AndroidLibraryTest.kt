@@ -10,8 +10,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancelChildren
-import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -24,11 +24,13 @@ import uniffi.verso_mobile.BookStatus as RustBookStatus
 import uniffi.verso_mobile.CollectionAction as RustCollectionAction
 import uniffi.verso_mobile.CollectionChange as RustCollectionChange
 import uniffi.verso_mobile.DetailsConsumer as RustDetailsConsumer
+import uniffi.verso_mobile.HomeSnapshot as RustHomeSnapshot
 import uniffi.verso_mobile.LibraryEvent as RustLibraryEvent
 import uniffi.verso_mobile.LibraryHandle
 import uniffi.verso_mobile.LibraryListing as RustLibraryListing
 import uniffi.verso_mobile.LibraryQuery as RustLibraryQuery
 import uniffi.verso_mobile.LibraryQuerySource as RustLibraryQuerySource
+import uniffi.verso_mobile.LibrarySnapshot as RustLibrarySnapshot
 import uniffi.verso_mobile.LibraryWorker as RustLibraryWorker
 import uniffi.verso_mobile.LinkedFolder as RustLinkedFolder
 import uniffi.verso_mobile.NoHandle
@@ -53,6 +55,12 @@ class AndroidLibraryTest {
         override fun checkLinkedBook(bookId: String): ULong = ++requests
         override fun createLinkedFolder(parent: String, name: String): ULong = ++requests
         override fun drain(): List<RustLibraryEvent> = take()
+
+        var homeReloads = 0
+        override fun snapshot() = RustLibrarySnapshot(7uL, partial = false, cached = false, books = emptyList())
+        override fun reloadHome() {
+            homeReloads++
+        }
 
         /** Runs inside the calls below, before their id is known. */
         var during: (request: ULong) -> Unit = {}
@@ -101,7 +109,6 @@ class AndroidLibraryTest {
 
     private fun CoroutineScope.askEach() = Waiters(
         job = listOf(
-            ask { library.libraryListing(LibraryQuery()) },
             ask { library.bookDetails("a", DetailsConsumer.Library) },
             ask { library.scopeBooks(LibraryQuery()) },
             ask { library.nextBook("a") },
@@ -124,9 +131,9 @@ class AndroidLibraryTest {
 
     private suspend fun assertJobsFailed(waiters: Waiters) {
         val answers = waiters.job.map { it.await() }
-        assertEquals(List(5) { null }, answers.take(5))
-        assertTrue(answers.subList(5, 7).all { it is CollectionResult.Failed })
-        assertTrue((answers[7] as CollectionEditResult).error is CollectionError.Failed)
+        assertEquals(List(4) { null }, answers.take(4))
+        assertTrue(answers.subList(4, 6).all { it is CollectionResult.Failed })
+        assertTrue((answers[6] as CollectionEditResult).error is CollectionError.Failed)
         assertTrue((answers.last() as BookActionResult).error is BookActionError.Failed)
     }
 
@@ -158,7 +165,7 @@ class AndroidLibraryTest {
 
         drain(RustLibraryEvent.WorkerGone(RustLibraryWorker.IMPORT))
         assertImportsFailed(first)
-        assertWaiting(first.job, "listings go on")
+        assertWaiting(first.job, "queries go on")
 
         val second = askEach()
         drain(RustLibraryEvent.WorkerGone(RustLibraryWorker.JOB))
@@ -167,15 +174,46 @@ class AndroidLibraryTest {
     }
 
     @Test
-    fun aFailedDrainFailsEveryRequestAndReportsEveryThread() = test {
+    fun aListingLostWithItsThreadIsAskedOnceMore() = test {
+        val superseded = ask { library.libraryListing(LibraryQuery("a"), LibraryQuerySource.Library) }
+        val listing = ask { library.libraryListing(LibraryQuery("ab"), LibraryQuerySource.Library) }
+        val search = ask { library.libraryListing(LibraryQuery("a"), LibraryQuerySource.Home) }
+        ask { library.libraryListing(LibraryQuery("a"), LibraryQuerySource.Files) }.cancelAndJoin()
+        assertNull(superseded.await())
+
+        drain(RustLibraryEvent.WorkerGone(RustLibraryWorker.JOB))
+        assertEquals(6uL, rust.requests, "only the two that are still wanted")
+        assertWaiting(listOf(listing, search), "asked again")
+        drain(listing(5, "again"))
+        assertEquals("again", listing.await()?.folder)
+
+        drain(RustLibraryEvent.WorkerGone(RustLibraryWorker.JOB))
+        assertNull(search.await(), "lost twice")
+        assertEquals(6uL, rust.requests)
+    }
+
+    @Test
+    fun aFailedDrainFailsEveryRequestAndReadsTheSnapshotAndHomeAgain() = test {
         val waiters = askEach()
-        val events = ask { library.libraryEvents.filterIsInstance<LibraryEvent.WorkerGone>().take(LibraryWorker.entries.size).toList() }
-        drain { throw IllegalStateException("an answer that can't be read") }
+        fun fail() = drain { throw IllegalStateException("an answer that can't be read") }
+        fail()
         assertJobsFailed(waiters)
         assertImportsFailed(waiters)
         assertDeleteFailed(waiters)
-        assertEquals(LibraryWorker.entries.map { LibraryEvent.WorkerGone(it) }, events.await())
+        assertEquals(7, library.librarySnapshot.value?.revision)
+        assertEquals(1, rust.homeReloads)
+
+        fail()
+        assertEquals(1, rust.homeReloads, "a Home that can't be read isn't asked for in a loop")
+        drain(RustLibraryEvent.Home(RustHomeSnapshot(current = null, others = emptyList())))
+        fail()
+        assertEquals(2, rust.homeReloads)
     }
+
+    private fun listing(request: Int, folder: String) = RustLibraryEvent.Listing(
+        request.toULong(),
+        RustLibraryListing(books = emptyList(), groups = emptyList(), seriesOrder = false, folder = folder),
+    )
 
     @Test
     fun aChangeAnsweredBeforeItsCallReturnsKeepsItsOutcomeAndRefreshesTheScreens() = test {
@@ -212,10 +250,6 @@ class AndroidLibraryTest {
         assertNull(older.await())
         assertWaiting(listOf(home), "another source's listing goes on")
 
-        fun listing(request: Int, folder: String) = RustLibraryEvent.Listing(
-            request.toULong(),
-            RustLibraryListing(books = emptyList(), groups = emptyList(), seriesOrder = false, folder = folder),
-        )
         drain(listing(2, "older"), listing(3, "newer"), listing(1, "home"))
         assertEquals("newer", newer.await()?.folder)
         assertEquals("home", home.await()?.folder)

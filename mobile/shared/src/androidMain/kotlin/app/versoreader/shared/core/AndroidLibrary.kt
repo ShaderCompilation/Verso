@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import uniffi.verso_mobile.LibraryEvent as RustLibraryEvent
 import uniffi.verso_mobile.LibraryHandle
+import uniffi.verso_mobile.LibraryWorker
 import uniffi.verso_mobile.MobileException
 
 private fun collectionUnavailable(reason: String): CollectionResult.Failed =
@@ -20,8 +21,8 @@ private fun collectionUnavailable(reason: String): CollectionResult.Failed =
 /**
  * [Library] over the one UniFFI library object, which also serves [linkedFolders] and [bookActions].
  * It is given once with [open] and kept until [close]: its threads start again inside it, and a
- * lost one fails only its own requests. It is only touched on the bridge dispatcher, apart from
- * [AndroidLinkedFolders] handing over listings.
+ * lost one fails only its own requests, but its listings are sent again. It is only touched on the
+ * bridge dispatcher, apart from [AndroidLinkedFolders] handing over listings.
  */
 internal class AndroidLibrary(
     private val dispatcher: BridgeDispatcher,
@@ -66,6 +67,9 @@ internal class AndroidLibrary(
     var deferringSnapshot = false
         private set
 
+    /** Whether a lost Home was asked for again and hasn't come: one that can't be read mustn't loop. */
+    private var homeAskedAgain = false
+
     /** Takes the app's library object; on the dispatcher, as all below up to [close]. */
     fun open(handle: LibraryHandle) {
         library = handle
@@ -81,7 +85,28 @@ internal class AndroidLibrary(
         } catch (t: Throwable) {
             VersoLog.e("VersoCore", "library drain failed: $t")
             // The answers taken with the failure are lost, whichever worker gave them.
-            LibraryWorker.entries.forEach { publish(LibraryEvent.WorkerGone(it)) }
+            LibraryWorker.entries.forEach(::lose)
+            // While a book is open the drain takes no snapshot, so none is lost.
+            if (!defer) readSnapshotAgain(library)
+            readHomeAgain(library)
+        }
+    }
+
+    private fun readSnapshotAgain(library: LibraryHandle) {
+        try {
+            library.snapshot()?.let { publish(LibraryEvent.Snapshot(it.toModel())) }
+        } catch (t: Throwable) {
+            VersoLog.e("VersoCore", "reading the snapshot again failed: $t")
+        }
+    }
+
+    private fun readHomeAgain(library: LibraryHandle) {
+        if (homeAskedAgain) return
+        try {
+            library.reloadHome()
+            homeAskedAgain = true
+        } catch (t: Throwable) {
+            VersoLog.e("VersoCore", "reading Home again failed: $t")
         }
     }
 
@@ -139,6 +164,7 @@ internal class AndroidLibrary(
                 event.requestId.toLong(),
                 CollectionEditResult(event.change?.toModel(), event.error?.toModel()),
             )
+            is RustLibraryEvent.WorkerGone -> lose(event.worker)
             else -> if (!linkedFolders.deliver(event)) publish(event.toModel())
         }
     }
@@ -157,9 +183,21 @@ internal class AndroidLibrary(
         }
     }
 
-    /** Fails every request the library's job thread will never answer. */
+    /** A thread died with its unanswered requests; the others' go on. The next request starts it again. */
+    private fun lose(worker: LibraryWorker) = when (worker) {
+        LibraryWorker.JOB -> {
+            settleLibraryJobs("the library worker stopped")
+            pendingListings.sendAgain()
+        }
+        LibraryWorker.IMPORT -> {
+            settleImports()
+            linkedFolders.stopReadingCount()
+        }
+        LibraryWorker.CORE -> deletes.lose()
+    }
+
+    /** Fails every request the library's job thread will never answer, except for listings. */
     private fun settleLibraryJobs(why: String) {
-        pendingListings.settle()
         pendingDetails.settle()
         settle(pendingScopeBooks, null)
         settle(pendingNextBooks, null)
@@ -179,6 +217,7 @@ internal class AndroidLibrary(
     /** Fails every request at the app's end. */
     fun settle() {
         settleLibraryJobs("the library is closed")
+        pendingListings.settle()
         settleImports()
         deletes.lose()
     }
@@ -198,14 +237,9 @@ internal class AndroidLibrary(
     private fun publish(event: LibraryEvent) {
         when (event) {
             is LibraryEvent.Snapshot -> snapshot.value = event.snapshot
-            is LibraryEvent.Home -> home.value = event.home
-            is LibraryEvent.WorkerGone -> when (event.worker) {
-                LibraryWorker.Job -> settleLibraryJobs("the library worker stopped")
-                LibraryWorker.Import -> {
-                    settleImports()
-                    linkedFolders.stopReadingCount()
-                }
-                LibraryWorker.Core -> deletes.lose()
+            is LibraryEvent.Home -> {
+                home.value = event.home
+                homeAskedAgain = false
             }
             else -> {}
         }
@@ -267,7 +301,7 @@ internal class AndroidLibrary(
     }
 
     override suspend fun libraryListing(query: LibraryQuery, source: LibraryQuerySource): LibraryListing? =
-        latest(pendingListings, source, "request_listing") {
+        latest(pendingListings, source, "request_listing", retry = true) {
             library?.requestListing(query.toRust(), source.toRust())
         }
 
@@ -298,27 +332,28 @@ internal class AndroidLibrary(
             library?.requestDetails(id, consumer.toRust())
         }
 
-    /** Sends a query that supersedes [key]'s waiting one; null if it wasn't taken. */
+    /**
+     * Sends a query that supersedes [key]'s waiting one; null if it wasn't taken. With [retry], one
+     * lost with the job thread is sent once more.
+     */
     private suspend fun <K, T : Any> latest(
         pending: Slots<K, T>,
         key: K,
         what: String,
+        retry: Boolean = false,
         send: () -> ULong?,
     ): T? = suspendCancellableCoroutine { continuation ->
-        val posted = dispatcher.post {
-            pending.supersede(key)
-            if (!continuation.isActive) return@post
-            val request = try {
+        val trySend = {
+            try {
                 send()?.toLong()
-            } catch (e: MobileException) {
-                VersoLog.e("VersoCore", "$what failed: $e")
+            } catch (t: Throwable) {
+                VersoLog.e("VersoCore", "$what failed: $t")
                 null
             }
-            if (request == null) {
-                if (continuation.isActive) continuation.resume(null)
-            } else {
-                pending.wait(key, request, continuation)
-            }
+        }
+        val posted = dispatcher.post {
+            pending.supersede(key)
+            if (continuation.isActive) pending.send(key, continuation, trySend, retry)
         }
         if (!posted && continuation.isActive) continuation.resume(null)
     }
@@ -451,25 +486,55 @@ internal class AndroidLibrary(
 
 /** One waiting query per key: a newer one settles only its own key's older one. */
 private class Slots<K, T : Any> {
-    private val waiting = mutableMapOf<K, Pair<Long, CancellableContinuation<T?>>>()
-
-    fun supersede(key: K) {
-        waiting.remove(key)?.second?.let { if (it.isActive) it.resume(null) }
+    private class Waiting<T>(
+        val requestId: Long,
+        val continuation: CancellableContinuation<T?>,
+        /** Sends it once more; null when it isn't to be, or was already. */
+        val again: (() -> Long?)?,
+    ) {
+        fun resume(value: T?) {
+            if (continuation.isActive) continuation.resume(value)
+        }
     }
 
-    fun wait(key: K, requestId: Long, continuation: CancellableContinuation<T?>) {
-        waiting[key] = requestId to continuation
+    private val waiting = mutableMapOf<K, Waiting<T>>()
+
+    fun supersede(key: K) {
+        waiting.remove(key)?.resume(null)
+    }
+
+    /** Waits for the request [send] makes, or answers null when it was refused. */
+    fun send(key: K, continuation: CancellableContinuation<T?>, send: () -> Long?, retry: Boolean) {
+        val requestId = send()
+        if (requestId != null) {
+            waiting[key] = Waiting(requestId, continuation, send.takeIf { retry })
+        } else if (continuation.isActive) {
+            continuation.resume(null)
+        }
     }
 
     fun answer(requestId: Long, value: T) {
-        val key = waiting.entries.firstOrNull { it.value.first == requestId }?.key ?: return
-        waiting.remove(key)?.second?.let { if (it.isActive) it.resume(value) }
+        val key = waiting.entries.firstOrNull { it.value.requestId == requestId }?.key ?: return
+        waiting.remove(key)?.resume(value)
     }
 
     fun settle() {
         val all = waiting.values.toList()
         waiting.clear()
-        all.forEach { (_, continuation) -> if (continuation.isActive) continuation.resume(null) }
+        all.forEach { it.resume(null) }
+    }
+
+    /** The waiting requests were lost: sends each once more, and settles one lost for the second time. */
+    fun sendAgain() {
+        val all = waiting.toMap()
+        waiting.clear()
+        for ((key, lost) in all) {
+            if (lost.again == null) {
+                lost.resume(null)
+            } else if (lost.continuation.isActive) {
+                send(key, lost.continuation, lost.again, retry = false)
+            }
+        }
     }
 }
 

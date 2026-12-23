@@ -381,7 +381,7 @@ fn close(
     if let Some(hold) = hold {
         let library = hold.library.clone();
         drop(hold);
-        library.reload_home();
+        let _ = library.reload_home();
     }
     Note::Closed { saved: annotations_saved && position_saved }
 }

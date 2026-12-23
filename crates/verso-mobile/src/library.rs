@@ -179,13 +179,6 @@ impl Library {
         Ok(verified.cloned())
     }
 
-    /// A book closed: reads Home and the opened order again, which its
-    /// position writer updated, and rebuilds Home in case the session changed
-    /// a status.
-    pub(crate) fn reload_home(&self) {
-        let _ = self.jobs.send(LibraryJob::LoadHome { rebuild: true });
-    }
-
     /// Unlike the other objects, a panic doesn't close this one: another could
     /// only open beside its threads. Its locks take a panicked holder's state.
     fn guarded<T>(&self, what: &str, f: impl FnOnce() -> Result<T, MobileError>) -> Result<T, MobileError> {
@@ -345,6 +338,13 @@ impl Library {
             self.core()?.rescan();
             Ok(())
         })
+    }
+
+    /// Reads Home and the opened order again and rebuilds Home: a closed book
+    /// may have changed them, or a failed drain lost the last
+    /// [`LibraryEvent::Home`]. The next drains bring it.
+    pub fn reload_home(&self) -> Result<(), MobileError> {
+        self.guarded("Library::reload_home", || self.jobs.send(LibraryJob::LoadHome { rebuild: true }))
     }
 
     /// Reads a cached cover PNG (or its small thumbnail) on the job thread.

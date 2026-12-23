@@ -295,7 +295,7 @@ internal fun groupScopeQuery(
 /** Shared menus, collection management, batch actions and Undo across Home, Library and search. */
 class BookActionsViewModel(
     private val core: VersoCore,
-    private val onAfterMutation: (deletedCollectionId: String?) -> Unit = {},
+    private val onActionDone: (deletedCollectionId: String?) -> Unit = {},
     private val onLinkedFilesChanged: (LinkedFileChange) -> Unit = {},
 ) : ViewModel() {
     private val _state = MutableStateFlow(BookActionsUiState(home = core.library.homeSnapshot.value))
@@ -1020,7 +1020,7 @@ class BookActionsViewModel(
                 return@launch
             }
             if (sheet != null) dismissSheet()
-            onAfterMutation(result.change?.id?.takeIf { action == CollectionAction.Delete })
+            onActionDone(result.change?.id?.takeIf { action == CollectionAction.Delete })
             result.undo?.let { postNotice(collectionActionMessageId(action), undo = UndoKind.Collection(it)) }
         }
     }
@@ -1035,7 +1035,7 @@ class BookActionsViewModel(
                 result?.error == BookActionError.PinLimit -> postNotice("action-pin-limit")
                 result == null || (result.error != null && undo == null) -> postNotice("action-failed")
                 else -> {
-                    onAfterMutation(null)
+                    onActionDone(null)
                     when {
                         undo == null -> Unit
                         // Only the saved books are counted: the rest may also be gone or need no change.
@@ -1088,14 +1088,14 @@ class BookActionsViewModel(
     }
 
     private fun onBooksUndone(result: BookActionResult?) {
-        if (result == null || result.error != null) postNotice("action-failed") else onAfterMutation(null)
+        if (result == null || result.error != null) postNotice("action-failed") else onActionDone(null)
     }
 
     private fun onCollectionUndone(result: CollectionEditResult?) {
         when {
             result == null -> postNotice("action-failed")
             result.error != null -> postNotice(collectionErrorMessageId(result.error))
-            else -> onAfterMutation(null)
+            else -> onActionDone(null)
         }
     }
 

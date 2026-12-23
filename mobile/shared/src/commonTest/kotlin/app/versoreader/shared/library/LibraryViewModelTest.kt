@@ -18,7 +18,6 @@ import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibrarySort
-import app.versoreader.shared.core.LibraryWorker
 import app.versoreader.shared.core.LinkedFileChange
 import app.versoreader.shared.core.LinkedFileEdit
 import app.versoreader.shared.core.LinkedFileTarget
@@ -1162,7 +1161,7 @@ class LibraryViewModelTest {
         }
         core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(book("a", "A")))
         val model = LibraryViewModel(core)
-        runCurrent()
+        advanceTimeBy(MergedRefresh.WINDOW_MS + 1)
         // First AllBooks finished; Folders preload is now stalled in flight.
         assertEquals(listOf("a"), model.state.value.books?.map { it.id })
         assertEquals(1, folderCalls)
@@ -1171,7 +1170,7 @@ class LibraryViewModelTest {
         // A newer request (refresh) cancels the Folders preload; once refresh replies, Folders is retried.
         core.library.librarySnapshot.value = LibrarySnapshot(2, partial = false, cached = false, books = listOf(book("a", "A")))
         firstFolderGate.complete(null)
-        runCurrent()
+        advanceTimeBy(MergedRefresh.WINDOW_MS + 1)
         assertEquals(1, folderCalls, "retry waits for the newer request to reply")
 
         refreshGate.complete(LibraryListing(listOf(book("a2", "A2")), emptyList()))
@@ -1196,7 +1195,7 @@ class LibraryViewModelTest {
         }
         core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(a, b))
         val model = LibraryViewModel(core)
-        runCurrent()
+        advanceTimeBy(MergedRefresh.WINDOW_MS + 1)
         // Folders preload is in flight with stale data containing "a"; delete "a" now.
         model.deleteBook("a")
         assertEquals(listOf("b"), model.state.value.books?.map { it.id })
@@ -1229,12 +1228,6 @@ class LibraryViewModelTest {
         assertEquals(listOf("b", "c"), shown())
         assertEquals("Beta", model.state.value.deleteFailedTitle)
         model.deleteFailureShown()
-
-        // The snapshot without "a" is still on its way: losing the worker now fails nothing.
-        core.library.libraryEvents.tryEmit(LibraryEvent.WorkerGone(LibraryWorker.Core))
-        advanceUntilIdle()
-        assertEquals(listOf("b", "c"), shown())
-        assertNull(model.state.value.deleteFailedTitle)
 
         // A lost delete whose book a snapshot already left out did succeed.
         model.deleteBook("c")

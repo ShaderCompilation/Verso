@@ -23,7 +23,6 @@ import uniffi.verso_mobile.LibraryQuery as RustLibraryQuery
 import uniffi.verso_mobile.LibraryQuerySource as RustLibraryQuerySource
 import uniffi.verso_mobile.LibrarySnapshot as RustLibrarySnapshot
 import uniffi.verso_mobile.LibrarySort as RustLibrarySort
-import uniffi.verso_mobile.LibraryWorker as RustLibraryWorker
 import uniffi.verso_mobile.NextBook as RustNextBook
 import uniffi.verso_mobile.NextBookKind as RustNextBookKind
 import uniffi.verso_mobile.SizeLimit as RustSizeLimit
@@ -159,7 +158,7 @@ internal fun RustBookDetails.toModel() = BookDetails(
     addedDay = addedDay,
 )
 
-private fun RustLibrarySnapshot.toModel() = LibrarySnapshot(
+internal fun RustLibrarySnapshot.toModel() = LibrarySnapshot(
     revision = revision.toLong(),
     partial = partial,
     cached = cached,
@@ -247,11 +246,5 @@ internal fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
     is RustLibraryEvent.BookAction, is RustLibraryEvent.Undo -> error("book action replies are handled directly")
     is RustLibraryEvent.Deleted, is RustLibraryEvent.CollectionEdited, is RustLibraryEvent.CollectionUndo,
     -> error("delete and collection edit replies are handled directly")
-    is RustLibraryEvent.WorkerGone -> LibraryEvent.WorkerGone(
-        when (worker) {
-            RustLibraryWorker.JOB -> LibraryWorker.Job
-            RustLibraryWorker.IMPORT -> LibraryWorker.Import
-            RustLibraryWorker.CORE -> LibraryWorker.Core
-        },
-    )
+    is RustLibraryEvent.WorkerGone -> error("a lost thread is handled directly")
 }

@@ -244,6 +244,10 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     private var detailsOrigin: DetailsOrigin? = null
     private var drill: DetailsDrill? = null
 
+    private val changes = MergedRefresh(viewModelScope, ::refreshChanged)
+    /** The open details may be old, for the next [refreshChanged]. */
+    private var detailsStale = false
+
     /** The library changed under an open book. */
     private var listingStale = false
     /** Tabs whose cached listing must be reloaded when shown or preloaded. */
@@ -355,20 +359,30 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     }
 
     /**
-     * Refreshes the current tab and marks the others stale, but under an open book only once it
-     * closes (loaded or not): a large listing holds up page turns, and a scan changes the library
-     * all the time.
+     * Marks every tab stale and refreshes the current one, and the open details when [details] may
+     * have changed, once for all changes that arrive together.
      */
-    private fun libraryChanged() {
+    private fun libraryChanged(details: Boolean = false) {
         staleTabs += LibraryBrowse.entries
-        if (core.reader.value != null) {
-            listingStale = true
-            cancelPreload()
-        } else {
-            refreshListing()
-        }
+        // A reply from before the change must not count as fresh.
+        listingSequence++
+        listingJob?.cancel()
+        cancelPreload()
+        detailsStale = detailsStale || details
+        changes.request()
     }
 
+    private fun refreshChanged() {
+        refreshListing()
+        if (!detailsStale) return
+        detailsStale = false
+        _state.value.detailsBook?.let { reloadDetails(it.id) }
+    }
+
+    /**
+     * Requests the current tab, but under an open book only once it closes (loaded or not): a large
+     * listing holds up page turns, and a scan changes the library all the time.
+     */
     private fun refreshListing() {
         queryJob?.cancel()
         queryJob = null
@@ -557,6 +571,12 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     }
 
     private fun setPath(path: List<LibrarySegment>) {
+        showPath(path)
+        refreshListing()
+    }
+
+    /** Shows [path] with what is cached for it; the caller refreshes. */
+    private fun showPath(path: List<LibrarySegment>) {
         if (path.isNotEmpty()) staleTabs += _state.value.browse
         _state.update { state ->
             val cached = if (path.isEmpty()) state.tabListings[state.browse] else null
@@ -576,7 +596,6 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 selectedGroupKeys = emptySet(),
             )
         }
-        refreshListing()
     }
 
     fun openGroup(group: LibraryGroup) {
@@ -736,20 +755,20 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         }
     }
 
-    /** Refreshes the listing and open details after a book or collection action. */
-    fun onAfterMutation(deletedCollectionId: String? = null) {
+    /**
+     * A book or collection action succeeded: ends the selection and leaves a deleted collection.
+     * What it changed is refreshed by its [LibraryEvent].
+     */
+    fun onActionDone(deletedCollectionId: String? = null) {
         cancelSelection()
-        staleTabs += LibraryBrowse.entries
         val current = _state.value
         if (deletedCollectionId != null &&
             current.browse == LibraryBrowse.Collections &&
             current.path.firstOrNull()?.key == deletedCollectionId
         ) {
-            setPath(emptyList())
-        } else {
-            refreshListing()
+            showPath(emptyList())
+            libraryChanged()
         }
-        current.detailsBook?.let { reloadDetails(it.id) }
     }
 
     /** Goes up one level in the current tab; Back and the header arrow call this. */
@@ -1031,10 +1050,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             val kept = targets.filter { it !in removed && pendingDeletes.remove(it) }
             val failed = kept.firstOrNull() ?: targets.firstOrNull { it in removed && result.errors.isNotEmpty() }
             if (failed != null) _state.update { it.copy(deleteFailedTitle = titles[failed].orEmpty()) }
-            if (kept.isNotEmpty()) {
-                staleTabs += LibraryBrowse.entries
-                refreshListing()
-            }
+            if (kept.isNotEmpty()) libraryChanged()
         }
     }
 
@@ -1045,15 +1061,8 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
 
     private fun onLibraryEvent(event: LibraryEvent) {
         when (event) {
-            is LibraryEvent.Home -> {
-                libraryChanged()
-                // Reading moves the progress shown by the details under the reader.
-                _state.value.details?.let { reloadDetails(it.book.id) }
-            }
-            LibraryEvent.BooksEdited -> {
-                libraryChanged()
-                _state.value.detailsBook?.let { reloadDetails(it.id) }
-            }
+            // Reading moves the progress shown by the details under the reader.
+            is LibraryEvent.Home, LibraryEvent.BooksEdited -> libraryChanged(details = true)
             LibraryEvent.CollectionsEdited -> {
                 reloadCollectionNames()
                 libraryChanged()

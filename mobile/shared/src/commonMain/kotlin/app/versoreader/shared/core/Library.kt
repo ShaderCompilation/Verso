@@ -275,8 +275,6 @@ sealed interface LibraryEvent {
     data object BooksDeleted : LibraryEvent
     /** A collection edit or its Undo ended: names and contents may be old. */
     data object CollectionsEdited : LibraryEvent
-    /** A worker died with its unanswered requests; the others' go on. The next request starts it again. */
-    data class WorkerGone(val worker: LibraryWorker) : LibraryEvent
 }
 
 /** Who asks for a book's details. */
@@ -284,18 +282,6 @@ enum class DetailsConsumer {
     Library,
     Import,
     Reader,
-}
-
-/** The library's threads. */
-enum class LibraryWorker {
-    /** Listings, details, covers, Home, book actions, collections and Undo. */
-    Job,
-
-    /** Imports, linked folders and changes to original files. */
-    Import,
-
-    /** Scans and deletes. */
-    Core,
 }
 
 /**
@@ -309,7 +295,7 @@ interface Library {
     /** The latest Home summary (Continue reading), updated by drained events. */
     val homeSnapshot: StateFlow<HomeSnapshot?>
 
-    /** Library events as they are drained (Home, finished changes and worker loss). */
+    /** Library events as they are drained (Home and finished changes). */
     val libraryEvents: SharedFlow<LibraryEvent>
 
     /** Asks the library worker to scan the library roots again. */
@@ -321,7 +307,7 @@ interface Library {
     /**
      * Filters, sorts and groups the library on the bridge; null if not ready.
      * A newer request with the same [source] supersedes an older one, while Home
-     * and Library queries stay independent.
+     * and Library queries stay independent. One lost with the library's thread is asked once more.
      */
     suspend fun libraryListing(
         query: LibraryQuery,

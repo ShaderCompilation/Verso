@@ -233,7 +233,7 @@ fun App(
                             initializer {
                                 BookActionsViewModel(
                                     core = core,
-                                    onAfterMutation = libraryViewModel::onAfterMutation,
+                                    onActionDone = libraryViewModel::onActionDone,
                                     onLinkedFilesChanged = libraryViewModel::onLinkedFileChange,
                                 )
                             }
