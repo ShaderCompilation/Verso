@@ -90,7 +90,7 @@ jobs:
             exit 0
           fi
           changed="$(git diff --name-only HEAD^1 HEAD)"
-          if printf '%s\n' "$changed" | grep -Eq '^(Cargo\.(toml|lock)|\.cargo/|crates/(verso-core|verso-mobile|verso-update|verso-wordforms|crengine-sys|mupdf-sys|hunspell-sys)/|third_party/|assets/(wordforms|fonts)/|scripts/(build-wordforms|check-core-android|android-dev)\.sh|mobile/(toolchain\.env|build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/|shared/build\.gradle\.kts|androidApp/build\.gradle\.kts)|\.github/(workflows/ci\.yml|actions/(setup-desktop|setup-android)/))'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(Cargo\.(toml|lock)|\.cargo/|crates/(verso-core|verso-mobile|verso-dict|verso-update|verso-wordforms|crengine-sys|mupdf-sys|hunspell-sys)/|third_party/|assets/(wordforms|fonts)/|scripts/(build-wordforms|check-core-android|android-dev)\.sh|mobile/(toolchain\.env|build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/|shared/build\.gradle\.kts|androidApp/build\.gradle\.kts)|\.github/(workflows/ci\.yml|actions/(setup-desktop|setup-android)/))'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
