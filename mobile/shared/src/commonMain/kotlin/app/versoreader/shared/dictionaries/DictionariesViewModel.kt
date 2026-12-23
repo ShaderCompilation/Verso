@@ -85,6 +85,9 @@ data class DownloadGroup(val category: PackCategory, val packs: List<AvailablePa
 /** A pack removed in this session, while Undo is offered. */
 data class RemovedPack(val id: String, val name: String)
 
+/** A failed change of the dictionaries, shown once over whatever screen is up; the App hosts it. */
+data class DictionariesNotice(val id: Long, val error: DictionaryManageError)
+
 data class DictionariesUiState(
     val visible: Boolean = false,
     /** The catalog has loaded, saved or fresh. */
@@ -114,8 +117,8 @@ data class DictionariesUiState(
     val confirmRemove: PackInfo? = null,
     /** The pack just removed, while Undo is offered. */
     val removed: RemovedPack? = null,
-    /** A failed change of a dictionary's setting, shown once. */
-    val notice: DictionaryManageError? = null,
+    /** A failed change to show once; the app's notice host takes it, also after the page closed. */
+    val notice: DictionariesNotice? = null,
     /** The languages translation can go into, sorted by name; empty until they load. */
     val translationLanguages: List<OnlineLanguage> = emptyList(),
     /** The saved DeepL key's plan; null until the saved secrets were read. */
@@ -137,6 +140,7 @@ class DictionariesViewModel(
 ) : ViewModel() {
     private val _state = MutableStateFlow(DictionariesUiState())
     val state: StateFlow<DictionariesUiState> = _state.asStateFlow()
+    private var nextNotice = 0L
 
     init {
         viewModelScope.launch {
@@ -145,7 +149,10 @@ class DictionariesViewModel(
             }
         }
         viewModelScope.launch {
-            core.dictionaries.failures.collect { error -> _state.update { it.copy(notice = error) } }
+            core.dictionaries.failures.collect { error ->
+                val notice = DictionariesNotice(++nextNotice, error)
+                _state.update { it.copy(notice = notice) }
+            }
         }
         viewModelScope.launch {
             core.credentials.deepLKey.collect { key -> _state.update { it.copy(deepL = key) } }
@@ -189,7 +196,6 @@ class DictionariesViewModel(
                 editingGroupId = null,
                 confirmRemove = null,
                 removed = null,
-                notice = null,
                 keySheetOpen = false,
                 keyError = null,
                 confirmRemoveKey = false,
@@ -257,11 +263,12 @@ class DictionariesViewModel(
     private fun edit(change: suspend Dictionaries.() -> DictionaryEditResult?) {
         viewModelScope.launch {
             val result = core.dictionaries.change()
-            val notice = when (result) {
+            val error = when (result) {
                 is DictionaryEditResult.Edited -> if (result.saved) return@launch else DictionaryManageError.SaveFailed
                 is DictionaryEditResult.Refused -> result.reason
                 DictionaryEditResult.Lost, null -> DictionaryManageError.NotChanged
             }
+            val notice = DictionariesNotice(++nextNotice, error)
             _state.update {
                 // Without a change no new snapshot takes back what is shown already.
                 val shown = if (result is DictionaryEditResult.Edited) it else core.dictionaries.packs.value.toState(it)
@@ -348,8 +355,9 @@ class DictionariesViewModel(
         edit { resetDictionarySetOrder(setId) }
     }
 
-    fun noticeShown() {
-        _state.update { it.copy(notice = null) }
+    /** The notice with this id was shown; drop it so it isn't shown again. */
+    fun noticeShown(id: Long) {
+        _state.update { if (it.notice?.id == id) it.copy(notice = null) else it }
     }
 
     /** Opens the DeepL key sheet for a first or replacement key. */

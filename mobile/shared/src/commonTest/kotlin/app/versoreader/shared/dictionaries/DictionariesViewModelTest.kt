@@ -575,13 +575,23 @@ class DictionariesViewModelTest {
             core.dictionaries.editFailure = failure
             viewModel.setGroupLanguage("g", code, true)
             advanceUntilIdle()
-            return viewModel.state.value.notice.also { viewModel.noticeShown() }
+            val notice = viewModel.state.value.notice ?: return null
+            viewModel.noticeShown(notice.id)
+            assertNull(viewModel.state.value.notice)
+            return notice.error
         }
         val refused = DictionaryEditResult.Refused(DictionaryManageError.NotChanged)
         assertEquals(DictionaryManageError.NotChanged, choose("de", refused))
         assertEquals(listOf("fr"), viewModel.state.value.groups.single().languages)
         assertEquals(DictionaryManageError.SaveFailed, choose("de", DictionaryEditResult.Edited("g", saved = false)))
         assertEquals(listOf("fr", "de"), viewModel.state.value.groups.single().languages)
+
+        // The page may have closed before the outcome: the app shows it all the same.
+        core.dictionaries.editFailure = refused
+        viewModel.deleteGroup("g")
+        viewModel.close()
+        advanceUntilIdle()
+        assertEquals(DictionaryManageError.NotChanged, viewModel.state.value.notice?.error)
         viewModel.viewModelScope.cancel()
     }
 

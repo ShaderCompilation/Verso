@@ -75,6 +75,7 @@ import app.versoreader.shared.dictionaries.DictionariesScreen
 import app.versoreader.shared.dictionaries.DictionariesViewModel
 import app.versoreader.shared.dictionaries.DictionaryGroupScreen
 import app.versoreader.shared.dictionaries.TranslationOptions
+import app.versoreader.shared.dictionaries.manageErrorSpec
 import app.versoreader.shared.discovery.DiscoveryNotice
 import app.versoreader.shared.discovery.DiscoveryViewModel
 import app.versoreader.shared.design.VersoConfirmation
@@ -459,6 +460,13 @@ fun App(
                         actionSnackbar.currentSnackbarData?.dismiss()
                         actionSnackbar.showSnackbar(currentStrings.t(notice.messageId), duration = SnackbarDuration.Short)
                         statsViewModel.noticeShown(notice.id)
+                    }
+                    LaunchedEffect(dictionariesState.notice?.id) {
+                        val notice = dictionariesState.notice ?: return@LaunchedEffect
+                        val spec = manageErrorSpec(notice.error)
+                        actionSnackbar.currentSnackbarData?.dismiss()
+                        actionSnackbar.showSnackbar(currentStrings.fmt(spec.id, spec.args), duration = SnackbarDuration.Short)
+                        dictionariesViewModel.noticeShown(notice.id)
                     }
                     LaunchedEffect(importer) {
                         importer.lateFolders.collect { pick ->
@@ -920,7 +928,6 @@ fun App(
                                         onMove = dictionariesViewModel::moveDictionary,
                                         onSearchDownloads = dictionariesViewModel::searchDownloads,
                                         onClearDownloadLanguage = dictionariesViewModel::clearDownloadLanguage,
-                                        onNoticeShown = dictionariesViewModel::noticeShown,
                                         onChooseBookSet = dictionariesViewModel::chooseBookSet,
                                         onOpenGroup = dictionariesViewModel::openGroupEditor,
                                         onCloseGroup = dictionariesViewModel::closeGroupEditor,

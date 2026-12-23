@@ -99,7 +99,6 @@ class DictionariesActions(
     val onMove: (String, Int) -> Unit,
     val onSearchDownloads: (String) -> Unit,
     val onClearDownloadLanguage: () -> Unit,
-    val onNoticeShown: () -> Unit,
     /** The group the open book should look up in. */
     val onChooseBookSet: (String?) -> Unit,
     val onOpenGroup: (String) -> Unit,
@@ -161,7 +160,7 @@ fun DictionariesScreen(
     actions: DictionariesActions,
 ) {
     val strings = LocalStrings.current
-    val snackbar = rememberDictionariesSnackbar(state, actions)
+    val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.removed?.id) {
         val removed = state.removed ?: return@LaunchedEffect
         val message = strings.fmt("dictionaries-removed", mapOf("name" to isolateBidi(removed.name)))

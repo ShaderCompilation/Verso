@@ -20,12 +20,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,26 +41,8 @@ import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoSheet
 import app.versoreader.shared.design.VersoRow
 import app.versoreader.shared.design.VersoSection
-import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
-
-/** The snackbar shared by both Dictionaries screens; the management page adds Undo. */
-@Composable
-internal fun rememberDictionariesSnackbar(
-    state: DictionariesUiState,
-    actions: DictionariesActions,
-): SnackbarHostState {
-    val strings = LocalStrings.current
-    val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(state.notice) {
-        val notice = state.notice ?: return@LaunchedEffect
-        val spec = manageErrorSpec(notice)
-        snackbar.showSnackbar(strings.fmt(spec.id, spec.args))
-        actions.onNoticeShown()
-    }
-    return snackbar
-}
 
 /**
  * One group's editor, pushed over the management list: its dictionaries in
@@ -72,13 +51,11 @@ internal fun rememberDictionariesSnackbar(
 @Composable
 fun DictionaryGroupScreen(state: DictionariesUiState, actions: DictionariesActions) {
     val group = state.groups.firstOrNull { it.id == state.editingGroupId } ?: return
-    val snackbar = rememberDictionariesSnackbar(state, actions)
     var renaming by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
     var choosingLanguages by rememberSaveable { mutableStateOf(false) }
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding).statusBarsPadding()) {
             val gutter = Layout.gutter(maxWidth)
