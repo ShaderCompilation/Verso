@@ -63,6 +63,30 @@ fn bounded_flush_returns_while_the_thread_is_busy_and_the_edit_still_saves() {
     assert_eq!(read_preferences(&f.store.dictionary_preferences()).unwrap().0.set("set").name, "Set");
 }
 #[test]
+fn a_dead_thread_wakes_every_client_and_starts_again_with_the_saved_sets() {
+    let f = Fixture::new();
+    install(&f.join("dictionaries/a.ifo"), "A", "word");
+    let (settings, woken) = Fixture::worker(&f.store);
+    set(&settings, "english", "en", "a.ifo");
+    while woken.try_recv().is_ok() {}
+    f.worker.service.kill_for_test();
+    settings.edit(Edit::Delete { set: "english".into() });
+    for wake in [&f.wake, &woken] {
+        wake.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+    assert!(f.worker.is_stopped() && settings.is_stopped());
+    assert!(settings.receive().is_none());
+    assert_eq!(settings.flush_within(Duration::from_secs(5)), Err(FlushError::Stopped));
+
+    f.worker.service.revive(&f.store).unwrap();
+    assert!(!settings.is_stopped());
+    // The lost edit doesn't count as unsaved.
+    assert_eq!(settings.flush_within(Duration::ZERO), Ok(Flushed::Saved));
+    let reply = wait_client(&settings, settings.catalog(false));
+    assert!(reply.sets.iter().any(|s| s.id == "english"));
+    assert_eq!(f.lookup("word").selected.as_deref(), Some("a.ifo"));
+}
+#[test]
 fn migration_new_dictionary_placement_and_missing_positions_survive_restart() {
     let f = Fixture::new();
     install(&f.join("dictionaries/a.ifo"), "A", "word");

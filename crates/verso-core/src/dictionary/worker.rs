@@ -21,13 +21,15 @@ use super::{
 };
 use super::{Probe, dictzip::Definitions};
 use crate::device::Waker;
+use crate::lock::MutexExt;
 use crate::store::{Store, atomic_bytes};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc, Condvar, Mutex,
+    Arc, Condvar, Mutex, Weak,
     atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc,
 };
+use std::thread::JoinHandle;
 use std::time::Duration;
 use verso_update::Pack;
 
@@ -200,6 +202,8 @@ enum Command {
     },
     Rescan,
     Flush(mpsc::Sender<Result<(), FlushError>>),
+    #[cfg(any(test, feature = "test-support"))]
+    Die,
     Stop,
 }
 struct Mailbox {
@@ -217,18 +221,45 @@ struct Request {
 /// The only owner of dictionary backends and preferences. Store creates this
 /// on first use and retains it across screen/client lifetimes.
 pub struct Service {
-    tx: mpsc::Sender<Command>,
-    /// Cancels obsolete searches on preferences or rescan.
-    revision: Arc<AtomicU64>,
-    /// Cancels every running command, including another client's, at shutdown.
-    stopped: Arc<AtomicBool>,
+    thread: Mutex<Running>,
+    signals: Arc<Signals>,
     folders: Arc<AtomicU64>,
+}
+struct Running {
+    tx: mpsc::Sender<Command>,
+    join: Option<JoinHandle<()>>,
+}
+/// What the service shares with its thread.
+#[derive(Default)]
+struct Signals {
+    /// Cancels obsolete searches on preferences or rescan.
+    revision: AtomicU64,
+    /// Cancels every running command, including another client's, at shutdown.
+    stopped: AtomicBool,
     /// Commands sent other than Prepare, which a running Prepare yields to.
-    sent: Arc<AtomicU64>,
+    sent: AtomicU64,
     /// Edits sent and not yet applied, and whether the last save failed:
     /// a flush with neither has nothing to wait for.
-    unsaved: Arc<AtomicU64>,
-    save_failed: Arc<AtomicBool>,
+    unsaved: AtomicU64,
+    save_failed: AtomicBool,
+    /// The thread ended without being asked to, by a panic.
+    dead: AtomicBool,
+    /// Whom to wake then: nothing else would tell them.
+    clients: Mutex<Vec<Weak<Mailbox>>>,
+}
+/// Says that the thread died, once it has let go of its files and commands.
+struct DeadOnExit(Arc<Signals>);
+impl Drop for DeadOnExit {
+    fn drop(&mut self) {
+        if self.0.stopped.load(Ordering::Relaxed) {
+            return;
+        }
+        self.0.dead.store(true, Ordering::SeqCst);
+        let clients: Vec<_> = self.0.clients.lock_unpoisoned().iter().filter_map(Weak::upgrade).collect();
+        for client in clients {
+            client.waker.wake();
+        }
+    }
 }
 /// A screen's client, not a separate thread. Its replies and cancellation are
 /// private; a Settings catalog can never replace a reader lookup.
@@ -811,196 +842,225 @@ impl Inner {
 
 impl Service {
     pub(crate) fn new(store: Store) -> Self {
-        let (tx, commands) = mpsc::channel();
-        let revision = Arc::new(AtomicU64::new(0));
-        let generation = revision.clone();
-        let stopped = Arc::new(AtomicBool::new(false));
-        let stopping = stopped.clone();
+        let signals = Arc::new(Signals::default());
         let folders = store.dictionary_folder_revision.clone();
-        let sent = Arc::new(AtomicU64::new(0));
-        let sent_seen = sent.clone();
-        let unsaved = Arc::new(AtomicU64::new(0));
-        let applied = unsaved.clone();
-        let save_failed = Arc::new(AtomicBool::new(false));
-        let save_seen = save_failed.clone();
+        let thread = Self::start(&store, signals.clone()).expect("spawn dictionary worker");
+        Self { thread: Mutex::new(thread), signals, folders }
+    }
+    /// Whether the thread died. It answers nothing more until [`Self::revive`];
+    /// the replies it published before are still in the mailboxes.
+    pub fn is_stopped(&self) -> bool {
+        self.signals.dead.load(Ordering::SeqCst)
+    }
+    /// Starts the thread again if it died, for every client and the downloads.
+    /// The dead one is joined first, so two never own the files. Its commands
+    /// and an edit it couldn't save are lost. Only the phone needs this: the
+    /// Kindle and Kobo builds abort on a panic.
+    pub fn revive(&self, store: &Store) -> std::io::Result<()> {
+        // Held throughout, so that no command goes to the dead thread meanwhile.
+        let mut thread = self.thread.lock_unpoisoned();
+        if !self.is_stopped() {
+            return Ok(());
+        }
+        if let Some(dead) = thread.join.take() {
+            let _ = dead.join();
+        }
+        self.signals.unsaved.store(0, Ordering::SeqCst);
+        self.signals.save_failed.store(false, Ordering::SeqCst);
+        // Before the start, as the new thread may die at once too.
+        self.signals.dead.store(false, Ordering::SeqCst);
+        *thread = Self::start(store, self.signals.clone())
+            .inspect_err(|_| self.signals.dead.store(true, Ordering::SeqCst))?;
+        Ok(())
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn kill_for_test(&self) {
+        self.send(Command::Die);
+    }
+    fn start(store: &Store, signals: Arc<Signals>) -> std::io::Result<Running> {
+        let (tx, commands) = mpsc::channel();
         // Do not retain Store's service registry from its own thread.
         let store = store.worker_clone();
-        std::thread::Builder::new()
-            .name("verso-dictionary".into())
-            .spawn(move || {
-                // Even preference reads wait for an actual request.
-                let Ok(first) = commands.recv() else { return };
-                let prefs_path = store.dictionary_preferences();
-                let word_forms = WordForms::new(store.wordforms_dir(), store.hunspell_dir());
-                let mut inner = Inner {
-                    store,
-                    prefs_path,
-                    preferences: Preferences::default(),
-                    folders_seen: 0,
-                    active_set: DEFAULT.into(),
-                    catalog: Catalog::default(),
-                    warnings: Vec::new(),
-                    fresh: false,
-                    probes: Default::default(),
-                    definitions: None,
-                    save_error: None,
-                    failed_queries: Default::default(),
-                    word_forms,
-                    prefs_error: None,
-                    logged_problems: Vec::new(),
-                };
-                let discarded = downloads::recover(&Folder::new(inner.store.dictionary_downloads_dir()));
-                inner.load();
-                // A set-aside copy a restart discarded leaves every set.
-                inner.forget(discarded);
-                for command in std::iter::once(first).chain(commands) {
-                    // Only the asking client's newer request (or stopping the
-                    // service) cancels; other clients' edits are queued in order.
-                    let alive = || !stopping.load(Ordering::Relaxed);
-                    let is_current = |r: &Request| alive() && r.mailbox.latest.load(Ordering::Relaxed) == r.id;
-                    let unchanged = |r: &Request| generation.load(Ordering::Relaxed) == r.revision;
-                    let is_edit = matches!(command, Command::Edit { .. });
-                    match command {
-                        Command::Stop => break,
-                        Command::Open { request, dictionary } => {
-                            inner.open(&request, dictionary, &|| is_current(&request) && unchanged(&request));
+        let join = std::thread::Builder::new().name("verso-dictionary".into()).spawn(move || {
+            // Dropped last: what follows is let go of before it speaks.
+            let _exit = DeadOnExit(signals.clone());
+            let commands = commands;
+            // Even preference reads wait for an actual request.
+            let Ok(first) = commands.recv() else { return };
+            let prefs_path = store.dictionary_preferences();
+            let word_forms = WordForms::new(store.wordforms_dir(), store.hunspell_dir());
+            let mut inner = Inner {
+                store,
+                prefs_path,
+                preferences: Preferences::default(),
+                folders_seen: 0,
+                active_set: DEFAULT.into(),
+                catalog: Catalog::default(),
+                warnings: Vec::new(),
+                fresh: false,
+                probes: Default::default(),
+                definitions: None,
+                save_error: None,
+                failed_queries: Default::default(),
+                word_forms,
+                prefs_error: None,
+                logged_problems: Vec::new(),
+            };
+            let discarded = downloads::recover(&Folder::new(inner.store.dictionary_downloads_dir()));
+            inner.load();
+            // A set-aside copy a restart discarded leaves every set.
+            inner.forget(discarded);
+            for command in std::iter::once(first).chain(commands) {
+                // Only the asking client's newer request (or stopping the
+                // service) cancels; other clients' edits are queued in order.
+                let alive = || !signals.stopped.load(Ordering::Relaxed);
+                let is_current = |r: &Request| alive() && r.mailbox.latest.load(Ordering::Relaxed) == r.id;
+                let unchanged = |r: &Request| signals.revision.load(Ordering::Relaxed) == r.revision;
+                let is_edit = matches!(command, Command::Edit { .. });
+                match command {
+                    Command::Stop => break,
+                    #[cfg(any(test, feature = "test-support"))]
+                    Command::Die => panic!("dictionary thread killed by a test"),
+                    Command::Open { request, dictionary } => {
+                        inner.open(&request, dictionary, &|| is_current(&request) && unchanged(&request));
+                    }
+                    // Any command sent after it moves the send count on and stops it.
+                    Command::Prepare { ticket, selection } => {
+                        let current = || alive() && signals.sent.load(Ordering::Relaxed) == ticket;
+                        if inner.ensure_catalog(false, &current) {
+                            inner.prepare(&selection, &current);
                         }
-                        // Any command sent after it moves the send count on and stops it.
-                        Command::Prepare { ticket, selection } => {
-                            let current = || alive() && sent_seen.load(Ordering::Relaxed) == ticket;
-                            if inner.ensure_catalog(false, &current) {
-                                inner.prepare(&selection, &current);
-                            }
-                        }
-                        // A client that looked words up closed (the reader):
-                        // free the Hunspell dictionary.
-                        Command::Unload => inner.word_forms.release(),
-                        Command::Release => {
-                            // A queued request from another client reopens what it needs.
-                            // Open indexes stay: they are file handles, and the next
-                            // lookup would otherwise reopen every one.
-                            inner.definitions = None;
-                        }
-                        Command::Close { id, done } => {
-                            inner.close(&id);
-                            inner.fresh = false;
-                            let _ = done.send(());
-                        }
-                        Command::Rescan => {
-                            inner.discover(&alive);
-                        }
-                        Command::Install { pack, staged, done } => {
-                            let result = inner.install_pack(&pack, &staged, &alive);
-                            let _ = done.send(result.map_err(|e| format!("{e:#}")));
-                        }
-                        Command::Remove { id, done } => {
-                            let result = inner.remove_pack(&id, &alive);
-                            let _ = done.send(result.map_err(|e| format!("{e:#}")));
-                        }
-                        Command::SetAside { id, done } => {
-                            let result = inner.set_aside_pack(&id, &alive);
-                            let _ = done.send(result.map_err(|e| format!("{e:#}")));
-                        }
-                        Command::Restore { id, done } => {
-                            let result = inner.restore_pack(&id, &alive);
-                            let _ = done.send(result.map_err(|e| format!("{e:#}")));
-                        }
-                        Command::Discard { id, done } => {
-                            let result = inner.discard_pack(&id, &alive);
-                            let _ = done.send(result.map_err(|e| format!("{e:#}")));
-                        }
-                        Command::Delete { request, set, dictionary, done } => {
-                            let result = inner.delete_dictionary(&dictionary, &alive);
-                            if let Some(request) = &request {
-                                // The deletion itself completed above; only the
-                                // screen's own newer request cancels the reply.
-                                let current = || is_current(request);
-                                if current() {
-                                    inner.apply_set(&set);
-                                    let mut reply = inner.catalog_reply(request.id);
-                                    reply.change_error = result.as_ref().err().map(|e| ChangeError::Delete(e.clone()));
-                                    publish(request, reply, &current);
-                                }
-                            }
-                            if let Some(done) = done {
-                                let _ = done.send(result);
-                            }
-                        }
-                        Command::Flush(done) => {
-                            let _ = done.send(inner.retry_save());
-                        }
-                        Command::Edit { request, edit } => inner.edit(&request, edit, &alive, &|| is_current(&request)),
-                        Command::Retry { request, set, dictionary } => {
-                            let current = || is_current(&request);
+                    }
+                    // A client that looked words up closed (the reader):
+                    // free the Hunspell dictionary.
+                    Command::Unload => inner.word_forms.release(),
+                    Command::Release => {
+                        // A queued request from another client reopens what it needs.
+                        // Open indexes stay: they are file handles, and the next
+                        // lookup would otherwise reopen every one.
+                        inner.definitions = None;
+                    }
+                    Command::Close { id, done } => {
+                        inner.close(&id);
+                        inner.fresh = false;
+                        let _ = done.send(());
+                    }
+                    Command::Rescan => {
+                        inner.discover(&alive);
+                    }
+                    Command::Install { pack, staged, done } => {
+                        let result = inner.install_pack(&pack, &staged, &alive);
+                        let _ = done.send(result.map_err(|e| format!("{e:#}")));
+                    }
+                    Command::Remove { id, done } => {
+                        let result = inner.remove_pack(&id, &alive);
+                        let _ = done.send(result.map_err(|e| format!("{e:#}")));
+                    }
+                    Command::SetAside { id, done } => {
+                        let result = inner.set_aside_pack(&id, &alive);
+                        let _ = done.send(result.map_err(|e| format!("{e:#}")));
+                    }
+                    Command::Restore { id, done } => {
+                        let result = inner.restore_pack(&id, &alive);
+                        let _ = done.send(result.map_err(|e| format!("{e:#}")));
+                    }
+                    Command::Discard { id, done } => {
+                        let result = inner.discard_pack(&id, &alive);
+                        let _ = done.send(result.map_err(|e| format!("{e:#}")));
+                    }
+                    Command::Delete { request, set, dictionary, done } => {
+                        let result = inner.delete_dictionary(&dictionary, &alive);
+                        if let Some(request) = &request {
+                            // The deletion itself completed above; only the
+                            // screen's own newer request cancels the reply.
+                            let current = || is_current(request);
                             if current() {
-                                inner.retry(&request, &set, &dictionary, &current);
-                            }
-                        }
-                        Command::Catalog { request, set, rescan } => {
-                            let current = || is_current(&request);
-                            if current() && inner.ensure_catalog(rescan, &current) {
                                 inner.apply_set(&set);
-                                publish(&request, inner.catalog_reply(request.id), &current);
+                                let mut reply = inner.catalog_reply(request.id);
+                                reply.change_error = result.as_ref().err().map(|e| ChangeError::Delete(e.clone()));
+                                publish(request, reply, &current);
                             }
                         }
-                        Command::Lookup { request, query, selection, context, rescan } if is_current(&request) => {
-                            let folders_revision = inner.store.dictionary_folder_revision.clone();
-                            let folders = folders_revision.load(Ordering::Relaxed);
-                            let current = || {
-                                is_current(&request)
-                                    && unchanged(&request)
-                                    && folders_revision.load(Ordering::Relaxed) == folders
-                            };
-                            // Indexes trim the word, so base forms and the set
-                            // choice must too ("cats " from a selection).
-                            let query = query.trim();
-                            if inner.ensure_catalog(rescan, &current) {
-                                let mut set = inner.preferences.choose(&selection, query).id.clone();
-                                let mut again = inner.preferences.tries_default_after(&selection, &set);
-                                loop {
-                                    inner.apply_set(&set);
-                                    let missed = inner.lookup_session(
-                                        &request,
-                                        query,
-                                        &selection.language,
-                                        context.as_ref(),
-                                        again,
-                                        &current,
-                                    );
-                                    if !missed {
-                                        break;
-                                    }
-                                    set = DEFAULT.into();
-                                    again = false;
+                        if let Some(done) = done {
+                            let _ = done.send(result);
+                        }
+                    }
+                    Command::Flush(done) => {
+                        let _ = done.send(inner.retry_save());
+                    }
+                    Command::Edit { request, edit } => inner.edit(&request, edit, &alive, &|| is_current(&request)),
+                    Command::Retry { request, set, dictionary } => {
+                        let current = || is_current(&request);
+                        if current() {
+                            inner.retry(&request, &set, &dictionary, &current);
+                        }
+                    }
+                    Command::Catalog { request, set, rescan } => {
+                        let current = || is_current(&request);
+                        if current() && inner.ensure_catalog(rescan, &current) {
+                            inner.apply_set(&set);
+                            publish(&request, inner.catalog_reply(request.id), &current);
+                        }
+                    }
+                    Command::Lookup { request, query, selection, context, rescan } if is_current(&request) => {
+                        let folders_revision = inner.store.dictionary_folder_revision.clone();
+                        let folders = folders_revision.load(Ordering::Relaxed);
+                        let current = || {
+                            is_current(&request)
+                                && unchanged(&request)
+                                && folders_revision.load(Ordering::Relaxed) == folders
+                        };
+                        // Indexes trim the word, so base forms and the set
+                        // choice must too ("cats " from a selection).
+                        let query = query.trim();
+                        if inner.ensure_catalog(rescan, &current) {
+                            let mut set = inner.preferences.choose(&selection, query).id.clone();
+                            let mut again = inner.preferences.tries_default_after(&selection, &set);
+                            loop {
+                                inner.apply_set(&set);
+                                let missed = inner.lookup_session(
+                                    &request,
+                                    query,
+                                    &selection.language,
+                                    context.as_ref(),
+                                    again,
+                                    &current,
+                                );
+                                if !missed {
+                                    break;
                                 }
+                                set = DEFAULT.into();
+                                again = false;
                             }
                         }
-                        Command::Lookup { .. } => {}
                     }
-                    // Any save may set or clear the error; publish it before
-                    // the edit counts as applied, which a flush reads first.
-                    save_seen.store(inner.save_error.is_some(), Ordering::SeqCst);
-                    if is_edit {
-                        applied.fetch_sub(1, Ordering::SeqCst);
-                    }
+                    Command::Lookup { .. } => {}
                 }
-            })
-            .expect("spawn dictionary worker");
-        Self { tx, revision, stopped, folders, sent, unsaved, save_failed }
+                // Any save may set or clear the error; publish it before
+                // the edit counts as applied, which a flush reads first.
+                signals.save_failed.store(inner.save_error.is_some(), Ordering::SeqCst);
+                if is_edit {
+                    signals.unsaved.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+        })?;
+        Ok(Running { tx, join: Some(join) })
     }
+    /// A dead thread never answers; [`Self::is_stopped`] tells.
     fn send(&self, command: Command) {
+        let thread = self.thread.lock_unpoisoned();
         if !matches!(command, Command::Prepare { .. }) {
-            self.sent.fetch_add(1, Ordering::Relaxed);
+            self.signals.sent.fetch_add(1, Ordering::Relaxed);
         }
         if matches!(command, Command::Edit { .. }) {
-            self.unsaved.fetch_add(1, Ordering::SeqCst);
+            self.signals.unsaved.fetch_add(1, Ordering::SeqCst);
         }
-        let _ = self.tx.send(command);
+        let _ = thread.tx.send(command);
     }
     /// Closes any open index or definitions file for `id` and waits until the
     /// worker thread confirms they are dropped (before deleting on FUSE).
     pub fn close_sync(&self, id: &str) {
-        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.signals.revision.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         self.send(Command::Close { id: id.into(), done: tx });
         let _ = rx.recv();
@@ -1013,14 +1073,14 @@ impl Service {
     /// waits until it's in. Searches running now are cancelled.
     pub fn install(&self, pack: Pack, staged: PathBuf) -> anyhow::Result<()> {
         let (tx, rx) = mpsc::channel();
-        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.signals.revision.fetch_add(1, Ordering::Relaxed);
         self.send(Command::Install { pack: Box::new(pack), staged, done: tx });
         rx.recv()?.map_err(anyhow::Error::msg)
     }
     /// Removes a downloaded pack and waits until it's gone.
     pub fn remove(&self, id: &str) -> anyhow::Result<()> {
         let (tx, rx) = mpsc::channel();
-        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.signals.revision.fetch_add(1, Ordering::Relaxed);
         self.send(Command::Remove { id: id.into(), done: tx });
         rx.recv()?.map_err(anyhow::Error::msg)
     }
@@ -1028,14 +1088,14 @@ impl Service {
     /// discovery. Its files and its dictionaries' places in the sets stay.
     pub fn set_aside(&self, id: &str) -> anyhow::Result<()> {
         let (tx, rx) = mpsc::channel();
-        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.signals.revision.fetch_add(1, Ordering::Relaxed);
         self.send(Command::SetAside { id: id.into(), done: tx });
         rx.recv()?.map_err(anyhow::Error::msg)
     }
     /// Puts a set-aside pack back and waits until it's in.
     pub fn restore(&self, id: &str) -> anyhow::Result<()> {
         let (tx, rx) = mpsc::channel();
-        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.signals.revision.fetch_add(1, Ordering::Relaxed);
         self.send(Command::Restore { id: id.into(), done: tx });
         rx.recv()?.map_err(anyhow::Error::msg)
     }
@@ -1043,7 +1103,7 @@ impl Service {
     /// and forgotten in every set; its Undo offer went away.
     pub fn discard(&self, id: &str) -> anyhow::Result<()> {
         let (tx, rx) = mpsc::channel();
-        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.signals.revision.fetch_add(1, Ordering::Relaxed);
         self.send(Command::Discard { id: id.into(), done: tx });
         rx.recv()?.map_err(anyhow::Error::msg)
     }
@@ -1052,7 +1112,7 @@ impl Service {
     /// Searches running now are cancelled.
     pub fn delete(&self, id: &str) -> Result<String, DeleteError> {
         let (tx, rx) = mpsc::channel();
-        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.signals.revision.fetch_add(1, Ordering::Relaxed);
         self.send(Command::Delete { request: None, set: String::new(), dictionary: id.into(), done: Some(tx) });
         // A stopped service drops the command without answering; that's
         // not the installed dictionaries being unreadable.
@@ -1061,7 +1121,7 @@ impl Service {
     /// Triggers a catalog rescan on the worker thread without tying it to a
     /// short-lived client mailbox.
     pub fn rescan(&self) {
-        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.signals.revision.fetch_add(1, Ordering::Relaxed);
         self.send(Command::Rescan);
     }
 }
@@ -1160,30 +1220,37 @@ fn publish(request: &Request, reply: Reply, current: &dyn Fn() -> bool) {
 }
 impl Drop for Service {
     fn drop(&mut self) {
-        self.stopped.store(true, Ordering::Relaxed);
-        let _ = self.tx.send(Command::Stop);
+        self.signals.stopped.store(true, Ordering::Relaxed);
+        let _ = self.thread.lock_unpoisoned().tx.send(Command::Stop);
         // Never join a potentially slow removable-storage read on the UI thread.
     }
 }
 impl Worker {
     pub fn new(store: Store, waker: Waker) -> Self {
         let service = Service::shared(&store);
-        Self {
-            service,
-            mailbox: Arc::new(Mailbox {
-                result: Mutex::new(None),
-                ready: Condvar::new(),
-                session: Mutex::new(None),
-                latest: AtomicU64::new(0),
-                waker,
-            }),
-            looked_up: AtomicBool::new(false),
+        let mailbox = Arc::new(Mailbox {
+            result: Mutex::new(None),
+            ready: Condvar::new(),
+            session: Mutex::new(None),
+            latest: AtomicU64::new(0),
+            waker,
+        });
+        {
+            let mut clients = service.signals.clients.lock_unpoisoned();
+            clients.retain(|client| client.strong_count() > 0);
+            clients.push(Arc::downgrade(&mailbox));
         }
+        Self { service, mailbox, looked_up: AtomicBool::new(false) }
+    }
+    /// Whether the dictionary thread died ([`Service::is_stopped`]). Its
+    /// death wakes this client; what it still waits for is never answered.
+    pub fn is_stopped(&self) -> bool {
+        self.service.is_stopped()
     }
     fn request(&self) -> Request {
         let id = self.mailbox.latest.fetch_add(1, Ordering::Relaxed) + 1;
         *self.mailbox.result.lock().unwrap() = None;
-        Request { id, mailbox: self.mailbox.clone(), revision: self.service.revision.load(Ordering::Relaxed) }
+        Request { id, mailbox: self.mailbox.clone(), revision: self.service.signals.revision.load(Ordering::Relaxed) }
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn lookup(&self, query: String, rescan: bool) -> u64 {
@@ -1204,7 +1271,7 @@ impl Worker {
         context: Option<ContextWindow>,
     ) -> u64 {
         if rescan {
-            self.service.revision.fetch_add(1, Ordering::Relaxed);
+            self.service.signals.revision.fetch_add(1, Ordering::Relaxed);
         }
         self.looked_up.store(true, Ordering::Relaxed);
         let request = self.request();
@@ -1218,7 +1285,7 @@ impl Worker {
     }
     pub fn catalog_in(&self, set: &str, rescan: bool) -> u64 {
         if rescan {
-            self.service.revision.fetch_add(1, Ordering::Relaxed);
+            self.service.signals.revision.fetch_add(1, Ordering::Relaxed);
         }
         let request = self.request();
         let id = request.id;
@@ -1226,14 +1293,14 @@ impl Worker {
         id
     }
     pub fn edit(&self, edit: Edit) -> u64 {
-        self.service.revision.fetch_add(1, Ordering::Relaxed);
+        self.service.signals.revision.fetch_add(1, Ordering::Relaxed);
         let request = self.request();
         let id = request.id;
         self.service.send(Command::Edit { request, edit });
         id
     }
     pub fn retry(&self, set: &str, dictionary: &str) -> u64 {
-        self.service.revision.fetch_add(1, Ordering::Relaxed);
+        self.service.signals.revision.fetch_add(1, Ordering::Relaxed);
         let request = self.request();
         let id = request.id;
         self.service.send(Command::Retry { request, set: set.into(), dictionary: dictionary.into() });
@@ -1242,7 +1309,7 @@ impl Worker {
     /// Deletes a dictionary in Verso's own folder; the catalog reply (with
     /// any failure as `change_error`) follows like `retry`'s.
     pub fn delete(&self, set: &str, dictionary: &str) -> u64 {
-        self.service.revision.fetch_add(1, Ordering::Relaxed);
+        self.service.signals.revision.fetch_add(1, Ordering::Relaxed);
         let request = self.request();
         let id = request.id;
         self.service.send(Command::Delete {
@@ -1254,14 +1321,14 @@ impl Worker {
         id
     }
     pub fn revision(&self) -> u64 {
-        self.service.revision.load(Ordering::Relaxed).wrapping_add(self.service.folders.load(Ordering::Relaxed))
+        self.service.signals.revision.load(Ordering::Relaxed).wrapping_add(self.service.folders.load(Ordering::Relaxed))
     }
     /// Opening a hit queues behind the bounded search and keeps the session ID.
     pub fn open(&self, dictionary: &str) {
         let request = Request {
             id: self.mailbox.latest.load(Ordering::Relaxed),
             mailbox: self.mailbox.clone(),
-            revision: self.service.revision.load(Ordering::Relaxed),
+            revision: self.service.signals.revision.load(Ordering::Relaxed),
         };
         self.service.send(Command::Open { request, dictionary: dictionary.into() });
     }
@@ -1271,8 +1338,8 @@ impl Worker {
     /// stops it, except while a Hunspell dictionary is loading.
     pub fn prepare(&self, selection: Selection) {
         self.looked_up.store(true, Ordering::Relaxed);
-        let ticket = self.service.sent.load(Ordering::Relaxed);
-        let _ = self.service.tx.send(Command::Prepare { ticket, selection });
+        let ticket = self.service.signals.sent.load(Ordering::Relaxed);
+        self.service.send(Command::Prepare { ticket, selection });
     }
     pub fn receive(&self) -> Option<Reply> {
         self.mailbox.result.lock().unwrap().take().filter(|r| r.id == self.mailbox.latest.load(Ordering::Relaxed))
@@ -1309,7 +1376,8 @@ impl Worker {
     /// thread gets to them, as long as the app keeps running.
     pub fn flush_within(&self, timeout: Duration) -> Result<Flushed, FlushError> {
         self.cancel();
-        if self.service.unsaved.load(Ordering::SeqCst) == 0 && !self.service.save_failed.load(Ordering::SeqCst) {
+        let signals = &self.service.signals;
+        if signals.unsaved.load(Ordering::SeqCst) == 0 && !signals.save_failed.load(Ordering::SeqCst) {
             return Ok(Flushed::Saved);
         }
         let (tx, rx) = mpsc::channel();

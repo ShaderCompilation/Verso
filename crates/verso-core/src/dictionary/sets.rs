@@ -63,6 +63,11 @@ pub enum Edit {
         id: String,
         name: String,
     },
+    /// `Create` for a set that follows Default's order from the start.
+    CreateFollowing {
+        id: String,
+        name: String,
+    },
     Rename {
         set: String,
         name: String,
@@ -112,6 +117,7 @@ impl Edit {
     pub fn set(&self) -> &str {
         match self {
             Edit::Create { id: set, .. }
+            | Edit::CreateFollowing { id: set, .. }
             | Edit::Rename { set, .. }
             | Edit::Delete { set }
             | Edit::MoveSet { set, .. }
@@ -278,6 +284,10 @@ impl Preferences {
                     // A new set keeps the order it copied; only Reset follows Default.
                     custom_order: true,
                 });
+            }
+            Edit::CreateFollowing { id, name } => {
+                self.edit(Edit::Create { id: id.clone(), name })?;
+                self.find_mut(&id)?.custom_order = false;
             }
             Edit::Delete { set } => {
                 if set == DEFAULT {
@@ -715,6 +725,11 @@ mod tests {
         assert_eq!(set_order(&p, "x"), "ACb", "customized: unchanged");
         p.edit(Edit::InheritOrder { set: "x".into() }).unwrap();
         assert_eq!(set_order(&p, "x"), "CAb");
+        // One created to follow Default does so without a reset.
+        p.edit(Edit::CreateFollowing { id: "z".into(), name: "z".into() }).unwrap();
+        toggle(&mut p, "z", "A", false);
+        toggle(&mut p, "z", "C", false);
+        assert_eq!(set_order(&p, "z"), "CAb");
         // A set that was never reset keeps its own order.
         toggle(&mut p, "y", "B", false);
         assert_eq!(set_order(&p, "y"), "Bac");

@@ -463,11 +463,11 @@ fn prepare_opens_the_searched_indexes_and_stops_when_asked() {
 fn a_request_from_any_client_stops_a_running_prepare() {
     let f = Fixture::new();
     install(&f.join("dictionaries/a.ifo"), "A", "thunder");
-    let ticket = f.worker.service.sent.load(Ordering::Relaxed);
+    let ticket = f.worker.service.signals.sent.load(Ordering::Relaxed);
     f.worker.prepare(Selection::default());
     // A lookup sent after it moves the send count on, and still completes.
     assert!(matches!(f.lookup("thunder").state, Some(State::Definition { .. })));
-    assert!(f.worker.service.sent.load(Ordering::Relaxed) > ticket);
+    assert!(f.worker.service.signals.sent.load(Ordering::Relaxed) > ticket);
 }
 
 #[test]
