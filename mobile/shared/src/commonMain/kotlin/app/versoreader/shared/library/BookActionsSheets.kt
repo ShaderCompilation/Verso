@@ -42,6 +42,7 @@ import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LinkedFileTarget
+import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
@@ -53,6 +54,7 @@ import app.versoreader.shared.design.VersoRow
 import app.versoreader.shared.design.VersoSheet
 import app.versoreader.shared.design.controlTarget
 import app.versoreader.shared.i18n.isolateBidi
+import app.versoreader.shared.i18n.safeDisplayName
 import app.versoreader.shared.i18n.tr
 import coil3.ImageLoader
 
@@ -93,6 +95,9 @@ fun BookActionsSheets(
     onUpdateRenameFolderName: (String) -> Unit,
     onSubmitRenameFolder: () -> Unit,
     onConfirmLinkedDelete: () -> Unit,
+    /** The chosen folders by the path Folders shows them under, for a root's menu. */
+    linkedRoots: Map<String, LinkedFolder> = emptyMap(),
+    onUnlinkFolder: (LinkedFolder) -> Unit = {},
 ) {
     when (val sheet = state.sheet) {
         null -> Unit
@@ -250,7 +255,12 @@ fun BookActionsSheets(
         }
         is ActionsSheet.GroupMenu -> {
             val group = sheet.group
-            val displayName = displayGroupLabel(group, sheet.browse)
+            // The header's menu of a single root knows only its path, not the folder's name.
+            val displayName = if (group.name.isEmpty() && sheet.rootFolder) {
+                safeDisplayName(linkedRoots[group.key]?.label.orEmpty()).ifBlank { tr("discovery-folder-unnamed") }
+            } else {
+                displayGroupLabel(group, sheet.browse)
+            }
             val books = sheet.books.orEmpty()
             val bookIds = books.map { it.id }
             val count = sheet.books?.size ?: group.bookCount
@@ -351,6 +361,17 @@ fun BookActionsSheets(
                                 },
                             )
                             if (sheet.rootFolder) {
+                                linkedRoots[group.key]?.let { folder ->
+                                    VersoRow(
+                                        title = tr("discovery-folder-unlink"),
+                                        icon = DesignIcons.Trash,
+                                        showArrow = false,
+                                        onClick = {
+                                            onDismiss()
+                                            onUnlinkFolder(folder)
+                                        },
+                                    )
+                                }
                                 Text(
                                     text = tr("file-root-note"),
                                     style = MaterialTheme.typography.bodySmall,
@@ -391,7 +412,7 @@ fun BookActionsSheets(
                             }
                         } else {
                             Text(
-                                text = tr("file-copy-folder-note"),
+                                text = tr("discovery-copies-hint"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

@@ -107,6 +107,7 @@ import app.versoreader.shared.library.BookActionsSheets
 import app.versoreader.shared.library.BookActionsViewModel
 import app.versoreader.shared.library.BookDetailsScreen
 import app.versoreader.shared.library.LibraryScreen
+import app.versoreader.shared.library.LibrarySegment
 import app.versoreader.shared.library.LibraryUiState
 import app.versoreader.shared.library.LibraryViewModel
 import app.versoreader.shared.library.LocalNewerPlaces
@@ -261,7 +262,9 @@ fun App(
                     )
                     val discoveryViewModel: DiscoveryViewModel = viewModel(
                         key = "discovery:$coreKey",
-                        factory = viewModelFactory { initializer { DiscoveryViewModel(core, importer) } },
+                        factory = viewModelFactory {
+                            initializer { DiscoveryViewModel(core, importer, libraryViewModel::onFolderUnlinked) }
+                        },
                     )
                     val firstLaunchViewModel: FirstLaunchViewModel = viewModel(
                         key = "first-launch:$coreKey",
@@ -1469,6 +1472,8 @@ fun App(
                         onUpdateRenameFolderName = bookActionsViewModel::updateRenameFolderName,
                         onSubmitRenameFolder = bookActionsViewModel::submitRenameFolder,
                         onConfirmLinkedDelete = bookActionsViewModel::confirmDeleteLinked,
+                        linkedRoots = discoveryState.roots,
+                        onUnlinkFolder = discoveryViewModel::askUnlink,
                     )
                     Box(Modifier.fillMaxSize()) {
                         VersoNoticeHost(
@@ -1583,7 +1588,9 @@ private fun TabContent(
                 )
             },
             onOpenCurrentGroupActions = {
+                // At the top of Folders with one root, the open folder is that root.
                 val segment = libraryState.path.lastOrNull()
+                    ?: libraryState.currentFolder?.let { LibrarySegment(key = it, name = "") }
                 if (segment != null) {
                     bookActions.openGroupMenu(
                         group = LibraryGroup(

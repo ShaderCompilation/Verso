@@ -26,7 +26,7 @@ pub(crate) mod tests;
 mod types;
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -61,6 +61,17 @@ struct LibraryState {
     deferred_snapshot: Option<(u64, bool, bool)>,
 }
 
+/// Leftover empty folders don't keep the copies root in Folders: it shows while it holds a book.
+fn without_bookless_root(mut collections: Arc<Collections>, root: &Path) -> Arc<Collections> {
+    let root = verso_core::library::collections::normalize(root);
+    if collections.folders.get(&root).is_some_and(|folder| folder.count == 0) {
+        let collections = Arc::make_mut(&mut collections);
+        collections.roots.remove(&root);
+        collections.folders.retain(|path, _| !path.starts_with(&root));
+    }
+    collections
+}
+
 /// The core worker's death, once it was reported.
 #[derive(Default)]
 struct CoreLoss {
@@ -73,6 +84,8 @@ struct CoreLoss {
 pub struct Library {
     links: Arc<Links>,
     books_dir: PathBuf,
+    /// The interface's resolved language code, for the names Rust gives folders.
+    language: Arc<Mutex<String>>,
     worker: Worker,
     bridge: Arc<Bridge<LibraryEvent>>,
     waker: Arc<dyn Waker>,
@@ -113,11 +126,14 @@ impl Library {
             .map_err(|e| MobileError::Io { message: format!("creating {}: {e}", books_dir.display()) })?;
         let covers = Arc::new(Mutex::new(HashSet::new()));
         let ready_home: Arc<Mutex<Option<HomeSnapshot>>> = Arc::new(Mutex::new(None));
+        let language = Arc::new(Mutex::new(String::new()));
         let jobs = {
+            let language = language.clone();
             let (store, bridge, links, books_dir) = (store.clone(), bridge.clone(), links.clone(), books_dir.clone());
             let (covers, ready_home, worker) = (covers.clone(), ready_home.clone(), worker.clone());
             RestartingWorker::open(move |again| {
-                let jobs = Self::spawn_jobs(&store, &bridge, &links, &books_dir, &covers, &ready_home, &worker)?;
+                let jobs =
+                    Self::spawn_jobs(&store, &bridge, &links, &books_dir, &covers, &ready_home, &worker, &language)?;
                 // A dead thread may have changed a book without updating Home.
                 jobs.send(LibraryJob::LoadHome { rebuild: again })?;
                 Ok(jobs)
@@ -135,6 +151,7 @@ impl Library {
         Ok(Arc::new(Self {
             links,
             books_dir,
+            language,
             worker,
             bridge,
             waker,
@@ -272,7 +289,9 @@ impl Library {
                 if let Some(snapshot) = self.worker.take() {
                     let record = (!while_reading).then(|| LibrarySnapshot::from_snapshot(&snapshot));
                     state.index = Some(snapshot.index);
-                    state.collections = snapshot.collections.map(|(_, collections)| collections);
+                    state.collections = snapshot
+                        .collections
+                        .map(|(_, collections)| without_bookless_root(collections, &self.books_dir));
                     state.groups = snapshot.groups;
                     if let Some(record) = record {
                         state.snapshot = Some(record.clone());
@@ -343,6 +362,13 @@ impl Library {
     /// Reads Home and the opened order again and rebuilds Home: a closed book
     /// may have changed them, or a failed drain lost the last
     /// [`LibraryEvent::Home`]. The next drains bring it.
+    pub fn set_language(&self, code: String) -> Result<(), MobileError> {
+        self.guarded("Library::set_language", || {
+            *self.language.lock_unpoisoned() = code;
+            Ok(())
+        })
+    }
+
     pub fn reload_home(&self) -> Result<(), MobileError> {
         self.guarded("Library::reload_home", || self.jobs.send(LibraryJob::LoadHome { rebuild: true }))
     }

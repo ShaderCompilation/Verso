@@ -91,7 +91,7 @@ pub fn group_place(browse: Browse, group: Option<&str>, series: Option<&str>) ->
     place
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Folder {
     pub parent: Option<PathBuf>,
     pub children: BTreeSet<PathBuf>,
@@ -105,7 +105,7 @@ pub const STORE_BOOKS_NAME: &str = "Store books";
 
 /// Built off the UI thread by the library worker (see `worker::Snapshot`),
 /// and shared with the screen without copying.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Collections {
     pub folders: HashMap<PathBuf, Folder>,
     pub roots: BTreeSet<PathBuf>,

@@ -85,6 +85,8 @@ class FakeLinkedFolders : LinkedFolders {
         stopLinkedScans += 1
     }
 
+    override suspend fun linkedFolderRoot(uri: String): String? = "/verso-linked/s/" + uri.substringAfterLast('/')
+
     override suspend fun unlinkLinkedFolder(uri: String): Boolean {
         unlinkCalls += uri
         unlinkGate?.await()

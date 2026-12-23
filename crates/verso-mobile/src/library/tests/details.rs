@@ -1,10 +1,12 @@
 //! Book details and folder routes.
 
-use super::super::details::{MAX_SYNOPSIS_CHARS, details_folder, folder_display_name, plain_synopsis};
+use super::super::details::{MAX_SYNOPSIS_CHARS, details_folder, folder_display_name, plain_synopsis, root_labels};
+use super::super::without_bookless_root;
 use super::*;
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::Path;
+use std::sync::Arc;
 use verso_core::library::Cover;
 
 fn wait_index_book(library: &Library, id: &str) {
@@ -182,6 +184,21 @@ fn folder_routes_keep_root_rules_for_single_and_multiple_roots() {
     let top = details_folder(&collections, Path::new("/books/top.epub"), &empty).unwrap();
     assert!(top.name.is_empty());
     assert!(top.segments.is_empty());
+}
+
+#[test]
+fn a_copies_root_with_only_empty_folders_is_not_shown() {
+    let books = PathBuf::from("/books");
+    let index = LibraryIndex { empty_folders: vec!["/books/Old/Older".into()], ..Default::default() };
+    let collections = Arc::new(Collections::from_index(&index, std::slice::from_ref(&books), None));
+    assert!(collections.roots.contains(&books), "the leftovers make the root without the rule");
+    let shown = without_bookless_root(collections, &books);
+    assert!(shown.roots.is_empty());
+    assert!(shown.folders.is_empty());
+
+    let dir = tempfile::tempdir().unwrap();
+    let labels = root_labels(&Links::load(dir.path()), &books, "en");
+    assert_eq!(labels[&books], "Copies in Verso");
 }
 
 #[test]

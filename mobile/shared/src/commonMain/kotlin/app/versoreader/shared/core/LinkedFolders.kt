@@ -189,6 +189,9 @@ interface LinkedFolders {
     /** The folders books were linked from; empty until the library is ready. */
     suspend fun linkedFolders(): List<LinkedFolder>
 
+    /** The path Folders shows the chosen folder [uri] under, its group's key; null until the library is ready. */
+    suspend fun linkedFolderRoot(uri: String): String?
+
     /** Saves a newly picked folder in the core at once, before its first scan batch. */
     suspend fun saveLinkedFolder(folder: LinkedFolder): Boolean
 

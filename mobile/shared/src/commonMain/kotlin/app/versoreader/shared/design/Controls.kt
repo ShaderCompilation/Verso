@@ -282,6 +282,46 @@ private fun InsetSelectable(
 
 
 /**
+ * A chip that does something when tapped: add, or remove with [filled] for what is already
+ * chosen. [description] replaces [label] for a screen reader.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VersoActionChip(
+    label: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    filled: Boolean = false,
+    description: String? = null,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+        Surface(
+            onClick = onClick,
+            modifier = modifier.then(controlTarget).padding(vertical = Layout.controlInset).semantics {
+                role = Role.Button
+                if (description != null) contentDescription = description
+            },
+            shape = Layout.controlShape,
+            color = if (filled) colors.primary else colors.primaryContainer,
+            contentColor = if (filled) colors.onPrimary else colors.onSurfaceVariant,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                // A chosen one ends in its cross; the others start with their plus.
+                if (!filled) Icon(icon, contentDescription = null, Modifier.size(16.dp))
+                Text(label, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight(650)))
+                if (filled) Icon(icon, contentDescription = null, Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+/**
  * A filter chip: tonal and borderless, filled with the accent once chosen.
  * [swatch] shows a colour dot before the label (a colour filter). The row of
  * them scrolls sideways; the chosen one is the only bold surface.

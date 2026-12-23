@@ -35,6 +35,8 @@ data class DiscoveryUiState(
     val unlinking: String? = null,
     /** A folder waiting for the unlink confirmation. */
     val pendingUnlink: LinkedFolder? = null,
+    /** The chosen folders by the path Folders shows them under. */
+    val roots: Map<String, LinkedFolder> = emptyMap(),
     val notice: DiscoveryNotice? = null,
 )
 
@@ -45,6 +47,8 @@ data class DiscoveryUiState(
 class DiscoveryViewModel(
     private val core: VersoCore,
     private val importer: Importer,
+    /** A folder was unlinked; [root][DiscoveryUiState.roots] is where Folders showed it. */
+    private val onUnlinked: (root: String) -> Unit = {},
 ) : ViewModel() {
     private val _state = MutableStateFlow(DiscoveryUiState())
     val state: StateFlow<DiscoveryUiState> = _state.asStateFlow()
@@ -228,7 +232,8 @@ class DiscoveryViewModel(
         }
         pendingFolders.keys.retainAll { uri -> folders.none { it.uri == uri } }
         val all = folders + pendingFolders.values.filter { pending -> folders.none { it.uri == pending.uri } }
-        edit { it.copy(settings = it.settings.copy(folders = all)) }
+        val roots = all.mapNotNull { folder -> core.linked.linkedFolderRoot(folder.uri)?.let { it to folder } }.toMap()
+        edit { it.copy(settings = it.settings.copy(folders = all), roots = roots) }
     }
 
     /** Opens the system folder picker and links the chosen folder. */
@@ -324,6 +329,7 @@ class DiscoveryViewModel(
                     false
                 }
                 if (ok) {
+                    core.linked.linkedFolderRoot(folder.uri)?.let(onUnlinked)
                     try {
                         importer.releaseFolder(folder)
                     } catch (_: Throwable) {

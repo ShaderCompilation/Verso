@@ -80,9 +80,23 @@ internal class AndroidLibrary(
     /** Whether a lost Home was asked for again and hasn't come: one that can't be read mustn't loop. */
     private var homeAskedAgain = false
 
+    /** The interface's language, kept for a library that opens later. */
+    private var language = ""
+
     /** Takes the app's library object; on the dispatcher, as all below up to [close]. */
     fun open(handle: LibraryHandle) {
         library = handle
+        if (language.isNotEmpty()) setLanguage(language)
+    }
+
+    /** Names folders Rust labels in [code]; on the dispatcher. */
+    fun setLanguage(code: String) {
+        language = code
+        try {
+            library?.setLanguage(code)
+        } catch (e: MobileException) {
+            VersoLog.w("VersoCore", "set_language failed: $e")
+        }
     }
 
     /** Hands out the answers that are ready. */

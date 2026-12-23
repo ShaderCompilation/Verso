@@ -107,10 +107,12 @@ internal fun LibraryTitleBar(
         )
         if (!state.searchActive) {
             BarButton(UiIcons.Add, tr("library-add"), { sheet = HeaderSheet.Add })
-            if (hasGroupActions(state.browse, state.path)) {
+            // A single linked root has no tile to hold, so it counts as open at the Folders top.
+            val singleRoot = state.browse == LibraryBrowse.Folders && !nested && isLinkedFolderPath(state.currentFolder)
+            if (hasGroupActions(state.browse, state.path) || singleRoot) {
                 BarButton(
                     icon = DesignIcons.More,
-                    label = tr("group-actions-for", mapOf("name" to title)),
+                    label = tr("group-actions-for", mapOf("name" to if (singleRoot) tr("browse-folders") else title)),
                     onClick = onOpenCurrentGroupActions,
                 )
             } else {

@@ -547,19 +547,23 @@ class DictionariesViewModelTest {
         core.dictionaries.packs.value = snapshot(
             installed = listOf(english, pack("fr", installedVersion = "1").copy(languageFrom = "fr")),
             dictionaries = listOf(dictionary("a", "en-de"), dictionary("side", null), dictionary("off", "fr")),
-            sets = listOf(group(emptyList())),
+            sets = listOf(group(emptyList()), DictionarySet("h", "Other", listOf("en"), false, emptyList())),
         )
         viewModel.open()
         advanceUntilIdle()
         val offered = viewModel.state.value
-        assertEquals(listOf("en"), offered.groups.single().suggestedLanguages)
+        assertEquals(listOf("en"), offered.groups.first().suggestedLanguages)
+        assertEquals(
+            listOf("en" to "Other"),
+            languageMoves(listOf("en", "de"), "g", offered.groups).map { (code, holder) -> code to holder.name },
+        )
         assertEquals(listOf("Study"), offered.installed.first { it.dictionaryId == "a" }.usedBy)
         assertTrue(core.dictionaries.languageChanges.isEmpty(), "a suggestion is only offered")
 
         // Two quick taps, with a snapshot from before the first was saved in
         // between: the second must not undo the first.
         viewModel.setGroupLanguage("g", "de", true)
-        assertTrue(viewModel.state.value.groups.single().suggestedLanguages.isEmpty())
+        assertTrue(viewModel.state.value.groups.first().suggestedLanguages.isEmpty())
         advanceUntilIdle()
         core.dictionaries.packs.value = core.dictionaries.packs.value!!.copy(revision = 2)
         advanceUntilIdle()

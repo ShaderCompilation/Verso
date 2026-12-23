@@ -25,6 +25,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -270,6 +273,11 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 if (!snapshot.partial) forgetDetails { it !in present }
                 libraryChanged()
             }
+        }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // Rust names the copies folder in the interface's language.
+            core.strings.mapNotNull { it?.code }.distinctUntilChanged().drop(1)
+                .collect { libraryChanged(details = true) }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             core.reader.collect { reader ->
@@ -685,6 +693,36 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         val state = _state.value
         val keys = state.selectedGroupKeys
         return state.groups.filter { it.key in keys }
+    }
+
+    /** An unlinked folder's path is gone, so Folders goes back to the top from inside it. */
+    fun onFolderUnlinked(root: String) {
+        fun inside(path: List<LibrarySegment>) = path.any { it.key == root || it.key.startsWith("$root/") }
+        _state.update { current ->
+            val folders = if (current.browse == LibraryBrowse.Folders) {
+                current.path
+            } else {
+                current.paths[LibraryBrowse.Folders].orEmpty()
+            }
+            // With one root the top is the root itself, so the path below it is empty.
+            val gone = inside(folders) || folders.isEmpty() && current.currentFolder == root
+            if (!gone) return@update current
+            val paths = current.paths + (LibraryBrowse.Folders to emptyList())
+            if (current.browse != LibraryBrowse.Folders) return@update current.copy(paths = paths)
+            current.copy(
+                path = emptyList(),
+                paths = paths,
+                currentFolder = null,
+                books = null,
+                groups = emptyList(),
+                searchActive = false,
+                query = "",
+                searchAll = false,
+                selectedBookIds = emptySet(),
+                selectedGroupKeys = emptySet(),
+            )
+        }
+        libraryChanged(details = true)
     }
 
     /** Applies a linked file edit: moves the visible path, closes deleted details and refreshes. */

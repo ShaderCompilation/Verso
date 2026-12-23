@@ -969,6 +969,41 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun unlinkingTheOpenFolderGoesBackToTheFoldersTop() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val root = "/verso-linked/store/tree"
+        val a = "$root/A"
+        var linked = true
+        core.library.onLibraryListing = { query, _ ->
+            when {
+                !linked -> LibraryListing(emptyList(), emptyList())
+                query.folder == null -> LibraryListing(
+                    emptyList(),
+                    listOf(LibraryGroup(a, "A", bookCount = 1, linked = true)),
+                    folder = root,
+                )
+                else -> LibraryListing(emptyList(), emptyList(), folder = query.folder)
+            }
+        }
+        val model = LibraryViewModel(core)
+        model.setBrowse(LibraryBrowse.Folders)
+        advanceUntilIdle()
+        model.openGroup(LibraryGroup(a, "A", bookCount = 1, linked = true))
+        advanceUntilIdle()
+
+        model.onFolderUnlinked("/verso-linked/store/other")
+        assertEquals(listOf(a), model.state.value.path.map { it.key })
+
+        linked = false
+        model.onFolderUnlinked(root)
+        advanceUntilIdle()
+        assertTrue(model.state.value.path.isEmpty())
+        assertNull(model.state.value.currentFolder)
+        assertTrue(model.state.value.groups.isEmpty())
+        model.viewModelScope.cancel()
+    }
+
+    @Test
     fun linkedFileChangesRewriteTheVisibleFolderPathAndRefreshListing() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val root = "/verso-linked/store/tree"

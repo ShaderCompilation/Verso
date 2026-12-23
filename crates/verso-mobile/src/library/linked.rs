@@ -36,6 +36,11 @@ impl Library {
         self.guarded("Library::linked_folders", || self.links.folders())
     }
 
+    /// The path Folders shows the chosen folder `uri` under, its group's key.
+    pub fn linked_folder_root(&self, uri: String) -> Result<String, MobileError> {
+        self.guarded("Library::linked_folder_root", || Ok(self.links.root_of(&uri).to_string_lossy().into_owned()))
+    }
+
     /// The available linked book that shows the provider document `authority`/`document_id`,
     /// answered on the import thread since it may read `linked.json`.
     pub fn linked_book_for(&self, authority: String, document_id: String) -> Result<u64, MobileError> {

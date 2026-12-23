@@ -197,6 +197,15 @@ internal class AndroidLinkedFolders(
 
     override suspend fun linkedFolders(): List<LinkedFolder> = linkedLibrary.folders()
 
+    override suspend fun linkedFolderRoot(uri: String): String? = dispatcher.call {
+        try {
+            library?.linkedFolderRoot(uri)
+        } catch (e: MobileException) {
+            VersoLog.w("VersoCore", "linked_folder_root failed: $e")
+            null
+        }
+    }
+
     override suspend fun saveLinkedFolder(folder: LinkedFolder): Boolean =
         suspendCancellableCoroutine { continuation ->
             val posted = dispatcher.post {

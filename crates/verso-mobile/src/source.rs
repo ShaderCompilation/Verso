@@ -506,8 +506,13 @@ impl Links {
         directory.folders.iter().filter(|folder| route.grants.contains(&folder.uri)).cloned().collect()
     }
 
-    /// Maps each linked folder's normalized root path (`/verso-linked/<store>/<tree_key>`)
-    /// to its human-readable label.
+    /// The normalized root path (`/verso-linked/<store>/<tree_key>`) that the chosen folder
+    /// `uri` is browsed under.
+    pub(crate) fn root_of(&self, uri: &str) -> PathBuf {
+        verso_core::library::collections::normalize(&self.prefix.join(discovery::tree_key(uri)))
+    }
+
+    /// Maps each linked folder's [root](Self::root_of) to its human-readable label.
     pub(crate) fn root_labels(&self) -> HashMap<PathBuf, String> {
         let Some(Ok(directory)) = self.directory.get() else { return HashMap::new() };
         let directory = directory.lock_unpoisoned();
@@ -519,9 +524,7 @@ impl Links {
                 if label.is_empty() {
                     return None;
                 }
-                let root =
-                    verso_core::library::collections::normalize(&self.prefix.join(discovery::tree_key(&folder.uri)));
-                Some((root, label.to_owned()))
+                Some((self.root_of(&folder.uri), label.to_owned()))
             })
             .collect()
     }

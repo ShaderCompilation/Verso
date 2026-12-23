@@ -1,7 +1,10 @@
 package app.versoreader.shared.dictionaries
 
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.DictionaryLanguage
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
+import app.versoreader.shared.design.VersoActionChip
 import app.versoreader.shared.design.VersoConfirmation
 import app.versoreader.shared.design.VersoHeader
 import app.versoreader.shared.design.VersoIcons
@@ -148,7 +152,20 @@ fun DictionaryGroupScreen(state: DictionariesUiState, actions: DictionariesActio
     }
 }
 
-/** The group's languages, and for one without any, the ones to accept from its dictionaries. */
+/** The languages [codes] would leave, with the group each is in now. */
+internal fun languageMoves(
+    codes: List<String>,
+    groupId: String,
+    groups: List<GroupEntry>,
+): List<Pair<String, GroupEntry>> = codes.mapNotNull { code ->
+    groups.firstOrNull { it.id != groupId && code in it.languages }?.let { code to it }
+}
+
+/**
+ * The group's languages as chips: the chosen ones, which a tap removes, for a group without any
+ * the ones its dictionaries explain, and Add for the rest.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GroupLanguages(
     group: GroupEntry,
@@ -156,30 +173,40 @@ private fun GroupLanguages(
     actions: DictionariesActions,
     onChoose: () -> Unit,
 ) {
-    val names = languageNames(group.languages, state.languages)
-    Column {
-        VersoRow(
-            title = tr("dictionaries-group-languages"),
-            hint = names.ifEmpty { tr("dictionaries-group-languages-empty") },
-            icon = VersoIcons.Languages,
-        ) { onChoose() }
-        val suggested = group.suggestedLanguages
-        if (suggested.isNotEmpty() && state.languages.isNotEmpty()) {
-            val moved = suggested.mapNotNull { code ->
-                val holder = state.groups.firstOrNull { it.id != group.id && code in it.languages }
-                holder?.let {
-                    tr(
-                        "dictionaries-group-suggest-moves",
-                        mapOf("language" to languageNames(listOf(code), state.languages), "group" to isolateBidi(it.name)),
-                    )
-                }
+    val suggested = if (state.languages.isEmpty()) emptyList() else group.suggestedLanguages
+    Column(Modifier.fillMaxWidth()) {
+        VersoSection(tr("dictionaries-group-languages"))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            group.languages.forEach { code ->
+                val name = languageNames(listOf(code), state.languages)
+                VersoActionChip(
+                    label = name,
+                    icon = VersoIcons.Close,
+                    description = tr("dictionaries-group-language-remove", mapOf("language" to isolateBidi(name))),
+                    filled = true,
+                ) { actions.onSetGroupLanguage(group.id, code, false) }
             }
-            VersoRow(
-                title = tr("dictionaries-group-suggest", mapOf("languages" to languageNames(suggested, state.languages))),
-                hint = moved.joinToString("\n").ifEmpty { tr("dictionaries-group-suggest-hint") },
-                icon = VersoIcons.Plus,
-                showArrow = false,
-            ) { suggested.forEach { actions.onSetGroupLanguage(group.id, it, true) } }
+            if (suggested.isNotEmpty()) {
+                VersoActionChip(
+                    label = tr(
+                        "dictionaries-group-suggest-chip",
+                        mapOf("languages" to languageNames(suggested, state.languages)),
+                    ),
+                    icon = VersoIcons.Plus,
+                ) { suggested.forEach { actions.onSetGroupLanguage(group.id, it, true) } }
+            }
+            VersoActionChip(label = tr("dictionaries-group-language-add"), icon = VersoIcons.Plus, onClick = onChoose)
+        }
+        languageMoves(suggested, group.id, state.groups).forEach { (code, holder) ->
+            Note(
+                tr(
+                    "dictionaries-group-suggest-moves",
+                    mapOf(
+                        "language" to languageNames(listOf(code), state.languages),
+                        "group" to isolateBidi(holder.name),
+                    ),
+                ),
+            )
         }
     }
 }

@@ -156,6 +156,7 @@ pub(super) enum LibraryJob {
 impl Library {
     /// Starts the library job thread. Its caches and Undo records live in the
     /// thread's closure.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn spawn_jobs(
         store: &Store,
         bridge: &Arc<Bridge<LibraryEvent>>,
@@ -164,12 +165,14 @@ impl Library {
         covers: &Arc<Mutex<HashSet<u64>>>,
         ready_home: &Arc<Mutex<Option<HomeSnapshot>>>,
         worker: &Worker,
+        language: &Arc<Mutex<String>>,
     ) -> Result<JobWorker<LibraryJob>, MobileError> {
         let job_worker = {
             let (store, bridge, links, books_dir) =
                 (store.clone(), bridge.clone(), links.clone(), books_dir.to_path_buf());
             let covers = covers.clone();
             let ready_home = ready_home.clone();
+            let language = language.clone();
             let mut ranks: Ranks = HashMap::new();
             let mut search = SearchCache::default();
             let mut search_index: Option<Arc<LibraryIndex>> = None;
@@ -280,7 +283,7 @@ impl Library {
                     let labels = (query.browse == LibraryBrowse::Folders
                         && query.folder.is_none()
                         && collections.roots.len() > 1)
-                        .then(|| root_labels(&links, &books_dir));
+                        .then(|| root_labels(&links, &books_dir, &language.lock_unpoisoned()));
                     let listing = build_listing(
                         &index,
                         &collections,
@@ -415,7 +418,11 @@ impl Library {
                                 kind: offer.kind.map(NextBookKind::from),
                                 ended: offer.ended,
                                 series: finished.metadata.series.clone(),
-                                folder: folder_display_name(finished, &collections, &root_labels(&links, &books_dir)),
+                                folder: folder_display_name(
+                                    finished,
+                                    &collections,
+                                    &root_labels(&links, &books_dir, &language.lock_unpoisoned()),
+                                ),
                             }
                         }
                         // The dispatcher checked the book was there; a delete

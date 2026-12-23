@@ -59,8 +59,11 @@ impl Library {
                 .filter(|group| !group.key.is_empty() && group_contains(group, position))
                 .map(|group| BookLink { key: group.key.clone(), name: group.name.clone() })
                 .collect();
-            let labels =
-                if collections.roots.len() > 1 { root_labels(&self.links, &self.books_dir) } else { HashMap::new() };
+            let labels = if collections.roots.len() > 1 {
+                root_labels(&self.links, &self.books_dir, &self.language.lock_unpoisoned())
+            } else {
+                HashMap::new()
+            };
             let folder = details_folder(&collections, &book.path, &labels);
             let file_name = book.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
             let added_day = if book.stamp.modified_secs == 0 {
@@ -178,9 +181,11 @@ pub(super) fn plain_synopsis(raw: &str) -> Option<String> {
     (!bounded.is_empty()).then_some(bounded)
 }
 
-pub(super) fn root_labels(links: &Links, books_dir: &Path) -> HashMap<PathBuf, String> {
+/// The Folders names of the roots: the chosen folders' own, and the app's copies in `language`.
+pub(super) fn root_labels(links: &Links, books_dir: &Path, language: &str) -> HashMap<PathBuf, String> {
     let mut labels = links.root_labels();
-    labels.insert(collections::normalize(books_dir), "Verso".to_owned());
+    let copies = crate::strings::locale(language).t("discovery-copies").into_owned();
+    labels.insert(collections::normalize(books_dir), copies);
     labels
 }
 

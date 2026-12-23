@@ -129,6 +129,7 @@ class AndroidVersoCore(
                 VersoLog.e("VersoCore", "resolve_language failed: $e")
                 LanguageResolution("en", "English", matched = false)
             }
+            books.setLanguage(resolution.code)
             if (stringsFlow.value == null || currentLanguageCode != resolution.code) {
                 try {
                     val strings = RustStrings(resolution.code)
