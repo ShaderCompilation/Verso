@@ -152,7 +152,7 @@ class ReaderWikipediaTest {
         show(LookupTool.Wikipedia)
         assertEquals("tide" to "en", online.searches.last(), "only the newest text is searched")
         assertEquals(3, online.searches.size)
-        assertEquals(listOf("mercury", "venus", "sea air", "tide"), core.lookups)
+        assertEquals(listOf("mercury", "venus", "sea air", "tide"), core.dictionaries.lookups)
         viewModel.viewModelScope.cancel()
     }
 

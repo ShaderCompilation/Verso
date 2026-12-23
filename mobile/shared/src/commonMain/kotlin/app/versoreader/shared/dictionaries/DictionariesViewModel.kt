@@ -138,12 +138,12 @@ class DictionariesViewModel(
 
     init {
         viewModelScope.launch {
-            core.packs.collect { snapshot ->
+            core.dictionaries.packs.collect { snapshot ->
                 _state.update { snapshot.toState(it) }
             }
         }
         viewModelScope.launch {
-            core.dictionaryFailures.collect { error -> _state.update { it.copy(notice = error) } }
+            core.dictionaries.failures.collect { error -> _state.update { it.copy(notice = error) } }
         }
         viewModelScope.launch {
             core.deepLKey.collect { key -> _state.update { it.copy(deepL = key) } }
@@ -168,10 +168,10 @@ class DictionariesViewModel(
         viewModelScope.launch {
             val session = core.reader.value
             _state.update { it.copy(bookId = session?.bookId, bookSetId = session?.dictionarySet()) }
-            core.refreshPacks()
+            core.dictionaries.refreshPacks()
         }
         viewModelScope.launch {
-            val languages = core.dictionaryLanguages()
+            val languages = core.dictionaries.languages()
             _state.update { it.copy(languages = languages) }
         }
         viewModelScope.launch {
@@ -208,21 +208,21 @@ class DictionariesViewModel(
     }
 
     fun refresh() {
-        viewModelScope.launch { core.refreshPacks() }
+        viewModelScope.launch { core.dictionaries.refreshPacks() }
     }
 
     /** Downloads a pack, or updates an installed one; the core checks the battery reading. */
     fun install(packId: String) {
         val reading = battery.reading()
-        viewModelScope.launch { core.installPack(packId, reading) }
+        viewModelScope.launch { core.dictionaries.installPack(packId, reading) }
     }
 
     fun cancel(packId: String) {
-        viewModelScope.launch { core.cancelPack(packId) }
+        viewModelScope.launch { core.dictionaries.cancelPack(packId) }
     }
 
     fun askRemove(packId: String) {
-        val pack = core.packs.value?.installed?.firstOrNull { it.id == packId } ?: return
+        val pack = core.dictionaries.packs.value?.installed?.firstOrNull { it.id == packId } ?: return
         _state.update { it.copy(confirmRemove = pack) }
     }
 
@@ -234,30 +234,30 @@ class DictionariesViewModel(
     fun confirmRemove() {
         val pack = _state.value.confirmRemove ?: return
         _state.update { it.copy(confirmRemove = null, removed = RemovedPack(pack.id, pack.name)) }
-        viewModelScope.launch { core.removePack(pack.id) }
+        viewModelScope.launch { core.dictionaries.removePack(pack.id) }
     }
 
     /** Puts the removed pack back, files and place in the order included. */
     fun undoRemove() {
         val removed = _state.value.removed ?: return
         _state.update { it.copy(removed = null) }
-        viewModelScope.launch { core.undoRemovePack(removed.id) }
+        viewModelScope.launch { core.dictionaries.undoRemovePack(removed.id) }
     }
 
     /** The Undo offer went away without being used: the kept files can go now. */
     fun undoDismissed() {
         val removed = _state.value.removed ?: return
         _state.update { it.copy(removed = null) }
-        viewModelScope.launch { core.discardRemovedPack(removed.id) }
+        viewModelScope.launch { core.dictionaries.discardRemovedPack(removed.id) }
     }
 
     fun setEnabled(dictionaryId: String, enabled: Boolean) {
-        viewModelScope.launch { core.setDictionaryEnabled(dictionaryId, enabled) }
+        viewModelScope.launch { core.dictionaries.setDictionaryEnabled(dictionaryId, enabled) }
     }
 
     /** Moves one dictionary to [position] in the main list. */
     fun moveDictionary(dictionaryId: String, position: Int) {
-        viewModelScope.launch { core.moveDictionary(dictionaryId, position) }
+        viewModelScope.launch { core.dictionaries.moveDictionary(dictionaryId, position) }
     }
 
     /** What the download search looks for; an empty query shows everything offered. */
@@ -282,15 +282,15 @@ class DictionariesViewModel(
     }
 
     fun createGroup(name: String) {
-        viewModelScope.launch { core.createDictionarySet(name) }
+        viewModelScope.launch { core.dictionaries.createDictionarySet(name) }
     }
 
     fun renameGroup(id: String, name: String) {
-        viewModelScope.launch { core.renameDictionarySet(id, name) }
+        viewModelScope.launch { core.dictionaries.renameDictionarySet(id, name) }
     }
 
     fun deleteGroup(id: String) {
-        viewModelScope.launch { core.deleteDictionarySet(id) }
+        viewModelScope.launch { core.dictionaries.deleteDictionarySet(id) }
     }
 
     /** Adds or removes one of group [id]'s languages, taking an added one from any group that had it. */
@@ -311,22 +311,22 @@ class DictionariesViewModel(
                 },
             )
         }
-        viewModelScope.launch { core.setDictionarySetLanguage(id, code, chosen) }
+        viewModelScope.launch { core.dictionaries.setDictionarySetLanguage(id, code, chosen) }
     }
 
     /** Includes or excludes one dictionary in a group; excluding keeps its place. */
     fun setGroupEnabled(setId: String, dictionaryId: String, enabled: Boolean) {
-        viewModelScope.launch { core.setGroupDictionaryEnabled(setId, dictionaryId, enabled) }
+        viewModelScope.launch { core.dictionaries.setGroupDictionaryEnabled(setId, dictionaryId, enabled) }
     }
 
     /** Moves one dictionary inside a group; the group keeps its own order from then on. */
     fun moveGroupDictionary(setId: String, dictionaryId: String, position: Int) {
-        viewModelScope.launch { core.moveGroupDictionary(setId, dictionaryId, position) }
+        viewModelScope.launch { core.dictionaries.moveGroupDictionary(setId, dictionaryId, position) }
     }
 
     /** The group follows the main list's order again. */
     fun resetGroupOrder(setId: String) {
-        viewModelScope.launch { core.resetDictionarySetOrder(setId) }
+        viewModelScope.launch { core.dictionaries.resetDictionarySetOrder(setId) }
     }
 
     fun noticeShown() {

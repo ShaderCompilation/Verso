@@ -135,7 +135,7 @@ class ReaderTranslationTest {
     @Test
     fun theToolsStartFromTheMatchedPhraseWhichIsNoEdit() = runTest(dispatcher) {
         openCard("gave")
-        core.lookupResults.emit(matched(requestId = 1, query = "gave up"))
+        core.dictionaries.lookupResults.emit(matched(requestId = 1, query = "gave up"))
         advanceUntilIdle()
         val card = { viewModel.state.value.lookup!! }
         assertEquals("gave up", card().query)
@@ -151,7 +151,7 @@ class ReaderTranslationTest {
         viewModel.restoreTranslationText()
         assertEquals("gave up", tool.text)
         show(LookupTool.Dictionary)
-        assertEquals(listOf("gave"), core.lookups, "nothing was edited")
+        assertEquals(listOf("gave"), core.dictionaries.lookups, "nothing was edited")
 
         viewModel.lookupText("water")
         viewModel.restoreLookup()

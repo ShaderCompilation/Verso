@@ -553,7 +553,7 @@ class ReaderViewModel(
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { settingsStore.load() }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { _limits.value = core.textSettingsLimits() }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            core.lookupResults.collect(::onLookupResult)
+            core.dictionaries.lookupResults.collect(::onLookupResult)
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             var seen = core.stats.changes.value.resets
@@ -568,7 +568,7 @@ class ReaderViewModel(
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             // A dictionary that finished downloading or was turned on may have the word.
-            core.packs.map { packs -> packs?.dictionaries?.map { it.id to it.enabled } }
+            core.dictionaries.packs.map { packs -> packs?.dictionaries?.map { it.id to it.enabled } }
                 .distinctUntilChanged()
                 .drop(1)
                 .collect {
@@ -1248,7 +1248,7 @@ class ReaderViewModel(
         lookupJob?.cancel()
         lookupJob = viewModelScope.launch {
             val id = try {
-                core.lookupWord(query, selected = lookup.visits.size == 1)
+                core.dictionaries.lookupWord(query, selected = lookup.visits.size == 1)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -1308,7 +1308,7 @@ class ReaderViewModel(
 
     private suspend fun openLookupDictionary(dictionaryId: String) {
         try {
-            core.showLookupDictionary(dictionaryId)
+            core.dictionaries.showLookupDictionary(dictionaryId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -1436,7 +1436,7 @@ class ReaderViewModel(
             // The core frees the lookup's memory; nothing waits on it.
             viewModelScope.launch {
                 try {
-                    core.cancelLookup()
+                    core.dictionaries.cancelLookup()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {

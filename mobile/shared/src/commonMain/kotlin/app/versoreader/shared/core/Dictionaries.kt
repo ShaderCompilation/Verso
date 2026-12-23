@@ -1,5 +1,89 @@
 package app.versoreader.shared.core
 
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/** The installed dictionaries and their groups, the packs to download, and word lookup. */
+interface Dictionaries {
+    /** Lookup results as they are drained: progressive replies, then the complete one. */
+    val lookupResults: SharedFlow<LookupResult>
+
+    /**
+     * Starts a lookup of [text] in the dictionaries for the open book's
+     * language (Rust passes the language the reader resolved, detection
+     * included, when it prepared the book); a newer lookup replaces the older. Returns its request id, or
+     * null when the dictionaries aren't available. With [selected], the text is
+     * the word held in the open book, and a longer phrase around it wins.
+     */
+    suspend fun lookupWord(text: String, selected: Boolean = false): Long?
+
+    /** Shows another matching dictionary's definition for the latest lookup. */
+    suspend fun showLookupDictionary(dictionaryId: String)
+
+    /** The lookup card closed: the core forgets the lookup and frees its memory. */
+    suspend fun cancelLookup()
+
+    /** The latest pack catalog, installed packs, dictionaries and jobs; null until the dictionaries start. */
+    val packs: StateFlow<PacksSnapshot?>
+
+    /** Why changing a dictionary's setting failed, as drained. */
+    val failures: SharedFlow<DictionaryManageError>
+
+    /**
+     * Starts the dictionary object if needed and loads the pack catalog (the saved one first,
+     * then a fresh one) and the installed dictionaries.
+     */
+    suspend fun refreshPacks()
+
+    /** Downloads and installs (or updates) pack [id]; the core refuses it on a low [battery]. */
+    suspend fun installPack(id: String, battery: BatteryReading)
+
+    /** Stops pack [id]'s queued or running job. */
+    suspend fun cancelPack(id: String)
+
+    /**
+     * Removes installed pack [id], keeping its files for an Undo until the next removal or a
+     * restart; its dictionaries keep their places in the groups. Undo with [undoRemovePack].
+     */
+    suspend fun removePack(id: String)
+
+    /** Puts a removed pack [id] back, files, record and place in the order included. */
+    suspend fun undoRemovePack(id: String)
+
+    /** Deletes a removed pack [id]'s kept files now; its Undo offer has gone. */
+    suspend fun discardRemovedPack(id: String)
+
+    /** Turns one installed dictionary on or off. */
+    suspend fun setDictionaryEnabled(dictionaryId: String, enabled: Boolean)
+
+    /** Moves one installed dictionary to [position] in the main list. */
+    suspend fun moveDictionary(dictionaryId: String, position: Int)
+
+    /** Creates a group named [name]; it follows the main list until customized. Returns its id. */
+    suspend fun createDictionarySet(name: String): String?
+
+    /** Renames group [id]. */
+    suspend fun renameDictionarySet(id: String, name: String)
+
+    /** Deletes group [id]; the main list can't be deleted. */
+    suspend fun deleteDictionarySet(id: String)
+
+    /** Every language a group can be for, by name. */
+    suspend fun languages(): List<DictionaryLanguage>
+
+    /** Adds or removes one of group [id]'s languages; adding takes it from any group that had it. */
+    suspend fun setDictionarySetLanguage(id: String, code: String, chosen: Boolean)
+
+    /** Includes or excludes one dictionary in a group; excluding keeps its place. */
+    suspend fun setGroupDictionaryEnabled(setId: String, dictionaryId: String, enabled: Boolean)
+
+    /** Moves one dictionary inside a group; the group keeps its own order from then on. */
+    suspend fun moveGroupDictionary(setId: String, dictionaryId: String, position: Int)
+
+    /** The group follows the main list's order again. */
+    suspend fun resetDictionarySetOrder(setId: String)
+}
+
 /** What a dictionary lookup shows, matching the core's lookup states. */
 enum class LookupState { Found, NotFound, NoDictionaries, Disabled, Searching, Indexing, Error }
 
