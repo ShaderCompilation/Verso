@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.compositeOver
 import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.covers.titleCoverColors
+import app.versoreader.shared.home.heroColors
 import app.versoreader.shared.library.groupTileColors
 import app.versoreader.shared.reader.barAlpha
 import app.versoreader.shared.reader.syncCardSurface
@@ -115,6 +116,23 @@ class ThemeContrastTest {
                         "$palette $mode title cover neither card nor outline separates from $page",
                     )
                 }
+            }
+        }
+    }
+
+    /** Home's card is the app's own background, so its parts must read on that. */
+    @Test
+    fun homeCardReadsOnTheAppBackgroundInEveryTheme() {
+        for (palette in Palette.entries) {
+            for (mode in listOf(InterfaceMode.Light, InterfaceMode.Dark, InterfaceMode.Black)) {
+                val scheme = interfaceScheme(palette, mode, systemDark = false)
+                val hero = heroColors(scheme)
+                val label = "$palette $mode Home card"
+                assertEquals(scheme.background, hero.card, "$label color")
+                assertContrast(hero.accent, hero.card, 4.5, "$label label and pin")
+                assertContrast(hero.title, hero.card, 4.5, "$label title and percent")
+                assertContrast(hero.author, hero.card, 4.5, "$label author")
+                assertContrast(hero.accent, hero.track, 3.0, "$label progress bar")
             }
         }
     }
