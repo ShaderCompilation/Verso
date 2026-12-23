@@ -43,7 +43,12 @@ pub(crate) enum Lane {
     HomeQuery,
     /// A folder query for the file manager's destination chooser.
     FilesQuery,
+    /// Stats: one book's page.
     Details,
+    /// Book details, one lane per consumer so none drops another's.
+    LibraryDetails,
+    ImportDetails,
+    ReaderDetails,
     /// The finish screen's next-book offer.
     NextBook,
     /// Stats: a month or a year of reading.

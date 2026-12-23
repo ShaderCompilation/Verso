@@ -47,14 +47,13 @@ use jobs::{ImportJob, LibraryJob};
 
 pub use types::{
     BookAction, BookActionError, BookDetails, BookFolder, BookItem, BookLink, BookStatus, CollectionAction,
-    CollectionChange, CollectionError, CollectionSummary, HOME_PIN_LIMIT, HomeBook, HomeSnapshot, LibraryBrowse,
-    LibraryEvent, LibraryGroup, LibraryGroupCover, LibraryGroupSort, LibraryListing, LibraryQuery, LibraryQuerySource,
-    LibrarySnapshot, LibrarySort, LibraryStatus, LibraryWorker, LinkedBookCheck, NextBook, NextBookKind,
+    CollectionChange, CollectionError, CollectionSummary, DetailsConsumer, HOME_PIN_LIMIT, HomeBook, HomeSnapshot,
+    LibraryBrowse, LibraryEvent, LibraryGroup, LibraryGroupCover, LibraryGroupSort, LibraryListing, LibraryQuery,
+    LibraryQuerySource, LibrarySnapshot, LibrarySort, LibraryWorker, LinkedBookCheck, NextBook, NextBookKind,
 };
 
 struct LibraryState {
     snapshot: Option<LibrarySnapshot>,
-    status: Option<LibraryStatus>,
     index: Option<Arc<LibraryIndex>>,
     collections: Option<Arc<Collections>>,
     groups: Option<Arc<Groups>>,
@@ -143,7 +142,6 @@ impl Library {
             import_jobs,
             state: Mutex::new(LibraryState {
                 snapshot: None,
-                status: None,
                 index: None,
                 collections: None,
                 groups: None,
@@ -258,11 +256,6 @@ impl Library {
         })
     }
 
-    /// The latest scan/cover status, without blocking.
-    pub fn status(&self) -> Result<Option<LibraryStatus>, MobileError> {
-        self.guarded("Library::status", || Ok(self.state.lock_unpoisoned().status.clone()))
-    }
-
     /// Takes every ready reply and event, applying delete side effects.
     pub fn drain(&self) -> Result<Vec<LibraryEvent>, MobileError> {
         self.drain_inner(false)
@@ -303,11 +296,6 @@ impl Library {
                     let record = LibrarySnapshot::from_index(index, revision, partial, cached);
                     state.snapshot = Some(record.clone());
                     events.push(LibraryEvent::Snapshot { snapshot: record });
-                }
-                if let Some(status) = self.worker.take_status() {
-                    let record = LibraryStatus::from(&status);
-                    state.status = Some(record.clone());
-                    events.push(LibraryEvent::Status { status: record });
                 }
             }
             while let Some(result) = self.worker.take_delete() {

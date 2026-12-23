@@ -489,7 +489,7 @@ fn listing_and_details_events_use_the_core_state() {
         .unwrap();
     assert_eq!(listing.books.iter().map(|book| &book.id).collect::<Vec<_>>(), [&id]);
 
-    let request = library.request_details(id.clone()).unwrap();
+    let request = library.request_details(id.clone(), DetailsConsumer::Library).unwrap();
     let events = wait_event(
         &library,
         |event| matches!(event, LibraryEvent::Details { request_id, .. } if *request_id == request),
@@ -506,7 +506,7 @@ fn listing_and_details_events_use_the_core_state() {
     assert!(!details.finished);
 
     apply_action(&library, BookAction::MarkFinished, std::slice::from_ref(&id));
-    let request = library.request_details(id).unwrap();
+    let request = library.request_details(id, DetailsConsumer::Library).unwrap();
     let events = wait_event(
         &library,
         |event| matches!(event, LibraryEvent::Details { request_id, .. } if *request_id == request),

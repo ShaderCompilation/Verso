@@ -40,9 +40,9 @@ pub use error::{ImportError, MobileError, SizeLimit};
 pub use fonts::BookFont;
 pub use library::{
     BookAction, BookActionError, BookDetails, BookFolder, BookItem, BookLink, BookStatus, CollectionAction,
-    CollectionChange, CollectionError, CollectionSummary, HomeBook, HomeSnapshot, Library, LibraryBrowse, LibraryEvent,
-    LibraryGroup, LibraryGroupCover, LibraryGroupSort, LibraryListing, LibraryQuery, LibraryQuerySource,
-    LibrarySnapshot, LibrarySort, LibraryStatus, LibraryWorker, LinkedBookCheck, NextBook, NextBookKind,
+    CollectionChange, CollectionError, CollectionSummary, DetailsConsumer, HomeBook, HomeSnapshot, Library,
+    LibraryBrowse, LibraryEvent, LibraryGroup, LibraryGroupCover, LibraryGroupSort, LibraryListing, LibraryQuery,
+    LibraryQuerySource, LibrarySnapshot, LibrarySort, LibraryWorker, LinkedBookCheck, NextBook, NextBookKind,
 };
 pub use notes::{
     NoteEntry, Notes, NotesBook, NotesBookLine, NotesBookSort, NotesBooks, NotesCounts, NotesEditFailure, NotesEntries,

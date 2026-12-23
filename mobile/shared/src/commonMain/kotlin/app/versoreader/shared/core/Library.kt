@@ -220,15 +220,6 @@ data class CollectionChange(
     val collections: List<CollectionSummary>,
 )
 
-/** Scan/cover progress and errors. */
-data class LibraryStatus(
-    val scanning: Boolean,
-    val working: Boolean,
-    val errors: List<String>,
-    val missing: List<String>,
-    val rescan: Long,
-)
-
 /** Which size cap an import hit. */
 enum class SizeLimit {
     Markdown,
@@ -259,11 +250,7 @@ sealed interface ImportResult {
 /** Events returned by the library's drain on the bridge dispatcher. */
 sealed interface LibraryEvent {
     data class Snapshot(val snapshot: LibrarySnapshot) : LibraryEvent
-    data class Status(val status: LibraryStatus) : LibraryEvent
     data class Home(val home: HomeSnapshot) : LibraryEvent
-    data class Listing(val requestId: Long, val listing: LibraryListing) : LibraryEvent
-    data class ScopeBooks(val requestId: Long, val books: List<BookItem>) : LibraryEvent
-    data class Details(val requestId: Long, val details: BookDetails) : LibraryEvent
     data class Deleted(
         val requestId: Long,
         val deleted: Long,
@@ -272,18 +259,6 @@ sealed interface LibraryEvent {
     ) : LibraryEvent
     /** A book action or its Undo ended: some of its books may show an old status, pin or place on Home. */
     data object BooksEdited : LibraryEvent
-    /** A collection list reply; [error] when the file couldn't be read. */
-    data class Collections(
-        val requestId: Long,
-        val collections: List<CollectionSummary>,
-        val error: CollectionError?,
-    ) : LibraryEvent
-    /** Collections containing every requested book id. */
-    data class CollectionsHolding(
-        val requestId: Long,
-        val ids: List<String>,
-        val error: CollectionError?,
-    ) : LibraryEvent
     /** One collection edit finished. */
     data class CollectionEdited(
         val requestId: Long,
@@ -296,15 +271,15 @@ sealed interface LibraryEvent {
         val change: CollectionChange?,
         val error: CollectionError?,
     ) : LibraryEvent
-    data class Contents(
-        val requestId: Long,
-        val books: Long,
-        val folders: Long,
-        val otherFiles: Long,
-        val error: String?,
-    ) : LibraryEvent
     /** A worker died with its unanswered requests; the others' go on. The next request starts it again. */
     data class WorkerGone(val worker: LibraryWorker) : LibraryEvent
+}
+
+/** Who asks for a book's details. */
+enum class DetailsConsumer {
+    Library,
+    Import,
+    Reader,
 }
 
 /** The library's threads. */
@@ -326,9 +301,6 @@ enum class LibraryWorker {
 interface Library {
     /** The latest library snapshot, updated by drained events. */
     val librarySnapshot: StateFlow<LibrarySnapshot?>
-
-    /** The latest scan/cover status, updated by drained events. */
-    val libraryStatus: StateFlow<LibraryStatus?>
 
     /** The latest Home summary (Continue reading), updated by drained events. */
     val homeSnapshot: StateFlow<HomeSnapshot?>
@@ -362,8 +334,11 @@ interface Library {
      */
     suspend fun nextBook(bookId: String): NextBook?
 
-    /** Reads a book's reading state for the details screen; null if it failed. */
-    suspend fun bookDetails(id: String): BookDetails?
+    /**
+     * Reads a book's details and reading state; null if it failed. A newer request
+     * supersedes an older one of the same [consumer] only, which gets null.
+     */
+    suspend fun bookDetails(id: String, consumer: DetailsConsumer): BookDetails?
 
     /** Deletes books by id through the library worker; returns the request id. */
     suspend fun deleteBooks(ids: List<String>): Long?

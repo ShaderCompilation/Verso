@@ -10,6 +10,7 @@ import uniffi.verso_mobile.CollectionAction as RustCollectionAction
 import uniffi.verso_mobile.CollectionChange as RustCollectionChange
 import uniffi.verso_mobile.CollectionError as RustCollectionError
 import uniffi.verso_mobile.CollectionSummary as RustCollectionSummary
+import uniffi.verso_mobile.DetailsConsumer as RustDetailsConsumer
 import uniffi.verso_mobile.HomeBook as RustHomeBook
 import uniffi.verso_mobile.HomeSnapshot as RustHomeSnapshot
 import uniffi.verso_mobile.LibraryBrowse as RustLibraryBrowse
@@ -22,7 +23,6 @@ import uniffi.verso_mobile.LibraryQuery as RustLibraryQuery
 import uniffi.verso_mobile.LibraryQuerySource as RustLibraryQuerySource
 import uniffi.verso_mobile.LibrarySnapshot as RustLibrarySnapshot
 import uniffi.verso_mobile.LibrarySort as RustLibrarySort
-import uniffi.verso_mobile.LibraryStatus as RustLibraryStatus
 import uniffi.verso_mobile.LibraryWorker as RustLibraryWorker
 import uniffi.verso_mobile.NextBook as RustNextBook
 import uniffi.verso_mobile.NextBookKind as RustNextBookKind
@@ -89,6 +89,12 @@ internal fun LibraryQuerySource.toRust(): RustLibraryQuerySource = when (this) {
     LibraryQuerySource.Files -> RustLibraryQuerySource.FILES
 }
 
+internal fun DetailsConsumer.toRust(): RustDetailsConsumer = when (this) {
+    DetailsConsumer.Library -> RustDetailsConsumer.LIBRARY
+    DetailsConsumer.Import -> RustDetailsConsumer.IMPORT
+    DetailsConsumer.Reader -> RustDetailsConsumer.READER
+}
+
 internal fun LibraryQuery.toRust() = RustLibraryQuery(
     query = query,
     sort = sort.toRust(),
@@ -112,7 +118,7 @@ private fun RustLibraryGroup.toModel() = LibraryGroup(
     linked = linked,
 )
 
-private fun RustLibraryListing.toModel() = LibraryListing(
+internal fun RustLibraryListing.toModel() = LibraryListing(
     books = books.map { it.toModel() },
     groups = groups.map { it.toModel() },
     seriesOrder = seriesOrder,
@@ -133,7 +139,7 @@ private fun RustBookFolder.toModel() = BookFolder(
     segments = segments.map { it.toModel() },
 )
 
-private fun RustBookDetails.toModel() = BookDetails(
+internal fun RustBookDetails.toModel() = BookDetails(
     book = book.toModel(),
     status = status.toModel(),
     progress = progress.toInt(),
@@ -183,7 +189,7 @@ private fun RustCollectionAction.toModel(): CollectionAction = when (this) {
     RustCollectionAction.UNDO -> CollectionAction.Undo
 }
 
-private fun RustCollectionError.toModel(): CollectionError = when (this) {
+internal fun RustCollectionError.toModel(): CollectionError = when (this) {
     is RustCollectionError.InvalidName -> CollectionError.InvalidName
     is RustCollectionError.DuplicateName -> CollectionError.DuplicateName
     is RustCollectionError.NotFound -> CollectionError.NotFound
@@ -192,7 +198,7 @@ private fun RustCollectionError.toModel(): CollectionError = when (this) {
     is RustCollectionError.Failed -> CollectionError.Failed(message)
 }
 
-private fun RustCollectionSummary.toModel() = CollectionSummary(
+internal fun RustCollectionSummary.toModel() = CollectionSummary(
     id = id,
     name = name,
     availableCount = availableCount.toInt(),
@@ -205,14 +211,6 @@ private fun RustCollectionChange.toModel() = CollectionChange(
     name = name,
     books = books,
     collections = collections.map { it.toModel() },
-)
-
-private fun RustLibraryStatus.toModel() = LibraryStatus(
-    scanning = scanning,
-    working = working,
-    errors = errors,
-    missing = missing,
-    rescan = rescan.toLong(),
 )
 
 private fun RustSizeLimit.toModel() = when (this) {
@@ -236,15 +234,14 @@ internal fun ImportException.toModel(): ImportError = when (this) {
 
 internal fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
     is RustLibraryEvent.Snapshot -> LibraryEvent.Snapshot(snapshot.toModel())
-    is RustLibraryEvent.Status -> LibraryEvent.Status(status.toModel())
     is RustLibraryEvent.Home -> LibraryEvent.Home(home.toModel())
-    is RustLibraryEvent.Listing -> LibraryEvent.Listing(requestId.toLong(), listing.toModel())
-    is RustLibraryEvent.ScopeBooks -> LibraryEvent.ScopeBooks(requestId.toLong(), books.map { it.toModel() })
-    is RustLibraryEvent.Details -> LibraryEvent.Details(requestId.toLong(), details.toModel())
     RustLibraryEvent.LinkedRescan, is RustLibraryEvent.Linked, is RustLibraryEvent.LinkedRead, is RustLibraryEvent.Imported,
     is RustLibraryEvent.ImportFailed, is RustLibraryEvent.Unlinked, is RustLibraryEvent.LinkedBook,
     is RustLibraryEvent.LinkedCheck, is RustLibraryEvent.LinkedFolderSaved, is RustLibraryEvent.LinkedFileEdited,
     -> error("import replies are handled directly")
+    is RustLibraryEvent.Listing, is RustLibraryEvent.ScopeBooks, is RustLibraryEvent.Details,
+    is RustLibraryEvent.Collections, is RustLibraryEvent.CollectionsHolding,
+    -> error("query replies are handled directly")
     is RustLibraryEvent.Cover -> error("cover replies are handled directly")
     is RustLibraryEvent.NextBook -> error("next book replies are handled directly")
     is RustLibraryEvent.BookAction, is RustLibraryEvent.Undo -> error("book action replies are handled directly")
@@ -253,16 +250,6 @@ internal fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
         deleted = deleted.toLong(),
         removedBooks = removedBooks,
         errors = errors,
-    )
-    is RustLibraryEvent.Collections -> LibraryEvent.Collections(
-        requestId = requestId.toLong(),
-        collections = collections.map { it.toModel() },
-        error = error?.toModel(),
-    )
-    is RustLibraryEvent.CollectionsHolding -> LibraryEvent.CollectionsHolding(
-        requestId = requestId.toLong(),
-        ids = ids,
-        error = error?.toModel(),
     )
     is RustLibraryEvent.CollectionEdited -> LibraryEvent.CollectionEdited(
         requestId = requestId.toLong(),
@@ -273,13 +260,6 @@ internal fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
         requestId = requestId.toLong(),
         change = change?.toModel(),
         error = error?.toModel(),
-    )
-    is RustLibraryEvent.Contents -> LibraryEvent.Contents(
-        requestId = requestId.toLong(),
-        books = books.toLong(),
-        folders = folders.toLong(),
-        otherFiles = otherFiles.toLong(),
-        error = error,
     )
     is RustLibraryEvent.WorkerGone -> LibraryEvent.WorkerGone(
         when (worker) {

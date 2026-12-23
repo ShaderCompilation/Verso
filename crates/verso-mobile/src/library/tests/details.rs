@@ -67,6 +67,31 @@ fn details_include_synopsis_metadata_links_and_file_information() {
 }
 
 #[test]
+fn a_newer_details_request_supersedes_only_its_own_consumers() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let library = app.library().unwrap();
+    wait_event(&library, |event| matches!(event, LibraryEvent::Snapshot { .. }));
+    let id = import_fixture(&library, "tale.fb2", "tale.fb2");
+    wait_index_book(&library, &id);
+
+    let ask = |consumer| library.request_details(id.clone(), consumer).unwrap();
+    let older = ask(DetailsConsumer::Library);
+    let others = [ask(DetailsConsumer::Import), ask(DetailsConsumer::Reader)];
+    let newer = ask(DetailsConsumer::Library);
+    // The job thread answers in order, so the last reply comes after the others.
+    let events =
+        wait_event(&library, |event| matches!(event, LibraryEvent::Details { request_id, .. } if *request_id == newer));
+    let answered: Vec<u64> = events
+        .iter()
+        .filter_map(|event| match event {
+            LibraryEvent::Details { request_id, .. } => Some(*request_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answered, [others[0], others[1], newer], "without {older}");
+}
+
+#[test]
 fn details_count_the_books_saved_passages() {
     let (_dir, app) = test_app(TestWaker::new());
     let library = app.library().unwrap();

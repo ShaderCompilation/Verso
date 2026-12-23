@@ -3,6 +3,7 @@ package app.versoreader.shared.imports
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BookItem
+import app.versoreader.shared.core.DetailsConsumer
 import app.versoreader.shared.core.ImportError
 import app.versoreader.shared.core.ImportResult
 import app.versoreader.shared.core.LinkedBookCheck
@@ -216,7 +217,7 @@ class ImportViewModel(
                     val refreshed = if (document != null) {
                         core.linked.linkedBook(document.authority, document.id)
                     } else {
-                        core.library.bookDetails(current.id)?.book
+                        core.library.bookDetails(current.id, DetailsConsumer.Import)?.book
                     }
                     if (refreshed == null) return OpenOutcome.Open(current)
                     current = refreshed
@@ -325,7 +326,7 @@ class ImportViewModel(
         val candidate = when {
             total == 1 && importedBooks.size == 1 -> importedBooks.single()
             total == 1 && linkedBook != null -> linkedBook
-            duplicateBookId != null -> core.library.bookDetails(duplicateBookId)?.book
+            duplicateBookId != null -> core.library.bookDetails(duplicateBookId, DetailsConsumer.Import)?.book
             else -> null
         }
         val matchedByIdentity = total == 1 && candidate != null && linkedBook?.id == candidate.id

@@ -120,6 +120,7 @@ pub(super) enum LibraryJob {
     },
     Details {
         request_id: u64,
+        lane: Lane,
         generation: u64,
         book: BookItem,
         extras: Box<DetailsExtras>,
@@ -327,7 +328,7 @@ impl Library {
                         build_scope_books(&index, &collections, &groups, &user_collections, &ranks, &states, &query);
                     bridge.post_always(LibraryEvent::ScopeBooks { request_id, books });
                 }
-                LibraryJob::Details { request_id, generation, mut book, extras } => {
+                LibraryJob::Details { request_id, lane, generation, mut book, extras } => {
                     let DetailsExtras {
                         path,
                         wants_synopsis,
@@ -391,11 +392,7 @@ impl Library {
                         language,
                         added_day,
                     };
-                    bridge.post(
-                        crate::bridge::Lane::Details,
-                        generation,
-                        LibraryEvent::Details { request_id, details: Box::new(details) },
-                    );
+                    bridge.post(lane, generation, LibraryEvent::Details { request_id, details: Box::new(details) });
                 }
                 LibraryJob::NextBook { request_id, lane, generation, finished_id, index, collections } => {
                     let saved = store.saved_book_ids();

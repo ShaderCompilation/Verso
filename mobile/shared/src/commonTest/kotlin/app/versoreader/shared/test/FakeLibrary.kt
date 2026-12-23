@@ -6,6 +6,7 @@ import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.CollectionError
 import app.versoreader.shared.core.CollectionResult
 import app.versoreader.shared.core.CollectionSummary
+import app.versoreader.shared.core.DetailsConsumer
 import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.ImportError
 import app.versoreader.shared.core.ImportResult
@@ -16,7 +17,6 @@ import app.versoreader.shared.core.LibraryListing
 import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySnapshot
-import app.versoreader.shared.core.LibraryStatus
 import app.versoreader.shared.core.NextBook
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellableContinuation
@@ -27,7 +27,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 /** An in-memory [Library]: records what was asked and answers from what the test set. */
 class FakeLibrary : Library {
     override val librarySnapshot = MutableStateFlow<LibrarySnapshot?>(null)
-    override val libraryStatus = MutableStateFlow<LibraryStatus?>(null)
     override val homeSnapshot = MutableStateFlow<HomeSnapshot?>(null)
     override val libraryEvents = MutableSharedFlow<LibraryEvent>(extraBufferCapacity = 64)
 
@@ -89,7 +88,7 @@ class FakeLibrary : Library {
         return librarySnapshot.value?.books.orEmpty()
     }
 
-    override suspend fun bookDetails(id: String): BookDetails? =
+    override suspend fun bookDetails(id: String, consumer: DetailsConsumer): BookDetails? =
         detailsById[id] ?: librarySnapshot.value?.books?.firstOrNull { it.id == id }?.let { book ->
             BookDetails(
                 book = book,

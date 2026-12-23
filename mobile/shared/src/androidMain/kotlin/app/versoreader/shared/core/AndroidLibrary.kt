@@ -30,11 +30,9 @@ internal class AndroidLibrary(
     private val reading: () -> Boolean,
 ) : Library {
     private val snapshot = MutableStateFlow<LibrarySnapshot?>(null)
-    private val status = MutableStateFlow<LibraryStatus?>(null)
     private val home = MutableStateFlow<HomeSnapshot?>(null)
     private val events = MutableSharedFlow<LibraryEvent>(extraBufferCapacity = 64)
     override val librarySnapshot: StateFlow<LibrarySnapshot?> = snapshot.asStateFlow()
-    override val libraryStatus: StateFlow<LibraryStatus?> = status.asStateFlow()
     override val homeSnapshot: StateFlow<HomeSnapshot?> = home.asStateFlow()
     override val libraryEvents: SharedFlow<LibraryEvent> = events.asSharedFlow()
 
@@ -43,9 +41,8 @@ internal class AndroidLibrary(
     val linkedFolders = AndroidLinkedFolders(dispatcher, { library }, tree)
     val bookActions = AndroidBookActions(dispatcher, { library }) { publish(LibraryEvent.BooksEdited) }
 
-    private val pendingListings =
-        mutableMapOf<LibraryQuerySource, MutableMap<Long, CancellableContinuation<LibraryListing?>>>()
-    private val pendingDetails = mutableMapOf<Long, CancellableContinuation<BookDetails?>>()
+    private val pendingListings = Slots<LibraryQuerySource, LibraryListing>()
+    private val pendingDetails = Slots<DetailsConsumer, BookDetails>()
     private val pendingScopeBooks = mutableMapOf<Long, CancellableContinuation<List<BookItem>?>>()
     private val pendingNextBooks = mutableMapOf<Long, CancellableContinuation<NextBook?>>()
     private val pendingCovers = mutableMapOf<Long, CancellableContinuation<ByteArray?>>()
@@ -99,16 +96,49 @@ internal class AndroidLibrary(
                     if (it.isActive) it.resume(event.next.toModel())
                 }
             }
+            is RustLibraryEvent.Listing -> pendingListings.answer(event.requestId.toLong(), event.listing.toModel())
+            is RustLibraryEvent.ScopeBooks -> {
+                pendingScopeBooks.remove(event.requestId.toLong())?.let {
+                    if (it.isActive) it.resume(event.books.map { book -> book.toModel() })
+                }
+            }
+            is RustLibraryEvent.Details -> pendingDetails.answer(event.requestId.toLong(), event.details.toModel())
+            is RustLibraryEvent.Collections -> answerCollections(
+                pendingCollections,
+                event.requestId.toLong(),
+                event.collections.map { it.toModel() },
+                event.error?.toModel(),
+            )
+            is RustLibraryEvent.CollectionsHolding -> answerCollections(
+                pendingCollectionsHolding,
+                event.requestId.toLong(),
+                event.ids,
+                event.error?.toModel(),
+            )
             is RustLibraryEvent.BookAction -> bookActions.answer(event)
             is RustLibraryEvent.Undo -> bookActions.answer(event)
             else -> if (!linkedFolders.deliver(event)) publish(event.toModel())
         }
     }
 
+    private fun <T> answerCollections(
+        pending: MutableMap<Long, CancellableContinuation<CollectionResult<T>>>,
+        requestId: Long,
+        value: T,
+        error: CollectionError?,
+    ) {
+        if (error != null) VersoLog.w("VersoCore", "reading collections failed: $error")
+        pending.remove(requestId)?.let {
+            if (it.isActive) {
+                it.resume(if (error == null) CollectionResult.Loaded(value) else CollectionResult.Failed(error))
+            }
+        }
+    }
+
     /** Fails every request the library's job thread will never answer. */
     private fun settleLibraryJobs(why: String) {
-        resumeAllListings()
-        settle(pendingDetails, null)
+        pendingListings.settle()
+        pendingDetails.settle()
         settle(pendingScopeBooks, null)
         settle(pendingNextBooks, null)
         settle(pendingCovers, null)
@@ -144,43 +174,7 @@ internal class AndroidLibrary(
     private fun publish(event: LibraryEvent) {
         when (event) {
             is LibraryEvent.Snapshot -> snapshot.value = event.snapshot
-            is LibraryEvent.Status -> status.value = event.status
             is LibraryEvent.Home -> home.value = event.home
-            is LibraryEvent.Listing -> {
-                takePendingListing(event.requestId)?.let { if (it.isActive) it.resume(event.listing) }
-            }
-            is LibraryEvent.ScopeBooks -> {
-                pendingScopeBooks.remove(event.requestId)?.let { if (it.isActive) it.resume(event.books) }
-            }
-            is LibraryEvent.Details -> {
-                pendingDetails.remove(event.requestId)?.let { if (it.isActive) it.resume(event.details) }
-            }
-            is LibraryEvent.Collections -> {
-                if (event.error != null) VersoLog.w("VersoCore", "reading collections failed: ${event.error}")
-                pendingCollections.remove(event.requestId)?.let {
-                    if (it.isActive) {
-                        val result = if (event.error == null) {
-                            CollectionResult.Loaded(event.collections)
-                        } else {
-                            CollectionResult.Failed(event.error)
-                        }
-                        it.resume(result)
-                    }
-                }
-            }
-            is LibraryEvent.CollectionsHolding -> {
-                if (event.error != null) VersoLog.w("VersoCore", "reading collections failed: ${event.error}")
-                pendingCollectionsHolding.remove(event.requestId)?.let {
-                    if (it.isActive) {
-                        val result = if (event.error == null) {
-                            CollectionResult.Loaded(event.ids)
-                        } else {
-                            CollectionResult.Failed(event.error)
-                        }
-                        it.resume(result)
-                    }
-                }
-            }
             is LibraryEvent.WorkerGone -> when (event.worker) {
                 LibraryWorker.Job -> settleLibraryJobs("the library worker stopped")
                 LibraryWorker.Import -> {
@@ -250,40 +244,9 @@ internal class AndroidLibrary(
     }
 
     override suspend fun libraryListing(query: LibraryQuery, source: LibraryQuerySource): LibraryListing? =
-        suspendCancellableCoroutine { continuation ->
-            val posted = dispatcher.post {
-                val pending = pendingListings.getOrPut(source) { mutableMapOf() }
-                pending.values.forEach { if (it.isActive) it.resume(null) }
-                pending.clear()
-                if (!continuation.isActive) return@post
-                val request = try {
-                    library?.requestListing(query.toRust(), source.toRust())?.toLong()
-                } catch (e: MobileException) {
-                    VersoLog.e("VersoCore", "request_listing failed: $e")
-                    null
-                }
-                if (request == null) {
-                    if (continuation.isActive) continuation.resume(null)
-                } else {
-                    pending[request] = continuation
-                }
-            }
-            if (!posted && continuation.isActive) continuation.resume(null)
+        latest(pendingListings, source, "request_listing") {
+            library?.requestListing(query.toRust(), source.toRust())
         }
-
-    private fun resumeAllListings() {
-        pendingListings.values.forEach { pending ->
-            pending.values.forEach { if (it.isActive) it.resume(null) }
-        }
-        pendingListings.clear()
-    }
-
-    private fun takePendingListing(requestId: Long): CancellableContinuation<LibraryListing?>? {
-        for (pending in pendingListings.values) {
-            pending.remove(requestId)?.let { return it }
-        }
-        return null
-    }
 
     override suspend fun scopeBooks(query: LibraryQuery): List<BookItem>? =
         suspendCancellableCoroutine { continuation ->
@@ -307,26 +270,35 @@ internal class AndroidLibrary(
             if (!posted && continuation.isActive) continuation.resume(null)
         }
 
-    override suspend fun bookDetails(id: String): BookDetails? =
-        suspendCancellableCoroutine { continuation ->
-            val posted = dispatcher.post {
-                pendingDetails.values.forEach { if (it.isActive) it.resume(null) }
-                pendingDetails.clear()
-                if (!continuation.isActive) return@post
-                val request = try {
-                    library?.requestDetails(id)?.toLong()
-                } catch (e: MobileException) {
-                    VersoLog.e("VersoCore", "request_details failed: $e")
-                    null
-                }
-                if (request == null) {
-                    if (continuation.isActive) continuation.resume(null)
-                } else {
-                    pendingDetails[request] = continuation
-                }
-            }
-            if (!posted && continuation.isActive) continuation.resume(null)
+    override suspend fun bookDetails(id: String, consumer: DetailsConsumer): BookDetails? =
+        latest(pendingDetails, consumer, "request_details") {
+            library?.requestDetails(id, consumer.toRust())
         }
+
+    /** Sends a query that supersedes [key]'s waiting one; null if it wasn't taken. */
+    private suspend fun <K, T : Any> latest(
+        pending: Slots<K, T>,
+        key: K,
+        what: String,
+        send: () -> ULong?,
+    ): T? = suspendCancellableCoroutine { continuation ->
+        val posted = dispatcher.post {
+            pending.supersede(key)
+            if (!continuation.isActive) return@post
+            val request = try {
+                send()?.toLong()
+            } catch (e: MobileException) {
+                VersoLog.e("VersoCore", "$what failed: $e")
+                null
+            }
+            if (request == null) {
+                if (continuation.isActive) continuation.resume(null)
+            } else {
+                pending.wait(key, request, continuation)
+            }
+        }
+        if (!posted && continuation.isActive) continuation.resume(null)
+    }
 
     override suspend fun nextBook(bookId: String): NextBook? =
         suspendCancellableCoroutine { continuation ->
@@ -494,6 +466,30 @@ internal class AndroidLibrary(
         } catch (e: Exception) {
             VersoLog.w("VersoCore", "closing import descriptor $fd failed: $e")
         }
+    }
+}
+
+/** One waiting query per key: a newer one settles only its own key's older one. */
+private class Slots<K, T : Any> {
+    private val waiting = mutableMapOf<K, Pair<Long, CancellableContinuation<T?>>>()
+
+    fun supersede(key: K) {
+        waiting.remove(key)?.second?.let { if (it.isActive) it.resume(null) }
+    }
+
+    fun wait(key: K, requestId: Long, continuation: CancellableContinuation<T?>) {
+        waiting[key] = requestId to continuation
+    }
+
+    fun answer(requestId: Long, value: T) {
+        val key = waiting.entries.firstOrNull { it.value.first == requestId }?.key ?: return
+        waiting.remove(key)?.second?.let { if (it.isActive) it.resume(value) }
+    }
+
+    fun settle() {
+        val all = waiting.values.toList()
+        waiting.clear()
+        all.forEach { (_, continuation) -> if (continuation.isActive) continuation.resume(null) }
     }
 }
 

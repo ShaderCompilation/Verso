@@ -326,21 +326,7 @@ pub(super) fn apply_delete(worker: &Worker, result: DeleteResult) -> Option<Libr
                 errors,
             })
         }
-        DeleteResult::Contents { seq, result } => Some(match result {
-            Ok(contents) => LibraryEvent::Contents {
-                request_id: seq,
-                books: contents.books as u64,
-                folders: contents.folders as u64,
-                other_files: contents.other_files as u64,
-                error: None,
-            },
-            Err(error) => LibraryEvent::Contents {
-                request_id: seq,
-                books: 0,
-                folders: 0,
-                other_files: 0,
-                error: Some(format!("{error:#}")),
-            },
-        }),
+        // The phone never asks for a count.
+        DeleteResult::Contents { .. } => None,
     }
 }

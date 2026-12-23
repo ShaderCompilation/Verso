@@ -18,6 +18,10 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import uniffi.verso_mobile.BookAction as RustBookAction
+import uniffi.verso_mobile.BookDetails as RustBookDetails
+import uniffi.verso_mobile.BookItem as RustBookItem
+import uniffi.verso_mobile.BookStatus as RustBookStatus
+import uniffi.verso_mobile.DetailsConsumer as RustDetailsConsumer
 import uniffi.verso_mobile.LibraryEvent as RustLibraryEvent
 import uniffi.verso_mobile.LibraryHandle
 import uniffi.verso_mobile.LibraryListing as RustLibraryListing
@@ -33,7 +37,7 @@ class AndroidLibraryTest {
         var take: () -> List<RustLibraryEvent> = { emptyList() }
 
         override fun requestListing(query: RustLibraryQuery, source: RustLibraryQuerySource): ULong = ++requests
-        override fun requestDetails(id: String): ULong = ++requests
+        override fun requestDetails(id: String, consumer: RustDetailsConsumer): ULong = ++requests
         override fun requestScopeBooks(query: RustLibraryQuery): ULong = ++requests
         override fun requestNextBook(finishedId: String): ULong = ++requests
         override fun requestCover(key: String, small: Boolean): ULong = ++requests
@@ -85,7 +89,7 @@ class AndroidLibraryTest {
     private fun CoroutineScope.askEach() = Waiters(
         job = listOf(
             ask { library.libraryListing(LibraryQuery()) },
-            ask { library.bookDetails("a") },
+            ask { library.bookDetails("a", DetailsConsumer.Library) },
             ask { library.scopeBooks(LibraryQuery()) },
             ask { library.nextBook("a") },
             ask { library.requestCover("a", small = true) },
@@ -165,5 +169,32 @@ class AndroidLibraryTest {
         drain(listing(2, "older"), listing(3, "newer"), listing(1, "home"))
         assertEquals("newer", newer.await()?.folder)
         assertEquals("home", home.await()?.folder)
+    }
+
+    @Test
+    fun aNewerDetailsRequestSettlesTheOlderOneOfItsConsumerOnly() = test {
+        val import = ask { library.bookDetails("a", DetailsConsumer.Import) }
+        val older = ask { library.bookDetails("a", DetailsConsumer.Library) }
+        val newer = ask { library.bookDetails("b", DetailsConsumer.Library) }
+        assertNull(older.await())
+        assertWaiting(listOf(import, newer), "another consumer's request goes on")
+
+        fun details(request: Int, id: String) = RustLibraryEvent.Details(
+            request.toULong(),
+            RustBookDetails(
+                book = RustBookItem(
+                    id = id, title = id, authors = "", series = "", seriesIndex = "", seriesNumber = "",
+                    format = "epub", coverKey = null, available = true, status = RustBookStatus.UNREAD,
+                    progress = 0u, linked = false, pinned = false, hidden = false,
+                ),
+                status = RustBookStatus.UNREAD, progress = 0u, lastOpened = 0uL, finished = false,
+                pinned = false, hidden = false, synopsis = null, annotations = 0u, authors = emptyList(),
+                series = null, genres = emptyList(), folder = null, fileName = "", fileSize = 0uL,
+                language = "", addedDay = "",
+            ),
+        )
+        drain(details(3, "b"), details(1, "a"))
+        assertEquals("b", newer.await()?.book?.id)
+        assertEquals("a", import.await()?.book?.id)
     }
 }

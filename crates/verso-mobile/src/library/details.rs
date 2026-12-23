@@ -10,7 +10,7 @@ use verso_core::lock::MutexExt;
 
 use super::jobs::LibraryJob;
 use super::listing::group_contains;
-use super::{BookFolder, BookItem, BookLink, Library};
+use super::{BookFolder, BookItem, BookLink, DetailsConsumer, Library};
 use crate::bridge::Lane;
 use crate::error::MobileError;
 use crate::source::Links;
@@ -18,7 +18,7 @@ use crate::source::Links;
 #[uniffi::export]
 impl Library {
     /// Reads a book's metadata, links and synopsis on the job thread for the details screen.
-    pub fn request_details(&self, id: String) -> Result<u64, MobileError> {
+    pub fn request_details(&self, id: String, consumer: DetailsConsumer) -> Result<u64, MobileError> {
         self.guarded("Library::request_details", || {
             let (index, collections, groups) = {
                 let state = self.state.lock_unpoisoned();
@@ -84,8 +84,9 @@ impl Library {
             };
             let book = BookItem::from(book);
             let request_id = self.next_request();
-            let generation = self.bridge.issue(crate::bridge::Lane::Details);
-            self.jobs.send(LibraryJob::Details { request_id, generation, book, extras: Box::new(extras) })?;
+            let lane = consumer.lane();
+            let generation = self.bridge.issue(lane);
+            self.jobs.send(LibraryJob::Details { request_id, lane, generation, book, extras: Box::new(extras) })?;
             Ok(request_id)
         })
     }

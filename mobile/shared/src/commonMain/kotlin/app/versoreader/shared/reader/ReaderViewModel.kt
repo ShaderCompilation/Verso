@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
+import app.versoreader.shared.core.DetailsConsumer
 import app.versoreader.shared.core.ExclusionChange
 import app.versoreader.shared.core.FinishUndo
 import app.versoreader.shared.core.FixedPageView
@@ -1675,7 +1676,7 @@ class ReaderViewModel(
     private fun leaveIfGone() {
         val bookId = openBookId ?: return
         viewModelScope.launch {
-            if (core.library.bookDetails(bookId)?.book?.available == false && openBookId == bookId) leave()
+            if (core.library.bookDetails(bookId, DetailsConsumer.Reader)?.book?.available == false && openBookId == bookId) leave()
         }
     }
 

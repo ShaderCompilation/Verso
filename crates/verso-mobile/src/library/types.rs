@@ -6,7 +6,7 @@ use verso_core::library::groups::ReadingStatus;
 use verso_core::library::home::Summary as HomeSummary;
 use verso_core::library::query::{GroupSort, Tab};
 use verso_core::library::sort::Sort;
-use verso_core::library::worker::{Snapshot, Status};
+use verso_core::library::worker::Snapshot;
 use verso_core::library::{Book, Cover, LibraryIndex};
 use verso_core::store::collections::CollectionError as CoreCollectionError;
 
@@ -159,6 +159,25 @@ impl LibraryQuerySource {
             Self::Library => Lane::LibraryQuery,
             Self::Home => Lane::HomeQuery,
             Self::Files => Lane::FilesQuery,
+        }
+    }
+}
+
+/// Who asked for a book's details. A newer request supersedes only the same
+/// consumer's older one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum DetailsConsumer {
+    Library,
+    Import,
+    Reader,
+}
+
+impl DetailsConsumer {
+    pub(super) fn lane(self) -> Lane {
+        match self {
+            Self::Library => Lane::LibraryDetails,
+            Self::Import => Lane::ImportDetails,
+            Self::Reader => Lane::ReaderDetails,
         }
     }
 }
@@ -455,36 +474,11 @@ pub struct CollectionChange {
     pub collections: Vec<CollectionSummary>,
 }
 
-/// Scan/cover progress and errors.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
-pub struct LibraryStatus {
-    pub scanning: bool,
-    pub working: bool,
-    pub errors: Vec<String>,
-    pub missing: Vec<String>,
-    pub rescan: u64,
-}
-
-impl From<&Status> for LibraryStatus {
-    fn from(status: &Status) -> Self {
-        Self {
-            scanning: status.scanning,
-            working: status.working,
-            errors: status.errors.clone(),
-            missing: status.missing.iter().map(|path| path.display().to_string()).collect(),
-            rescan: status.rescan,
-        }
-    }
-}
-
 /// Events returned by [`Library::drain`].
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum LibraryEvent {
     Snapshot {
         snapshot: LibrarySnapshot,
-    },
-    Status {
-        status: LibraryStatus,
     },
     Home {
         home: HomeSnapshot,
@@ -617,13 +611,6 @@ pub enum LibraryEvent {
         request_id: u64,
         change: Option<CollectionChange>,
         error: Option<CollectionError>,
-    },
-    Contents {
-        request_id: u64,
-        books: u64,
-        folders: u64,
-        other_files: u64,
-        error: Option<String>,
     },
     /// A worker's thread died; every reply it had finished came before this.
     /// Only its requests are lost, and the next request that needs it starts

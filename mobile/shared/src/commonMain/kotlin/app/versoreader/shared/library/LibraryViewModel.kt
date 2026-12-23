@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BookDetails
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.CollectionChange
+import app.versoreader.shared.core.DetailsConsumer
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LibraryGroup
@@ -970,7 +971,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             it.copy(detailsBook = book, details = null, detailsLoading = true, fromDetails = false)
         }
         viewModelScope.launch {
-            val details = core.library.bookDetails(book.id)
+            val details = core.library.bookDetails(book.id, DetailsConsumer.Library)
             if (sequence != detailsSequence) return@launch
             _state.update { current ->
                 if (current.detailsBook?.id != book.id) {
@@ -1139,7 +1140,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     private fun reloadDetails(id: String) {
         val sequence = ++detailsSequence
         viewModelScope.launch {
-            val details = core.library.bookDetails(id)
+            val details = core.library.bookDetails(id, DetailsConsumer.Library)
             if (sequence != detailsSequence) return@launch
             if (details == null) {
                 _state.update { current ->

@@ -144,7 +144,7 @@ fn apply_action(
 }
 
 fn request_details(library: &Library, id: String) -> BookDetails {
-    let request = library.request_details(id).unwrap();
+    let request = library.request_details(id, DetailsConsumer::Library).unwrap();
     let events = wait_event(
         library,
         |event| matches!(event, LibraryEvent::Details { request_id, .. } if *request_id == request),
