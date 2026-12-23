@@ -19,7 +19,9 @@ internal class BridgeDispatcher(
 
     private val queue = LinkedBlockingQueue<Task>()
     private val wakeQueued = AtomicBoolean(false)
-    @Volatile
+
+    /** Held to queue a task or the stop, so whatever [post] took comes before the stop and runs. */
+    private val admission = Any()
     private var stopped = false
 
     private val thread = Thread({
@@ -46,24 +48,20 @@ internal class BridgeDispatcher(
     val isOnDispatcherThread: Boolean
         get() = Thread.currentThread() === thread
 
-    /** Runs [block] after everything already queued on the dispatcher. */
-    fun post(block: () -> Unit): Boolean {
-        if (stopped) return false
-        return queue.offer(Task.Run(block))
-    }
+    /** Runs [block] after everything already queued on the dispatcher; false once it is stopped. */
+    fun post(block: () -> Unit): Boolean = admit(Task.Run(block))
+
+    private fun admit(task: Task): Boolean = synchronized(admission) { !stopped && queue.offer(task) }
 
     /** Called by Rust threads; never blocks and only coalesces a pending drain. */
     fun wake() {
-        if (stopped) return
-        if (wakeQueued.compareAndSet(false, true) && !queue.offer(Task.Wake)) {
-            wakeQueued.set(false)
-        }
+        if (wakeQueued.compareAndSet(false, true) && !admit(Task.Wake)) wakeQueued.set(false)
     }
 
     fun shutdown() {
-        if (!stopped) {
+        synchronized(admission) {
+            if (!stopped) queue.offer(Task.Stop)
             stopped = true
-            queue.offer(Task.Stop)
         }
         if (!isOnDispatcherThread) {
             try {

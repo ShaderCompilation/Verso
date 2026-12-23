@@ -69,7 +69,17 @@ internal class AndroidOnline(
     /** Publishes the answers that are ready; on the dispatcher. */
     fun drain() {
         val online = handle ?: return
-        for (event in use(online) { it.drain() }) {
+        try {
+            drain(online)
+        } catch (t: Throwable) {
+            VersoLog.e("Online", "drain failed: $t")
+            // The answers taken with it are lost.
+            lose()
+        }
+    }
+
+    private fun drain(online: RustOnline) {
+        for (event in online.drain()) {
             when (event) {
                 is RustOnlineEvent.Wikipedia -> {
                     waiting.remove(OnlineTool.Wikipedia, event.requestId.toLong())
@@ -109,21 +119,23 @@ internal class AndroidOnline(
     private fun <T> use(online: RustOnline, block: (RustOnline) -> T): T = try {
         block(online)
     } catch (e: MobileException) {
-        if (e is MobileException.Panicked || e is MobileException.Closed) {
-            val unanswered = waiting.toMap()
-            close()
-            for ((tool, id) in unanswered) {
-                publish(
-                    when (tool) {
-                        OnlineTool.Wikipedia ->
-                            OnlineEvent.Wikipedia(id, WikipediaResult.Failed(OnlineError.Unreadable, retryable = true))
-                        OnlineTool.Translation ->
-                            OnlineEvent.Translation(id, TranslationResult.Failed(OnlineError.Unreadable, retryable = true))
-                    },
-                )
-            }
-        }
+        if (e is MobileException.Panicked || e is MobileException.Closed) lose()
         throw e
+    }
+
+    private fun lose() {
+        val unanswered = waiting.toMap()
+        close()
+        for ((tool, id) in unanswered) {
+            publish(
+                when (tool) {
+                    OnlineTool.Wikipedia ->
+                        OnlineEvent.Wikipedia(id, WikipediaResult.Failed(OnlineError.Unreadable, retryable = true))
+                    OnlineTool.Translation ->
+                        OnlineEvent.Translation(id, TranslationResult.Failed(OnlineError.Unreadable, retryable = true))
+                },
+            )
+        }
     }
 
     private suspend fun <T> onDispatcher(block: () -> T): T? = suspendCancellableCoroutine { continuation ->

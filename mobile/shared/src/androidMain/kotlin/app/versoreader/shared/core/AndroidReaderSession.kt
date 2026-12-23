@@ -65,7 +65,7 @@ internal class AndroidReaderSession(
     private val pendingFlushes = mutableMapOf<ULong, CompletableDeferred<Boolean>>()
     private val ended = CompletableDeferred<Boolean>()
 
-    override val noteLimit: Int = uniffi.verso_mobile.noteLimit().toInt()
+    override val noteLimit: Int by lazy { uniffi.verso_mobile.noteLimit().toInt() }
     override val layout: StateFlow<ReaderLayout?> = layoutFlow.asStateFlow()
     override val contents: StateFlow<ReaderContents?> = contentsFlow.asStateFlow()
     override val page: StateFlow<ReaderPage?> = pageFlow.asStateFlow()
@@ -314,60 +314,73 @@ internal class AndroidReaderSession(
     /** Publishes Rust's events; runs on the dispatcher for every wake. */
     fun drain() {
         val handle = handle ?: return
-        for (event in attempt("drain", emptyList()) { handle.drain() }) {
-            when (event) {
-                is RustReaderEvent.Layout -> layoutFlow.value = event.layout.toModel()
-                is RustReaderEvent.Contents -> contentsFlow.value = event.contents.toModel()
-                is RustReaderEvent.Page -> pageFlow.value = event.page.toModel()
-                is RustReaderEvent.FixedViewport -> emit(ReaderEvent.FixedViewport(event.viewport.toModel()))
-                is RustReaderEvent.FixedArea -> emit(ReaderEvent.FixedArea(event.area.toModel()))
-                is RustReaderEvent.FixedViewStep ->
-                    emit(ReaderEvent.FixedViewStep(event.page.toInt(), event.view.toInt(), event.views.toInt()))
-                is RustReaderEvent.Finished -> unseenFinishFlow.value = event.undo.toModel()
-                is RustReaderEvent.EndReached -> {
-                    unseenFinishFlow.value = null
-                    emit(ReaderEvent.EndReached(event.notesFollow))
-                }
-                is RustReaderEvent.Preview ->
-                    emit(ReaderEvent.Preview(event.requestId.toLong(), event.pixels.toModel()))
-                is RustReaderEvent.Chrome -> emit(ReaderEvent.Chrome(event.chrome.toModel()))
-                is RustReaderEvent.Flushed -> pendingFlushes.remove(event.requestId)?.complete(event.saved)
-                is RustReaderEvent.NeighbourReady -> emit(ReaderEvent.NeighbourReady(event.page.toModel()))
-                is RustReaderEvent.PageTextReady -> emit(ReaderEvent.PageTextReady(event.text.toModel()))
-                is RustReaderEvent.OpenFailed -> {
-                    if (event.reason == RustReaderFailure.LINKED_CHANGED) onChanged()
-                    emit(ReaderEvent.OpenFailed(event.reason.toModel(), event.detail))
-                }
-                is RustReaderEvent.Failed -> emit(ReaderEvent.Failed(event.detail))
-                is RustReaderEvent.PageFailed -> emit(ReaderEvent.PageFailed(event.page.toInt(), event.detail))
-                is RustReaderEvent.SaveFailed -> emit(ReaderEvent.SaveFailed(event.detail))
-                RustReaderEvent.SaveRecovered -> emit(ReaderEvent.SaveRecovered)
-                RustReaderEvent.WorkerGone -> emit(ReaderEvent.WorkerGone)
-                is RustReaderEvent.Closed -> end(event.saved)
-                is RustReaderEvent.Annotations -> emit(ReaderEvent.Annotations(event.annotations.toModel()))
-                is RustReaderEvent.Selection -> emit(ReaderEvent.Selection(event.selection?.toModel()))
-                is RustReaderEvent.HighlightAdjust -> emit(ReaderEvent.HighlightAdjust(event.id))
-                is RustReaderEvent.PageWordsReady -> emit(ReaderEvent.PageWordsReady(event.words.toModel()))
-                is RustReaderEvent.Search -> emit(ReaderEvent.Search(event.search.toModel()))
-                is RustReaderEvent.SearchHit -> emit(ReaderEvent.SearchHit(event.hit.toModel()))
-                is RustReaderEvent.Footnote -> emit(ReaderEvent.Footnote(event.footnote.toModel()))
-                is RustReaderEvent.ExternalLink -> emit(ReaderEvent.ExternalLink(event.url))
-                is RustReaderEvent.LinkJump -> emit(ReaderEvent.LinkJump(event.position))
-                is RustReaderEvent.SyncOffer -> emit(ReaderEvent.SyncOffer(event.offer?.toModel()))
-                is RustReaderEvent.Back -> emit(ReaderEvent.Back(event.canGoBack))
-                is RustReaderEvent.Image -> emit(ReaderEvent.Image(event.image.toModel()))
-                is RustReaderEvent.ImageFailed -> emit(ReaderEvent.ImageFailed(event.detail))
-                is RustReaderEvent.AnnotationsLoadFailed ->
-                    emit(ReaderEvent.AnnotationsLoadFailed(event.detail))
-                is RustReaderEvent.AnnotationsSaveFailed ->
-                    emit(ReaderEvent.AnnotationsSaveFailed(event.detail))
-                is RustReaderEvent.BookmarkFailed -> emit(ReaderEvent.BookmarkFailed(event.detail))
-                is RustReaderEvent.AnnotationsExported -> emit(ReaderEvent.AnnotationsExported(event.path))
-                is RustReaderEvent.AnnotationsExportFailed ->
-                    emit(ReaderEvent.AnnotationsExportFailed(event.detail))
-                // The UI has no state to refresh on a save commit; the snapshot carried it.
-                RustReaderEvent.AnnotationsSaved -> Unit
+        val events = try {
+            handle.drain()
+        } catch (t: Throwable) {
+            VersoLog.e("ReaderSession", "drain failed: $t")
+            // A flush's or the close's answer may be among the lost ones, so nobody can wait
+            // for it. This saves the book first, if Rust hasn't.
+            emit(ReaderEvent.WorkerGone)
+            end(saved = false)
+            return
+        }
+        // One event that can't be shown mustn't keep the answers after it.
+        for (event in events) attempt("event", Unit) { deliver(event) }
+    }
+
+    private fun deliver(event: RustReaderEvent) {
+        when (event) {
+            is RustReaderEvent.Layout -> layoutFlow.value = event.layout.toModel()
+            is RustReaderEvent.Contents -> contentsFlow.value = event.contents.toModel()
+            is RustReaderEvent.Page -> pageFlow.value = event.page.toModel()
+            is RustReaderEvent.FixedViewport -> emit(ReaderEvent.FixedViewport(event.viewport.toModel()))
+            is RustReaderEvent.FixedArea -> emit(ReaderEvent.FixedArea(event.area.toModel()))
+            is RustReaderEvent.FixedViewStep ->
+                emit(ReaderEvent.FixedViewStep(event.page.toInt(), event.view.toInt(), event.views.toInt()))
+            is RustReaderEvent.Finished -> unseenFinishFlow.value = event.undo.toModel()
+            is RustReaderEvent.EndReached -> {
+                unseenFinishFlow.value = null
+                emit(ReaderEvent.EndReached(event.notesFollow))
             }
+            is RustReaderEvent.Preview ->
+                emit(ReaderEvent.Preview(event.requestId.toLong(), event.pixels.toModel()))
+            is RustReaderEvent.Chrome -> emit(ReaderEvent.Chrome(event.chrome.toModel()))
+            is RustReaderEvent.Flushed -> pendingFlushes.remove(event.requestId)?.complete(event.saved)
+            is RustReaderEvent.NeighbourReady -> emit(ReaderEvent.NeighbourReady(event.page.toModel()))
+            is RustReaderEvent.PageTextReady -> emit(ReaderEvent.PageTextReady(event.text.toModel()))
+            is RustReaderEvent.OpenFailed -> {
+                if (event.reason == RustReaderFailure.LINKED_CHANGED) onChanged()
+                emit(ReaderEvent.OpenFailed(event.reason.toModel(), event.detail))
+            }
+            is RustReaderEvent.Failed -> emit(ReaderEvent.Failed(event.detail))
+            is RustReaderEvent.PageFailed -> emit(ReaderEvent.PageFailed(event.page.toInt(), event.detail))
+            is RustReaderEvent.SaveFailed -> emit(ReaderEvent.SaveFailed(event.detail))
+            RustReaderEvent.SaveRecovered -> emit(ReaderEvent.SaveRecovered)
+            RustReaderEvent.WorkerGone -> emit(ReaderEvent.WorkerGone)
+            is RustReaderEvent.Closed -> end(event.saved)
+            is RustReaderEvent.Annotations -> emit(ReaderEvent.Annotations(event.annotations.toModel()))
+            is RustReaderEvent.Selection -> emit(ReaderEvent.Selection(event.selection?.toModel()))
+            is RustReaderEvent.HighlightAdjust -> emit(ReaderEvent.HighlightAdjust(event.id))
+            is RustReaderEvent.PageWordsReady -> emit(ReaderEvent.PageWordsReady(event.words.toModel()))
+            is RustReaderEvent.Search -> emit(ReaderEvent.Search(event.search.toModel()))
+            is RustReaderEvent.SearchHit -> emit(ReaderEvent.SearchHit(event.hit.toModel()))
+            is RustReaderEvent.Footnote -> emit(ReaderEvent.Footnote(event.footnote.toModel()))
+            is RustReaderEvent.ExternalLink -> emit(ReaderEvent.ExternalLink(event.url))
+            is RustReaderEvent.LinkJump -> emit(ReaderEvent.LinkJump(event.position))
+            is RustReaderEvent.SyncOffer -> emit(ReaderEvent.SyncOffer(event.offer?.toModel()))
+            is RustReaderEvent.Back -> emit(ReaderEvent.Back(event.canGoBack))
+            is RustReaderEvent.Image -> emit(ReaderEvent.Image(event.image.toModel()))
+            is RustReaderEvent.ImageFailed -> emit(ReaderEvent.ImageFailed(event.detail))
+            is RustReaderEvent.AnnotationsLoadFailed ->
+                emit(ReaderEvent.AnnotationsLoadFailed(event.detail))
+            is RustReaderEvent.AnnotationsSaveFailed ->
+                emit(ReaderEvent.AnnotationsSaveFailed(event.detail))
+            is RustReaderEvent.BookmarkFailed -> emit(ReaderEvent.BookmarkFailed(event.detail))
+            is RustReaderEvent.AnnotationsExported -> emit(ReaderEvent.AnnotationsExported(event.path))
+            is RustReaderEvent.AnnotationsExportFailed ->
+                emit(ReaderEvent.AnnotationsExportFailed(event.detail))
+            // The UI has no state to refresh on a save commit; the snapshot carried it.
+            RustReaderEvent.AnnotationsSaved -> Unit
         }
     }
 

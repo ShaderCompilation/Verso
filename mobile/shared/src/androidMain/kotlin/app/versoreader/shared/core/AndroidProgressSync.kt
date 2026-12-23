@@ -88,7 +88,17 @@ internal class AndroidProgressSync(
     /** Publishes what changed; on the dispatcher. */
     fun drain() {
         val sync = handle ?: return
-        val events = use(sync) { it.drain() }
+        try {
+            drain(sync)
+        } catch (t: Throwable) {
+            VersoLog.e("ProgressSync", "drain failed: $t")
+            // The answers taken with it are lost.
+            close()
+        }
+    }
+
+    private fun drain(sync: RustProgressSync) {
+        val events = sync.drain()
         if (events.isEmpty()) return
         // Before the answers, so a caller finds its change in [setup].
         if (RustSyncEvent.WorkerGone !in events) publish(sync)

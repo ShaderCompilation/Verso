@@ -25,7 +25,7 @@ class AndroidProgressSyncTest {
     private class FakeSync : RustProgressSync(NoHandle) {
         var on = false
         var events = listOf<RustSyncEvent>()
-        var panics = false
+        var fails = false
 
         override fun setup() = RustSyncSetup(
             on = on,
@@ -48,7 +48,8 @@ class AndroidProgressSyncTest {
 
         override fun syncNow(): ULong = 2u
         override fun drain(): List<RustSyncEvent> {
-            if (panics) throw MobileException.Panicked("test")
+            // Not only a panic: also a reply that can't be read.
+            if (fails) throw IllegalStateException("test")
             return events.also { events = emptyList() }
         }
     }
@@ -89,7 +90,7 @@ class AndroidProgressSyncTest {
 
             val lost = async(start = CoroutineStart.UNDISPATCHED) { sync.setOn(false) }
             dispatcher.post {
-                opened.single().panics = true
+                opened.single().fails = true
                 sync.drain()
             }
             assertEquals(SyncChange.NotSaved, lost.await())
