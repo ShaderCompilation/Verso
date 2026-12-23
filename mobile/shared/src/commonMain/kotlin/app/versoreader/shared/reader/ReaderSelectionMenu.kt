@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.SelectionAdjust
 import app.versoreader.shared.design.AccessibilityAnnouncement
+import app.versoreader.shared.design.Layout as Sizes
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.i18n.tr
 
@@ -53,13 +53,8 @@ import app.versoreader.shared.i18n.tr
  * floating menu that holds them sits.
  */
 
-/** The corners of the menu and of what is in it. */
-internal val SELECTION_MENU_SHAPE = RoundedCornerShape(20.dp)
-private val ITEM_SHAPE = RoundedCornerShape(8.dp)
-
 /** A strip button's drawn height; its touch area is taller. */
 private val STRIP_HEIGHT = 36.dp
-private val TOUCH_TARGET = 48.dp
 
 /** Where the menu was last put; it stays there while the selection changes. */
 internal class MenuPlace {
@@ -147,8 +142,8 @@ internal fun SelectionActionRow(
 private fun ActionCell(action: SelectionAction) {
     Column(
         modifier = Modifier
-            .heightIn(min = TOUCH_TARGET)
-            .clip(ITEM_SHAPE)
+            .heightIn(min = Sizes.touchTarget)
+            .clip(Sizes.itemShape)
             .combinedClickable(
                 enabled = action.enabled,
                 role = Role.Button,
@@ -258,8 +253,8 @@ private fun StripButton(label: String, spoken: String = label, enabled: Boolean 
     val source = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
-            .heightIn(min = TOUCH_TARGET)
-            .widthIn(min = TOUCH_TARGET)
+            .heightIn(min = Sizes.touchTarget)
+            .widthIn(min = Sizes.touchTarget)
             .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = spoken },
         contentAlignment = Alignment.Center,
@@ -268,7 +263,7 @@ private fun StripButton(label: String, spoken: String = label, enabled: Boolean 
             modifier = Modifier
                 .alpha(enabledAlpha(enabled))
                 .heightIn(min = STRIP_HEIGHT)
-                .clip(ITEM_SHAPE)
+                .clip(Sizes.itemShape)
                 .background(MaterialTheme.colorScheme.primaryContainer)
                 .indication(source, ripple())
                 .padding(horizontal = 10.dp, vertical = 6.dp),

@@ -51,6 +51,7 @@ import app.versoreader.shared.core.ReaderSelection
 import app.versoreader.shared.core.SelectionHandle
 import app.versoreader.shared.core.SelectionHandleGeometry
 import app.versoreader.shared.design.HighlightColorDots
+import app.versoreader.shared.design.Layout as Sizes
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.i18n.tr
 import kotlin.math.max
@@ -319,7 +320,7 @@ private fun PositionedMenu(
 private fun SelectionMenuSurface(content: @Composable ColumnScope.() -> Unit) {
     Surface(
         modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
-        shape = SELECTION_MENU_SHAPE,
+        shape = Sizes.cardShape,
         // Untinted, so that the buttons' fill shows; the line parts it from a dark page.
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),

@@ -23,6 +23,15 @@ import app.versoreader.shared.core.AppearancePalette
 enum class Palette { Modern, Warm, Nord, Dracula, GitHub, TokyoNight }
 enum class InterfaceMode { System, Light, Dark, Black }
 
+/** The steps for gaps and paddings, instead of literal sizes. */
+object Space {
+    val xs = 4.dp
+    val s = 8.dp
+    val m = 12.dp
+    val l = 16.dp
+    val xl = 24.dp
+}
+
 object Layout {
     val unit = 4.dp
     val gap = unit * 4
