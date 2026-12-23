@@ -53,6 +53,8 @@ private fun Gallery(reading: FontFamily, mode: InterfaceMode, setMode: (Interfac
     var goal by rememberSaveable { mutableStateOf("Off") }
     var name by rememberSaveable { mutableStateOf("Favorites") }
     var removed by rememberSaveable { mutableStateOf(false) }
+    var size by rememberSaveable { mutableStateOf(16) }
+    var level by rememberSaveable { mutableStateOf(60f) }
     val notices = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val dismiss = { panel = null }
@@ -89,6 +91,12 @@ private fun Gallery(reading: FontFamily, mode: InterfaceMode, setMode: (Interfac
                     VersoFilterChip("Notes", selected = false) {}
                     VersoFilterChip("Blue", selected = false, swatch = Color(0xFF64B5F6)) {}
                 }
+                VersoSection("Buttons and values")
+                VersoButton("Continue reading", icon = VersoIcons.Library) {}
+                VersoButton("Cancel", secondary = true) {}
+                Spacer(Modifier.height(8.dp))
+                VersoStepper("Text size", size, 10..30, { "$it pt" }, "Smaller text", "Larger text", { size += it })
+                VersoRange("Brightness", level, 0f..100f, 1, { "${it.toInt()}%" }, { level = it })
                 VersoSection("Visual foundations")
                 for (palette in Palette.entries) {
                     for (sample in InterfaceMode.entries) {

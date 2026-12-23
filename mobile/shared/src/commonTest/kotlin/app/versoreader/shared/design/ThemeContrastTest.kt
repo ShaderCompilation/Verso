@@ -116,6 +116,8 @@ class ThemeContrastTest {
             for (mode in listOf(InterfaceMode.Light, InterfaceMode.Dark, InterfaceMode.Black)) {
                 val scheme = interfaceScheme(palette, mode, systemDark = false)
                 val label = "$palette $mode"
+                // A filled control has no outline, so the fill itself must show its shape.
+                assertContrast(scheme.primaryContainer, scheme.surface, 1.14, "$label fill/surface")
                 assertContrast(scheme.onSurface, scheme.surface, 4.5, "$label onSurface/surface")
                 assertContrast(scheme.onSurface, scheme.surfaceVariant, 4.5, "$label onSurface/surfaceVariant")
                 assertContrast(scheme.onSurfaceVariant, scheme.surface, 4.5, "$label onSurfaceVariant/surface")

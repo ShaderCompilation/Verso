@@ -31,7 +31,7 @@ fun VersoSheet(
         scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = .3f),
         dragHandle = {
             Surface(
-                Modifier.padding(top = 8.dp).size(36.dp, 4.dp), shape = Layout.pill,
+                Modifier.padding(top = 8.dp).size(36.dp, 4.dp), shape = Layout.itemShape,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .45f),
             ) {}
         },
@@ -74,8 +74,8 @@ fun VersoConfirmation(
         onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(title, style = MaterialTheme.typography.titleLarge) },
         text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
-        confirmButton = { TextButton(onClick = onConfirm, modifier = controlTarget) { Text(confirmLabel) } },
-        dismissButton = { TextButton(onClick = onDismiss, modifier = controlTarget) { Text(cancelLabel) } },
+        confirmButton = { TextButton(onClick = onConfirm, shape = Layout.controlShape) { Text(confirmLabel) } },
+        dismissButton = { TextButton(onClick = onDismiss, shape = Layout.controlShape) { Text(cancelLabel) } },
     )
 }
 
@@ -84,7 +84,7 @@ fun VersoConfirmation(
 fun VersoNoticeHost(state: SnackbarHostState, modifier: Modifier = Modifier) {
     SnackbarHost(state, modifier.widthIn(max = 540.dp)) { data ->
         Snackbar(
-            data, shape = MaterialTheme.shapes.large,
+            data, shape = Layout.cardShape,
             actionColor = MaterialTheme.colorScheme.surface,
             actionOnNewLine = LocalDensity.current.fontScale > 1.3f,
         )

@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -19,6 +20,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -37,6 +40,9 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -58,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -184,15 +191,25 @@ private fun RowContent(
     }
 }
 
+/**
+ * A control's fill, [Layout.controlHeight] high in a touch area [Layout.controlInset] taller on each
+ * side. For controls that draw their own fill; put it on the node that takes the touches.
+ */
+fun Modifier.versoControlFill(color: Color, shape: Shape = Layout.controlShape): Modifier = drawBehind {
+    val inset = Layout.controlInset.toPx()
+    val fill = Size(size.width, size.height - 2 * inset)
+    translate(top = inset) { drawOutline(shape.createOutline(fill, layoutDirection, this), color) }
+}
+
 @Composable
 fun VersoButton(
     label: String, enabled: Boolean = true, secondary: Boolean = false,
     icon: ImageVector? = null, onClick: () -> Unit,
 ) {
     Button(
-        onClick, controlTarget.fillMaxWidth(), enabled, shape = Layout.pill,
+        onClick, Modifier.fillMaxWidth(), enabled, shape = Layout.controlShape,
         colors = if (secondary) ButtonDefaults.filledTonalButtonColors() else ButtonDefaults.buttonColors(),
-        contentPadding = PaddingValues(16.dp, 10.dp),
+        contentPadding = PaddingValues(16.dp, 8.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) Icon(icon, null)
@@ -205,21 +222,53 @@ fun VersoButton(
 fun VersoChip(
     label: String, selected: Boolean, modifier: Modifier = Modifier,
     enabled: Boolean = true, onClick: () -> Unit,
+) = Chip(label, selected, modifier, enabled, Layout.controlShape, Layout.controlInset, onClick)
+
+/** [VersoChip], or one segment of [VersoChoices], whose fill sits inside the group's. */
+@Composable
+private fun Chip(
+    label: String, selected: Boolean, modifier: Modifier, enabled: Boolean,
+    shape: Shape, inset: Dp, onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    Surface(
-        selected = selected,
-        onClick = onClick,
-        modifier = modifier.then(controlTarget).semantics { role = Role.RadioButton },
-        enabled = enabled,
-        shape = MaterialTheme.shapes.medium,
+    InsetSelectable(
+        selected, onClick, modifier, enabled, shape, inset,
         color = if (selected) colors.surface else colors.primaryContainer,
         contentColor = if (selected) colors.primary else colors.onSurfaceVariant,
         shadowElevation = if (selected) 1.dp else 0.dp,
     ) {
-        Box(Modifier.padding(8.dp).alpha(if (enabled) 1f else .5f), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.padding(horizontal = 8.dp, vertical = 6.dp).alpha(if (enabled) 1f else .5f),
+            contentAlignment = Alignment.Center,
+        ) {
             Text(label, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
         }
+    }
+}
+
+/**
+ * A selectable surface drawn [inset] inside its touch area, so the fill and the ripple stay
+ * low while a finger still hits 48 dp.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun InsetSelectable(
+    selected: Boolean, onClick: () -> Unit, modifier: Modifier, enabled: Boolean, shape: Shape, inset: Dp,
+    color: Color, contentColor: Color, shadowElevation: Dp = 0.dp, content: @Composable () -> Unit,
+) {
+    // The padding below keeps the room that Material's own minimum size would.
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+        Surface(
+            selected = selected,
+            onClick = onClick,
+            modifier = modifier.then(controlTarget).padding(vertical = inset).semantics { role = Role.RadioButton },
+            enabled = enabled,
+            shape = shape,
+            color = color,
+            contentColor = contentColor,
+            shadowElevation = shadowElevation,
+            content = content,
+        )
     }
 }
 
@@ -238,16 +287,13 @@ fun VersoFilterChip(
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    Surface(
-        selected = selected,
-        onClick = onClick,
-        modifier = modifier.then(controlTarget).semantics { role = Role.RadioButton },
-        shape = Layout.pill,
+    InsetSelectable(
+        selected, onClick, modifier, enabled = true, Layout.controlShape, Layout.controlInset,
         color = if (selected) colors.primary else colors.primaryContainer,
         contentColor = if (selected) colors.onPrimary else colors.onSurfaceVariant,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
@@ -306,29 +352,23 @@ fun <T> VersoChoices(
     options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit,
 ) {
     val fontScale = LocalDensity.current.fontScale
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer) {
-        if (fontScale > 1.15f) {
-            // Let large labels keep their whole words; chips wrap to a new line
-            // instead of squeezing a single word mid-way.
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().selectableGroup().padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                options.forEach { option ->
-                    VersoChip(label(option), option == selected, Modifier.widthIn(min = 72.dp)) {
-                        onSelect(option)
-                    }
-                }
-            }
-        } else {
-            FlowRow(Modifier.fillMaxWidth().selectableGroup().padding(3.dp)) {
-                options.forEach { option ->
-                    VersoChip(
-                        label(option), option == selected,
-                        Modifier.weight(1f).widthIn(min = 72.dp * fontScale).fillMaxRowHeight(),
-                    ) { onSelect(option) }
-                }
+    // The group is one control; its segments sit 2 dp inside its fill.
+    val inset = Layout.controlInset + 2.dp
+    val group = Modifier.fillMaxWidth().selectableGroup()
+        .versoControlFill(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 2.dp)
+    val segment: @Composable (T, Modifier) -> Unit = { option, modifier ->
+        Chip(label(option), option == selected, modifier, true, Layout.itemShape, inset) { onSelect(option) }
+    }
+    if (fontScale > 1.15f) {
+        // Let large labels keep their whole words; chips wrap to a new line
+        // instead of squeezing a single word mid-way.
+        FlowRow(group, horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)) {
+            options.forEach { option -> segment(option, Modifier.widthIn(min = 72.dp)) }
+        }
+    } else {
+        FlowRow(group) {
+            options.forEach { option ->
+                segment(option, Modifier.weight(1f).widthIn(min = 72.dp * fontScale).fillMaxRowHeight())
             }
         }
     }
@@ -355,14 +395,10 @@ fun VersoStepper(
 ) {
     val colors = MaterialTheme.colorScheme
     val spoken = valueText(value)
-    Surface(
-        modifier = modifier.fillMaxWidth().alpha(if (enabled) 1f else .5f),
-        shape = Layout.pill,
-        color = colors.primaryContainer,
-        contentColor = colors.onPrimaryContainer,
-    ) {
+    CompositionLocalProvider(LocalContentColor provides colors.onPrimaryContainer) {
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = Layout.touchTarget),
+            modifier = modifier.fillMaxWidth().alpha(if (enabled) 1f else .5f)
+                .versoControlFill(colors.primaryContainer).heightIn(min = Layout.touchTarget),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -375,7 +411,8 @@ fun VersoStepper(
             }
             if (compact) {
                 Column(
-                    Modifier.weight(1f).semantics(mergeDescendants = true) { stateDescription = spoken },
+                    Modifier.weight(1f).padding(vertical = Layout.controlInset)
+                        .semantics(mergeDescendants = true) { stateDescription = spoken },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -384,7 +421,7 @@ fun VersoStepper(
             } else {
                 Text(
                     text = "$label · $value",
-                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp).semantics {
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp, vertical = Layout.controlInset).semantics {
                         stateDescription = spoken
                     },
                     style = MaterialTheme.typography.titleSmall,
@@ -434,6 +471,7 @@ fun VersoRange(
     val dropped by rememberUpdatedState(onDropped)
     DisposableEffect(Unit) { onDispose { if (dragging) dropped() } }
     val currentText = valueText(current)
+    val touches = remember { MutableInteractionSource() }
     val slider: @Composable (Modifier) -> Unit = { sliderModifier ->
         Slider(
             value = current,
@@ -452,6 +490,10 @@ fun VersoRange(
             valueRange = valueRange,
             steps = 0,
             enabled = enabled,
+            interactionSource = touches,
+            thumb = {
+                SliderDefaults.Thumb(touches, enabled = enabled, thumbSize = DpSize(4.dp, Layout.controlHeight))
+            },
             // At either end the handle sits in the edge-swipe area.
             modifier = sliderModifier.height(Layout.touchTarget).excludeSystemGestures().semantics {
                 contentDescription = label
@@ -506,7 +548,7 @@ fun VersoField(
 ) {
     OutlinedTextField(
         value, onChange, modifier.fillMaxWidth().then(controlTarget), enabled = enabled, singleLine = true,
-        label = { Text(label) }, shape = MaterialTheme.shapes.medium, isError = error != null,
+        label = { Text(label) }, shape = Layout.controlShape, isError = error != null,
         supportingText = error?.let { { Text(it) } },
     )
 }
@@ -553,7 +595,7 @@ fun TapZonePreviewChoices(
                 ) {
                     rowZones.forEach { zone ->
                         val isSelected = zone == selected
-                        val shape = RoundedCornerShape(16.dp)
+                        val shape = Layout.cardShape
                         Column(
                             modifier = Modifier
                                 .weight(1f)
@@ -673,7 +715,7 @@ private fun PaperPreviewCard(
 ) {
     val isSelected = theme == selected
     val colors = paperPreviewColors(theme)
-    val cardShape = RoundedCornerShape(14.dp)
+    val cardShape = Layout.cardShape
     Column(
         modifier = modifier
             .sizeIn(minHeight = Layout.touchTarget)
@@ -702,9 +744,9 @@ private fun PaperPreviewCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(50.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(Layout.controlShape)
                 .background(colors.background)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), Layout.controlShape)
                 .padding(horizontal = 7.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {

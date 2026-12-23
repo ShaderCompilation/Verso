@@ -576,9 +576,11 @@ internal fun TabBar(
                         val space = gap.toPx()
                         val width = (size.width - 2 * space) / 3
                         val step = tabBarStep(pos, Tab.entries.size, layoutDirection == LayoutDirection.Rtl)
+                        // Two-line tabs need their whole height.
+                        val inset = if (compact) 0f else Layout.controlInset.toPx()
                         drawRoundRect(
-                            colors.primaryContainer, Offset(step * (width + space), 0f),
-                            Size(width, size.height), CornerRadius(size.height / 2),
+                            colors.primaryContainer, Offset(step * (width + space), inset),
+                            Size(width, size.height - 2 * inset), CornerRadius(Layout.controlCorner.toPx()),
                         )
                     },
                 horizontalArrangement = Arrangement.spacedBy(gap),
