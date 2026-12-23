@@ -30,7 +30,12 @@ impl Reader {
                 );
                 let mut ticks = None;
                 if layout.chapter_marks && self.bars.ticks.is_none() {
-                    ticks = Some(data.chapter_starts());
+                    ticks = Some(verso_core::reader::chrome::chapter_starts(
+                        &self.toc,
+                        self.bars.text.as_deref(),
+                        &self.bars.hidden,
+                        self.pages,
+                    ));
                     data.ticks = ticks.as_deref();
                 }
                 bars::draw(cx, layout, &geometry, &data, self.is_rtl());

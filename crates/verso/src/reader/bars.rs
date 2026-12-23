@@ -12,6 +12,7 @@ use verso_core::clock::LocalTime;
 use verso_core::device::Battery;
 use verso_core::document::{GeneratedPages, PageMap, TocEntry};
 use verso_core::page_layout::BarItem;
+use verso_core::reader::chrome;
 
 /// What the bar items are computed from: the displayed page, the book, and
 /// the clock and battery as of the last reader redraw.
@@ -34,8 +35,8 @@ pub struct BarData<'a> {
     /// Active hidden ranges for main-text progress, ticks and time left,
     /// and hidden pages for main page numbers and counts.
     pub hidden: Option<&'a Hidden>,
-    /// `chapter_starts` as the reader keeps it between draws; None works
-    /// them out.
+    /// `chrome::chapter_starts` as the reader keeps it between draws; None
+    /// works them out.
     pub ticks: Option<&'a [f32]>,
     /// Reading speed in characters per second; None hides time left.
     pub speed: Option<f32>,
@@ -78,12 +79,12 @@ impl ItemText {
 impl BarData<'_> {
     /// What Home keeps of this page.
     pub fn reading_info(&self) -> ReadingInfo {
-        let (chapter, _, end) = self.chapter();
+        let chapter = self.chapter();
         let capped = |s: String| s.chars().take(ReadingInfo::MAX_CHARS).collect();
         ReadingInfo {
             chapter_head: capped(chapter.head),
             chapter_tail: capped(chapter.tail),
-            left: self.remaining_pages(end),
+            left: self.chapter_pages_left(),
             chapter_page: self.text(BarItem::PageInChapter).map(|t| t.tail).unwrap_or_default(),
             page_total: self.hidden().label(self.page, self.pages),
             book_page: self.text(BarItem::BookPage).map(|t| t.tail),
@@ -133,16 +134,13 @@ impl BarData<'_> {
         .filter(|t| !t.head.is_empty() || !t.tail.is_empty())
     }
 
-    /// The chapter around the page: (name, first page, end page). Before the
-    /// first chapter it is the book itself up to that chapter. A part leading
-    /// the name is the head, so it gives way first; the chapter's own title
-    /// stays in the tail.
-    fn chapter(&self) -> (ItemText, usize, usize) {
-        let current = super::chapter(self.toc, self.page);
-        let end = super::next_chapter(self.toc, self.page).map_or(self.pages, |i| self.toc[i].page);
-        let Some(i) = current else { return (ItemText::title(&self.book_title()), 0, end) };
+    /// The name of the chapter around the page. Before the first chapter it
+    /// is the book's. A part leading the name is the head, so it gives way
+    /// first; the chapter's own title stays in the tail.
+    fn chapter(&self) -> ItemText {
+        let Some(i) = super::chapter(self.toc, self.page) else { return ItemText::title(&self.book_title()) };
         let name = super::chapter_name(self.toc, i);
-        let text = match name.parent {
+        match name.parent {
             Some(parent) => ItemText {
                 head: parent.into_owned(),
                 tail: if name.title.is_empty() {
@@ -153,8 +151,7 @@ impl BarData<'_> {
                 battery: None,
             },
             None => ItemText::title(name.title),
-        };
-        (text, self.toc[i].page, end)
+        }
     }
     fn book_title(&self) -> Cow<'_, str> {
         if self.title.trim().is_empty() { self.l10n.t("reader-book-fallback") } else { Cow::Borrowed(self.title) }
@@ -165,22 +162,16 @@ impl BarData<'_> {
         if self.page_map.is_some_and(|m| !m.is_empty()) { GeneratedPages::Screen } else { self.stable }
     }
     /// The hidden pages and ranges; none when the reader gave none.
-    fn hidden(&self) -> &Hidden {
+    pub fn hidden(&self) -> &Hidden {
         self.hidden.unwrap_or(Hidden::none())
     }
     /// The last main page: the one that reads 100% and fills the line.
     fn last_main(&self) -> usize {
         self.hidden().last_main_page(self.pages)
     }
-    /// Main pages after this one in a chapter that ends before page `end`,
-    /// worded by message `id`.
-    fn remaining_pages(&self, end: usize) -> usize {
-        let h = self.hidden();
-        h.main_before(end).saturating_sub(h.main_before(self.page + 1))
-    }
-    fn pages_left(&self, end: usize, id: &str) -> String {
-        let left = self.remaining_pages(end);
-        self.l10n.count(id, left)
+    fn chapter_pages_left(&self) -> usize {
+        let (_, end) = chrome::chapter_range(self.toc, self.page, self.pages);
+        chrome::main_pages_left(self.hidden(), self.page, end)
     }
     /// The book percentage; the last main page always reads 100%.
     pub fn percent(&self) -> u32 {
@@ -198,31 +189,26 @@ impl BarData<'_> {
             match item {
                 BarItem::Page | BarItem::PageTotal | BarItem::PagesLeft | BarItem::PageInChapter => return None,
                 BarItem::BookPage if !matches!(self.generated(), GeneratedPages::Generated(_)) => return None,
-                BarItem::ChapterPagesLeft => return Some(self.chapter().0),
+                BarItem::ChapterPagesLeft => return Some(self.chapter()),
                 _ => {}
             }
         }
         Some(match item {
-            BarItem::ChapterTitle => self.chapter().0,
+            BarItem::ChapterTitle => self.chapter(),
             BarItem::ChapterPagesLeft => {
-                let (mut text, _, end) = self.chapter();
-                let left = self.pages_left(end, "reader-bar-chapter-pages-left");
+                let mut text = self.chapter();
+                let left = self.l10n.count("reader-bar-chapter-pages-left", self.chapter_pages_left());
                 text.tail = format!("{} · {left}", text.tail);
                 text
             }
             BarItem::BookTitle => ItemText::title(&self.book_title()),
             BarItem::Author => ItemText::title(self.author.trim()),
-            BarItem::PagesLeft => ItemText::short(self.pages_left(self.chapter().2, "reader-bar-pages-left")),
-            BarItem::PageInChapter => match self.hidden().page_number(self.page) {
-                PageNumber::Main(_) => {
-                    let (_, start, end) = self.chapter();
-                    let h = self.hidden();
-                    let count = h.main_before(end).saturating_sub(h.main_before(start)).max(1);
-                    let here = h.main_before(self.page) - h.main_before(start.min(self.page));
-                    ItemText::short(format!("{} / {count}", (here + 1).min(count)))
-                }
-                PageNumber::Hidden { index, run } => ItemText::short(format!("[{index} / {run}]")),
-            },
+            BarItem::PagesLeft => ItemText::short(self.l10n.count("reader-bar-pages-left", self.chapter_pages_left())),
+            BarItem::PageInChapter => {
+                let place = chrome::chapter_page(self.toc, self.hidden(), self.page, self.pages);
+                let text = format!("{} / {}", place.number, place.count);
+                ItemText::short(if place.hidden { format!("[{text}]") } else { text })
+            }
             BarItem::Percent => ItemText::short(format!("{}%", self.percent())),
             BarItem::Page => match self.hidden().page_number(self.page) {
                 PageNumber::Main(n) => ItemText::short(n.to_string()),
@@ -265,23 +251,14 @@ impl BarData<'_> {
     /// Characters of text from this page's start to the end of its chapter
     /// (`chapter`) or of the book. The chapter is the one the bar names.
     pub fn chars_left(&self, chapter: bool) -> Option<u64> {
-        // A book with no text (length 0) has nothing to count, like a book
-        // whose map hasn't arrived.
-        let text = self.text.filter(|t| t.length > 0)?;
-        let hidden = self.hidden.filter(|h| !h.is_empty());
-        let main_len = hidden.map_or(text.length, |h| h.main_length(text.length));
-        let map = |raw: u64| hidden.map_or(raw, |h| h.main_offset(raw));
+        let hidden = self.hidden();
+        let main_len = hidden.main_length(self.text?.length);
         let here = match self.offset {
-            Some(raw) => map(raw),
+            Some(raw) => hidden.main_offset(raw),
             // `self.progress` is already main progress.
             None => (u128::from(main_len) * u128::from(self.progress.min(10_000)) / 10_000) as u64,
         };
-        let end = if chapter && let Some(next) = super::next_chapter(self.toc, self.page) {
-            self.toc[next..].iter().find_map(|c| text.starts.get(&c.position.0).copied()).map_or(main_len, map)
-        } else {
-            main_len
-        };
-        Some(end.saturating_sub(here))
+        chrome::chars_left(self.toc, self.text, hidden, self.page, here, chapter)
     }
     fn minutes_left(&self, chapter: bool) -> Option<u64> {
         let speed = self.speed.filter(|s| *s > 0.0)?;
@@ -294,42 +271,6 @@ impl BarData<'_> {
     fn duration(&self, minutes: u64, estimated: bool) -> String {
         let left = format::duration(minutes as f32 * 60.0, self.l10n);
         if estimated && minutes > 0 { format!("~{left}") } else { left }
-    }
-
-    /// Where chapters start along the book, as fractions 0..1 for the
-    /// progress line's ticks: by text offset once known, else by page. The
-    /// first page gets no tick.
-    pub fn chapter_starts(&self) -> Vec<f32> {
-        if let Some(text) = self.text.filter(|t| t.length > 0) {
-            let hidden = self.hidden.filter(|h| !h.is_empty());
-            let main_len = hidden.map_or(text.length, |h| h.main_length(text.length));
-            if main_len == 0 {
-                return Vec::new();
-            }
-            let map = |raw: u64| hidden.map_or(raw, |h| h.main_offset(raw));
-            let mut starts: Vec<f32> = self
-                .toc
-                .iter()
-                .filter(|c| c.page > 0)
-                .filter_map(|c| text.starts.get(&c.position.0))
-                .map(|&o| map(o))
-                .filter(|&o| o > 0 && o < main_len)
-                .map(|o| o as f32 / main_len as f32)
-                .collect();
-            starts.dedup();
-            return starts;
-        }
-        if self.pages < 2 {
-            return Vec::new();
-        }
-        let mut starts: Vec<f32> = self
-            .toc
-            .iter()
-            .filter(|c| c.page > 0 && c.page < self.pages)
-            .map(|c| c.page as f32 / self.pages as f32)
-            .collect();
-        starts.dedup();
-        starts
     }
 }
 
@@ -607,32 +548,22 @@ mod tests {
     }
 
     #[test]
-    fn chars_left_run_to_the_next_chapter_or_the_book_end() {
-        let (mut toc, map) = (toc_with_positions(), text_map());
-        // Two entries on the same page, only the second with an offset.
-        toc.insert(2, TocEntry { position: Position::default(), ..toc[2].clone() });
-        let at = |page, offset| BarData { offset: Some(offset), text: Some(&map), ..data(&toc, page) };
-        assert_eq!(at(3, 3_000).chars_left(true), Some(1_000), "to level-3 Detail");
-        assert_eq!(at(7, 7_000).chars_left(true), Some(3_000), "from Detail to Two");
-        assert_eq!(at(7, 7_000).chars_left(false), Some(13_000));
-        assert_eq!(at(10, 10_000).chars_left(true), Some(5_000), "skip both starts on this page");
-        // Before the first chapter, the chapter is the book up to One.
-        assert_eq!(at(0, 0).chars_left(true), Some(2_000));
-        // The last chapter and the last page run to the end of the book.
-        assert_eq!(at(16, 16_000).chars_left(true), Some(4_000));
-        assert_eq!(at(19, 19_400).chars_left(true), Some(600));
-        assert_eq!(at(19, 19_400).chars_left(false), Some(600));
-        // Never negative, even if offsets disagree with page numbers.
-        assert_eq!(at(9, 12_000).chars_left(true), Some(0));
-        // Without this page's offset, the percentage stands in.
-        let estimated = BarData { offset: None, text: Some(&map), progress: 5_000, ..data(&toc, 9) };
-        assert_eq!(estimated.chars_left(false), Some(10_000));
-        // An unresolved chapter start is skipped for the next one.
-        let mut partial = text_map();
-        partial.starts.remove("two");
-        let d = BarData { offset: Some(7_000), text: Some(&partial), ..data(&toc, 7) };
-        assert_eq!(d.chars_left(true), Some(8_000));
-        assert_eq!(data(&toc, 7).chars_left(true), None, "nothing before the map arrives");
+    fn chars_left_start_at_the_page_offset_else_at_its_main_progress() {
+        let (toc, map) = (toc_with_positions(), text_map());
+        // 500 characters inside chapter One and all of Three are left out:
+        // 14 500 are main, and raw 3 600 is main 3 100.
+        let hidden = Hidden::new([(3_000, 3_500), (15_000, 20_000)]);
+        let d = BarData {
+            offset: Some(3_600),
+            text: Some(&map),
+            hidden: Some(&hidden),
+            progress: hidden.main_progress(3_600, map.length),
+            ..data(&toc, 3)
+        };
+        assert_eq!((d.chars_left(true), d.chars_left(false)), (Some(400), Some(11_400)));
+        let estimated = BarData { offset: None, ..d };
+        assert_eq!(estimated.chars_left(false), Some(11_402), "from 21.37%");
+        assert_eq!(BarData { text: None, ..d }.chars_left(false), None, "nothing before the map arrives");
     }
 
     #[test]
@@ -679,47 +610,6 @@ mod tests {
         assert_eq!(text(&BarData { l10n: russian, ..typical_end }, BarItem::TimeLeftBook), "< 1 мин до конца книги");
         let unknown = BarData { speed: None, ..BarData { offset: Some(7_000), text: Some(&map), ..data(&toc, 7) } };
         assert_eq!(unknown.text(BarItem::TimeLeftChapter), None);
-    }
-
-    #[test]
-    fn ticks_mark_chapter_starts() {
-        let toc = toc();
-        assert_eq!(data(&toc, 0).chapter_starts(), vec![0.1, 0.2, 0.5, 0.75]);
-        let first = vec![TocEntry { title: "Start".into(), level: 1, page: 0, position: Position::default(), y: None }];
-        assert!(data(&first, 0).chapter_starts().is_empty(), "no tick at the very start");
-        assert!(BarData { pages: 1, ..data(&toc, 0) }.chapter_starts().is_empty());
-        // Once text offsets are known, ticks sit where the fill crosses them.
-        let (toc, map) = (toc_with_positions(), text_map());
-        let d = BarData { text: Some(&map), ..data(&toc, 0) };
-        assert_eq!(d.chapter_starts(), vec![0.1, 0.2, 0.5, 0.75]);
-        let mut shifted = text_map();
-        shifted.starts.insert("two".into(), 9_000);
-        assert_eq!(BarData { text: Some(&shifted), ..data(&toc, 0) }.chapter_starts(), vec![0.1, 0.2, 0.45, 0.75]);
-    }
-
-    #[test]
-    fn hidden_ranges_adjust_chars_left_and_chapter_ticks() {
-        let (toc, map) = (toc_with_positions(), text_map());
-        // Hide 500 chars inside chapter One (3000..3500) and all of Three (15000..20000).
-        // Main length = 20_000 - 5_500 = 14_500.
-        let hidden = Hidden::new([(3_000, 3_500), (15_000, 20_000)]);
-        let d = BarData {
-            offset: Some(2_500),
-            text: Some(&map),
-            hidden: Some(&hidden),
-            progress: hidden.main_progress(2_500, map.length),
-            ..data(&toc, 3)
-        };
-        // Next chapter Detail starts at raw 4_000 -> main 3_500; 3_500 - 2_500 = 1_000.
-        assert_eq!(d.chars_left(true), Some(1_000));
-        // Book ends at main 14_500; 14_500 - 2_500 = 12_000.
-        assert_eq!(d.chars_left(false), Some(12_000));
-        // Without a page offset, main progress estimates the same main position.
-        let estimated = BarData { offset: None, ..d };
-        assert_eq!(estimated.chars_left(false), Some(12_001));
-        // Ticks map to main offsets over 14_500; Three (main 14_500 == main_len) gets no tick.
-        let expected = vec![2_000.0 / 14_500.0, 3_500.0 / 14_500.0, 9_500.0 / 14_500.0];
-        assert_eq!(d.chapter_starts(), expected);
     }
 
     #[test]

@@ -5,9 +5,10 @@
 use verso_core::document::thread::Page;
 use verso_core::document::{GeneratedPages, PageNumbering, StablePages};
 use verso_core::page_layout::PageNumbers;
-use verso_core::reader::chrome::{chapter_progress, chapter_tick_points, time_left};
-use verso_core::reader::hidden::PageNumber;
-use verso_core::reader::{book_percent, chapter, chapter_title, main_progress, next_chapter};
+use verso_core::reader::chrome::{
+    chapter_page, chapter_progress, chapter_range, chapter_tick_points, chars_left, main_pages_left, time_left,
+};
+use verso_core::reader::{book_percent, chapter_title, main_progress};
 
 use super::types::{ReaderChrome, ReaderEvent};
 use super::{Phase, Session};
@@ -122,21 +123,11 @@ impl Session {
     }
 
     /// Characters of main text left from `page` to the end of its chapter or
-    /// the book; None until the text map has text.
+    /// the book; None until the page's offset is known and the text map has
+    /// text.
     fn chars_left(&self, page: &Page, chapter_scope: bool) -> Option<u64> {
-        let text = self.text.as_deref().filter(|text| text.length > 0)?;
-        let hidden = &self.hidden;
-        let main_len = hidden.main_length(text.length);
-        let here = hidden.main_offset(self.page_offset(page)?);
-        let end = if chapter_scope && let Some(next) = next_chapter(&self.toc, page.number) {
-            self.toc[next..]
-                .iter()
-                .find_map(|entry| text.starts.get(&entry.position.0).copied())
-                .map_or(main_len, |offset| hidden.main_offset(offset))
-        } else {
-            main_len
-        };
-        Some(end.saturating_sub(here))
+        let here = self.hidden.main_offset(self.page_offset(page)?);
+        chars_left(&self.toc, self.text.as_deref(), &self.hidden, page.number, here, chapter_scope)
     }
 
     /// The values for one page's header, footer, progress bar and time left.
@@ -165,29 +156,13 @@ impl Session {
             }
             (label, total)
         };
-        let chapter_start = chapter(&self.toc, page.number).map_or(0, |i| self.toc[i].page).min(self.pages);
-        let chapter_end = next_chapter(&self.toc, page.number)
-            .map_or(self.pages, |i| self.toc[i].page)
-            .clamp(chapter_start, self.pages);
-        let after = (page.number + 1).min(self.pages);
-        let pages_left_chapter =
-            self.hidden.main_before(chapter_end).saturating_sub(self.hidden.main_before(after)) as u32;
-        let pages_left_book = self.hidden.main_before(self.pages).saturating_sub(self.hidden.main_before(after)) as u32;
+        let (_, chapter_end) = chapter_range(&self.toc, page.number, self.pages);
+        let pages_left_chapter = main_pages_left(&self.hidden, page.number, chapter_end) as u32;
+        let pages_left_book = main_pages_left(&self.hidden, page.number, self.pages) as u32;
         let speed = self.speed.value();
         let chapter_minutes = time_left(self.chars_left(page, true), pages_left_chapter as usize, speed).minutes;
         let book_minutes = time_left(self.chars_left(page, false), pages_left_book as usize, speed).minutes;
-        let (chapter_page, chapter_pages) = match self.hidden.page_number(page.number) {
-            PageNumber::Main(_) => {
-                let count =
-                    self.hidden.main_before(chapter_end).saturating_sub(self.hidden.main_before(chapter_start)).max(1);
-                let here = self
-                    .hidden
-                    .main_before(page.number)
-                    .saturating_sub(self.hidden.main_before(chapter_start.min(page.number)));
-                ((here + 1).min(count) as u32, count as u32)
-            }
-            PageNumber::Hidden { index, run } => (index as u32, run as u32),
-        };
+        let place = chapter_page(&self.toc, &self.hidden, page.number, self.pages);
         let ticks = chapter_tick_points(&self.toc, self.text.as_deref(), &self.hidden, self.pages);
         ReaderChrome {
             generation: self.cache.generation,
@@ -198,8 +173,8 @@ impl Session {
             pages: self.pages as u32,
             page_label,
             page_total_label,
-            chapter_page,
-            chapter_pages,
+            chapter_page: place.number as u32,
+            chapter_pages: place.count as u32,
             pages_left_chapter,
             pages_left_book,
             chapter_minutes,

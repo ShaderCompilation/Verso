@@ -6,7 +6,7 @@ pub use verso_core::reader::hidden;
 pub use verso_core::reader::reading_info;
 pub use verso_core::reader::{
     BOOKMARK_CORNER_MM, ChapterName, PageCache, TapZones, TextMap, Turning, Zone, book_percent, bookmark_corner,
-    bookmark_mark, chapter, chapter_name, chapter_title, next_chapter, shows, step_between, tap_zone,
+    bookmark_mark, chapter, chapter_name, chapter_title, shows, step_between, tap_zone,
 };
 /// Turns closer together than this are rapid flipping: a periodic flash
 /// due then waits (see [`Refresh::turn`]).
@@ -88,7 +88,7 @@ mod tests {
                 let linear = toc.iter().rposition(|c| c.page <= page);
                 assert_eq!(chapter(toc, page), linear, "{len} entries, page {page}");
                 let next = toc.iter().position(|c| c.page > page);
-                assert_eq!(next_chapter(toc, page), next, "{len} entries, page {page}");
+                assert_eq!(verso_core::reader::next_chapter(toc, page), next, "{len} entries, page {page}");
             }
         }
     }

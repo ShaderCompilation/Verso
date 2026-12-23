@@ -1,10 +1,11 @@
-//! Reading-furniture values shared by every Verso reader: chapter progress
-//! over screen pages, chapter ticks, and the time-left fallback used until a
-//! reader's own speed is known. Text and localization stay with each app.
+//! Reading-furniture values shared by every Verso reader: the chapter around
+//! a page, the main pages and characters left in it, chapter progress over
+//! screen pages, chapter ticks, and the time-left fallback used until a
+//! reader's own speed is known. Text, localization and what stands in for a
+//! missing offset or speed stay with each app.
 use crate::document::TocEntry;
-use crate::reader::TextMap;
-use crate::reader::hidden::Hidden;
-use crate::reader::{chapter, next_chapter};
+use crate::reader::hidden::{Hidden, PageNumber};
+use crate::reader::{TextMap, next_chapter};
 
 /// Basis points in a whole (0..=10_000).
 const WHOLE: u32 = 10_000;
@@ -16,12 +17,58 @@ pub fn chapter_range(toc: &[TocEntry], page: usize, pages: usize) -> (usize, usi
         return (0, 0);
     }
     let page = page.min(pages - 1);
-    let start = chapter(toc, page).map_or(0, |i| toc[i].page).min(pages - 1);
-    let mut end = next_chapter(toc, page).map_or(pages, |i| toc[i].page).min(pages);
-    if end <= start {
-        end = (start + 1).min(pages);
-    }
+    let next = toc.partition_point(|c| c.page <= page);
+    let start = next.checked_sub(1).map_or(0, |i| toc[i].page);
+    let end = toc.get(next).map_or(pages, |c| c.page.min(pages));
     (start, end)
+}
+
+/// Main pages after `page` and before page `end`: the chapter's end, or the
+/// page count for the whole book.
+pub fn main_pages_left(hidden: &Hidden, page: usize, end: usize) -> usize {
+    hidden.main_before(end).saturating_sub(hidden.main_before(page + 1))
+}
+
+/// Where a page stands in its chapter, or a hidden page in its run of
+/// hidden pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChapterPage {
+    /// 1-based.
+    pub number: usize,
+    pub count: usize,
+    pub hidden: bool,
+}
+
+/// The place of `page` (raw, 0-based) among its chapter's main pages.
+pub fn chapter_page(toc: &[TocEntry], hidden: &Hidden, page: usize, pages: usize) -> ChapterPage {
+    let page = page.min(pages.saturating_sub(1));
+    match hidden.page_number(page) {
+        PageNumber::Main(number) => {
+            let (start, end) = chapter_range(toc, page, pages);
+            let before = hidden.main_before(start);
+            let count = hidden.main_before(end).saturating_sub(before).max(1);
+            ChapterPage { number: number - before, count, hidden: false }
+        }
+        PageNumber::Hidden { index, run } => ChapterPage { number: index, count: run, hidden: true },
+    }
+}
+
+/// Characters of main text from `here` to the end of the chapter around
+/// `page` (`chapter`) or of the book. `here` is a main offset
+/// (`Hidden::main_offset`), not a raw one. None until the text map has text.
+pub fn chars_left(
+    toc: &[TocEntry],
+    text: Option<&TextMap>,
+    hidden: &Hidden,
+    page: usize,
+    here: u64,
+    chapter: bool,
+) -> Option<u64> {
+    let text = text.filter(|t| t.length > 0)?;
+    let next = if chapter { next_chapter(toc, page) } else { None };
+    // An entry without an offset gives way to the one after it.
+    let end = next.and_then(|next| toc[next..].iter().find_map(|c| text.starts.get(&c.position.0).copied()));
+    Some(hidden.main_offset(end.unwrap_or(text.length)).saturating_sub(here))
 }
 
 /// Position in the current chapter over screen pages that count toward
@@ -122,6 +169,70 @@ mod tests {
     }
 
     #[test]
+    fn a_chapter_runs_to_the_next_page_with_a_start() {
+        // Two entries start on page 20.
+        let mut toc = toc();
+        toc.insert(1, TocEntry { position: Position("part".into()), ..toc[1].clone() });
+        for (page, range) in [(0, (0, 20)), (19, (0, 20)), (20, (20, 80)), (79, (20, 80)), (80, (80, 100))] {
+            assert_eq!(chapter_range(&toc, page, 100), range, "page {page}");
+        }
+        assert_eq!(chapter_range(&toc, 99, 100), (80, 100), "the last one runs to the book's end");
+        assert_eq!(chapter_range(&toc[1..], 5, 100), (0, 20), "before the first one, the book up to it");
+        assert_eq!(chapter_range(&[], 5, 100), (0, 100));
+        assert_eq!(chapter_range(&toc, 0, 0), (0, 0));
+    }
+
+    #[test]
+    fn chapter_pages_and_pages_left_count_main_pages() {
+        let toc = toc();
+        // Notes at the end of chapter one and of the book.
+        let notes = Hidden::default().with_pages(100, [15..20, 95..100]);
+        // Chapter two left out whole.
+        let excluded = Hidden::default().with_pages(100, std::iter::once(20..80));
+        for (hidden, page, number, count, is_hidden, left, left_in_book) in [
+            (&notes, 9, 10, 15, false, 5, 80),
+            (&notes, 14, 15, 15, false, 0, 75),
+            (&notes, 16, 2, 5, true, 0, 75),
+            (&notes, 20, 1, 60, false, 59, 74),
+            (&notes, 94, 15, 15, false, 0, 0),
+            (&notes, 99, 5, 5, true, 0, 0),
+            (&excluded, 19, 20, 20, false, 0, 20),
+            (&excluded, 30, 11, 60, true, 0, 20),
+            (&excluded, 80, 1, 20, false, 19, 19),
+        ] {
+            let place = ChapterPage { number, count, hidden: is_hidden };
+            assert_eq!(chapter_page(&toc, hidden, page, 100), place, "page {page}");
+            let (_, end) = chapter_range(&toc, page, 100);
+            assert_eq!(main_pages_left(hidden, page, end), left, "left in the chapter from page {page}");
+            assert_eq!(main_pages_left(hidden, page, 100), left_in_book, "left in the book from page {page}");
+        }
+    }
+
+    #[test]
+    fn chars_left_run_to_the_next_chapter_or_the_book_end() {
+        let mut toc = toc();
+        // Two entries on the same page, only the second with an offset.
+        toc.insert(1, TocEntry { position: Position("part".into()), ..toc[1].clone() });
+        let starts = [("one", 0), ("two", 4_000), ("three", 9_000)].map(|(p, o)| (p.to_owned(), o)).into();
+        let map = TextMap { length: 10_000, starts, ..TextMap::default() };
+        let left = |hidden, page, here, chapter| chars_left(&toc, Some(&map), hidden, page, here, chapter);
+        let none = Hidden::none();
+        assert_eq!(left(none, 5, 1_000, true), Some(3_000), "the entry with no offset is skipped");
+        assert_eq!(left(none, 20, 4_000, true), Some(5_000), "both starts on this page are behind");
+        assert_eq!(left(none, 5, 1_000, false), Some(9_000));
+        assert_eq!(left(none, 90, 9_500, true), Some(500), "the last chapter runs to the book's end");
+        // Never negative, even if offsets disagree with page numbers.
+        assert_eq!(left(none, 5, 4_500, true), Some(0));
+        // Hidden: 500 characters in chapter one and all of chapter three.
+        let hidden = Hidden::new([(3_000, 3_500), (9_000, 10_000)]);
+        assert_eq!(left(&hidden, 5, 1_000, true), Some(2_500));
+        assert_eq!(left(&hidden, 5, 1_000, false), Some(7_500));
+        // Nothing to count before the map arrives, or in a book with no text.
+        assert_eq!(chars_left(&toc, None, none, 5, 0, true), None);
+        assert_eq!(chars_left(&toc, Some(&TextMap::default()), none, 5, 0, true), None);
+    }
+
+    #[test]
     fn chapter_progress_counts_screen_pages_of_the_current_chapter() {
         let toc = toc();
         let none = Hidden::none();
@@ -172,6 +283,15 @@ mod tests {
         map.starts.insert("two".into(), 4_000);
         map.starts.insert("three".into(), 9_000);
         assert_eq!(chapter_tick_points(&toc, Some(&map), hidden, 100), vec![4_000, 9_000]);
+        // Two entries at one place make one tick.
+        let mut repeated = toc.clone();
+        repeated.insert(1, toc[1].clone());
+        assert_eq!(chapter_starts(&repeated, None, hidden, 100), vec![0.2, 0.8]);
+        assert_eq!(chapter_starts(&repeated, Some(&map), hidden, 100), vec![0.4, 0.9]);
+        // Ticks run over the main text: 1 000 characters of chapter one and
+        // all of chapter three are left out, so three gets none.
+        let left_out = Hidden::new([(1_000, 2_000), (9_000, 10_000)]);
+        assert_eq!(chapter_starts(&toc, Some(&map), &left_out, 100), vec![3_000.0 / 8_000.0]);
         // A short layout has no room for ticks.
         assert!(chapter_tick_points(&toc, None, hidden, 1).is_empty());
     }

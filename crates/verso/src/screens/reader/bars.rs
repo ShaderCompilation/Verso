@@ -6,6 +6,7 @@ use crate::ui::theme::{INK2, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use verso_core::geom::Rect;
 use verso_core::page_layout::{Bar, LINE_MM, PageGeometry, PageLayout, ProgressLine, TICK_MM};
+use verso_core::reader::chrome::chapter_starts;
 
 /// Space kept between items in a bar.
 const GAP_MM: f32 = 3.0;
@@ -129,7 +130,7 @@ pub(super) fn progress(
         _ if !marks => &[][..],
         Some(ticks) => ticks,
         None => {
-            computed = data.chapter_starts();
+            computed = chapter_starts(data.toc, data.text, data.hidden(), data.pages);
             &computed[..]
         }
     };

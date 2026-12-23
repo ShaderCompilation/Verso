@@ -16,6 +16,10 @@ impl Reader {
         let Some(page) = &self.shown else {
             return;
         };
+        // Its progress can only be worked out in its own layout.
+        if page.generation != self.cache.generation {
+            return;
+        }
         let mut position = verso_core::reader::presented(
             page,
             &self.bars.hidden,
@@ -24,8 +28,9 @@ impl Reader {
             self.bars.speed,
             SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
         );
-        // Without the Contents the chapter would read as the whole book;
-        // their arrival saves again.
+        // Without the Contents the chapter would read as the whole book.
+        // Their arrival asks for another save, made with the next frame that
+        // changes something: with the bars off, often the next page turn.
         if !self.contents_pending {
             let data = super::draw::bar_data(
                 &self.toc,

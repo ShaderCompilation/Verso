@@ -683,7 +683,7 @@ fn late_contents_and_text_map_reach_home_once_presented_with_the_bars_off() {
     assert_eq!(info.book_minutes, None, "time left waits for the text map");
 
     let (_, redraw) = refreshes(&t, |cx| r.receive(Reply::TextMap { generation, map: notes_text_map() }, cx));
-    assert!(redraw, "a present must follow to save it");
+    assert!(redraw, "bars that are on show it at once");
     r.after_present();
     r.flush_position().unwrap();
     assert!(r.store.book("book").reading_info.is_some_and(|i| i.book_minutes.is_some()));
@@ -722,6 +722,10 @@ fn a_left_out_chapter_is_out_of_the_counts_until_counted_in_again() {
     let t = Theme::for_dpi(150);
     let toc = r.toc.clone();
     r.relayout();
+    // A save owed while the layout is under way waits for its page.
+    r.save_pending = true;
+    r.after_present();
+    assert!(r.save_pending, "nothing saved from the older layout's page");
     test_cx(&t, |cx| {
         r.menu(cx);
         r.receive(

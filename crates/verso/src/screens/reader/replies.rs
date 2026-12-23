@@ -234,8 +234,9 @@ impl Reader {
                 {
                     cx.redraw();
                 }
-                // Even with the bars off, after_present must update Home:
-                // the map supplies remaining time and generated page numbers.
+                // The map supplies Home's remaining time and generated page
+                // numbers. With the bars off this redraw changes nothing, so
+                // `after_present` saves them only with the next frame that does.
                 if self.shown.is_some() {
                     self.save_pending = true;
                     cx.redraw();
