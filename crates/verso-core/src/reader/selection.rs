@@ -40,7 +40,8 @@ pub struct Selecting {
     /// dictionary match (`fit`): its reply keeps the text and context. With
     /// it, the range, text and anchor to restore if the engine finds nothing.
     fitting: Option<(u64, Fitted)>,
-    /// The `adjust` request: the passage it answers with is what extends next.
+    /// The `adjust` request: the passage it answers with is what extends next,
+    /// unless a touch took a handle or began a drag before the answer came.
     adjusting: Option<u64>,
 }
 
@@ -254,6 +255,7 @@ impl Selecting {
         let fixed = if index == 0 { &s.range.end } else { &s.range.start }.clone();
         self.released = false;
         self.anchor = Some(TextRange { start: fixed.clone(), end: fixed });
+        self.adjusting = None;
         self.queued = None;
         self.dragging = true;
     }
@@ -270,6 +272,7 @@ impl Selecting {
     pub fn focus(&mut self, p: Point, context: SelectionRequest, worker: &Worker) {
         self.edited = true;
         self.needs_quote = true;
+        self.adjusting = None;
         if self.pending.is_some() {
             self.queued = Some(p);
         } else if let Some(anchor) = self.anchor.clone() {
@@ -441,6 +444,16 @@ mod tests {
         state.adjust(SelectionQuery::ExtendWord(at("b", "m")), CONTEXT, &worker);
         state.receive(next(&commands).0, Ok(Some(passage(&longer))), Some(CONTEXT), &worker);
         assert_eq!(state.anchor(), Some(&longer));
+        // A touch before a step's reply keeps its own fixed end: the one a
+        // grabbed handle leaves, or the one a drag began with.
+        state.adjust(SelectionQuery::ExtendWord(longer.clone()), CONTEXT, &worker);
+        state.grab(1);
+        state.receive(next(&commands).0, Ok(Some(passage(&at("b", "o")))), Some(CONTEXT), &worker);
+        assert_eq!(state.anchor(), Some(&at("b", "b")));
+        state.adjust(SelectionQuery::ExtendWord(at("b", "o")), CONTEXT, &worker);
+        state.drag_from(Point::new(220, 200), CONTEXT, &worker);
+        state.receive(next(&commands).0, Ok(Some(passage(&at("b", "p")))), Some(CONTEXT), &worker);
+        assert!(matches!(next(&commands).1, SelectionQuery::Extend { anchor, .. } if anchor == at("b", "b")));
     }
 
     #[test]
