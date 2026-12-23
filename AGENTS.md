@@ -34,7 +34,9 @@ don't link paths inside it from public files.
 | `crates/fbink-sys`, `crates/hunspell-sys` | FBInk bindings; Hunspell with a safe stemming wrapper |
 | `crates/verso-update` | Release manifests, signatures, the `verso-release` packaging tool |
 | `crates/verso-dict` | The dictionary index format, prebuilt index adoption, and the pack builder (`vdict-build`) |
-| `crates/verso/locales` | Interface text: `en.ftl` and translations (Fluent); `TRANSLATING.md` at the top for translators |
+| `crates/verso-mobile` | The Android app's Rust side: UniFFI objects and flat records, phone settings and secrets, library and reader orchestration over the core |
+| `mobile/` | The Android app. `shared`: UI, view models and `core/` interfaces in `commonMain`, their adapters over the generated bindings in `androidMain`, tests in `commonTest` (with the fakes) and `androidHostTest`. `androidApp`: application, activity, device tests |
+| `crates/verso/locales` | Interface text: `en.ftl` and translations (Fluent); `TRANSLATING.md` at the top for translators. The phone's own text is `crates/verso-mobile/locales/en.ftl` |
 | `crates/verso-wordforms`, `crates/verso-mdns` | Word-form packs (`vwf-build`); the mDNS responder |
 | `third_party/` | Git submodules. Never edit; fix at build time instead |
 | `dist/` | Launcher (`verso.sh`), KUAL entry, release components, `dictionaries/packs.toml` (the dictionary packs) |
@@ -48,6 +50,7 @@ don't link paths inside it from public files.
 | `cargo sim` | Desktop simulator (`-- --screenshot out.png --tap x,y …` renders headless; see `main.rs`) |
 | `cargo test` / `cargo test -p verso <filter>` | Full suite (seconds) / targeted tests |
 | `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` | Lint and format checks |
+| `mobile/gradlew -p mobile …` | Kotlin host tests and compiles; the tasks CI runs are in CONTRIBUTING.md §2. They regenerate the UniFFI bindings |
 | `cargo kindle-build` | Release build for the Kindle (armv7, cargo-zigbuild) |
 | `cargo kobo-build` | Release build for the Kobo (in progress; output in `target/…/kobo/`) |
 | `scripts/android-dev.sh build\|install\|run\|capture` | Android app on a device or emulator: Gradle debug build (Rust via cargo-ndk + UniFFI bindings), install, run and screenshot; `build` and `install` take `--optimized` for a build to measure speed with |
@@ -88,7 +91,13 @@ don't link paths inside it from public files.
 - **Fonts.** Every font in the configured folders must register, or every cached
   `.cr3` is invalidated.
 - **The launcher owns the Kindle UI.** Rust never signals Amazon's processes.
-- **Interface text** lives in `crates/verso/locales/*.ftl`. Change only
+- **Phone bridge.** Rust objects are used only on the bridge thread, which never
+  blocks. A change the user waits for returns its own outcome, also when the
+  worker dies: a core worker keeps only its latest reply, so queue such requests.
+  Kinds of answers and recovery: architecture.md §7. Recipes for a shared rule, a
+  phone setting and a fake: CONTRIBUTING.md §3.
+- **Interface text** lives in `crates/verso/locales/*.ftl`, and the phone's in
+  `crates/verso-mobile/locales/`. Change only
   `en.ftl` with the code: other languages may lag and show English, so never
   block on them or machine-translate new text into them. Two exceptions: a
   translation PR's review pass before merge fills its missing messages and
@@ -150,7 +159,8 @@ changed, and move the plan to `notes/archive/` (listed in its `README.md`).
   table or scenario rather than adding a near-copy.
 - Targeted tests while working; the full suite, `cargo clippy --all-targets -- -D warnings`
   and `cargo fmt --check` once before committing, plus `cargo kindle-build` when
-  changing Kindle-only code.
+  changing Kindle-only code. For `crates/verso-mobile` or `mobile/`, also the
+  Gradle tasks in CONTRIBUTING.md §2; for `verso-core`, `scripts/check-core-edges.sh`.
 - Simulator captures only for new or changed UI, in one orientation unless the
   layouts differ. Device checks only for what needs the device: touch, refresh,
   device integration, performance on paths with a target.

@@ -21,6 +21,13 @@ a message appears or what it means; you don't need to translate them.
 Messages whose ID starts with `web-` are the Wi-Fi transfer web page, which
 opens in a browser rather than on the Kindle.
 
+The Android app has its own text in
+[`crates/verso-mobile/locales/`](crates/verso-mobile/locales), in the same
+format. So far it has only `en.ftl`. The two apps share no messages, so a
+translation of one doesn't change the other. The rest of this guide is about
+the e-reader app, on Kindle and Kobo. If you'd like to translate the Android app,
+open an issue first.
+
 Any text editor works, as long as it saves the file as UTF-8. GitHub's own
 editor works too, in your browser. For a large translation, we recommend
 [VS Code](https://code.visualstudio.com). Optionally install

@@ -1,8 +1,8 @@
 # Contributing to Verso
 
 Thanks for your interest in Verso. This guide covers what makes a good pull
-request, building the simulator and Kindle binaries, running checks, our
-testing and verification approach and commit conventions.
+request, setting up, where code belongs, the simulator, the Kindle and Android
+builds, and our tests and commit conventions.
 
 Before making architectural changes, read [docs/architecture.md](docs/architecture.md)
 and [docs/kindle-notes.md](docs/kindle-notes.md). For user-facing behaviour, see
@@ -25,7 +25,8 @@ exactly that, so please fill it in.
 - **Test it yourself.** Anything involving touch, screen refresh or the Kindle
   system (sleep, Wi-Fi, USB, the launcher) needs a test on a real Kindle. For
   other changes the simulator is enough. Either way, say what you tried. If you
-  don't have the right device, say so and someone else can test it.
+  don't have the right device, say so and someone else can test it. For the
+  Android app, an emulator is enough for most changes.
 - **Keep existing users working.** Books, settings, reading state and
   annotations must survive an update. If you change a saved format, migrate it
   or fall back cleanly when the old data doesn't parse.
@@ -49,8 +50,10 @@ tells the reviewer where to look more closely.
 
 ### Translations
 
-New interface text goes in `crates/verso/locales/en.ftl`. You are welcome to
-add or update other languages you speak; please don't machine-translate them.
+New interface text goes in `crates/verso/locales/en.ftl` for the e-reader app
+and in `crates/verso-mobile/locales/en.ftl` for the Android app. The two apps
+share no messages. You are welcome to add or update other languages you speak;
+please don't machine-translate them.
 See [TRANSLATING.md](TRANSLATING.md).
 
 ---
@@ -78,9 +81,13 @@ Install Zig (e.g. from [ziglang.org](https://ziglang.org/download/) or your
 package manager) and make sure `zig` is on `PATH`.
 
 For the Android app, pinned versions live in [mobile/toolchain.env](mobile/toolchain.env)
-(JDK 25, Android NDK `29.0.14206865`, `cargo-ndk` `4.1.2`). Running Kotlin
-host tests and compiles needs only JDK 25 and the Android SDK (`ANDROID_HOME`);
-building the APK or running `scripts/check-core-android.sh` also needs the NDK,
+(JDK 25, Android NDK `29.0.14206865`, `cargo-ndk` `4.1.2`). The Android SDK
+levels are in the two `build.gradle.kts` files under `mobile/`, and Kotlin,
+Compose and the Android Gradle plugin are in
+[mobile/gradle/libs.versions.toml](mobile/gradle/libs.versions.toml). Kotlin
+host tests and compiles need JDK 25, the Android SDK (`ANDROID_HOME`) and the
+desktop setup above, because Gradle runs `cargo` to generate the Kotlin bindings.
+Building the APK or running `scripts/check-core-android.sh` also needs the NDK,
 `cargo-ndk` and both Android Rust targets:
 
 ```sh
@@ -102,6 +109,7 @@ sdkmanager 'ndk;29.0.14206865'
 | `cargo test -p verso <filter>` | Run targeted tests while iterating. |
 | `cargo kindle-build` | Static release build for Kindles (`verso`, `verso-mdns`, `verso-titlebar`). |
 | `cargo clippy --all-targets -- -D warnings` | Lint the desktop build (also check `--no-default-features --features kindle` for Kindle code). |
+| `scripts/android-dev.sh run` / `capture [out]` | Start the installed Android app, or take a screenshot of it (`--help` lists scenarios, languages and window sizes). |
 | `cargo fmt --check` | Check formatting against `rustfmt.toml`. |
 | `scripts/check-core-edges.sh` | Check that `verso-core` has no edges back into an app and `test-support` stays dev-only. |
 | `mobile/gradlew -p mobile :shared:testAndroidHostTest :androidApp:compileDebugKotlin :androidApp:compileReleaseKotlin :androidApp:compileDebugAndroidTestKotlin :androidApp:testDebugUnitTest` | Regenerate UniFFI bindings, run shared Kotlin host tests and app unit tests, and compile app and device-test Kotlin without an NDK build. |
@@ -112,7 +120,7 @@ sdkmanager 'ndk;29.0.14206865'
 | `scripts/deploy.sh [--no-run]` | Build, stage, copy to a Kindle reachable as `ssh kindle` and run via `verso.sh`. |
 | `scripts/gen-fbink-bindings.sh` | Regenerate `crates/fbink-sys/src/bindings.rs` after updating FBInk. |
 
-Aliases (`sim`, `kindle-build`) live in `.cargo/config.toml`.
+Aliases (`sim`, `kindle-build`, `kobo-build`) live in `.cargo/config.toml`.
 
 ### Using the simulator
 
@@ -154,7 +162,125 @@ ssh kindle sh -s < scripts/collect-diagnostics.sh > kindle-diagnostics.txt
 
 ---
 
-## 3. Code and documentation guidelines
+## 3. Where code belongs
+
+| Code | What goes there |
+| --- | --- |
+| `crates/verso-core` | Rules, file formats and workers that every app shares. It never names an app, a platform or a screen. |
+| `crates/verso` | The e-reader app for Kindle, Kobo and the desktop simulator: screens, widgets, e-ink refresh and device access. |
+| `crates/verso-mobile` | The phone's Rust side: what the phone does with the core, and the UniFFI objects and flat records that Kotlin sees. |
+| `mobile/shared/src/commonMain` | The phone's screens and view models, and the interfaces they call (`core/`). It uses no Android or generated types. |
+| `mobile/shared/src/androidMain` | Android's side of those interfaces: adapters over the generated bindings, and files, Keystore and network access. |
+| `mobile/shared/src/commonTest` | Tests of view models and settings pages, on the fakes in `test/`. |
+| `mobile/shared/src/androidHostTest` | Tests of the adapters and the bridge, on your computer, with stand-ins for the Rust objects. |
+| `mobile/androidApp` | The application, its activity and manifest, and the debug scenarios. Tests that need a device are in `src/androidTest`. |
+
+**Give each rule one owner.** When both apps must agree on something, such as
+when a book counts as finished, the rule and its test go in `verso-core`, and
+each app only calls it. How it looks, and how gestures, sleep and scrolling
+work, belongs to each app. A phone feature needs no Kindle version, and the
+other way round. `scripts/check-core-edges.sh` fails when the core uses an
+app's modules or messages.
+
+### How the apps differ
+
+- **Panics.** The Kindle and Kobo builds stop on a panic. On the phone a panic
+  becomes an error, and the feature it happened in starts again.
+- **Network.** The e-reader app can turn Wi-Fi on for a task. The phone leaves
+  that to Android.
+- **Files.** The phone can read books in place from folders the user chose, so a
+  book's path may not be a real file. Core code opens books through
+  `library::source`.
+- **Settings.** Each app has its own settings and defaults. The core sees only
+  `CoreConfig`.
+
+### Changing a shared rule
+
+This follows the rule that says when a book is finished.
+
+1. Find the rule in `verso-core`. `rg -n '^//!' crates/verso-core/src/reader`
+   lists what each file owns; this one is `reader/status.rs`.
+2. Change it there, with its test in the same file, and run
+   `cargo test -p verso-core status`.
+3. Find who uses it: `rg ReadStatus crates`. Both readers do, in
+   `crates/verso/src/screens/reader` and `crates/verso-mobile/src/reader`.
+4. Run both readers' tests: `cargo test -p verso reader` and
+   `cargo test -p verso-mobile reader`. They check when each app applies the
+   rule. Change them only when that changes, and don't repeat the rule's cases.
+5. If Kotlin sees something new, change the record or event in `verso-mobile`,
+   then the adapter, the interface and the fake (see below). A change inside the
+   rule needs none of that.
+6. Run `scripts/check-core-edges.sh` and the full checks in section 5.
+
+### Adding a phone setting
+
+The quickest guide is an existing switch. This finds every place that knows the
+bookmark corner setting: `rg -i 'bookmark[_-]?corner' crates/verso-mobile mobile`.
+
+1. **Rust** (`crates/verso-mobile/src/settings.rs`). Add the field to
+   `PhoneSettings`, which Kotlin sees, and `SettingsFile`, which is saved, and
+   copy it both ways between them. Give it a default in `Default`, which is also
+   what existing users get. Set it in `new_install` only if new users should
+   start differently. Add its key to `KNOWN_KEYS` and to the match in
+   `read_settings` that recovers a damaged file: the compiler doesn't notice when
+   these are missing.
+2. **Reset.** If *Reset reading settings* should cover it, add it to
+   `ReadingSettings`, its `of` and `restore`, and `apply_reading_defaults`.
+3. **Kotlin model.** Add it to `PhoneSettings` in `commonMain`, and to
+   `ReadingSettings` if a reset covers it. Then add it to the settings
+   conversions in `androidMain`, in both directions.
+4. **Fake.** If a reset covers it, add it to the fake's reset and Undo.
+   If new users start with something other than the Kotlin default, set it in the
+   fake's defaults too.
+5. **Screen.** Add an id to `SettingIds`, a row in `SettingsPages.kt` and, for a
+   switch, a case in `SettingsViewModel.onToggle`. Search finds the row by
+   itself.
+6. **Use.** Make the setting act: Kotlin code reads it from the view model's
+   settings, and the Rust reader reads it from `SettingsFile`. If shared core code needs it,
+   pass it on in `core_config`.
+7. **Text.** Add the name, any hint and the search words (`settings-words-…`) to
+   `crates/verso-mobile/locales/en.ftl`. A Rust test fails when Kotlin names a
+   message that isn't there.
+8. **Tests.** Extend the existing ones: `settings_tests.rs` for saving, defaults
+   and reset, and `SettingsPagesTest`, `SettingsSearchTest` (it lists every row)
+   and `SettingsViewModelTest` for the screen. Then run
+   `cargo test -p verso-mobile` and the Gradle command in section 2.
+
+A password or key never goes in the settings, because they are backed up. It
+goes through `crates/verso-mobile/src/credentials.rs`.
+
+### Working on the Kotlin bridge
+
+Each feature has an interface in `commonMain`'s `core/` (`Library`,
+`BookActions`, `Notes`, `Stats`, `Dictionaries`, `ProgressSync`,
+`OnlineLookups`), an `Android…` adapter in `androidMain` and a `Fake…` in
+`commonTest`. Conversions between Rust and Kotlin types are in a
+`…Mappings.kt` file, or in the adapter when there are few. View models see only
+the interface.
+
+- **Threads.** Adapters use Rust objects only on the bridge thread
+  (`BridgeDispatcher`). Never block it: slow work goes to a Rust worker that
+  answers through `drain`.
+- **Answers.** Decide what a call is before you write it. State that is always
+  readable is a `StateFlow`. A query where only the newest matters uses `Slots`.
+  A change that the user waits for uses `Operations` and returns its own outcome,
+  also when the Rust worker dies. The rules are in
+  [docs/architecture.md](docs/architecture.md#7-the-phone-app).
+- **Example.** `AndroidDictionaries.kt` uses `BridgeObject` and `Operations` and
+  handles `WorkerGone` in one short file. `AndroidDictionariesTest` drives it
+  with a stand-in Rust object.
+- **Bindings.** They are generated, never committed. Every Gradle Kotlin compile
+  regenerates them when `crates/verso-mobile` changed. To do only that, run
+  `mobile/gradlew -p mobile :shared:generateUniffiBindings`. The result is in
+  `mobile/shared/build/generated/uniffi`. Names that clash in Kotlin are renamed
+  in `crates/verso-mobile/uniffi.toml`.
+- **Fakes.** When an interface gains a call, make its fake record the call and
+  answer with success. To test a failure, add a property that replaces the answer,
+  as `FakeDictionaries.editFailure` does.
+
+---
+
+## 4. Code and documentation guidelines
 
 - **Never edit files inside `third_party/`.** Submodules stay unmodified; fix
   library bugs at build time on a copy, as `CRENGINE_FIXES` in
@@ -176,7 +302,7 @@ ssh kindle sh -s < scripts/collect-diagnostics.sh > kindle-diagnostics.txt
 
 ---
 
-## 4. Verification policy
+## 5. Verification policy
 
 Keep verification focused and fast:
 
@@ -194,12 +320,33 @@ Keep verification focused and fast:
   refresh/ghosting, Kindle integration (`powerd`, USB, launcher) and
   performance on paths with a latency or memory target. Measure only when
   touching a performance-sensitive path.
+- **What to run for each client:**
+
+  | You changed | Run |
+  | --- | --- |
+  | `crates/verso-core` | `cargo test`, which covers both apps' Rust, and `scripts/check-core-edges.sh`. Try the simulator if the e-reader app shows the change, and the Android app if the phone does. |
+  | `crates/verso` | `cargo test -p verso` and the simulator. Use a Kindle for the on-device checks above. |
+  | `crates/verso-mobile` | `cargo test -p verso-mobile` and the Gradle command in section 2, which compiles Kotlin against the new bindings. |
+  | `mobile/` | The Gradle command in section 2, and the app on an emulator or a phone for anything you can see. |
+  | Dependencies, native code or the Gradle setup | Also `scripts/android-dev.sh build`, and `cargo kindle-build` if the Kindle uses it. |
+
+  Tests in `mobile/androidApp/src/androidTest` need an emulator or a phone:
+  `mobile/gradlew -p mobile :androidApp:connectedDebugAndroidTest`. CI only
+  compiles them, so run the ones your change touches.
+
+- **What CI checks.** Every pull request that changes more than docs runs the
+  format check, `check-core-edges.sh`, Clippy, `cargo test`, the Gradle command in
+  section 2, the launcher tests and the release script guard. It builds the
+  Android APK only when the phone's Rust or native code, or a build file, changed. The Kindle and Kobo
+  builds run after a merge, so build for the Kindle yourself when you change its
+  code.
+
 - **Keep tooling compact:** extend existing shared scripts rather than adding
   large one-off scripts.
 
 ---
 
-## 5. Commit style
+## 6. Commit style
 
 - Keep each commit a self-contained logical unit (one completed feature phase,
   one bug fix or one standalone docs update). Keep unrelated changes out.
