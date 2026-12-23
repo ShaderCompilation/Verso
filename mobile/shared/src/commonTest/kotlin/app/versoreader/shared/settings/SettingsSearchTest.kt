@@ -222,7 +222,6 @@ class SettingsSearchTest {
             "settings-mode-dark" to "Dark",
             "settings-mode-black" to "Black",
             "settings-mode-system" to "Follow system",
-            "settings-appearance-note" to "These choices change the app. Choose paper and text colors in Reading.",
             "settings-language" to "Language",
             "settings-language-follow" to "Follow phone",
             "settings-language-unsupported" to "Verso isn’t available in { \$name }. Using English.",

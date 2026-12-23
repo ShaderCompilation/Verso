@@ -231,6 +231,7 @@ fun LibraryScreen(
                     if (searching) {
                         Column {
                             OutlinedTextField(
+                                shape = Layout.controlShape,
                                 value = shown.query,
                                 onValueChange = onQueryChange,
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = Space.s),
@@ -1043,7 +1044,7 @@ private fun GroupRow(
                 }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
@@ -1459,7 +1460,7 @@ internal fun BookRow(
                 }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 

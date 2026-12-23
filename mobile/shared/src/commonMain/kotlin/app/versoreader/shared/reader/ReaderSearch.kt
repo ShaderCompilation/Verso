@@ -275,5 +275,5 @@ private fun SearchResultRow(match: SearchMatch, current: Boolean, onClick: () ->
             overflow = TextOverflow.Ellipsis,
         )
     }
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }

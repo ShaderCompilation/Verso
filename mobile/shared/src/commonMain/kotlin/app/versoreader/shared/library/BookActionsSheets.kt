@@ -605,6 +605,7 @@ fun BookActionsSheets(
                 onDismiss = onDismiss,
             ) {
                 OutlinedTextField(
+                    shape = Layout.controlShape,
                     value = sheet.name,
                     onValueChange = onUpdateCollectionName,
                     modifier = Modifier.fillMaxWidth(),
@@ -628,6 +629,7 @@ fun BookActionsSheets(
                 onDismiss = onDismiss,
             ) {
                 OutlinedTextField(
+                    shape = Layout.controlShape,
                     value = sheet.name,
                     onValueChange = onUpdateCollectionName,
                     modifier = Modifier.fillMaxWidth(),
@@ -698,6 +700,7 @@ fun BookActionsSheets(
             ) {
                 val error = sheet.error
                 OutlinedTextField(
+                    shape = Layout.controlShape,
                     value = sheet.name,
                     onValueChange = onUpdateNewFolderName,
                     modifier = Modifier.fillMaxWidth(),
@@ -728,6 +731,7 @@ fun BookActionsSheets(
             ) {
                 val error = sheet.error
                 OutlinedTextField(
+                    shape = Layout.controlShape,
                     value = sheet.name,
                     onValueChange = onUpdateRenameFolderName,
                     modifier = Modifier.fillMaxWidth(),

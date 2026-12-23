@@ -44,6 +44,7 @@ import app.versoreader.shared.core.OnlineTranslation
 import app.versoreader.shared.core.TranslationFallback
 import app.versoreader.shared.core.TranslationProvider
 import app.versoreader.shared.core.TranslationResult
+import app.versoreader.shared.design.Layout as Sizes
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoControlLabel
 import app.versoreader.shared.design.readingFont
@@ -132,10 +133,10 @@ internal fun ReaderTranslationTab(
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 if (translation.text != translation.selected) {
-                    TextButton(onClick = actions.onRestore) { Text(tr("lookup-restore")) }
+                    TextButton(shape = Sizes.controlShape, onClick = actions.onRestore) { Text(tr("lookup-restore")) }
                 }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                    Button(onClick = send, enabled = translation.canTranslate) { Text(tr("translate-go")) }
+                    Button(shape = Sizes.controlShape, onClick = send, enabled = translation.canTranslate) { Text(tr("translate-go")) }
                 }
             }
         }
@@ -191,7 +192,7 @@ internal fun ReaderTranslationTab(
             }
         }
         item(key = "settings") {
-            TextButton(onClick = actions.onSettings, modifier = Modifier.padding(top = 8.dp)) {
+            TextButton(shape = Sizes.controlShape, onClick = actions.onSettings, modifier = Modifier.padding(top = 8.dp)) {
                 Text(tr("translate-settings"))
             }
         }
@@ -254,6 +255,7 @@ private fun LanguageButtons(translation: TranslationUi, onPick: (Picking) -> Uni
             Column(share) {
                 Text(label, style = MaterialTheme.typography.labelLarge)
                 FilledTonalButton(
+                    shape = Sizes.controlShape,
                     onClick = { onPick(which) },
                     enabled = loaded,
                     modifier = Modifier.fillMaxWidth(),

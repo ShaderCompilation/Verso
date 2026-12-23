@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.OnlineError
+import app.versoreader.shared.design.Layout as Sizes
 import app.versoreader.shared.i18n.tr
 
 /* What the two online tabs share. */
@@ -50,7 +51,7 @@ internal fun OnlineMessage(text: String) {
 internal fun OnlineProblem(text: String, onRetry: (() -> Unit)?) {
     Column {
         OnlineMessage(text)
-        if (onRetry != null) FilledTonalButton(onClick = onRetry) { Text(tr("online-retry")) }
+        if (onRetry != null) FilledTonalButton(shape = Sizes.controlShape, onClick = onRetry) { Text(tr("online-retry")) }
     }
 }
 
@@ -75,10 +76,10 @@ internal fun OnlineTooLong(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
             )
-            FilledTonalButton(onClick = onUseShortened) { Text(useLabel) }
+            FilledTonalButton(shape = Sizes.controlShape, onClick = onUseShortened) { Text(useLabel) }
         }
         if (onAdjustSelection != null) {
-            TextButton(onClick = onAdjustSelection) { Text(tr("online-adjust")) }
+            TextButton(shape = Sizes.controlShape, onClick = onAdjustSelection) { Text(tr("online-adjust")) }
         }
     }
 }

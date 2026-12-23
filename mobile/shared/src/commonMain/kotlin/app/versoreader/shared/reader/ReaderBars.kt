@@ -115,13 +115,20 @@ internal fun barAlpha(scheme: ColorScheme): Float {
     return if (readable) BAR_ALPHA else 1f
 }
 
+/** The line of a surface at the bottom: along its top and corners only, not down the sides of the screen. */
+@Composable
+internal fun bottomSurfaceBorder(): BorderStroke {
+    val line = MaterialTheme.colorScheme.outlineVariant
+    val corner = with(LocalDensity.current) { Layout.cardCorner.toPx() }
+    return BorderStroke(1.dp, Brush.verticalGradient(listOf(line, line.copy(alpha = 0f)), endY = corner))
+}
+
 /** The look the reader's bars share. A line marks the edge: a shadow would show through. */
 @Composable
 internal fun ReaderBarSurface(edge: ReaderBarEdge, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val alpha = remember(scheme) { barAlpha(scheme) }
     val line = scheme.outlineVariant
-    val corner = with(LocalDensity.current) { Layout.cardCorner.toPx() }
     Surface(
         modifier = modifier
             .blockPointerInput()
@@ -141,9 +148,7 @@ internal fun ReaderBarSurface(edge: ReaderBarEdge, modifier: Modifier = Modifier
         contentColor = scheme.onSurface,
         border = when (edge) {
             ReaderBarEdge.Top -> null
-            // Only along the top and its corners, not down the sides of the screen.
-            ReaderBarEdge.Bottom ->
-                BorderStroke(1.dp, Brush.verticalGradient(listOf(line, line.copy(alpha = 0f)), endY = corner))
+            ReaderBarEdge.Bottom -> bottomSurfaceBorder()
             ReaderBarEdge.None -> BorderStroke(1.dp, line)
         },
         content = content,

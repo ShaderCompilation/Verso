@@ -735,6 +735,7 @@ private fun BooksTab(state: StatsUiState, actions: StatsActions, listState: Lazy
         }
         item(key = "search") {
             OutlinedTextField(
+                shape = Layout.controlShape,
                 value = state.bookQuery,
                 onValueChange = actions.onBookQuery,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s),

@@ -44,6 +44,7 @@ import app.versoreader.shared.core.WikiArticle
 import app.versoreader.shared.core.WikiBlock
 import app.versoreader.shared.core.WikiHit
 import app.versoreader.shared.core.WikipediaResult
+import app.versoreader.shared.design.Layout as Sizes
 import app.versoreader.shared.design.readingFont
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
@@ -103,14 +104,14 @@ internal fun ReaderWikipediaTab(
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(tr("wikipedia-language"), style = MaterialTheme.typography.labelLarge)
-                FilledTonalButton(onClick = { choosing = true }, enabled = name != null) {
+                FilledTonalButton(shape = Sizes.controlShape, onClick = { choosing = true }, enabled = name != null) {
                     Text(name ?: "…")
                 }
             }
         }
         if (wikipedia.visits.size > 1) {
             item(key = "previous") {
-                TextButton(onClick = actions.onBack) { Text(tr("wikipedia-previous")) }
+                TextButton(shape = Sizes.controlShape, onClick = actions.onBack) { Text(tr("wikipedia-previous")) }
             }
         }
         val result = visit.result
@@ -203,10 +204,10 @@ private fun LazyListScope.articleItems(
             }
             if (article.disambiguation) WikipediaNote(tr("wikipedia-disambiguation"))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { onOpenInBrowser(article.url) }) { Text(tr("wikipedia-open")) }
+                TextButton(shape = Sizes.controlShape, onClick = { onOpenInBrowser(article.url) }) { Text(tr("wikipedia-open")) }
                 // They follow the text, which can be long.
                 if (others > 0) {
-                    TextButton(onClick = onShowOthers) {
+                    TextButton(shape = Sizes.controlShape, onClick = onShowOthers) {
                         Text(tr("wikipedia-others-count", others.toLong()))
                     }
                 }
@@ -274,7 +275,7 @@ private fun LazyListScope.hitItems(title: String, hits: List<WikiHit>, onArticle
 private fun LazyListScope.suggestionItem(suggestion: String?, onSearch: (String) -> Unit) {
     if (suggestion == null) return
     item {
-        TextButton(onClick = { onSearch(suggestion) }) {
+        TextButton(shape = Sizes.controlShape, onClick = { onSearch(suggestion) }) {
             Text(tr("wikipedia-suggestion", mapOf("query" to isolateBidi(suggestion))))
         }
     }
@@ -335,6 +336,6 @@ private fun WikipediaLanguageDialog(wikipedia: WikipediaUi, onChoose: (String) -
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("common-cancel")) } },
+        confirmButton = { TextButton(shape = Sizes.controlShape, onClick = onDismiss) { Text(tr("common-cancel")) } },
     )
 }

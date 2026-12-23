@@ -494,6 +494,7 @@ private fun NotesSearchField(
         keyboard?.show()
     }
     OutlinedTextField(
+        shape = Layout.controlShape,
         value = query,
         onValueChange = onQuery,
         modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = Space.xs)
@@ -1219,6 +1220,7 @@ private fun NotesNoteEditorSheet(
         ) {
             Text(tr("reader-note-title"), style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(
+                shape = Layout.controlShape,
                 value = text,
                 onValueChange = { text = capNote(it) },
                 modifier = Modifier.fillMaxWidth(),

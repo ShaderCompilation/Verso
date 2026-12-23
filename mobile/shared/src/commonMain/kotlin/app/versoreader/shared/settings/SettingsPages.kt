@@ -458,7 +458,6 @@ internal object SettingIds {
     const val LayoutSectionMargins = "layout-section-margins"
     const val TextNote = "text-note"
     const val LayoutNote = "layout-note"
-    const val AppearanceNote = "appearance-note"
     const val LanguageNote = "language-note"
     const val DiscoveryAddFolder = "discovery-add-folder"
     const val DiscoveryRescan = "discovery-rescan"
@@ -1875,7 +1874,6 @@ private fun appearanceRows(settings: PhoneSettings, language: AppLanguageState):
             selected = settings.appPalette.settingValue(),
             words = "settings-words-app-theme",
         ),
-        SettingNote(SettingIds.AppearanceNote, key("settings-appearance-note")),
         SettingPageRow(
             id = SettingsPage.Language.id,
             name = key("settings-language"),

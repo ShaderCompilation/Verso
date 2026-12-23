@@ -30,7 +30,6 @@ settings-mode-light = Claro
 settings-mode-dark = Oscuro
 settings-mode-black = Negro
 settings-mode-system = Según el sistema
-settings-appearance-note = Estas opciones cambian la aplicación. Los colores del papel y del texto se eligen en Lectura.
 settings-language-follow = Según el teléfono
 settings-language-unsupported = Verso no está disponible en { $name }. Se usa el inglés.
 settings-language-note = Cambia los menús y mensajes de Verso. Los libros, diccionarios y traducciones conservan sus idiomas.

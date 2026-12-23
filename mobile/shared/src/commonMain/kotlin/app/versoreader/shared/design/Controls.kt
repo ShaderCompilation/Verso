@@ -756,7 +756,7 @@ private fun PaperPreviewCard(
                 .height(50.dp)
                 .clip(Layout.controlShape)
                 .background(colors.background)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), Layout.controlShape)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, Layout.controlShape)
                 .padding(horizontal = 7.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {

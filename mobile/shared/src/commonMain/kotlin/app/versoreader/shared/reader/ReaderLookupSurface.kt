@@ -186,6 +186,8 @@ internal fun LookupSurface(
                 ),
             shape = RoundedCornerShape(topStart = Sizes.cardCorner, topEnd = Sizes.cardCorner),
             color = MaterialTheme.colorScheme.surface,
+            // Parts the card from the Dark page, which is Modern dark's own surface color.
+            border = bottomSurfaceBorder(),
             shadowElevation = 12.dp,
         ) {
             Layout(

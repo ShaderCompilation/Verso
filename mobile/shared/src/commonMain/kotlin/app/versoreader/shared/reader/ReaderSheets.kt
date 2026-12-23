@@ -597,7 +597,7 @@ private fun ContentsTabContent(
                     Column(modifier = moving()) {
                         if (entry.parent == null) {
                             HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                color = MaterialTheme.colorScheme.outlineVariant,
                             )
                         }
                         ContentsEntryRow(

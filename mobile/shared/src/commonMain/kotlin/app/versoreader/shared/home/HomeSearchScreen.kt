@@ -77,6 +77,7 @@ fun HomeSearchScreen(
                     )
                 }
                 OutlinedTextField(
+                    shape = Layout.controlShape,
                     value = search.query,
                     onValueChange = onQueryChange,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = Space.s),

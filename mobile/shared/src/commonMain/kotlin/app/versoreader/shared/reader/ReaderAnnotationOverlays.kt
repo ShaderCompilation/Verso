@@ -475,6 +475,7 @@ internal fun ReaderNoteEditorDialog(
     val short = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 480.dp
     val field: @Composable (Modifier) -> Unit = { modifier ->
         OutlinedTextField(
+            shape = Sizes.controlShape,
             value = editor.text,
             onValueChange = onTextChange,
             modifier = modifier,
