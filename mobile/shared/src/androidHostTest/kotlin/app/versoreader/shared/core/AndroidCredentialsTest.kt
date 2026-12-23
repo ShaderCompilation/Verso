@@ -30,7 +30,8 @@ class AndroidCredentialsTest {
     private val dispatcher = BridgeDispatcher {}
     private val opened = mutableListOf<Worker>()
     private var loads = 0
-    private val credentials = AndroidCredentials(dispatcher, { Worker().also { opened += it } }) { loads++ }
+    private var now = 0L
+    private val credentials = AndroidCredentials(dispatcher, { Worker().also { opened += it } }, { now }) { loads++ }
 
     @AfterTest
     fun stop() = dispatcher.shutdown()
@@ -54,9 +55,24 @@ class AndroidCredentialsTest {
             drain(Event.WorkerGone)
             assertEquals(SavedDeepLKey(DeepLTier.Unknown), credentials.deepLKey.value)
             assertEquals(2 to 0, opened.size to loads)
+
+            // A second loss right after it waits for the rest to end; closing ends the wait.
+            drain(Event.WorkerGone)
+            drain()
+            assertEquals(2, opened.size)
+            now += BridgeObject.REST_NANOS
+            drain()
+            assertEquals(3, opened.size)
+            drain(Event.WorkerGone)
+            dispatcher.call { credentials.close() }
+            now += BridgeObject.REST_NANOS
+            drain()
+            assertEquals(3, opened.size)
+
+            dispatcher.call { credentials.start() }
             drain(Event.Loaded(null))
             assertEquals(SavedDeepLKey(null), credentials.deepLKey.value)
-            assertEquals(2 to 1, opened.size to loads)
+            assertEquals(4 to 1, opened.size to loads)
         }
     }
 

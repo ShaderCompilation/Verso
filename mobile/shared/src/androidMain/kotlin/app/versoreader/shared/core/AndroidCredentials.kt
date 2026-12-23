@@ -20,12 +20,16 @@ import uniffi.verso_mobile.MobileException
 internal class AndroidCredentials(
     private val dispatcher: BridgeDispatcher,
     open: () -> RustCredentials?,
+    nanos: () -> Long = System::nanoTime,
     private val onLoaded: () -> Unit,
 ) : Credentials {
-    private val handle: BridgeObject<RustCredentials> = BridgeObject("credentials", open) { onLost() }
+    private val handle: BridgeObject<RustCredentials> = BridgeObject("credentials", open, nanos) { onLost() }
 
     /** Whether the saved logins were read, which sync waits for. */
     private var loaded = false
+
+    /** They were lost before they were read, and nothing has opened them since. */
+    private var reopen = false
     private val savedDeepLKey = MutableStateFlow<SavedDeepLKey?>(null)
     override val deepLKey: StateFlow<SavedDeepLKey?> = savedDeepLKey.asStateFlow()
 
@@ -68,7 +72,7 @@ internal class AndroidCredentials(
     /** Makes the object, which reads the saved logins; on the dispatcher, as all below. */
     fun start() {
         try {
-            handle.use {}
+            if (handle.use {} != null) reopen = false
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "open_credentials failed: $e")
             unreadable()
@@ -76,7 +80,12 @@ internal class AndroidCredentials(
     }
 
     /** Hands out the answers that are ready. */
-    fun drain() = handle.drain({ it.drain() }) { event ->
+    fun drain() {
+        if (reopen) start()
+        handle.drain({ it.drain() }, ::deliver)
+    }
+
+    private fun deliver(event: RustCredentialsEvent) {
         when (event) {
             is RustCredentialsEvent.Loaded -> {
                 loaded = true
@@ -96,8 +105,12 @@ internal class AndroidCredentials(
     private fun onLost() {
         unreadable()
         settle()
-        // Only a DeepL change would open them again, and sync can't start without them.
-        if (!loaded) start()
+        // Only a DeepL change would open them again, and sync can't start without them. While the
+        // object rests, a later drain does it.
+        if (!loaded) {
+            reopen = true
+            start()
+        }
     }
 
     /** There may be a key: says so, unless its plan is known. */
@@ -112,7 +125,10 @@ internal class AndroidCredentials(
     }
 
     /** Lets go of the object at the app's end, after [settle]. */
-    fun close() = handle.close()
+    fun close() {
+        reopen = false
+        handle.close()
+    }
 }
 
 private fun RustDeepLTier.toModel() = when (this) {
