@@ -250,7 +250,7 @@ data class PhoneSettings(
     /** Library group previews: a mosaic of covers or a stack. */
     val collectionPreviews: CollectionPreviews = CollectionPreviews.Mosaics,
     /** Stretch covers to fill their frame, without margins. */
-    val stretchCovers: Boolean = false,
+    val stretchCovers: Boolean = true,
     /** Show series numbers from metadata on Library covers and lists. */
     val seriesBadges: Boolean = true,
     /** Show non-EPUB formats on Library covers and lists. */

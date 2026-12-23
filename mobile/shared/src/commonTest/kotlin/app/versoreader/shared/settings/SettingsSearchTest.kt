@@ -352,7 +352,7 @@ class SettingsSearchTest {
                 "fixed-defaults|fixed-trim",
                 "fixed-defaults|fixed-contrast", "fixed-defaults|fixed-invert", "fixed-defaults|fixed-reset",
                 "reading|reset-reading",
-                "appearance|", "language|", "language|app-language", "appearance|theme", "appearance|mode",
+                "appearance|", "appearance|mode", "appearance|theme", "language|", "language|app-language",
                 "home-library|", "home-library|show-reading-stats", "home-library|daily-goal",
                 "home-library|collection-previews", "home-library|stretch-covers",
                 "home-library|series-badges", "home-library|format-badges", "storage|",

@@ -323,6 +323,7 @@ fn library_preview_and_badge_settings_round_trip() {
     let saved = SavedSettings::load(paths.clone());
     let default = saved.get();
     assert_eq!(default.collection_previews, CollectionPreviews::Mosaics);
+    assert!(default.stretch_covers, "a new install fills the cover frame");
     assert!(default.series_badges && default.format_badges);
     assert!(default.bookmark_corner && default.page_animation);
     assert!(!default.large_definitions);
@@ -330,7 +331,7 @@ fn library_preview_and_badge_settings_round_trip() {
     saved
         .update(|file| {
             file.collection_previews = CollectionPreviews::Stacks;
-            file.stretch_covers = true;
+            file.stretch_covers = false;
             file.series_badges = false;
             file.format_badges = false;
             file.bookmark_corner = false;
@@ -340,13 +341,13 @@ fn library_preview_and_badge_settings_round_trip() {
         .unwrap();
     let updated = saved.get();
     assert_eq!(updated.collection_previews, CollectionPreviews::Stacks);
-    assert!(updated.stretch_covers && saved.config().get().stretch_covers, "the core's workers see it too");
+    assert!(!updated.stretch_covers && !saved.config().get().stretch_covers, "the core's workers see it too");
     assert!(!updated.series_badges && !updated.format_badges);
     assert!(!updated.bookmark_corner && !updated.page_animation);
     let raw: serde_json::Value =
         serde_json::from_slice(&std::fs::read(paths.data.join("settings.json")).unwrap()).unwrap();
     assert_eq!(raw["collection_previews"], "stacks");
-    assert_eq!(raw["stretch_covers"], true);
+    assert_eq!(raw["stretch_covers"], false);
     assert_eq!(raw["series_badges"], false);
     assert_eq!(raw["format_badges"], false);
     assert_eq!(raw["bookmark_corner"], false);

@@ -43,6 +43,7 @@ class SettingsPagesTest {
         assertEquals(Theme.entries.map { it.settingValue() }, paperDark.options.map { it.value })
 
         val appearance = settingsPage(SettingsPage.Appearance, settings)
+        assertEquals(listOf(SettingIds.AppMode, SettingsPage.ReadingTheme.id), appearance.rows.take(2).map { it.id })
         val palette = appearance.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.AppTheme }
         assertEquals(AppearancePalette.entries.map { it.settingValue() }, palette.options.map { it.value })
         assertEquals(AppearancePalette.entries, palette.options.map { it.themeSample })

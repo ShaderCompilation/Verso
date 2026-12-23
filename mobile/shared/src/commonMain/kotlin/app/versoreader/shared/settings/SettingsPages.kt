@@ -1406,7 +1406,7 @@ private fun homeAndLibraryRows(
     SettingSwitch(
         id = SettingIds.StretchCovers,
         name = key("covers-stretch"),
-        checked = settings?.stretchCovers ?: false,
+        checked = settings?.stretchCovers ?: true,
         hint = key("covers-stretch-hint"),
         words = "settings-words-stretch-covers",
         icon = SettingIcon.Library,
@@ -1851,24 +1851,6 @@ private fun appearanceRows(settings: PhoneSettings, language: AppLanguageState):
         SettingText.Raw(languageName)
     }
     return listOf(
-        SettingPageRow(
-            id = SettingsPage.Language.id,
-            name = key("settings-language"),
-            value = languageValue,
-            icon = SettingIcon.Languages,
-            words = "settings-words-language",
-            target = SettingsTarget.Page(SettingsPage.Language),
-        ),
-        SettingChoice(
-            id = SettingIds.AppTheme,
-            name = key("settings-theme"),
-            look = ChoiceLook.ThemeCards,
-            options = AppearancePalette.entries.map {
-                SettingChoiceOption(it.settingValue(), key(it.nameKey()), themeSample = it)
-            },
-            selected = settings.appPalette.settingValue(),
-            words = "settings-words-app-theme",
-        ),
         SettingChoice(
             id = SettingIds.AppMode,
             name = key("settings-mode"),
@@ -1882,8 +1864,26 @@ private fun appearanceRows(settings: PhoneSettings, language: AppLanguageState):
             selected = settings.appMode.settingValue(),
             words = "settings-words-mode",
         ),
-        SettingNote(SettingIds.AppearanceNote, key("settings-appearance-note")),
         readingThemeLink(settings, shortcut = true),
+        SettingChoice(
+            id = SettingIds.AppTheme,
+            name = key("settings-theme"),
+            look = ChoiceLook.ThemeCards,
+            options = AppearancePalette.entries.map {
+                SettingChoiceOption(it.settingValue(), key(it.nameKey()), themeSample = it)
+            },
+            selected = settings.appPalette.settingValue(),
+            words = "settings-words-app-theme",
+        ),
+        SettingNote(SettingIds.AppearanceNote, key("settings-appearance-note")),
+        SettingPageRow(
+            id = SettingsPage.Language.id,
+            name = key("settings-language"),
+            value = languageValue,
+            icon = SettingIcon.Languages,
+            words = "settings-words-language",
+            target = SettingsTarget.Page(SettingsPage.Language),
+        ),
     )
 }
 

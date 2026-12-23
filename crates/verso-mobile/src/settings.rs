@@ -1017,6 +1017,7 @@ impl SettingsFile {
         settings.page_numbers = PageNumberSource::Book;
         settings.hide_notes = true;
         settings.volume_buttons = true;
+        settings.stretch_covers = true;
         settings
     }
 }

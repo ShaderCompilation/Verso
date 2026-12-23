@@ -916,8 +916,9 @@ pub(super) fn theme_colors(theme: Theme) -> Option<ThemeColors> {
             override_book: false,
         }),
         Theme::Dark => Some(ThemeColors {
-            text: color([0xD6, 0xD3, 0xCE]),
-            background: color([0x1C, 0x1B, 0x1A]),
+            text: color([0xD1, 0xD5, 0xDE]),
+            // The app's own dark background in its Modern theme.
+            background: color([0x14, 0x19, 0x26]),
             link: Some(color([0x8A, 0xB4, 0xF8])),
             override_book: true,
         }),

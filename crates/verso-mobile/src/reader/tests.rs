@@ -1053,7 +1053,7 @@ fn reader_follows_app_dark_mode_without_saving_settings_and_skips_pdfs() {
     assert!(session.set_app_dark(true).unwrap());
     let (dark_layout, _) = laid_out(&session);
     assert_eq!(dark_layout.generation, light_open.generation + 1);
-    assert_eq!(dark_layout.background_color, 0xFF1C_1B1A);
+    assert_eq!(dark_layout.background_color, 0xFF14_1926);
     session.close_book().unwrap();
     closed(&session);
 

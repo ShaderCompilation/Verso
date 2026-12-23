@@ -569,7 +569,7 @@ data class PaperPreviewColors(val background: Color, val text: Color, val link: 
 fun paperPreviewColors(theme: Theme): PaperPreviewColors = when (theme) {
     Theme.Light -> PaperPreviewColors(background = Color(0xFFFFFFFF), text = Color(0xFF000000))
     Theme.Sepia -> PaperPreviewColors(background = Color(0xFFF6ECD9), text = Color(0xFF4A3828))
-    Theme.Dark -> PaperPreviewColors(background = Color(0xFF1C1B1A), text = Color(0xFFD6D3CE), link = Color(0xFF8AB4F8))
+    Theme.Dark -> PaperPreviewColors(background = Color(0xFF141926), text = Color(0xFFD1D5DE), link = Color(0xFF8AB4F8))
     Theme.Black -> PaperPreviewColors(background = Color(0xFF000000), text = Color(0xFFC4C4C4), link = Color(0xFF7CA6E8))
     Theme.NordLight -> PaperPreviewColors(background = Color(0xFFECEFF4), text = Color(0xFF2E3440), link = Color(0xFF4D6686))
     Theme.Nord -> PaperPreviewColors(background = Color(0xFF2E3440), text = Color(0xFFD8DEE9), link = Color(0xFF88C0D0))
