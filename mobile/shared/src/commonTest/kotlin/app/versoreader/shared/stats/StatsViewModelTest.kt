@@ -336,6 +336,30 @@ class StatsViewModelTest {
     }
 
     @Test
+    fun aResetFinishingAfterCloseInvalidatesTheNextVisitsCachedFigures() = runTest(dispatcher) {
+        for (result in StatsReset.entries) {
+            val core = FakeVersoCore()
+            val viewModel = StatsViewModel(core)
+            viewModel.open()
+            advanceUntilIdle()
+            core.stats.overviews.answer(overview(StatsSpan.Week))
+            core.stats.lists.answer(listOf(book("a")))
+            advanceUntilIdle()
+            viewModel.confirmReset()
+            advanceUntilIdle()
+            viewModel.close()
+            core.stats.answerReset(result)
+            advanceUntilIdle()
+            assertEquals(1, core.stats.bookRequests, "no reload while closed")
+            viewModel.open()
+            advanceUntilIdle()
+            assertNull(viewModel.state.value.overview, "cached week after $result")
+            assertNull(viewModel.state.value.books, "cached books after $result")
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
     fun theCalendarWaitsForTodayThenStepsByMonthStoppingAtTheEdges() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = StatsViewModel(core)

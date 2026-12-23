@@ -129,7 +129,7 @@ data class StatsDrillLevel(
     val anchor: String,
     val scrollIndex: Int,
     val scrollOffset: Int,
-    val overview: StatsOverview,
+    val overview: StatsOverview?,
 )
 
 /** Where to put the overview list back after Back, with a token so each spot applies once. */
@@ -293,7 +293,25 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
         }
         val initial = core.stats.changes.value
         viewModelScope.launch {
-            core.stats.changes.collect { if (it != initial) returned() }
+            var seen = initial
+            core.stats.changes.collect { change ->
+                if (change == seen) return@collect
+                if (change.resets != seen.resets) {
+                    // Even a partial reset invalidates figures kept for reopening or Back.
+                    overviewJob?.cancel()
+                    booksJob?.cancel()
+                    _state.update { state ->
+                        state.copy(
+                            overview = null,
+                            books = null,
+                            years = null,
+                            drill = state.drill.map { it.copy(overview = null) },
+                        )
+                    }
+                }
+                seen = change
+                returned()
+            }
         }
     }
 

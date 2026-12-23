@@ -35,7 +35,7 @@ class FakeStats : Stats {
     val details = Replies<StatsBookResult>()
     val reads = Replies<StatsRead>()
     val homes = Replies<StatsHome>()
-    private val lists = Replies<List<StatsBook>>()
+    val lists = Replies<List<StatsBook>>()
     private val resets = Replies<StatsReset>()
 
     class Replies<T> {
