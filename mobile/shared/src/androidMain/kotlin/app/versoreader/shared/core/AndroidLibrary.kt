@@ -443,15 +443,6 @@ internal class AndroidLibrary(
         }
     }
 
-    override suspend fun moveToCollection(fromId: String, toId: String, bookIds: List<String>): Long? = dispatcher.call {
-        try {
-            library?.moveToCollection(fromId, toId, bookIds)?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "move_to_collection failed: $e")
-            null
-        }
-    }
-
     override suspend fun undoCollectionAction(actionRequestId: Long): Long? = dispatcher.call {
         try {
             library?.undoCollectionAction(actionRequestId.coerceAtLeast(0L).toULong())?.toLong()

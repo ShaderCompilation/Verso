@@ -240,26 +240,9 @@ fn collection_edits_are_single_changes_undo_latest_and_survive_restart_without_m
         assert_eq!(undone.collections[0].available_count, 1);
         assert_eq!(app.store.collections().unwrap()[0].books, vec![a.clone()]);
 
-        // Move a from One to Three, then undo it.
         let r3 = library.create_collection("Three".into(), vec![]).unwrap();
         let third = collection_edit_ok(&library, r3);
         let three = third.id.clone();
-        let r_move = library.move_to_collection(one.clone(), three.clone(), vec![a.clone()]).unwrap();
-        let moved = collection_edit_ok(&library, r_move);
-        assert_eq!(
-            (moved.action, moved.id.as_str(), moved.other_id.as_deref()),
-            (CollectionAction::MoveBooks, one.as_str(), Some(three.as_str()))
-        );
-        assert_eq!(moved.books, vec![a.clone()]);
-        let counts: Vec<_> = moved.collections.iter().map(|c| (c.id.clone(), c.available_count)).collect();
-        assert_eq!(counts, vec![(one.clone(), 0), (three.clone(), 1)]);
-        let undo_move = library.undo_collection_action(r_move).unwrap();
-        let (undone_move, error) = collection_undo(&library, undo_move);
-        assert!(error.is_none());
-        let undone_move = undone_move.unwrap();
-        assert_eq!(undone_move.books, vec![a.clone()]);
-        assert_eq!(app.store.collections().unwrap()[0].books, vec![a.clone()]);
-        assert!(app.store.collections().unwrap()[2].books.is_empty());
 
         // Delete Three and undo it; it returns in saved order.
         let delete_request = library.delete_collection(three.clone()).unwrap();

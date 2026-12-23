@@ -1331,7 +1331,6 @@ internal fun collectionActionMessageId(action: CollectionAction): String = when 
     CollectionAction.Delete -> "action-collection-deleted"
     CollectionAction.AddBooks -> "action-collection-added"
     CollectionAction.RemoveBooks -> "action-collection-removed"
-    CollectionAction.MoveBooks -> "action-collection-added"
     CollectionAction.Undo -> "action-collection-undone"
 }
 

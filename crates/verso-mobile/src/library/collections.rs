@@ -96,21 +96,6 @@ impl Library {
         })
     }
 
-    /// Moves `books` from `from` to `to` in one durable edit.
-    pub fn move_to_collection(&self, from: String, to: String, books: Vec<String>) -> Result<u64, MobileError> {
-        self.guarded("Library::move_to_collection", || {
-            let since = self.store.book_saves();
-            self.validate_book_ids(&books)?;
-            let request_id = self.next_request();
-            self.jobs.send(LibraryJob::CollectionEdit {
-                request_id,
-                op: CollectionOp::MoveBooks { from, to, books },
-                since,
-            })?;
-            Ok(request_id)
-        })
-    }
-
     /// Undoes `action_request_id`'s collection edit if it is still the latest;
     /// an older notice does nothing.
     pub fn undo_collection_action(&self, action_request_id: u64) -> Result<u64, MobileError> {
@@ -130,7 +115,6 @@ pub(super) enum CollectionOp {
     Delete { id: String },
     AddBooks { id: String, books: Vec<String> },
     RemoveBooks { id: String, books: Vec<String> },
-    MoveBooks { from: String, to: String, books: Vec<String> },
 }
 impl CollectionOp {
     pub(super) fn action(&self) -> CollectionAction {
@@ -140,7 +124,6 @@ impl CollectionOp {
             Self::Delete { .. } => CollectionAction::Delete,
             Self::AddBooks { .. } => CollectionAction::AddBooks,
             Self::RemoveBooks { .. } => CollectionAction::RemoveBooks,
-            Self::MoveBooks { .. } => CollectionAction::MoveBooks,
         }
     }
 }
@@ -164,7 +147,6 @@ pub(super) fn run_collection_op(
         CollectionOp::Delete { id } => store.delete_collection(id),
         CollectionOp::AddBooks { id, books } => store.add_to_collection_since(id, books, since),
         CollectionOp::RemoveBooks { id, books } => store.remove_from_collection(id, books),
-        CollectionOp::MoveBooks { from, to, books } => store.move_to_collection_since(from, to, books, since),
     }
 }
 
@@ -230,5 +212,5 @@ pub(super) fn collection_change(
         .iter()
         .filter_map(|id| by_id.get(id.as_str()).map(|collection| collection_summary(collection, &books)))
         .collect();
-    CollectionChange { action, id: core.id, other_id: core.other, name: core.name, books: core.books, collections }
+    CollectionChange { action, id: core.id, name: core.name, books: core.books, collections }
 }

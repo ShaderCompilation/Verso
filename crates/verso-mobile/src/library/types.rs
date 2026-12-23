@@ -404,7 +404,6 @@ pub enum CollectionAction {
     Delete,
     AddBooks,
     RemoveBooks,
-    MoveBooks,
     Undo,
 }
 
@@ -446,10 +445,8 @@ pub struct CollectionSummary {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct CollectionChange {
     pub action: CollectionAction,
-    /// The created, changed or deleted collection; for a move, the source.
+    /// The created, changed or deleted collection.
     pub id: String,
-    /// The destination collection of a move.
-    pub other_id: Option<String>,
     /// The resulting name of a create or rename.
     pub name: Option<String>,
     /// Book ids whose membership actually changed.

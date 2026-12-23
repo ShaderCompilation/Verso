@@ -338,7 +338,6 @@ class BookActionsViewModelTest {
                 change = CollectionChange(
                     action = CollectionAction.Delete,
                     id = "c1",
-                    otherId = null,
                     name = "Best",
                     books = listOf("b1"),
                     collections = emptyList(),

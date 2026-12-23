@@ -180,7 +180,6 @@ private fun RustCollectionAction.toModel(): CollectionAction = when (this) {
     RustCollectionAction.DELETE -> CollectionAction.Delete
     RustCollectionAction.ADD_BOOKS -> CollectionAction.AddBooks
     RustCollectionAction.REMOVE_BOOKS -> CollectionAction.RemoveBooks
-    RustCollectionAction.MOVE_BOOKS -> CollectionAction.MoveBooks
     RustCollectionAction.UNDO -> CollectionAction.Undo
 }
 
@@ -203,7 +202,6 @@ private fun RustCollectionSummary.toModel() = CollectionSummary(
 private fun RustCollectionChange.toModel() = CollectionChange(
     action = action.toModel(),
     id = id,
-    otherId = otherId,
     name = name,
     books = books,
     collections = collections.map { it.toModel() },

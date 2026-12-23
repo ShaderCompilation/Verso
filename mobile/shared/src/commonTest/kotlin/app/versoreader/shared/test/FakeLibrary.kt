@@ -50,7 +50,6 @@ class FakeLibrary : Library {
     val collectionDeletes = mutableListOf<String>()
     val collectionAdds = mutableListOf<Pair<String, List<String>>>()
     val collectionRemoves = mutableListOf<Pair<String, List<String>>>()
-    val collectionMoves = mutableListOf<Triple<String, String, List<String>>>()
     val collectionUndoRequests = mutableListOf<Long>()
     var lastDeleteRequest: Long? = null
     var lastCollectionRequest: Long? = null
@@ -149,11 +148,6 @@ class FakeLibrary : Library {
 
     override suspend fun removeFromCollection(id: String, bookIds: List<String>): Long? {
         collectionRemoves += id to bookIds
-        return (++nextRequest).also { lastCollectionRequest = it }
-    }
-
-    override suspend fun moveToCollection(fromId: String, toId: String, bookIds: List<String>): Long? {
-        collectionMoves += Triple(fromId, toId, bookIds)
         return (++nextRequest).also { lastCollectionRequest = it }
     }
 

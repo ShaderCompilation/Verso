@@ -882,7 +882,6 @@ class LibraryViewModelTest {
                 change = CollectionChange(
                     action = CollectionAction.Rename,
                     id = "c1",
-                    otherId = null,
                     name = "Best Books",
                     books = emptyList(),
                     collections = listOf(CollectionSummary("c1", "Best Books", 2, emptyList())),
@@ -900,7 +899,6 @@ class LibraryViewModelTest {
                 change = CollectionChange(
                     action = CollectionAction.Undo,
                     id = "c1",
-                    otherId = null,
                     name = "Favorites",
                     books = emptyList(),
                     collections = listOf(CollectionSummary("c1", "Favorites", 2, emptyList())),

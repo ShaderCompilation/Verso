@@ -180,7 +180,7 @@ data class HomeSnapshot(
 )
 
 /** One edit of a user collection, for the event that reports it. */
-enum class CollectionAction { Create, Rename, Delete, AddBooks, RemoveBooks, MoveBooks, Undo }
+enum class CollectionAction { Create, Rename, Delete, AddBooks, RemoveBooks, Undo }
 
 /** Why a collection edit or query didn't happen. */
 sealed interface CollectionError {
@@ -210,10 +210,8 @@ data class CollectionSummary(
 /** What one collection edit or its Undo changed. */
 data class CollectionChange(
     val action: CollectionAction,
-    /** The created, changed or deleted collection; for a move, the source. */
+    /** The created, changed or deleted collection. */
     val id: String,
-    /** The destination collection of a move. */
-    val otherId: String?,
     /** The resulting name of a create or rename. */
     val name: String?,
     /** Book ids whose membership actually changed. */
@@ -390,9 +388,6 @@ interface Library {
 
     /** Removes [bookIds] from the collection [id]; returns the request id. */
     suspend fun removeFromCollection(id: String, bookIds: List<String>): Long?
-
-    /** Moves [bookIds] from collection [fromId] to [toId]; returns the request id. */
-    suspend fun moveToCollection(fromId: String, toId: String, bookIds: List<String>): Long?
 
     /** Undoes the collection edit request if still latest; returns the request id. */
     suspend fun undoCollectionAction(actionRequestId: Long): Long?
