@@ -9,15 +9,16 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 
-/** Lora from the engine assets, the reader's default book typeface. */
+/** Literata from the engine assets. No Bold is bundled, so bold draws SemiBold. */
 @Composable
 internal actual fun readingFont(): FontFamily {
     val assets = LocalContext.current.assets
     return remember(assets) {
         FontFamily(
-            Font("engine/fonts/Lora-Regular.ttf", assets),
-            Font("engine/fonts/Lora-Bold.ttf", assets, weight = FontWeight.Bold),
-            Font("engine/fonts/Lora-Italic.ttf", assets, style = FontStyle.Italic),
+            Font("engine/fonts/Literata-Regular.ttf", assets),
+            Font("engine/fonts/Literata-SemiBold.ttf", assets, weight = FontWeight.SemiBold),
+            Font("engine/fonts/Literata-Italic.ttf", assets, style = FontStyle.Italic),
+            Font("engine/fonts/Literata-SemiBoldItalic.ttf", assets, FontWeight.SemiBold, FontStyle.Italic),
         )
     }
 }

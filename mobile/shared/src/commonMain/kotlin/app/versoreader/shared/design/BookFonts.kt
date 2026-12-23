@@ -25,7 +25,7 @@ internal fun rememberBookFontFamily(font: BookFont?): FontFamily? {
 }
 
 /**
- * The reading serif (Lora), the reader's own book text: used where the
+ * The reading serif (Literata), a new install's book typeface: used where the
  * interface quotes a book outside the page, like a saved passage.
  */
 @Composable

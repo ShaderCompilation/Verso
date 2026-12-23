@@ -241,14 +241,14 @@ internal data class SeedBookSpec(
 private val seededSettings = """
     {
       "first_launch_done": true,
-      "typography": {"font": "Lora", "book_margins": false},
+      "typography": {"font": "Literata", "book_margins": false},
       "page_layout": {
         "top": {"on": false, "slots": [null, null, null]},
         "bottom": {"on": true, "slots": ["chapter_title", null, "time_left_chapter"]},
         "progress": "bottom",
         "chapter_marks": false,
         "two_pages": false,
-        "margins": {"sides": 5, "top": 3, "bottom": 7},
+        "margins": {"sides": 3, "top": 3, "bottom": 7},
         "standalone_line": true
       },
       "page_numbers": "book",

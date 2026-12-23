@@ -87,9 +87,10 @@ impl Shelf {
             LibraryEvent::Snapshot { snapshot } => snapshot.books.len() == count && !snapshot.partial,
             _ => false,
         });
-        // Reader session tests keep a fixed classic layout so fixture
+        // Reader session tests keep a fixed classic layout and font so fixture
         // pagination and labels don't move with phone defaults.
         let mut settings = app.settings().unwrap();
+        settings.typography.font = crate::settings::DEFAULT_BOOK_FONT.into();
         settings.page_layout = crate::settings::PageLayoutSettings {
             top: crate::settings::BarSettings {
                 on: false,

@@ -165,7 +165,7 @@ private fun defaultPhoneSettings() = PhoneSettings(
         progress = ProgressLineMode.Bottom,
         chapterMarks = false,
         twoPages = false,
-        marginsSides = 5,
+        marginsSides = 3,
         marginsTop = 3,
         marginsBottom = 7,
     ),

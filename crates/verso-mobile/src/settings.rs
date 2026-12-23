@@ -928,7 +928,7 @@ pub fn text_settings_limits() -> TextSettingsLimits {
         word_spacing: limits(Typography::WORD_SPACING, t.word_spacing),
         paragraph_spacing: limits(Typography::PARAGRAPH_SPACING, t.paragraph_spacing),
         brightness: limits(BRIGHTNESS, defaults.brightness as i32),
-        default_font: DEFAULT_BOOK_FONT.to_owned(),
+        default_font: NEW_INSTALL_FONT.to_owned(),
     }
 }
 
@@ -1013,7 +1013,10 @@ fn holds_secrets(fields: &Map<String, Value>) -> bool {
     fields.get(DEEPL_KEY).into_iter().chain(logins).any(is_set)
 }
 
+/// The typeface [`Default`] and the engine keep, which a file without one reads as.
 pub(crate) const DEFAULT_BOOK_FONT: &str = "Lora";
+/// A new install's typeface, and the one a reading reset goes back to.
+const NEW_INSTALL_FONT: &str = "Literata";
 
 impl SettingsFile {
     /// What a phone with no settings file starts with, and what a reading
@@ -1022,8 +1025,9 @@ impl SettingsFile {
     /// pages of a book someone is reading.
     pub(crate) fn new_install() -> Self {
         let mut settings = Self::default();
+        settings.typography.font = NEW_INSTALL_FONT.into();
         settings.typography.book_margins = false;
-        settings.page_layout.margins = Margins { sides: 5, top: 3, bottom: 7 };
+        settings.page_layout.margins = Margins { sides: 3, top: 3, bottom: 7 };
         settings.page_numbers = PageNumberSource::Book;
         settings.hide_notes = true;
         settings.volume_buttons = true;

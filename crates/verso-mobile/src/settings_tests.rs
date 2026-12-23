@@ -27,7 +27,7 @@ fn phone_settings_round_trip_and_unknown_key_survives() {
     for path in [&paths.data, &paths.cache] {
         std::fs::create_dir_all(path).unwrap();
     }
-    assert_eq!(SavedSettings::load(paths.clone()).get().typography.font, "Lora");
+    assert_eq!(SavedSettings::load(paths.clone()).get().typography.font, "Literata");
     let path = paths.data.join("settings.json");
     std::fs::write(
         &path,
@@ -504,7 +504,7 @@ fn fresh_phone_settings_use_the_page_layout_defaults_and_keep_kindle_defaults() 
     assert_eq!(layout.progress, ProgressLine::Bottom);
     assert!(!layout.chapter_marks, "the line is a thin whole-book bar");
     assert!(!layout.two_pages);
-    assert_eq!(layout.margins, Margins { sides: 5, top: 3, bottom: 7 });
+    assert_eq!(layout.margins, Margins { sides: 3, top: 3, bottom: 7 });
     assert_eq!(fresh.progress_scope, ProgressScope::Book);
     assert_eq!(fresh.page_numbers, PageNumberSource::Book);
     assert!(!fresh.typography.book_margins);
@@ -655,7 +655,7 @@ fn text_settings_limits_match_the_engine_and_the_fresh_defaults() {
     assert_eq!(range(&limits.word_spacing), (50, 200, 10, 100));
     assert_eq!(range(&limits.paragraph_spacing), (20, 200, 10, 60));
     assert_eq!(range(&limits.brightness), (25, 100, 1, 100));
-    assert_eq!(limits.default_font, "Lora");
+    assert_eq!(limits.default_font, "Literata");
 }
 
 #[test]
@@ -697,7 +697,7 @@ fn a_reading_reset_restores_the_fresh_defaults_and_undo_keeps_later_changes() {
     let saved = SavedSettings::load(paths.clone());
     saved
         .update(|file| {
-            file.typography.font = "Literata".into();
+            file.typography.font = "Noto Serif".into();
             file.typography.size_pt = 17.0;
             file.typography.weight = 550;
             file.typography.contrast = 9;
@@ -841,11 +841,20 @@ fn a_saved_file_reads_missing_and_invalid_keys_as_the_older_defaults() {
     let pages = || {
         let s = SavedSettings::load(paths.clone()).get();
         assert!(s.typography.book_line_spacing && !s.page_layout.text_to_footer);
-        (s.typography.book_margins, s.page_numbers, s.hide_notes, s.volume_buttons, s.page_layout.margins)
+        (
+            s.typography.font,
+            s.typography.book_margins,
+            s.page_numbers,
+            s.hide_notes,
+            s.volume_buttons,
+            s.page_layout.margins,
+        )
     };
     let margins = |sides, top, bottom| verso_core::page_layout::Margins { sides, top, bottom };
-    let new = (false, PageNumberSource::Book, true, true, margins(5, 3, 7));
-    let old = (true, PageNumberSource::Screen, false, false, margins(7, 7, 7));
+    let new = ("Literata".to_owned(), false, PageNumberSource::Book, true, true, margins(3, 3, 7));
+    let old = ("Lora".to_owned(), true, PageNumberSource::Screen, false, false, margins(7, 7, 7));
+    // A typography object without a font reads as the core's, as before.
+    let core_font = ("Literata".to_owned(), true, PageNumberSource::Screen, false, false, margins(7, 7, 7));
     assert_eq!(pages(), new, "no file");
     // Saved at once, so a first book record doesn't make the next start old.
     assert!(path.exists());
@@ -880,7 +889,8 @@ fn a_saved_file_reads_missing_and_invalid_keys_as_the_older_defaults() {
     ] {
         let _ = std::fs::remove_file(&bad);
         std::fs::write(&path, file).unwrap();
-        assert_eq!(pages(), old, "{file}");
+        let core = [r#"{"typography":{}}"#, r#"{"typography":{"font":"Literata"}}"#].contains(&file);
+        assert_eq!(pages(), if core { core_font.clone() } else { old.clone() }, "{file}");
     }
     // Set aside and never rewritten: the next start is still no new install.
     assert!(bad.exists() && !path.exists());
@@ -897,11 +907,19 @@ fn a_saved_file_reads_missing_and_invalid_keys_as_the_older_defaults() {
     assert_eq!(pages(), old, "invalid in a frozen folder");
     assert!(path.exists() && !bad.exists());
 
-    // Page layout keys a file lacks read as the core's, as before.
+    // A reset on an old file that lacks keys gives what a new install has.
     let dir = tempfile::tempdir().unwrap();
     let paths = phone_test_paths(dir.path());
     std::fs::create_dir_all(&paths.data).unwrap();
     let path = paths.data.join("settings.json");
+    std::fs::write(&path, "{}").unwrap();
+    let saved = SavedSettings::load(paths.clone());
+    saved.reset_reading().unwrap();
+    let s = saved.get();
+    let reset = (s.typography.font, s.typography.book_margins, s.page_numbers, s.hide_notes, s.volume_buttons);
+    assert_eq!((reset, s.page_layout.margins), ((new.0, new.1, new.2, new.3, new.4), new.5));
+
+    // Page layout keys a file lacks read as the core's, as before.
     std::fs::write(&path, r#"{"page_layout":{"two_pages":true}}"#).unwrap();
     let layout = SavedSettings::load(paths.clone()).get().page_layout;
     assert_eq!(layout.margins, verso_core::page_layout::Margins::default());

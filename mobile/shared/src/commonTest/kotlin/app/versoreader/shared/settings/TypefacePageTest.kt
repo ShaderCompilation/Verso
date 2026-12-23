@@ -35,7 +35,7 @@ class TypefacePageTest {
         val chosen = typefaceChoices(fonts, "Noto Serif")
         assertEquals(listOf("Literata", "Noto Serif"), chosen.map { it.name })
         assertEquals("/system/fonts/NotoSerif.ttc", chosen.first { it.name == "Noto Serif" }.file)
-        assertEquals("Lora", typefaceChoices(emptyList(), "  ").single().name)
+        assertEquals("Literata", typefaceChoices(emptyList(), "  ").single().name)
     }
 
     @Test
@@ -44,7 +44,7 @@ class TypefacePageTest {
         assertEquals("Literata", effectiveTypeface(PUBLISHER_FONT, publisherFonts = false))
         assertEquals(PUBLISHER_FONT, effectiveTypeface(PUBLISHER_FONT, publisherFonts = true))
         assertEquals("Noto Serif", effectiveTypeface("Noto Serif", publisherFonts = false))
-        assertEquals("Lora", effectiveTypeface("  ", publisherFonts = false))
+        assertEquals("Literata", effectiveTypeface("  ", publisherFonts = false))
         assertEquals("Noto Serif", effectiveTypeface("", publisherFonts = false, defaultFont = "Noto Serif"))
 
         assertTrue(publisherTypefaceOffered(publisherFonts = true, query = "", label = "Publisher font"))

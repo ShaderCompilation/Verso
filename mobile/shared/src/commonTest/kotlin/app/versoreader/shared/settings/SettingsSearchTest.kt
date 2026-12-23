@@ -379,7 +379,7 @@ class SettingsSearchTest {
         assertEquals("Dark", paperDark.value)
         assertEquals("Literata · 10", entries.first { it.key == "text|" }.value)
         assertEquals("Reading · Literata · 10", entries.first { it.key == "text|" }.subtitle)
-        assertEquals("5 mm", entries.first { it.key == "layout|margin-sides" }.value)
+        assertEquals("3 mm", entries.first { it.key == "layout|margin-sides" }.value)
         val margins = searchSettings(entries, "margins").map { it.key }
         assertTrue(margins.containsAll(listOf("layout|margin-sides", "layout|margin-top", "layout|margin-bottom")))
         assertEquals("layout|margin-sides", searchSettings(entries, "page width").first().key)

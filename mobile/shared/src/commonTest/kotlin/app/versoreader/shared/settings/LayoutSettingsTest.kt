@@ -26,7 +26,7 @@ class LayoutSettingsTest {
         assertEquals(ProgressBarStyle.Continuous, settings.progressBarStyle)
         assertEquals(ProgressScope.Book, settings.progressScope)
         assertEquals(PageNumberSource.Book, settings.pageNumbers)
-        assertEquals(5, settings.pageLayout.marginsSides)
+        assertEquals(3, settings.pageLayout.marginsSides)
         assertEquals(3, settings.pageLayout.marginsTop)
         assertEquals(7, settings.pageLayout.marginsBottom)
         assertFalse(settings.pageLayout.twoPages)

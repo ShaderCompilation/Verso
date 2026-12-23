@@ -63,7 +63,7 @@ import app.versoreader.shared.design.rememberBookFontFamily
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
 
-internal const val DEFAULT_TYPEFACE = "Lora"
+internal const val DEFAULT_TYPEFACE = "Literata"
 
 /** The saved font that makes the reader use the book's own fonts; matches the engine's constant. */
 internal const val PUBLISHER_FONT = "Publisher font"

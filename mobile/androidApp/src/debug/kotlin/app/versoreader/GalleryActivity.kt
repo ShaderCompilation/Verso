@@ -32,7 +32,7 @@ class GalleryActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val reading = remember { FontFamily(Font("engine/fonts/Lora-Regular.ttf", assets)) }
+            val reading = remember { FontFamily(Font("engine/fonts/Literata-Regular.ttf", assets)) }
             var mode by rememberSaveable { mutableStateOf(InterfaceMode.System) }
             VersoTheme(mode = mode) {
                 Surface(Modifier.fillMaxSize()) {
