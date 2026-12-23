@@ -40,6 +40,16 @@ internal class AndroidLibrary(
     private var library: LibraryHandle? = null
     val linkedFolders = AndroidLinkedFolders(dispatcher, { library }, tree)
     val bookActions = AndroidBookActions(dispatcher, { library }) { publish(LibraryEvent.BooksEdited) }
+    private val deletes = Operations<LibraryHandle, DeleteResult>(
+        dispatcher,
+        { library },
+        DeleteResult(errors = listOf("the library stopped before it answered")),
+    ) { publish(LibraryEvent.BooksDeleted) }
+    private val collectionEdits = Operations<LibraryHandle, CollectionEditResult>(
+        dispatcher,
+        { library },
+        CollectionEditResult(error = CollectionError.Failed("the library stopped before it answered")),
+    ) { publish(LibraryEvent.CollectionsEdited) }
 
     private val pendingListings = Slots<LibraryQuerySource, LibraryListing>()
     private val pendingDetails = Slots<DetailsConsumer, BookDetails>()
@@ -117,6 +127,18 @@ internal class AndroidLibrary(
             )
             is RustLibraryEvent.BookAction -> bookActions.answer(event)
             is RustLibraryEvent.Undo -> bookActions.answer(event)
+            is RustLibraryEvent.Deleted ->
+                deletes.answer(event.requestId.toLong(), DeleteResult(event.removedBooks, event.errors))
+            is RustLibraryEvent.CollectionEdited -> {
+                val request = event.requestId.toLong()
+                val change = event.change?.toModel()
+                val undo = request.takeIf { change != null }
+                collectionEdits.answer(request, CollectionEditResult(change, event.error?.toModel(), undo))
+            }
+            is RustLibraryEvent.CollectionUndo -> collectionEdits.answer(
+                event.requestId.toLong(),
+                CollectionEditResult(event.change?.toModel(), event.error?.toModel()),
+            )
             else -> if (!linkedFolders.deliver(event)) publish(event.toModel())
         }
     }
@@ -145,6 +167,7 @@ internal class AndroidLibrary(
         settle(pendingCollections, collectionUnavailable(why))
         settle(pendingCollectionsHolding, collectionUnavailable(why))
         bookActions.lose()
+        collectionEdits.lose()
     }
 
     /** Fails every request the import thread will never answer. */
@@ -157,6 +180,7 @@ internal class AndroidLibrary(
     fun settle() {
         settleLibraryJobs("the library is closed")
         settleImports()
+        deletes.lose()
     }
 
     /** Lets the object go; the caller settles its requests first. */
@@ -181,8 +205,7 @@ internal class AndroidLibrary(
                     settleImports()
                     linkedFolders.stopReadingCount()
                 }
-                // Nothing waits on it here: a delete's answer is an event.
-                LibraryWorker.Core -> Unit
+                LibraryWorker.Core -> deletes.lose()
             }
             else -> {}
         }
@@ -321,14 +344,7 @@ internal class AndroidLibrary(
             if (!posted && continuation.isActive) continuation.resume(null)
         }
 
-    override suspend fun deleteBooks(ids: List<String>): Long? = dispatcher.call {
-        try {
-            library?.delete(ids)?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "delete failed: $e")
-            null
-        }
-    }
+    override suspend fun deleteBooks(ids: List<String>): DeleteResult? = deletes.request("delete") { it.delete(ids) }
 
     override suspend fun collections(): CollectionResult<List<CollectionSummary>> =
         suspendCancellableCoroutine { continuation ->
@@ -370,59 +386,23 @@ internal class AndroidLibrary(
             if (!posted && continuation.isActive) continuation.resume(collectionUnavailable("the library is not available"))
         }
 
-    override suspend fun createCollection(name: String, bookIds: List<String>): Long? = dispatcher.call {
-        try {
-            library?.createCollection(name, bookIds)?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "create_collection failed: $e")
-            null
-        }
-    }
+    override suspend fun createCollection(name: String, bookIds: List<String>): CollectionEditResult? =
+        collectionEdits.request("create_collection") { it.createCollection(name, bookIds) }
 
-    override suspend fun renameCollection(id: String, name: String): Long? = dispatcher.call {
-        try {
-            library?.renameCollection(id, name)?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "rename_collection failed: $e")
-            null
-        }
-    }
+    override suspend fun renameCollection(id: String, name: String): CollectionEditResult? =
+        collectionEdits.request("rename_collection") { it.renameCollection(id, name) }
 
-    override suspend fun deleteCollection(id: String): Long? = dispatcher.call {
-        try {
-            library?.deleteCollection(id)?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "delete_collection failed: $e")
-            null
-        }
-    }
+    override suspend fun deleteCollection(id: String): CollectionEditResult? =
+        collectionEdits.request("delete_collection") { it.deleteCollection(id) }
 
-    override suspend fun addToCollection(id: String, bookIds: List<String>): Long? = dispatcher.call {
-        try {
-            library?.addToCollection(id, bookIds)?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "add_to_collection failed: $e")
-            null
-        }
-    }
+    override suspend fun addToCollection(id: String, bookIds: List<String>): CollectionEditResult? =
+        collectionEdits.request("add_to_collection") { it.addToCollection(id, bookIds) }
 
-    override suspend fun removeFromCollection(id: String, bookIds: List<String>): Long? = dispatcher.call {
-        try {
-            library?.removeFromCollection(id, bookIds)?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "remove_from_collection failed: $e")
-            null
-        }
-    }
+    override suspend fun removeFromCollection(id: String, bookIds: List<String>): CollectionEditResult? =
+        collectionEdits.request("remove_from_collection") { it.removeFromCollection(id, bookIds) }
 
-    override suspend fun undoCollectionAction(actionRequestId: Long): Long? = dispatcher.call {
-        try {
-            library?.undoCollectionAction(actionRequestId.coerceAtLeast(0L).toULong())?.toLong()
-        } catch (e: MobileException) {
-            VersoLog.e("VersoCore", "undo_collection_action failed: $e")
-            null
-        }
-    }
+    override suspend fun undoCollectionEdit(undo: Long): CollectionEditResult? =
+        collectionEdits.request("undo_collection_action") { it.undoCollectionAction(undo.coerceAtLeast(0L).toULong()) }
 
     override suspend fun importBook(fd: Int, displayName: String, mimeType: String?): ImportResult =
         suspendCancellableCoroutine { continuation ->

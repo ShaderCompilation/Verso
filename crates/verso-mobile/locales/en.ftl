@@ -262,6 +262,11 @@ action-marked-finished = Marked finished
 action-marked-unfinished = Marked unfinished
 action-marked-dnf = Marked did not finish
 action-failed = Couldn’t update this book.
+action-partial =
+    { $count ->
+        [one] Updated 1 book. Some others couldn’t be updated.
+       *[other] Updated { $count } books. Some others couldn’t be updated.
+    }
 action-collection-created = Collection created
 action-collection-renamed = Collection renamed
 action-collection-deleted = Collection deleted

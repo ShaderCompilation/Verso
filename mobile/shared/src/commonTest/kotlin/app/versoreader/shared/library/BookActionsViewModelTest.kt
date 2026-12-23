@@ -13,7 +13,6 @@ import app.versoreader.shared.core.FinishUndo
 import app.versoreader.shared.core.HomeBook
 import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.LibraryBrowse
-import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LibraryListing
 import app.versoreader.shared.core.LibraryQuerySource
@@ -231,7 +230,7 @@ class BookActionsViewModelTest {
 
         viewModel.applyBookAction(BookAction.MarkFinished, listOf("b4", "b5"))
         advanceUntilIdle()
-        core.bookActions.answer("b4", error = BookActionError.Failed("disk full"))
+        core.bookActions.answer(error = BookActionError.Failed("disk full"))
         advanceUntilIdle()
         expect("action-failed")
 
@@ -239,6 +238,24 @@ class BookActionsViewModelTest {
         viewModel.applyBookAction(BookAction.MarkFinished, listOf("b4"))
         advanceUntilIdle()
         expect("action-failed")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aBatchThatStoppedPartwayCountsAndUndoesWhatItSaved() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = BookActionsViewModel(core)
+        viewModel.applyBookAction(BookAction.MarkFinished, listOf("b4", "b5", "b6"))
+        advanceUntilIdle()
+        core.bookActions.answer("b4", "b5", error = BookActionError.Failed("disk full"))
+        advanceUntilIdle()
+
+        val notice = viewModel.state.value.notice!!
+        assertEquals("action-partial", notice.messageId)
+        assertEquals(2, notice.count)
+        viewModel.undo(notice.undo!!)
+        advanceUntilIdle()
+        assertEquals(listOf(notice.undo), core.bookActions.undone.map(UndoKind::Book))
         viewModel.viewModelScope.cancel()
     }
 
@@ -276,6 +293,8 @@ class BookActionsViewModelTest {
         core.library.collectionsHoldingResult = listOf("c1")
         var deletedOpenCollection: String? = null
         val viewModel = BookActionsViewModel(core, onAfterMutation = { deletedOpenCollection = it })
+        fun change(action: CollectionAction, id: String, name: String? = null) =
+            CollectionChange(action, id, name, books = listOf("b1"), collections = emptyList())
 
         // Open membership sheet and verify current membership is reflected.
         viewModel.openAddToCollection(listOf("b1"))
@@ -288,12 +307,19 @@ class BookActionsViewModelTest {
         viewModel.toggleCollectionMembership("c1")
         advanceUntilIdle()
         assertEquals(listOf("c1" to listOf("b1")), core.library.collectionRemoves)
+        core.library.answerCollectionEdit(change(CollectionAction.RemoveBooks, "c1"))
+        advanceUntilIdle()
+        assertEquals("action-collection-removed", viewModel.state.value.notice?.messageId)
 
         viewModel.openAddToCollection(listOf("b1"))
         advanceUntilIdle()
         viewModel.toggleCollectionMembership("c2")
         advanceUntilIdle()
         assertEquals(listOf("c2" to listOf("b1")), core.library.collectionAdds)
+        core.library.answerCollectionEdit(error = CollectionError.TooManyBooks)
+        advanceUntilIdle()
+        assertEquals("collection-error-too-many-books", viewModel.state.value.notice?.messageId)
+        assertNull(viewModel.state.value.notice?.undo)
 
         // Creating a collection validates empty name and surfaces duplicate-name error inline.
         viewModel.openCreateCollection(listOf("b1"))
@@ -306,45 +332,39 @@ class BookActionsViewModelTest {
         viewModel.submitCreateCollection()
         advanceUntilIdle()
         assertEquals(listOf("Favorites" to listOf("b1")), core.library.collectionCreates)
-        val duplicateReq = core.library.lastCollectionRequest!!
-        core.library.libraryEvents.tryEmit(
-            LibraryEvent.CollectionEdited(
-                requestId = duplicateReq,
-                change = null,
-                error = CollectionError.DuplicateName,
-            ),
-        )
+        core.library.answerCollectionEdit(error = CollectionError.DuplicateName)
         advanceUntilIdle()
         assertEquals(
             CollectionError.DuplicateName,
             assertIs<ActionsSheet.CreateCollection>(viewModel.state.value.sheet).error,
         )
 
-        // Rename and delete collection notify onAfterMutation and offer Undo.
+        // An answer that is there before the call returns closes the sheet and offers Undo too.
+        viewModel.updateCollectionName("Classics")
+        core.library.answerCollectionEdit(change(CollectionAction.Create, "c3", "Classics"))
+        viewModel.submitCreateCollection()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.sheet)
+        assertEquals("action-collection-created", viewModel.state.value.notice?.messageId)
+        assertIs<UndoKind.Collection>(viewModel.state.value.notice?.undo)
+
+        // An answer leaves a sheet opened since alone; deleting reports the collection.
         viewModel.openRenameCollection("c1", "Favorites")
         viewModel.updateCollectionName("Best")
         viewModel.submitRenameCollection()
         advanceUntilIdle()
         assertEquals(listOf("c1" to "Best"), core.library.collectionRenames)
+        viewModel.openCreateCollection(emptyList())
+        core.library.answerCollectionEdit(change(CollectionAction.Rename, "c1", "Best"))
+        advanceUntilIdle()
+        assertIs<ActionsSheet.CreateCollection>(viewModel.state.value.sheet)
+        assertEquals("action-collection-renamed", viewModel.state.value.notice?.messageId)
 
         viewModel.openDeleteCollection("c1", "Best")
         viewModel.confirmDeleteCollection()
         advanceUntilIdle()
         assertEquals(listOf("c1"), core.library.collectionDeletes)
-        val deleteReq = core.library.lastCollectionRequest!!
-        core.library.libraryEvents.tryEmit(
-            LibraryEvent.CollectionEdited(
-                requestId = deleteReq,
-                change = CollectionChange(
-                    action = CollectionAction.Delete,
-                    id = "c1",
-                    name = "Best",
-                    books = listOf("b1"),
-                    collections = emptyList(),
-                ),
-                error = null,
-            ),
-        )
+        core.library.answerCollectionEdit(change(CollectionAction.Delete, "c1", "Best"))
         advanceUntilIdle()
         assertEquals("c1", deletedOpenCollection)
         val deleteNotice = viewModel.state.value.notice!!
@@ -352,7 +372,10 @@ class BookActionsViewModelTest {
         val undo = assertIs<UndoKind.Collection>(deleteNotice.undo)
         viewModel.undo(undo)
         advanceUntilIdle()
-        assertEquals(listOf(deleteReq), core.library.collectionUndoRequests)
+        assertEquals(listOf(undo.undo), core.library.collectionUndos)
+        core.library.answerCollectionEdit(error = CollectionError.TooManyCollections)
+        advanceUntilIdle()
+        assertEquals("collection-error-too-many", viewModel.state.value.notice?.messageId)
         viewModel.viewModelScope.cancel()
     }
 

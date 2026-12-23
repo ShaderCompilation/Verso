@@ -3,9 +3,12 @@ package app.versoreader.shared.test
 import app.versoreader.shared.core.BookDetails
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.BookStatus
+import app.versoreader.shared.core.CollectionChange
+import app.versoreader.shared.core.CollectionEditResult
 import app.versoreader.shared.core.CollectionError
 import app.versoreader.shared.core.CollectionResult
 import app.versoreader.shared.core.CollectionSummary
+import app.versoreader.shared.core.DeleteResult
 import app.versoreader.shared.core.DetailsConsumer
 import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.ImportError
@@ -20,6 +23,7 @@ import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.NextBook
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -49,13 +53,13 @@ class FakeLibrary : Library {
     val collectionDeletes = mutableListOf<String>()
     val collectionAdds = mutableListOf<Pair<String, List<String>>>()
     val collectionRemoves = mutableListOf<Pair<String, List<String>>>()
-    val collectionUndoRequests = mutableListOf<Long>()
-    var lastDeleteRequest: Long? = null
-    var lastCollectionRequest: Long? = null
+    val collectionUndos = mutableListOf<Long>()
     val importCalls = mutableListOf<ImportCall>()
     var importStarts = true
     val detailsById = mutableMapOf<String, BookDetails>()
-    private var nextRequest = 100L
+    private var lastCollectionEdit = 0L
+    private val deleteAnswers = Channel<DeleteResult?>(Channel.UNLIMITED)
+    private val collectionAnswers = Channel<Pair<CollectionChange?, CollectionError?>>(Channel.UNLIMITED)
     private var nextImport = 0L
     private val pendingImports = mutableMapOf<Long, CancellableContinuation<ImportResult>>()
 
@@ -108,11 +112,15 @@ class FakeLibrary : Library {
         return onNextBook?.let { it(bookId) }
     }
 
-    override suspend fun deleteBooks(ids: List<String>): Long? {
+    override suspend fun deleteBooks(ids: List<String>): DeleteResult? {
         deletedBatches += ids
-        val request = ++nextRequest
-        lastDeleteRequest = request
-        return request
+        return deleteAnswers.receive()
+    }
+
+    /** Answers the oldest waiting delete, or the next one at once; null refuses it. */
+    fun answerDelete(result: DeleteResult?) {
+        deleteAnswers.trySend(result)
+        if (result != null) libraryEvents.tryEmit(LibraryEvent.BooksDeleted)
     }
 
     override suspend fun collections(): CollectionResult<List<CollectionSummary>> =
@@ -125,34 +133,45 @@ class FakeLibrary : Library {
             ?: CollectionResult.Loaded(collectionsHoldingResult)
     }
 
-    override suspend fun createCollection(name: String, bookIds: List<String>): Long? {
+    override suspend fun createCollection(name: String, bookIds: List<String>): CollectionEditResult {
         collectionCreates += name to bookIds
-        return (++nextRequest).also { lastCollectionRequest = it }
+        return collectionEdit(++lastCollectionEdit)
     }
 
-    override suspend fun renameCollection(id: String, name: String): Long? {
+    override suspend fun renameCollection(id: String, name: String): CollectionEditResult {
         collectionRenames += id to name
-        return (++nextRequest).also { lastCollectionRequest = it }
+        return collectionEdit(++lastCollectionEdit)
     }
 
-    override suspend fun deleteCollection(id: String): Long? {
+    override suspend fun deleteCollection(id: String): CollectionEditResult {
         collectionDeletes += id
-        return (++nextRequest).also { lastCollectionRequest = it }
+        return collectionEdit(++lastCollectionEdit)
     }
 
-    override suspend fun addToCollection(id: String, bookIds: List<String>): Long? {
+    override suspend fun addToCollection(id: String, bookIds: List<String>): CollectionEditResult {
         collectionAdds += id to bookIds
-        return (++nextRequest).also { lastCollectionRequest = it }
+        return collectionEdit(++lastCollectionEdit)
     }
 
-    override suspend fun removeFromCollection(id: String, bookIds: List<String>): Long? {
+    override suspend fun removeFromCollection(id: String, bookIds: List<String>): CollectionEditResult {
         collectionRemoves += id to bookIds
-        return (++nextRequest).also { lastCollectionRequest = it }
+        return collectionEdit(++lastCollectionEdit)
     }
 
-    override suspend fun undoCollectionAction(actionRequestId: Long): Long? {
-        collectionUndoRequests += actionRequestId
-        return ++nextRequest
+    override suspend fun undoCollectionEdit(undo: Long): CollectionEditResult {
+        collectionUndos += undo
+        return collectionEdit(null)
+    }
+
+    private suspend fun collectionEdit(undo: Long?): CollectionEditResult {
+        val (change, error) = collectionAnswers.receive()
+        return CollectionEditResult(change, error, undo.takeIf { change != null })
+    }
+
+    /** Answers the oldest waiting collection edit or Undo, or the next one at once. */
+    fun answerCollectionEdit(change: CollectionChange? = null, error: CollectionError? = null) {
+        collectionAnswers.trySend(change to error)
+        libraryEvents.tryEmit(LibraryEvent.CollectionsEdited)
     }
 
     override suspend fun importBook(fd: Int, displayName: String, mimeType: String?): ImportResult {

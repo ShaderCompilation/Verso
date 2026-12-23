@@ -8,13 +8,13 @@ import app.versoreader.shared.core.BookActionResult
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.CollectionAction
+import app.versoreader.shared.core.CollectionEditResult
 import app.versoreader.shared.core.CollectionError
 import app.versoreader.shared.core.CollectionResult
 import app.versoreader.shared.core.CollectionSummary
 import app.versoreader.shared.core.FinishUndo
 import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.LibraryBrowse
-import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LibraryGroupSort
 import app.versoreader.shared.core.LibraryQuery
@@ -103,7 +103,9 @@ sealed interface UndoKind {
 
     /** A finish the reader left a closed book with. */
     data class Finish(val undo: FinishUndo) : UndoKind
-    data class Collection(val requestId: Long) : UndoKind
+
+    /** [undo] is the edit's [CollectionEditResult.undo]. */
+    data class Collection(val undo: Long) : UndoKind
     data class File(val requestId: Long) : UndoKind
 }
 
@@ -305,7 +307,6 @@ class BookActionsViewModel(
     private var noticeSeq = 0L
     private var fileSheetSeq = 0L
     private var moveLoadSeq = 0L
-    private val pendingCollectionEdits = mutableMapOf<Long, CollectionAction>()
 
     private enum class LinkedEditKind { Create, Rename, Move }
 
@@ -322,9 +323,6 @@ class BookActionsViewModel(
             core.library.homeSnapshot.collect { home ->
                 _state.update { it.copy(home = home) }
             }
-        }
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            core.library.libraryEvents.collect(::onLibraryEvent)
         }
     }
 
@@ -957,14 +955,7 @@ class BookActionsViewModel(
             _state.update { it.copy(sheet = sheet.copy(error = CollectionError.InvalidName)) }
             return
         }
-        viewModelScope.launch {
-            val requestId = core.library.createCollection(name, sheet.bookIds)
-            if (requestId == null) {
-                _state.update { it.copy(sheet = sheet.copy(error = CollectionError.Failed("unavailable"))) }
-            } else {
-                pendingCollectionEdits[requestId] = CollectionAction.Create
-            }
-        }
+        editCollection(CollectionAction.Create) { core.library.createCollection(name, sheet.bookIds) }
     }
 
     fun submitRenameCollection() {
@@ -978,58 +969,59 @@ class BookActionsViewModel(
             dismissSheet()
             return
         }
-        viewModelScope.launch {
-            val requestId = core.library.renameCollection(sheet.collectionId, name)
-            if (requestId == null) {
-                _state.update { it.copy(sheet = sheet.copy(error = CollectionError.Failed("unavailable"))) }
-            } else {
-                pendingCollectionEdits[requestId] = CollectionAction.Rename
-            }
-        }
+        editCollection(CollectionAction.Rename) { core.library.renameCollection(sheet.collectionId, name) }
     }
 
     fun confirmDeleteCollection() {
         val sheet = _state.value.sheet as? ActionsSheet.ConfirmDeleteCollection ?: return
         dismissSheet()
-        viewModelScope.launch {
-            val requestId = core.library.deleteCollection(sheet.collectionId)
-            if (requestId == null) {
-                postNotice("collection-error-failed")
-            } else {
-                pendingCollectionEdits[requestId] = CollectionAction.Delete
-            }
-        }
+        editCollection(CollectionAction.Delete) { core.library.deleteCollection(sheet.collectionId) }
     }
 
     fun toggleCollectionMembership(collectionId: String) {
         val sheet = _state.value.sheet as? ActionsSheet.AddToCollection ?: return
         val removing = collectionId in sheet.holdingIds
         dismissSheet()
-        viewModelScope.launch {
-            val requestId = if (removing) {
-                core.library.removeFromCollection(collectionId, sheet.bookIds)
-            } else {
-                core.library.addToCollection(collectionId, sheet.bookIds)
-            }
-            if (requestId == null) {
-                postNotice("collection-error-failed")
-            } else {
-                pendingCollectionEdits[requestId] =
-                    if (removing) CollectionAction.RemoveBooks else CollectionAction.AddBooks
-            }
+        if (removing) {
+            editCollection(CollectionAction.RemoveBooks) { core.library.removeFromCollection(collectionId, sheet.bookIds) }
+        } else {
+            editCollection(CollectionAction.AddBooks) { core.library.addToCollection(collectionId, sheet.bookIds) }
         }
     }
 
     fun removeFromCollection(collectionId: String, bookIds: List<String>) {
         if (bookIds.isEmpty()) return
         dismissSheet()
+        editCollection(CollectionAction.RemoveBooks) {
+            core.library.removeFromCollection(collectionId, bookIds.distinct())
+        }
+    }
+
+    /**
+     * Sends an edit and reports its outcome: on its own sheet while that is still open, and
+     * otherwise as a notice.
+     */
+    private fun editCollection(action: CollectionAction, send: suspend () -> CollectionEditResult?) {
         viewModelScope.launch {
-            val requestId = core.library.removeFromCollection(collectionId, bookIds.distinct())
-            if (requestId == null) {
-                postNotice("collection-error-failed")
-            } else {
-                pendingCollectionEdits[requestId] = CollectionAction.RemoveBooks
+            val result = send() ?: CollectionEditResult(error = CollectionError.Failed("unavailable"))
+            val sheet = when (action) {
+                CollectionAction.Create -> _state.value.sheet as? ActionsSheet.CreateCollection
+                CollectionAction.Rename -> _state.value.sheet as? ActionsSheet.RenameCollection
+                else -> null
             }
+            if (result.error != null) {
+                when (sheet) {
+                    is ActionsSheet.CreateCollection ->
+                        _state.update { it.copy(sheet = sheet.copy(error = result.error)) }
+                    is ActionsSheet.RenameCollection ->
+                        _state.update { it.copy(sheet = sheet.copy(error = result.error)) }
+                    else -> postNotice(collectionErrorMessageId(result.error))
+                }
+                return@launch
+            }
+            if (sheet != null) dismissSheet()
+            onAfterMutation(result.change?.id?.takeIf { action == CollectionAction.Delete })
+            result.undo?.let { postNotice(collectionActionMessageId(action), undo = UndoKind.Collection(it)) }
         }
     }
 
@@ -1038,12 +1030,19 @@ class BookActionsViewModel(
         dismissSheet()
         viewModelScope.launch {
             val result = core.bookActions.applyBookAction(action, bookIds.distinct())
+            val undo = result?.undo?.let(UndoKind::Book)
             when {
                 result?.error == BookActionError.PinLimit -> postNotice("action-pin-limit")
-                result == null || result.error != null -> postNotice("action-failed")
+                result == null || (result.error != null && undo == null) -> postNotice("action-failed")
                 else -> {
                     onAfterMutation(null)
-                    result.undo?.let { postNotice(bookActionMessageId(action), undo = UndoKind.Book(it)) }
+                    when {
+                        undo == null -> Unit
+                        // Only the saved books are counted: the rest may also be gone or need no change.
+                        result.error != null ->
+                            postNotice("action-partial", count = result.changed.size.toLong(), undo = undo)
+                        else -> postNotice(bookActionMessageId(action), undo = undo)
+                    }
                 }
             }
         }
@@ -1051,22 +1050,12 @@ class BookActionsViewModel(
 
     fun undo(kind: UndoKind) {
         viewModelScope.launch {
-            val requestId = when (kind) {
-                is UndoKind.Book -> {
-                    onBooksUndone(core.bookActions.undoBookAction(kind.undo))
-                    return@launch
-                }
-                is UndoKind.Finish -> {
-                    onBooksUndone(core.bookActions.undoFinish(kind.undo))
-                    return@launch
-                }
-                is UndoKind.Collection -> core.library.undoCollectionAction(kind.requestId)
-                is UndoKind.File -> {
-                    onFileUndone(core.linked.undoLinkedFileAction(kind.requestId) ?: UNAVAILABLE)
-                    return@launch
-                }
+            when (kind) {
+                is UndoKind.Book -> onBooksUndone(core.bookActions.undoBookAction(kind.undo))
+                is UndoKind.Finish -> onBooksUndone(core.bookActions.undoFinish(kind.undo))
+                is UndoKind.Collection -> onCollectionUndone(core.library.undoCollectionEdit(kind.undo))
+                is UndoKind.File -> onFileUndone(core.linked.undoLinkedFileAction(kind.requestId) ?: UNAVAILABLE)
             }
-            if (requestId == null) postNotice("action-failed")
         }
     }
 
@@ -1098,45 +1087,16 @@ class BookActionsViewModel(
         _state.update { if (it.notice?.id == id) it.copy(notice = null) else it }
     }
 
-    private fun onLibraryEvent(event: LibraryEvent) {
-        when (event) {
-            is LibraryEvent.CollectionEdited -> {
-                val action = pendingCollectionEdits.remove(event.requestId) ?: return
-                if (event.error != null) {
-                    val currentSheet = _state.value.sheet
-                    when (currentSheet) {
-                        is ActionsSheet.CreateCollection ->
-                            _state.update { it.copy(sheet = currentSheet.copy(error = event.error)) }
-                        is ActionsSheet.RenameCollection ->
-                            _state.update { it.copy(sheet = currentSheet.copy(error = event.error)) }
-                        else -> postNotice(collectionErrorMessageId(event.error))
-                    }
-                    return
-                }
-                val change = event.change ?: return
-                if (action == CollectionAction.Create || action == CollectionAction.Rename) {
-                    dismissSheet()
-                }
-                val deletedId = if (action == CollectionAction.Delete) change.id else null
-                onAfterMutation(deletedId)
-                postNotice(
-                    messageId = collectionActionMessageId(action),
-                    undo = UndoKind.Collection(event.requestId),
-                )
-            }
-            is LibraryEvent.CollectionUndo -> {
-                if (event.error != null) {
-                    postNotice(collectionErrorMessageId(event.error))
-                } else {
-                    onAfterMutation(null)
-                }
-            }
-            else -> {}
-        }
-    }
-
     private fun onBooksUndone(result: BookActionResult?) {
         if (result == null || result.error != null) postNotice("action-failed") else onAfterMutation(null)
+    }
+
+    private fun onCollectionUndone(result: CollectionEditResult?) {
+        when {
+            result == null -> postNotice("action-failed")
+            result.error != null -> postNotice(collectionErrorMessageId(result.error))
+            else -> onAfterMutation(null)
+        }
     }
 
     private fun onFileUndone(result: LinkedFileResult) {

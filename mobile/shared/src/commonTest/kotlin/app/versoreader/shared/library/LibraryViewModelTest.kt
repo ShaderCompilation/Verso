@@ -6,9 +6,8 @@ import app.versoreader.shared.core.BookFolder
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.BookLink
 import app.versoreader.shared.core.BookStatus
-import app.versoreader.shared.core.CollectionAction
-import app.versoreader.shared.core.CollectionChange
 import app.versoreader.shared.core.CollectionSummary
+import app.versoreader.shared.core.DeleteResult
 import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LibraryBrowse
@@ -80,14 +79,7 @@ class LibraryViewModelTest {
         assertEquals(listOf("b"), viewModel.state.value.books?.map { it.id })
         assertEquals(listOf(listOf("a")), core.library.deletedBatches)
 
-        core.library.libraryEvents.tryEmit(
-            LibraryEvent.Deleted(
-                requestId = core.library.lastDeleteRequest!!,
-                deleted = 0,
-                removedBooks = emptyList(),
-                errors = listOf("permission denied"),
-            ),
-        )
+        core.library.answerDelete(DeleteResult(errors = listOf("permission denied")))
         advanceUntilIdle()
         assertEquals(listOf("a", "b"), viewModel.state.value.books?.map { it.id })
         assertEquals("First", viewModel.state.value.deleteFailedTitle)
@@ -876,36 +868,14 @@ class LibraryViewModelTest {
         assertEquals(listOf(LibrarySegment("c1", "Favorites")), model.state.value.paths[LibraryBrowse.Collections])
 
         // Renaming the open collection updates path and paths; Undo restores the old name.
-        core.library.libraryEvents.emit(
-            LibraryEvent.CollectionEdited(
-                requestId = 10L,
-                change = CollectionChange(
-                    action = CollectionAction.Rename,
-                    id = "c1",
-                    name = "Best Books",
-                    books = emptyList(),
-                    collections = listOf(CollectionSummary("c1", "Best Books", 2, emptyList())),
-                ),
-                error = null,
-            ),
-        )
+        core.library.collectionList = listOf(CollectionSummary("c1", "Best Books", 2, emptyList()))
+        core.library.libraryEvents.emit(LibraryEvent.CollectionsEdited)
         advanceUntilIdle()
         assertEquals("Best Books", model.state.value.path.single().name)
         assertEquals("Best Books", model.state.value.paths[LibraryBrowse.Collections]?.single()?.name)
 
-        core.library.libraryEvents.emit(
-            LibraryEvent.CollectionUndo(
-                requestId = 11L,
-                change = CollectionChange(
-                    action = CollectionAction.Undo,
-                    id = "c1",
-                    name = "Favorites",
-                    books = emptyList(),
-                    collections = listOf(CollectionSummary("c1", "Favorites", 2, emptyList())),
-                ),
-                error = null,
-            ),
-        )
+        core.library.collectionList = listOf(CollectionSummary("c1", "Favorites", 2, emptyList()))
+        core.library.libraryEvents.emit(LibraryEvent.CollectionsEdited)
         advanceUntilIdle()
         assertEquals("Favorites", model.state.value.path.single().name)
 
@@ -932,15 +902,7 @@ class LibraryViewModelTest {
         // Delete failure preserves caller-supplied title even when book is not in current listing.
         model.deleteBooks(listOf("ghost"), mapOf("ghost" to "Home Book"))
         advanceUntilIdle()
-        val deleteReq = core.library.lastDeleteRequest!!
-        core.library.libraryEvents.emit(
-            LibraryEvent.Deleted(
-                requestId = deleteReq,
-                deleted = 0,
-                removedBooks = emptyList(),
-                errors = listOf("cannot delete"),
-            ),
-        )
+        core.library.answerDelete(null)
         advanceUntilIdle()
         assertEquals("Home Book", model.state.value.deleteFailedTitle)
 
@@ -1253,25 +1215,35 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun aDeleteLostWithItsWorkerBringsTheBookBack() = runTest(dispatcher) {
+    fun onlyTheBooksADeleteDidNotRemoveComeBack() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val books = listOf(book("a", "Alpha"), book("b", "Beta"))
+        val books = listOf(book("a", "Alpha"), book("b", "Beta"), book("c", "Gamma"))
         core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = books)
         val model = LibraryViewModel(core)
         advanceUntilIdle()
-        model.deleteBook("a")
+        fun shown() = model.state.value.books?.map { it.id }
+        model.deleteBooks(listOf("a", "b"))
         advanceUntilIdle()
-
-        for (other in listOf(LibraryWorker.Job, LibraryWorker.Import)) {
-            core.library.libraryEvents.tryEmit(LibraryEvent.WorkerGone(other))
-        }
+        core.library.answerDelete(DeleteResult(removed = listOf("a"), errors = listOf("permission denied")))
         advanceUntilIdle()
-        assertEquals(listOf("b"), model.state.value.books?.map { it.id }, "the delete is still on its way")
+        assertEquals(listOf("b", "c"), shown())
+        assertEquals("Beta", model.state.value.deleteFailedTitle)
+        model.deleteFailureShown()
 
+        // The snapshot without "a" is still on its way: losing the worker now fails nothing.
         core.library.libraryEvents.tryEmit(LibraryEvent.WorkerGone(LibraryWorker.Core))
         advanceUntilIdle()
-        assertEquals(listOf("a", "b"), model.state.value.books?.map { it.id })
-        assertEquals("Alpha", model.state.value.deleteFailedTitle)
+        assertEquals(listOf("b", "c"), shown())
+        assertNull(model.state.value.deleteFailedTitle)
+
+        // A lost delete whose book a snapshot already left out did succeed.
+        model.deleteBook("c")
+        core.library.librarySnapshot.value = LibrarySnapshot(2, partial = false, cached = false, books = listOf(books[1]))
+        advanceUntilIdle()
+        core.library.answerDelete(DeleteResult(errors = listOf("lost")))
+        advanceUntilIdle()
+        assertEquals(listOf("b"), shown())
+        assertNull(model.state.value.deleteFailedTitle)
         model.viewModelScope.cancel()
     }
 

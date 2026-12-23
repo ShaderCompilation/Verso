@@ -8,12 +8,7 @@ import app.versoreader.shared.core.CollectionAction
 import app.versoreader.shared.core.CollectionError
 import app.versoreader.shared.core.CollectionResult
 import app.versoreader.shared.core.CollectionSummary
-import app.versoreader.shared.core.LibraryEvent
 import java.io.File
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -43,51 +38,32 @@ class CollectionsBridgeTest {
         try {
             runBlocking {
                 withTimeout(15_000) { first.library.librarySnapshot.filterNotNull().first() }
-                coroutineScope {
-                    val created = async(start = CoroutineStart.UNDISPATCHED) {
-                        withTimeout(15_000) {
-                            first.library.libraryEvents.filterIsInstance<LibraryEvent.CollectionEdited>().first()
-                        }
-                    }
-                    val request = first.library.createCollection("  Favorites  ", emptyList()) ?: error("create request")
-                    val event = created.await()
-                    assertEquals(request, event.requestId)
-                    assertNull(event.error)
-                    assertEquals(CollectionAction.Create, event.change?.action)
-                    assertEquals("Favorites", event.change?.name)
-                    val id = event.change!!.id
+                val created = withTimeout(15_000) { first.library.createCollection("  Favorites  ", emptyList()) }
+                    ?: error("create refused")
+                assertNull(created.error)
+                assertEquals(CollectionAction.Create, created.change?.action)
+                assertEquals("Favorites", created.change?.name)
+                val id = created.change!!.id
 
-                    val renamed = async(start = CoroutineStart.UNDISPATCHED) {
-                        withTimeout(15_000) {
-                            first.library.libraryEvents.filterIsInstance<LibraryEvent.CollectionEdited>().first()
-                        }
-                    }
-                    val renameRequest = first.library.renameCollection(id, "Stories") ?: error("rename request")
-                    val renameEvent = renamed.await()
-                    assertEquals(CollectionAction.Rename, renameEvent.change?.action)
-                    assertEquals("Stories", renameEvent.change?.name)
+                val renamed = withTimeout(15_000) { first.library.renameCollection(id, "Stories") }
+                    ?: error("rename refused")
+                assertEquals(CollectionAction.Rename, renamed.change?.action)
+                assertEquals("Stories", renamed.change?.name)
 
-                    val undone = async(start = CoroutineStart.UNDISPATCHED) {
-                        withTimeout(15_000) {
-                            first.library.libraryEvents.filterIsInstance<LibraryEvent.CollectionUndo>().first()
-                        }
-                    }
-                    val undoRequest = first.library.undoCollectionAction(renameRequest) ?: error("undo request")
-                    val undoEvent = undone.await()
-                    assertEquals(undoRequest, undoEvent.requestId)
-                    assertNull(undoEvent.error)
-                    assertEquals(CollectionAction.Undo, undoEvent.change?.action)
-                    assertEquals("Favorites", undoEvent.change?.collections?.firstOrNull()?.name)
+                val undone = withTimeout(15_000) { first.library.undoCollectionEdit(renamed.undo!!) }
+                    ?: error("undo refused")
+                assertNull(undone.error)
+                assertEquals(CollectionAction.Undo, undone.change?.action)
+                assertEquals("Favorites", undone.change?.collections?.firstOrNull()?.name)
 
-                    assertEquals(
-                        CollectionResult.Loaded(emptyList<String>()),
-                        first.library.collectionsHolding(emptyList()),
-                    )
-                    val listedResult = first.library.collections()
-                    val listed = (listedResult as? CollectionResult.Loaded)?.value ?: error("collection list: $listedResult")
-                    assertEquals(listOf("Favorites"), listed.map(CollectionSummary::name))
-                    assertEquals(0, listed.single().availableCount)
-                }
+                assertEquals(
+                    CollectionResult.Loaded(emptyList<String>()),
+                    first.library.collectionsHolding(emptyList()),
+                )
+                val listedResult = first.library.collections()
+                val listed = (listedResult as? CollectionResult.Loaded)?.value ?: error("collection list: $listedResult")
+                assertEquals(listOf("Favorites"), listed.map(CollectionSummary::name))
+                assertEquals(0, listed.single().availableCount)
             }
         } finally {
             first.close()

@@ -4,7 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BookDetails
 import app.versoreader.shared.core.BookItem
-import app.versoreader.shared.core.CollectionChange
+import app.versoreader.shared.core.CollectionResult
+import app.versoreader.shared.core.CollectionSummary
+import app.versoreader.shared.core.DeleteResult
 import app.versoreader.shared.core.DetailsConsumer
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryEvent
@@ -13,7 +15,6 @@ import app.versoreader.shared.core.LibraryGroupSort
 import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySort
-import app.versoreader.shared.core.LibraryWorker
 import app.versoreader.shared.core.LinkedFileChange
 import app.versoreader.shared.core.LinkedFileEdit
 import app.versoreader.shared.core.LinkedFileTarget
@@ -237,6 +238,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     private var listingJob: Job? = null
     private var preloadJob: Job? = null
     private var queryJob: Job? = null
+    private var collectionNamesJob: Job? = null
     private var listingSequence = 0L
     private var detailsSequence = 0L
     private var detailsOrigin: DetailsOrigin? = null
@@ -246,12 +248,11 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     private var listingStale = false
     /** Tabs whose cached listing must be reloaded when shown or preloaded. */
     private val staleTabs = LibraryBrowse.entries.toMutableSet()
-    private val pendingDeletes = mutableMapOf<String, PendingDelete>()
+    /** Books being deleted, hidden until a snapshot leaves them out or their delete fails. */
+    private val pendingDeletes = mutableSetOf<String>()
 
     /** Scroll positions by [viewKey]; kept out of state so scrolling doesn't recompose. */
     private val scrollPositions = mutableMapOf<String, LibraryPosition>()
-
-    private data class PendingDelete(val requestId: Long?, val title: String)
 
     init {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -261,7 +262,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             core.library.librarySnapshot.collect { snapshot ->
                 if (snapshot == null) return@collect
                 val present = snapshot.books.mapTo(HashSet()) { it.id }
-                pendingDeletes.keys.filter { it !in present }.forEach { pendingDeletes.remove(it) }
+                pendingDeletes.retainAll(present)
                 if (!snapshot.partial) forgetDetails { it !in present }
                 libraryChanged()
             }
@@ -391,7 +392,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         listingJob = viewModelScope.launch {
             val listing = core.library.libraryListing(query, LibraryQuerySource.Library) ?: return@launch
             if (sequence != listingSequence) return@launch
-            val visible = listing.books.filterNot { pendingDeletes.containsKey(it.id) }
+            val visible = listing.books.filterNot { it.id in pendingDeletes }
             val visibleBookIds = visible.mapTo(HashSet()) { it.id }
             val visibleGroupKeys = listing.groups.mapTo(HashSet()) { it.key }
             val tabListing = LibraryTabListing(
@@ -469,7 +470,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         groupSort: LibraryGroupSort,
         listing: app.versoreader.shared.core.LibraryListing,
     ) {
-        val visible = listing.books.filterNot { pendingDeletes.containsKey(it.id) }
+        val visible = listing.books.filterNot { it.id in pendingDeletes }
         val tabListing = LibraryTabListing(
             books = visible,
             groups = listing.groups,
@@ -1001,7 +1002,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
 
     /** Removes [ids] from the visible list immediately, then asks the core to delete them. */
     fun deleteBooks(ids: List<String>, titlesById: Map<String, String> = emptyMap()) {
-        val targets = ids.distinct().filterNot { pendingDeletes.containsKey(it) }
+        val targets = ids.distinct().filterNot { it in pendingDeletes }
         if (targets.isEmpty()) return
         val state = _state.value
         val titles = targets.associateWith { id ->
@@ -1011,9 +1012,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 ?: state.detailsBook?.takeIf { it.id == id }?.title
                 ?: ""
         }
-        for (id in targets) {
-            pendingDeletes[id] = PendingDelete(null, titles[id].orEmpty())
-        }
+        pendingDeletes += targets
         val targetSet = targets.toSet()
         forgetDetails { it in targetSet }
         _state.update { current ->
@@ -1026,18 +1025,15 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             )
         }
         viewModelScope.launch {
-            val requestId = core.library.deleteBooks(targets)
-            if (requestId == null) {
-                for (id in targets) pendingDeletes.remove(id)
+            val result = core.library.deleteBooks(targets) ?: DeleteResult()
+            val removed = result.removed.toSet()
+            // One that a snapshot already left out is gone, even if the answer was lost.
+            val kept = targets.filter { it !in removed && pendingDeletes.remove(it) }
+            val failed = kept.firstOrNull() ?: targets.firstOrNull { it in removed && result.errors.isNotEmpty() }
+            if (failed != null) _state.update { it.copy(deleteFailedTitle = titles[failed].orEmpty()) }
+            if (kept.isNotEmpty()) {
                 staleTabs += LibraryBrowse.entries
-                _state.update { it.copy(deleteFailedTitle = titles[targets.first()].orEmpty()) }
                 refreshListing()
-            } else {
-                for (id in targets) {
-                    if (pendingDeletes.containsKey(id)) {
-                        pendingDeletes[id] = PendingDelete(requestId, titles[id].orEmpty())
-                    }
-                }
             }
         }
     }
@@ -1049,38 +1045,6 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
 
     private fun onLibraryEvent(event: LibraryEvent) {
         when (event) {
-            is LibraryEvent.Deleted -> {
-                val matched = pendingDeletes.filterValues { it.requestId == event.requestId }.keys
-                val affected = if (matched.isNotEmpty()) matched else pendingDeletes.filterValues { it.requestId == null }.keys
-                val removed = event.removedBooks.toSet()
-                var restore = false
-                var failedTitle: String? = null
-                for (id in affected) {
-                    val pending = pendingDeletes[id] ?: continue
-                    if (id !in removed) {
-                        pendingDeletes.remove(id)
-                        restore = true
-                        failedTitle = failedTitle ?: pending.title
-                    } else if (event.errors.isNotEmpty()) {
-                        failedTitle = failedTitle ?: pending.title
-                    }
-                }
-                if (failedTitle != null) _state.update { it.copy(deleteFailedTitle = failedTitle) }
-                if (restore) {
-                    staleTabs += LibraryBrowse.entries
-                    refreshListing()
-                }
-            }
-            is LibraryEvent.WorkerGone -> if (event.worker == LibraryWorker.Core) {
-                // These deletes are never answered. One without an id wasn't taken yet.
-                val lost = pendingDeletes.filterValues { it.requestId != null }
-                if (lost.isNotEmpty()) {
-                    pendingDeletes.keys.removeAll(lost.keys)
-                    _state.update { it.copy(deleteFailedTitle = lost.values.first().title) }
-                    staleTabs += LibraryBrowse.entries
-                    refreshListing()
-                }
-            }
             is LibraryEvent.Home -> {
                 libraryChanged()
                 // Reading moves the progress shown by the details under the reader.
@@ -1090,27 +1054,26 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 libraryChanged()
                 _state.value.detailsBook?.let { reloadDetails(it.id) }
             }
-            is LibraryEvent.CollectionEdited -> {
-                event.change?.let(::applyCollectionNames)
-                libraryChanged()
-            }
-            is LibraryEvent.CollectionUndo -> {
-                event.change?.let(::applyCollectionNames)
+            LibraryEvent.CollectionsEdited -> {
+                reloadCollectionNames()
                 libraryChanged()
             }
             else -> {}
         }
     }
 
-    private fun applyCollectionNames(change: CollectionChange) {
-        val names = buildMap {
-            for (summary in change.collections) {
-                put(summary.id, summary.name)
-            }
-            if (change.id.isNotEmpty() && !change.name.isNullOrBlank()) {
-                putIfAbsent(change.id, change.name)
-            }
+    /** The open collection, also behind another tab, may have a new name. */
+    private fun reloadCollectionNames() {
+        collectionNamesJob?.cancel()
+        if (_state.value.paths[LibraryBrowse.Collections].isNullOrEmpty()) return
+        collectionNamesJob = viewModelScope.launch {
+            val collections = core.library.collections() as? CollectionResult.Loaded ?: return@launch
+            applyCollectionNames(collections.value)
         }
+    }
+
+    private fun applyCollectionNames(collections: List<CollectionSummary>) {
+        val names = collections.associate { it.id to it.name }
         if (names.isEmpty()) return
         _state.update { current ->
             val savedPath = current.paths[LibraryBrowse.Collections]

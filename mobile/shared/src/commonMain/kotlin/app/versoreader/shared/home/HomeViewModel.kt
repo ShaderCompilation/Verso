@@ -86,7 +86,7 @@ class HomeViewModel(private val core: VersoCore) : ViewModel() {
             core.library.libraryEvents.collect { event ->
                 when (event) {
                     LibraryEvent.BooksEdited,
-                    is LibraryEvent.Deleted,
+                    LibraryEvent.BooksDeleted,
                     -> if (_state.value.search.active) refreshSearch()
                     else -> {}
                 }

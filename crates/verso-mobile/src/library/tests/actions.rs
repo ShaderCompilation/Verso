@@ -146,6 +146,31 @@ fn undo_restores_every_book_of_a_batch_and_their_pin_order() {
 }
 
 #[test]
+fn a_batch_that_stops_partway_reports_and_undoes_only_what_it_saved() {
+    let waker = TestWaker::new();
+    let (_dir, app) = test_app(waker);
+    let library = app.library().unwrap();
+    let a = import_fixture(&library, "reader.epub", "a.epub");
+    let b = import_fixture(&library, "library2.epub", "b.epub");
+    app.store.save_book(&a, &test_state("a", 20, 100)).unwrap();
+    let before = app.store.book(&a).status_fields();
+    // A record that can't be read stops the batch.
+    std::fs::create_dir(app.paths.data.join("books").join(format!("{b}.json"))).unwrap();
+
+    let (request, events, error) = apply_action(&library, BookAction::MarkFinished, &[a.clone(), b.clone()]);
+    assert!(matches!(error, Some(BookActionError::Failed { .. })), "{error:?}");
+    assert!(
+        events.iter().any(|event| matches!(event, LibraryEvent::BookAction { changed, .. } if *changed == [a.clone()]))
+    );
+    assert_ne!(app.store.book(&a).status_fields(), before);
+
+    let (events, error) = undo_action(&library, request);
+    assert_eq!(error, None);
+    assert!(events.iter().any(|event| matches!(event, LibraryEvent::Undo { changed, .. } if *changed == [a.clone()])));
+    assert_eq!(app.store.book(&a).status_fields(), before);
+}
+
+#[test]
 fn undo_for_an_older_action_does_nothing() {
     let waker = TestWaker::new();
     let (_dir, app) = test_app(waker);

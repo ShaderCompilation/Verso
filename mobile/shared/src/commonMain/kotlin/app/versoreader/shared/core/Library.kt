@@ -179,7 +179,7 @@ data class HomeSnapshot(
     val others: List<HomeBook> = emptyList(),
 )
 
-/** One edit of a user collection, for the event that reports it. */
+/** One edit of a user collection. */
 enum class CollectionAction { Create, Rename, Delete, AddBooks, RemoveBooks, Undo }
 
 /** Why a collection edit or query didn't happen. */
@@ -220,6 +220,24 @@ data class CollectionChange(
     val collections: List<CollectionSummary>,
 )
 
+/** How an accepted collection edit or its Undo ended. */
+data class CollectionEditResult(
+    /** What it saved; null when it failed, or when an Undo wasn't for the latest edit any more. */
+    val change: CollectionChange? = null,
+    /** Without an answer, as when the library's thread died, the edit may be saved all the same. */
+    val error: CollectionError? = null,
+    /** Takes [change] back through [Library.undoCollectionEdit]; null when there is nothing to. */
+    val undo: Long? = null,
+)
+
+/** How an accepted delete ended. */
+data class DeleteResult(
+    /** The deleted books, also when others failed. */
+    val removed: List<String> = emptyList(),
+    /** What went wrong. Without an answer, more than [removed] may be deleted. */
+    val errors: List<String> = emptyList(),
+)
+
 /** Which size cap an import hit. */
 enum class SizeLimit {
     Markdown,
@@ -251,26 +269,12 @@ sealed interface ImportResult {
 sealed interface LibraryEvent {
     data class Snapshot(val snapshot: LibrarySnapshot) : LibraryEvent
     data class Home(val home: HomeSnapshot) : LibraryEvent
-    data class Deleted(
-        val requestId: Long,
-        val deleted: Long,
-        val removedBooks: List<String>,
-        val errors: List<String>,
-    ) : LibraryEvent
     /** A book action or its Undo ended: some of its books may show an old status, pin or place on Home. */
     data object BooksEdited : LibraryEvent
-    /** One collection edit finished. */
-    data class CollectionEdited(
-        val requestId: Long,
-        val change: CollectionChange?,
-        val error: CollectionError?,
-    ) : LibraryEvent
-    /** The latest collection edit was undone. */
-    data class CollectionUndo(
-        val requestId: Long,
-        val change: CollectionChange?,
-        val error: CollectionError?,
-    ) : LibraryEvent
+    /** A delete ended: some of its books may be gone. */
+    data object BooksDeleted : LibraryEvent
+    /** A collection edit or its Undo ended: names and contents may be old. */
+    data object CollectionsEdited : LibraryEvent
     /** A worker died with its unanswered requests; the others' go on. The next request starts it again. */
     data class WorkerGone(val worker: LibraryWorker) : LibraryEvent
 }
@@ -305,7 +309,7 @@ interface Library {
     /** The latest Home summary (Continue reading), updated by drained events. */
     val homeSnapshot: StateFlow<HomeSnapshot?>
 
-    /** Library events as they are drained (deletes, finished writes and worker loss). */
+    /** Library events as they are drained (Home, finished changes and worker loss). */
     val libraryEvents: SharedFlow<LibraryEvent>
 
     /** Asks the library worker to scan the library roots again. */
@@ -340,8 +344,12 @@ interface Library {
      */
     suspend fun bookDetails(id: String, consumer: DetailsConsumer): BookDetails?
 
-    /** Deletes books by id through the library worker; returns the request id. */
-    suspend fun deleteBooks(ids: List<String>): Long?
+    /**
+     * Deletes books by id and returns once they are gone or it failed; null means it was refused
+     * and changes nothing. A caller that leaves after the request went out doesn't stop it. Other
+     * screens hear [LibraryEvent.BooksDeleted].
+     */
+    suspend fun deleteBooks(ids: List<String>): DeleteResult?
 
     /** Lists user collections with current available counts and ready cover keys, or why it failed. */
     suspend fun collections(): CollectionResult<List<CollectionSummary>>
@@ -349,23 +357,28 @@ interface Library {
     /** The collections that contain every one of [bookIds], in saved order, or why it failed. */
     suspend fun collectionsHolding(bookIds: List<String>): CollectionResult<List<String>>
 
-    /** Creates a collection with [bookIds] as one durable edit; returns the request id. */
-    suspend fun createCollection(name: String, bookIds: List<String>): Long?
+    /**
+     * Creates a collection with [bookIds] as one durable edit. This and the edits below return once
+     * the edit is saved or failed; null means it was refused and changes nothing. A caller that
+     * leaves after the request went out doesn't stop it. Other screens hear
+     * [LibraryEvent.CollectionsEdited].
+     */
+    suspend fun createCollection(name: String, bookIds: List<String>): CollectionEditResult?
 
-    /** Renames the collection [id]; returns the request id. */
-    suspend fun renameCollection(id: String, name: String): Long?
+    /** Renames the collection [id]. */
+    suspend fun renameCollection(id: String, name: String): CollectionEditResult?
 
-    /** Deletes the collection [id]; its books stay on disk; returns the request id. */
-    suspend fun deleteCollection(id: String): Long?
+    /** Deletes the collection [id]; its books stay on disk. */
+    suspend fun deleteCollection(id: String): CollectionEditResult?
 
-    /** Adds [bookIds] to the collection [id]; returns the request id. */
-    suspend fun addToCollection(id: String, bookIds: List<String>): Long?
+    /** Adds [bookIds] to the collection [id]. */
+    suspend fun addToCollection(id: String, bookIds: List<String>): CollectionEditResult?
 
-    /** Removes [bookIds] from the collection [id]; returns the request id. */
-    suspend fun removeFromCollection(id: String, bookIds: List<String>): Long?
+    /** Removes [bookIds] from the collection [id]. */
+    suspend fun removeFromCollection(id: String, bookIds: List<String>): CollectionEditResult?
 
-    /** Undoes the collection edit request if still latest; returns the request id. */
-    suspend fun undoCollectionAction(actionRequestId: Long): Long?
+    /** Takes back the edit with this [CollectionEditResult.undo]; does nothing when a newer one is latest. */
+    suspend fun undoCollectionEdit(undo: Long): CollectionEditResult?
 
     /**
      * Imports a file descriptor opened by the platform importer, suspending

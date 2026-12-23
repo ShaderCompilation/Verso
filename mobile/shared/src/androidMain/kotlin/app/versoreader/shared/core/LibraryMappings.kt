@@ -205,7 +205,7 @@ internal fun RustCollectionSummary.toModel() = CollectionSummary(
     coverKeys = coverKeys,
 )
 
-private fun RustCollectionChange.toModel() = CollectionChange(
+internal fun RustCollectionChange.toModel() = CollectionChange(
     action = action.toModel(),
     id = id,
     name = name,
@@ -245,22 +245,8 @@ internal fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
     is RustLibraryEvent.Cover -> error("cover replies are handled directly")
     is RustLibraryEvent.NextBook -> error("next book replies are handled directly")
     is RustLibraryEvent.BookAction, is RustLibraryEvent.Undo -> error("book action replies are handled directly")
-    is RustLibraryEvent.Deleted -> LibraryEvent.Deleted(
-        requestId = requestId.toLong(),
-        deleted = deleted.toLong(),
-        removedBooks = removedBooks,
-        errors = errors,
-    )
-    is RustLibraryEvent.CollectionEdited -> LibraryEvent.CollectionEdited(
-        requestId = requestId.toLong(),
-        change = change?.toModel(),
-        error = error?.toModel(),
-    )
-    is RustLibraryEvent.CollectionUndo -> LibraryEvent.CollectionUndo(
-        requestId = requestId.toLong(),
-        change = change?.toModel(),
-        error = error?.toModel(),
-    )
+    is RustLibraryEvent.Deleted, is RustLibraryEvent.CollectionEdited, is RustLibraryEvent.CollectionUndo,
+    -> error("delete and collection edit replies are handled directly")
     is RustLibraryEvent.WorkerGone -> LibraryEvent.WorkerGone(
         when (worker) {
             RustLibraryWorker.JOB -> LibraryWorker.Job

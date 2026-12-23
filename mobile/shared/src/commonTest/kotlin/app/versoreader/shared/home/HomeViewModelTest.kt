@@ -321,14 +321,7 @@ class HomeViewModelTest {
 
         // A deletion event refreshes active Home search.
         currentBooks = emptyList()
-        core.library.libraryEvents.emit(
-            LibraryEvent.Deleted(
-                requestId = 2L,
-                deleted = 1,
-                removedBooks = listOf("b1"),
-                errors = emptyList(),
-            ),
-        )
+        core.library.libraryEvents.emit(LibraryEvent.BooksDeleted)
         advanceUntilIdle()
         assertEquals(emptyList(), model.state.value.search.books)
         model.viewModelScope.cancel()
