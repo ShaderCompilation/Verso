@@ -90,6 +90,44 @@ class ReaderSlideTest {
     }
 
     @Test
+    fun aDragBegunDuringASlideGoesOnWhenTheSlideEnds() {
+        reader(rtl = false) {
+            // The slide ends on the page it left, so that the next one can be told from it.
+            onMain {
+                rested.clear()
+                turn(0f, land = from)
+            }
+            down(width * 0.7f)
+            move(width * 0.6f, settled = false)
+            move(width * 0.5f, settled = false)
+            assertTrue("the drag began during the slide", onMain { state.value.slide != null })
+            settle()
+            assertTrue("the slide ended", onMain { state.value.slide == null })
+            // Android may report quick moves a little further than they were sent.
+            val moved = edge()
+            assertTrue("the page stays under the finger: $moved", moved > width * 0.15f && moved < width * 0.4f)
+            onMain { assertTrue("a report during a drag", rested.isEmpty()) }
+            up(width * 0.5f)
+        }
+    }
+
+    @Test
+    fun aTouchThatStopsAPageSettlingBackLetsItGoOn() {
+        reader(rtl = false) {
+            down(width * 0.6f)
+            move(width * 0.5f)
+            // Held long enough that letting go this close turns nothing.
+            SystemClock.sleep(600)
+            up(width * 0.5f)
+            down(width * 0.5f)
+            assertTrue("the touch stopped the page on its way", edge() > 3)
+            up(width * 0.5f)
+            settle()
+            assertEdge("after the touch", 0, edge())
+        }
+    }
+
+    @Test
     fun marksHideWhileThePageMovesAndComeBack() {
         reader(rtl = false) {
             val page = from.page
@@ -338,9 +376,9 @@ class ReaderSlideTest {
             send(MotionEvent.ACTION_DOWN, x)
         }
 
-        fun move(x: Float) {
+        fun move(x: Float, settled: Boolean = true) {
             send(MotionEvent.ACTION_MOVE, x)
-            settle()
+            if (settled) settle()
         }
 
         fun up(x: Float) = send(MotionEvent.ACTION_UP, x)

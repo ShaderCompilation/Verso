@@ -453,13 +453,14 @@ private fun ReaderScreenBody(
     }
 
     LaunchedEffect(slide?.id, animateTurns) {
-        dragAnimation?.cancel()
-        dragAnimation = null
-        dragOffset = 0f
         if (slide == null) {
+            // A drag begun during the slide goes on from the page it ended on.
             slideProgress.snapTo(1f)
             return@LaunchedEffect
         }
+        dragAnimation?.cancel()
+        dragAnimation = null
+        dragOffset = 0f
         val start = if (!animateTurns) 1f else slide.initialProgress.coerceIn(0f, 1f)
         slideProgress.snapTo(start)
         startedSlide = slide.id
@@ -992,6 +993,12 @@ private fun ReaderScreenBody(
                                 fixedPreviewRevision = null
                             }
                             if (!ended && dragging) dragOffset = 0f
+                            // This touch stopped a page on its way back: it goes on.
+                            if (!dragging && dragOffset != 0f) {
+                                dragAnimation = scope.launch {
+                                    animate(dragOffset, 0f, animationSpec = tween(SHORT_MS)) { value, _ -> dragOffset = value }
+                                }
+                            }
                         }
                     }
                 },
