@@ -78,7 +78,7 @@ pub use stats::{
     StatsDay, StatsDayBook, StatsEvent, StatsGoal, StatsGoalKind, StatsHabits, StatsHome, StatsOverview, StatsRead,
     StatsSession, StatsSpan, StatsTotals,
 };
-pub use strings::{LanguageResolution, LocaleInfo, Strings, resolve_language, supported_locales};
+pub use strings::{LanguageResolution, LocaleInfo, MessagePart, Strings, resolve_language, supported_locales};
 pub use sync::{
     ProgressSync, SyncChange, SyncEvent, SyncMatching, SyncOffer, SyncProblem, SyncResult, SyncServer, SyncSetup,
     SyncSignIn, SyncStatus,

@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import uniffi.verso_mobile.MessagePart
 
 class CachedStringsTest {
     private class Source(override val code: String = "en") : Strings {
@@ -64,6 +65,31 @@ class CachedStringsTest {
             cached.t(longAnswer)
         }
         assertEquals(4, source.asked.size)
+    }
+
+    @Test
+    fun aTemplateIsAskedOnceAndFilledHere() {
+        val source = Source()
+        val asked = mutableListOf<String>()
+        val parts = listOf(
+            MessagePart.Argument("a"), MessagePart.Text(" of "), MessagePart.Argument("b"), MessagePart.Argument("a"),
+        )
+        fun cached(templates: Map<String, List<MessagePart>>) =
+            CachedStrings(source, template = { asked += it; templates[it] })
+        val english = cached(mapOf("filled" to parts))
+
+        assertEquals("1 of {b}1", english.fmt("filled", mapOf("a" to "1", "b" to "{b}", "unused" to "x")))
+        assertEquals("2 of 32", english.fmt("filled", mapOf("a" to "2", "b" to "3")))
+        assertEquals(emptyList(), source.asked)
+        repeat(2) {
+            // A missing argument and a refused message are Rust's to format.
+            assertEquals("en: fmt filled {a=1}", english.fmt("filled", mapOf("a" to "1")))
+            assertEquals("en: fmt refused {a=1}", english.fmt("refused", mapOf("a" to "1")))
+        }
+        assertEquals(listOf("fmt filled {a=1}", "fmt refused {a=1}"), source.asked)
+        assertEquals(listOf("filled", "refused"), asked)
+        // Another language has its own templates.
+        assertEquals("new", cached(mapOf("filled" to listOf(MessagePart.Text("new")))).fmt("filled", emptyMap()))
     }
 
     @Test

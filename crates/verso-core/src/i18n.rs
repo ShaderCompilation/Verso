@@ -18,6 +18,7 @@ use std::sync::{Arc, OnceLock};
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 use fluent_syntax::ast;
+use fluent_syntax::unicode::unescape_unicode_to_string;
 use unic_langid::LanguageIdentifier;
 
 /// The language used when a requested locale isn't compiled in.
@@ -65,6 +66,13 @@ impl LocaleData {
             LoadedLocale { bundle, resource }
         })
     }
+}
+
+/// A piece of a message a caller can fill itself; see [`L10n::template`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Part {
+    Text(String),
+    Argument(String),
 }
 
 /// One app's compiled-in locales.
@@ -279,6 +287,45 @@ impl L10n {
         id.to_owned()
     }
 
+    /// The message as literal text and argument names, or None unless that is
+    /// all it holds. Joined, with each argument's string in its place, they are
+    /// what [`L10n::fmt`] returns for string arguments, as bundles add no
+    /// isolation marks and have no transform. With an argument missing, ask
+    /// `fmt` instead.
+    pub fn template(self, id: &str) -> Option<Vec<Part>> {
+        // The resolver gives up on a pattern with more.
+        const MAX_PLACEABLES: usize = 100;
+        let value = |data: &'static LocaleData| data.loaded().bundle.get_message(id).and_then(|m| m.value());
+        let pattern = value(self.data).or_else(|| value(self.english))?;
+        let mut parts = Vec::new();
+        let mut text = String::new();
+        let mut placeables = 0;
+        for element in &pattern.elements {
+            match element {
+                ast::PatternElement::TextElement { value } => text.push_str(value),
+                ast::PatternElement::Placeable { expression } => {
+                    placeables += 1;
+                    match expression {
+                        ast::Expression::Inline(ast::InlineExpression::StringLiteral { value }) => {
+                            text.push_str(&unescape_unicode_to_string(value));
+                        }
+                        ast::Expression::Inline(ast::InlineExpression::VariableReference { id }) => {
+                            if !text.is_empty() {
+                                parts.push(Part::Text(std::mem::take(&mut text)));
+                            }
+                            parts.push(Part::Argument(id.name.to_owned()));
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+        }
+        if !text.is_empty() {
+            parts.push(Part::Text(text));
+        }
+        (placeables <= MAX_PLACEABLES).then_some(parts)
+    }
+
     /// Formats a message parameterized by `count` (used for pluralized labels).
     pub fn count(self, id: &str, count: usize) -> String {
         L10n::fmt(self, id, &[("count", count.into())])
@@ -426,6 +473,59 @@ only-en = English only
                 });
             }
         });
+    }
+
+    #[test]
+    fn only_text_and_variables_make_a_template() {
+        let en = leaked(
+            "en",
+            "English",
+            r#"-brand = Verso
+plain = Hello
+filled = { $a }, { " {" }{ $b }{ "\U000041" }
+lines =
+    One { $a }
+      two
+select = { $a ->
+   *[other] x
+}
+message = See { plain }
+term = By { -brand }
+function = { NUMBER($a) }
+number = { 5 }
+nested = { { $a } }
+only-en = English { $a }
+attribute-only =
+    .title = x
+"#,
+        );
+        let fr = leaked("fr", "Français", "plain = { $a ->\n   *[other] x\n }\nfilled = Oui\n");
+        let english = L10n { data: en, english: en };
+        let french = L10n { data: fr, english: en };
+        let text = |t: &str| Part::Text(t.to_owned());
+        let argument = |a: &str| Part::Argument(a.to_owned());
+        for (id, parts) in [
+            ("plain", vec![text("Hello")]),
+            ("filled", vec![argument("a"), text(",  {"), argument("b"), text("A")]),
+            ("lines", vec![text("One "), argument("a"), text("\n  two")]),
+        ] {
+            assert_eq!(english.template(id), Some(parts.clone()), "{id}");
+            let args = [("a", "1".into()), ("b", "{ $a }".into())];
+            let joined: String = parts
+                .into_iter()
+                .map(|part| match part {
+                    Part::Text(t) => t,
+                    Part::Argument(a) => if a == "a" { "1" } else { "{ $a }" }.to_owned(),
+                })
+                .collect();
+            assert_eq!(joined, L10n::fmt(english, id, &args), "{id}");
+        }
+        for id in ["select", "message", "term", "function", "number", "nested", "attribute-only", "missing"] {
+            assert_eq!(english.template(id), None, "{id}");
+        }
+        assert_eq!(french.template("filled"), Some(vec![text("Oui")]));
+        assert_eq!(french.template("only-en"), Some(vec![text("English "), argument("a")]));
+        assert_eq!(french.template("plain"), None, "the translation's own message decides");
     }
 
     #[test]

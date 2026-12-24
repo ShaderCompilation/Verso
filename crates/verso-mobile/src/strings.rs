@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use fluent_bundle::FluentValue;
-use verso_core::i18n::{L10n, RawLocales, Registry};
+use verso_core::i18n::{L10n, Part, RawLocales, Registry};
 
 /// Saved language choice meaning the phone's languages decide.
 pub(crate) const FOLLOW_PHONE: &str = "phone";
@@ -77,6 +77,13 @@ fn resolve_in(registry: &'static Registry, choice: &str, phone_locales: &[String
     registry.find(trimmed).map(text).unwrap_or_else(english)
 }
 
+/// One piece of a message Kotlin fills itself.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum MessagePart {
+    Text { text: String },
+    Argument { name: String },
+}
+
 /// The interface messages in one language, backed by Fluent.
 #[derive(uniffi::Object)]
 pub struct Strings {
@@ -110,6 +117,21 @@ impl Strings {
         let pairs: Vec<(&str, FluentValue<'_>)> =
             args.iter().map(|(key, value)| (key.as_str(), value.as_str().into())).collect();
         self.l10n.fmt(&id, &pairs)
+    }
+
+    /// The message's pieces, or None when it needs more than filling in, such
+    /// as a plural or another message; then ask [`Strings::fmt`].
+    pub fn template(&self, id: String) -> Option<Vec<MessagePart>> {
+        let parts = self.l10n.template(&id)?;
+        Some(
+            parts
+                .into_iter()
+                .map(|part| match part {
+                    Part::Text(text) => MessagePart::Text { text },
+                    Part::Argument(name) => MessagePart::Argument { name },
+                })
+                .collect(),
+        )
     }
 
     /// Formats a plural message with `count`.
@@ -169,6 +191,41 @@ mod tests {
             spanish.t("settings-license-agpl"),
             "Verso is free software under the GNU Affero General Public License 3.0 or later."
         );
+    }
+
+    #[test]
+    fn every_template_filled_matches_fmt_in_every_locale() {
+        // Text that would show any second look at an argument, or any added mark.
+        const VALUES: [&str; 3] = ["", " { $x } \u{2068}אב\u{2069}\nsecond ", "1234567.50"];
+        let ids = english_message_ids();
+        for l10n in REGISTRY.locales().iter().chain(FIXTURE_REGISTRY.locales()) {
+            let strings = Strings { l10n: *l10n };
+            let mut filled = 0;
+            for &id in &ids {
+                let Some(parts) = strings.template(id.to_owned()) else { continue };
+                filled += 1;
+                for first in 0..VALUES.len() {
+                    let mut args = HashMap::new();
+                    for part in &parts {
+                        if let MessagePart::Argument { name } = part {
+                            let value = VALUES[(first + args.len()) % VALUES.len()];
+                            args.entry(name.clone()).or_insert_with(|| value.to_owned());
+                        }
+                    }
+                    // Kotlin passes what the caller gave, so extra arguments too.
+                    args.insert("unused".into(), "x".into());
+                    let joined: String = parts
+                        .iter()
+                        .map(|part| match part {
+                            MessagePart::Text { text } => text.as_str(),
+                            MessagePart::Argument { name } => args[name].as_str(),
+                        })
+                        .collect();
+                    assert_eq!(joined, strings.fmt(id.to_owned(), args.clone()), "{}: {id}", l10n.code());
+                }
+            }
+            assert!(filled > ids.len() / 2, "{}: only {filled} templates", l10n.code());
+        }
     }
 
     #[test]
