@@ -97,6 +97,7 @@ import app.versoreader.shared.i18n.displayStrings
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.imports.ImportStatus
 import app.versoreader.shared.imports.ImportStatusLine
+import app.versoreader.shared.LocalPageShown
 import app.versoreader.shared.library.opensEarly
 import app.versoreader.shared.library.shownProgress
 import app.versoreader.shared.ui.VersoIcons as LegacyIcons
@@ -135,9 +136,10 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     var addBooksOpen by remember { mutableStateOf(false) }
     var readingMenuOpen by remember { mutableStateOf(false) }
-    // Also on return to the app: the day or week may have changed.
-    LifecycleResumeEffect(showReadingStats) {
-        if (showReadingStats) onRefreshReading()
+    // Each time Home is come to, and on return to the app: the day or week may have changed.
+    val shown = LocalPageShown.current
+    LifecycleResumeEffect(showReadingStats, shown) {
+        if (showReadingStats && shown) onRefreshReading()
         onPauseOrDispose {}
     }
 

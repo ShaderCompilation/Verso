@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.versoreader.shared.LocalPageShown
 import app.versoreader.shared.core.AnnotationKind
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
@@ -162,7 +163,8 @@ fun NotesScreen(
     savedPosition: (String) -> NotesPosition = { NotesPosition() },
     onPositionChange: (String, NotesPosition) -> Unit = { _, _ -> },
 ) {
-    LaunchedEffect(state.tab) { actions.onShown() }
+    val shown = LocalPageShown.current
+    LaunchedEffect(state.tab, shown) { if (shown) actions.onShown() }
     Scaffold(modifier = Modifier.imePadding(), contentWindowInsets = WindowInsets(0, 0, 0, 0)) { padding ->
         BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(padding).statusBarsPadding()) {
             val gutter = Layout.gutter(maxWidth)
@@ -489,7 +491,12 @@ private fun NotesSearchField(
 ) {
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(Unit) {
+    // Once, when the user can see it: a page built beside the one in view must not raise the keyboard.
+    val shown = LocalPageShown.current
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(shown) {
+        if (!shown || focused) return@LaunchedEffect
+        focused = true
         focusRequester.requestFocus()
         keyboard?.show()
     }
@@ -793,8 +800,9 @@ private fun EntriesList(
     if (!list.loaded) {
         // The tab switch starts this list's load; a spinner keeps the fade from
         // landing on a blank area until the rows arrive (as the Library does).
+        // Not on a page beside the one in view, which would spin until it is visited.
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+            if (LocalPageShown.current) CircularProgressIndicator()
         }
         return
     }
@@ -926,8 +934,9 @@ private fun BooksList(
     if (!list.loaded) {
         // The tab switch starts this list's load; a spinner keeps the fade from
         // landing on a blank area until the rows arrive (as the Library does).
+        // Not on a page beside the one in view, which would spin until it is visited.
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+            if (LocalPageShown.current) CircularProgressIndicator()
         }
         return
     }

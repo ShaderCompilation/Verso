@@ -41,7 +41,9 @@ import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.settings.SettingsPage
 import kotlin.math.abs
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -413,6 +415,15 @@ internal class TabPagerCoordinator(initialTab: Tab) {
         coordinator.onPagerState(settledPage, isScrollInProgress)?.let(Tab.entries::getOrNull)
 }
 
+/**
+ * Whether the screen that reads it is the one the user has come to: false for a tab page that is
+ * built beside it. What should run once per visit waits for this.
+ */
+internal val LocalPageShown = compositionLocalOf { true }
+
+/** How long the first page has to itself before the others are built. */
+private const val PAGES_IDLE_MS = 500L
+
 /** Keeps an offscreen or unsettled pager page out of keyboard focus and TalkBack reach. */
 internal fun Modifier.pagerPageActive(active: Boolean): Modifier =
     if (active) {
@@ -516,18 +527,34 @@ internal fun TabPager(
         }
     }
 
+    // All three pages stay built, so a tab change builds none. Not from the start: a start or a
+    // return from another screen builds the page in view alone, and then one more at a time.
+    var beyond by remember(state) { mutableIntStateOf(0) }
+    LaunchedEffect(state) {
+        withFrameNanos { }
+        delay(PAGES_IDLE_MS)
+        while (beyond < Tab.entries.lastIndex) {
+            snapshotFlow { state.isScrollInProgress }.first { !it }
+            beyond++
+            withFrameNanos { }
+        }
+    }
+
     HorizontalPager(
         state = state,
         modifier = modifier.fillMaxSize(),
         userScrollEnabled = userScrollEnabled,
-        beyondViewportPageCount = 1,
+        beyondViewportPageCount = beyond,
         flingBehavior = flingBehavior,
         key = { Tab.entries[it].name },
     ) { page ->
         val item = Tab.entries[page]
         val active = isPagerPageActive(page, tab, state.settledPage)
         Box(Modifier.fillMaxSize().pagerPageActive(active)) {
-            CompositionLocalProvider(LocalOuterPagerFling provides flingFromInside) {
+            CompositionLocalProvider(
+                LocalOuterPagerFling provides flingFromInside,
+                LocalPageShown provides active,
+            ) {
                 pageContent(item)
             }
         }

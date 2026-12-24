@@ -2,7 +2,9 @@ package app.versoreader
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK
 import android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK
@@ -10,9 +12,13 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.versoreader.shared.core.NotesEditResult
+import app.versoreader.shared.core.NotesQuery
+import app.versoreader.shared.core.NotesScope
 import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.StatsGoalKind
 import app.versoreader.shared.core.VersoCore
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -25,7 +31,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.time.LocalDate
 
-/** Home's real Compose UI on the emulator: the weekly card and opening a book. */
+/** Home's and the tab bar's real Compose UI on the emulator. */
 @RunWith(AndroidJUnit4::class)
 class HomeScreenTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -84,6 +90,124 @@ class HomeScreenTest {
             resetToNormal(context)
         }
     }
+
+    @Test
+    fun homeAsksForTheWeekAgainWhenItsTabIsShown() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val launch = Intent(context, MainActivity::class.java).apply {
+            putExtra(DebugHarness.EXTRA_SCENARIO, "home")
+            putExtra(DebugHarness.EXTRA_RESET, true)
+            putExtra(DebugHarness.EXTRA_REDUCED_MOTION, true)
+        }
+        try {
+            ActivityScenario.launch<MainActivity>(launch).use { scenario ->
+                var coreRef: VersoCore? = null
+                scenario.onActivity { coreRef = (it.application as VersoApplication).core }
+                val core = coreRef ?: error("core")
+                val current = runBlocking {
+                    withTimeout(20_000) {
+                        core.library.homeSnapshot.filterNotNull().first { it.current != null }
+                    }
+                }.current ?: error("current book")
+                awaitLabel("This week")
+                runBlocking { core.stats.setGoal(StatsGoal(StatsGoalKind.Time, 30, 0)) }
+                val settingsFile = File(DebugHarness.resolveStorage(context).filesDir, "verso/settings.json")
+                await("goal saved") { settingsFile.readInt("daily_reading_goal_mins") == 30 }
+                // The new goal asks for the week by itself; let that answer land first.
+                SystemClock.sleep(1_000)
+                awaitAbsent("20 / 30 min")
+
+                click("Library")
+                awaitLabel("Books")
+                // Written behind the app's back, so only asking again can show it.
+                val today = LocalDate.now()
+                val statsFile = File(DebugHarness.resolveStorage(context).filesDir, "verso/stats/${today.year}.json")
+                statsFile.parentFile?.mkdirs()
+                statsFile.writeText(
+                    """{"version":1,"sessions":[{"id":1,"book_id":"${current.book.id}","date":"${today}","secs":1200,"pages":10}]}""",
+                )
+                tapTab("Home")
+                awaitLabel("20 / 30 min")
+            }
+        } finally {
+            resetToNormal(context)
+        }
+    }
+
+    @Test
+    fun changedNotesReloadWhenTheirTabIsShown() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val launch = Intent(context, MainActivity::class.java).apply {
+            putExtra(DebugHarness.EXTRA_SCENARIO, "notes")
+            putExtra(DebugHarness.EXTRA_RESET, true)
+            putExtra(DebugHarness.EXTRA_REDUCED_MOTION, true)
+        }
+        try {
+            ActivityScenario.launch<MainActivity>(launch).use { scenario ->
+                var coreRef: VersoCore? = null
+                scenario.onActivity { coreRef = (it.application as VersoApplication).core }
+                val core = coreRef ?: error("core")
+                tapTab("Notes")
+                val newest = runBlocking {
+                    withTimeout(20_000) {
+                        var entries = core.notes.entries(NotesQuery(NotesScope.All))
+                        while (entries?.entries.isNullOrEmpty()) {
+                            delay(100)
+                            entries = core.notes.entries(NotesQuery(NotesScope.All))
+                        }
+                        // The fixtures share their chapters, so some passages are quoted twice.
+                        val all = entries!!.entries
+                        val once = all.indexOfFirst { entry -> all.count { it.quotation == entry.quotation } == 1 }
+                        all[once] to all[once + 1]
+                    }
+                }
+                val (removed, kept) = newest
+                awaitText(removed.quotation)
+
+                tapTab("Home")
+                awaitAbsentText(removed.quotation)
+                val result = runBlocking { core.notes.remove(removed.book.key, removed.id) }
+                assertTrue("removed: $result", result is NotesEditResult.Edited)
+                tapTab("Notes")
+                awaitText(kept.quotation)
+                awaitAbsentText(removed.quotation)
+            }
+        } finally {
+            resetToNormal(context)
+        }
+    }
+
+    /** Taps a tab's label. Read afresh: a cached tab may still say it is the selected one. */
+    private fun tapTab(label: String) {
+        val bounds = Rect()
+        await("tab $label") {
+            fun find(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+                node?.takeIf { it.refresh() } ?: return null
+                if (node.text?.toString() == label) return node
+                return (0 until node.childCount).firstNotNullOfOrNull { find(node.getChild(it)) }
+            }
+            find(instrumentation.uiAutomation.rootInActiveWindow)?.getBoundsInScreen(bounds) != null
+        }
+        val downTime = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, bounds.exactCenterX(), bounds.exactCenterY(), 0)
+            instrumentation.sendPointerSync(event)
+            event.recycle()
+        }
+    }
+
+    private fun showsText(text: String): Boolean {
+        fun walk(node: AccessibilityNodeInfo?): Boolean {
+            node ?: return false
+            if (node.text?.contains(text) == true || node.contentDescription?.contains(text) == true) return true
+            return (0 until node.childCount).any { walk(node.getChild(it)) }
+        }
+        return walk(instrumentation.uiAutomation.rootInActiveWindow)
+    }
+
+    private fun awaitText(text: String) = await("showing $text") { showsText(text) }
+
+    private fun awaitAbsentText(text: String) = await("gone: $text") { !showsText(text) }
 
     @Test
     fun tappingTheDisplayedHeroOpensThatBook() {
