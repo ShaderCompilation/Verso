@@ -97,6 +97,35 @@ class LibraryCoverTest {
     }
 
     @Test
+    fun aTabFarFromAGroupsSortGoesToTheTopOfItsNewOrder() {
+        saved = LibraryPosition(index = 24)
+        library { _ ->
+            await("the tab") { find("AllBooks 26") }
+            show(top(LibraryBrowse.Status))
+            SystemClock.sleep(SETTLE_MS)
+            // A sort forgets the scroll places.
+            saved = LibraryPosition()
+            show(group(LibraryBrowse.Status).copy(sortRevision = 1))
+            SystemClock.sleep(SETTLE_MS)
+            positions.clear()
+            // The old order shows until the new one arrives.
+            show(top(LibraryBrowse.AllBooks).copy(sortRevision = 1))
+            await("the old order") { positions.isNotEmpty() }
+            val books = listings.getValue(LibraryBrowse.AllBooks).books!!.reversed()
+            show(
+                top(LibraryBrowse.AllBooks).copy(
+                    sortRevision = 1,
+                    books = books,
+                    tabListings = listings + (LibraryBrowse.AllBooks to LibraryTabListing(books = books)),
+                    tabRevisions = mapOf(LibraryBrowse.AllBooks to 1L),
+                ),
+            )
+            SystemClock.sleep(SETTLE_MS)
+            assertEquals(LibraryPosition(), positions["AllBooks||List|books"])
+        }
+    }
+
+    @Test
     fun aTabChangedUnderACoverIsThereAtOnce() = library { root ->
         val to = LibraryBrowse.Folders
         for (from in listOf(top(LibraryBrowse.AllBooks), group(LibraryBrowse.AllBooks))) {

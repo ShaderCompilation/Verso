@@ -64,6 +64,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -843,17 +844,22 @@ private fun LibraryContent(
     }
 }
 
+/**
+ * Goes to the top when the list in a new order arrives. What was seen is saved with the scroll
+ * place, as a sort may come while the pager has dropped this page.
+ */
 @Composable
 private fun ResetScrollAfterSort(state: LibraryUiState, scrollToTop: suspend () -> Unit) {
     val latestScrollToTop by rememberUpdatedState(scrollToTop)
     val sortRevision = state.sortRevisionFor(state.browse)
-    var seenSortRevision by remember { mutableStateOf(sortRevision) }
-    var seenListing by remember { mutableStateOf(state.listingRevision) }
-    var pending by remember { mutableStateOf(false) }
+    var seenSortRevision by rememberSaveable { mutableStateOf(sortRevision) }
+    var seenListing by rememberSaveable { mutableStateOf(state.listingRevision) }
+    var pending by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(sortRevision, state.listingRevision) {
         if (sortRevision != seenSortRevision) {
+            // Lower after the app was restarted, which counts from zero again.
+            pending = sortRevision > seenSortRevision
             seenSortRevision = sortRevision
-            pending = true
         }
         if (state.listingRevision != seenListing) {
             seenListing = state.listingRevision
