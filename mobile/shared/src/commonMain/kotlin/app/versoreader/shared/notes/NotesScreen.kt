@@ -164,7 +164,12 @@ fun NotesScreen(
     onPositionChange: (String, NotesPosition) -> Unit = { _, _ -> },
 ) {
     val shown = LocalPageShown.current
-    LaunchedEffect(state.tab, shown) { if (shown) actions.onShown() }
+    // The first list loads as soon as the page is built, so that it doesn't slide in blank.
+    val loaded = when (state.tab) {
+        NotesTab.All -> state.entries.loaded
+        NotesTab.Books -> state.books.loaded
+    }
+    LaunchedEffect(state.tab, shown) { if (shown || !loaded) actions.onShown() }
     Scaffold(modifier = Modifier.imePadding(), contentWindowInsets = WindowInsets(0, 0, 0, 0)) { padding ->
         BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(padding).statusBarsPadding()) {
             val gutter = Layout.gutter(maxWidth)
