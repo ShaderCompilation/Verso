@@ -658,6 +658,46 @@ fn copy_dir(from: &Path, to: &Path) {
 
 /// Small fixes to crengine: (file, text to find, replacement).
 const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
+    // Every open reads the whole book for a CRC32, which takes long on a large
+    // one. zlib uses the processor's CRC32 instructions only when the whole
+    // build requires them, which arm64 Android doesn't, so there use them when
+    // the phone has them. The values must stay zlib's, or every cached .cr3 is
+    // lost (tests/crc32.rs). zlib still answers for no data or no buffer.
+    // Other systems compile what they did.
+    (
+        "crengine/src/lvstring.cpp",
+        "/// calculates CRC32 for buffer contents\nlUInt32 lStr_crc32( lUInt32 prevValue, const void * buf, int size )\n{\n",
+        r#"#if defined(__aarch64__) && defined(__ANDROID__)
+#include <arm_acle.h>
+#include <asm/hwcap.h>
+#include <sys/auxv.h>
+
+/// Verso: zlib's crc32() with the ARMv8 CRC32 instructions
+__attribute__((target("crc")))
+static lUInt32 crc32_armv8( lUInt32 crc, const lUInt8 * p, size_t size )
+{
+    crc = ~crc;
+    for ( ; size >= 8; p += 8, size -= 8 ) {
+        lUInt64 word;
+        memcpy( &word, p, 8 );
+        crc = __crc32d( crc, word );
+    }
+    for ( ; size > 0; p++, size-- )
+        crc = __crc32b( crc, *p );
+    return ~crc;
+}
+#endif
+
+/// calculates CRC32 for buffer contents
+lUInt32 lStr_crc32( lUInt32 prevValue, const void * buf, int size )
+{
+#if defined(__aarch64__) && defined(__ANDROID__)
+    static const bool has_crc32 = (getauxval( AT_HWCAP ) & HWCAP_CRC32) != 0;
+    if ( has_crc32 && buf && size > 0 )
+        return crc32_armv8( prevValue, (const lUInt8 *)buf, size );
+#endif
+"#,
+    ),
     // HarfBuzz light shaping caches each character's width by (previous,
     // character, next). crengine's hash for that key folds into the same
     // low bits for every previous character, so lookups walk long chains on
