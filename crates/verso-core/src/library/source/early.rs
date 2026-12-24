@@ -10,7 +10,7 @@
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -149,23 +149,25 @@ impl Sources {
 }
 
 /// Waits for the early call's file, and after a while for the first of it and
-/// a call of the reader's own. None when the early call failed.
+/// a call of the reader's own. None when the early call failed, or both did.
 fn join(press: Press, provider: &Provider, path: &Path, reader: Caller) -> io::Result<Option<File>> {
     let Press { answers, answer, .. } = press;
     if let Some(early) = wait(&answers, reader, Some(ALONE))? {
         return Ok(early.ok());
     }
     let book = path.to_owned();
-    provider.send(reader, answer, move |opener| opener.open(&book))?;
-    let mut last = None;
-    // Without a limit there is always an answer, or an error.
-    for _ in 0..2 {
+    let failed = Arc::new(AtomicBool::new(false));
+    let own = failed.clone();
+    provider
+        .send(reader, answer, move |opener| opener.open(&book).inspect_err(|_| own.store(true, Ordering::SeqCst)))?;
+    loop {
         match wait(&answers, reader, None)? {
             Some(Ok(file)) => return Ok(Some(file)),
-            other => last = other,
+            // The early call may never answer, so don't wait for it alone.
+            _ if failed.load(Ordering::SeqCst) => return Ok(None),
+            _ => {}
         }
     }
-    last.transpose()
 }
 
 #[cfg(test)]

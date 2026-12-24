@@ -2,7 +2,7 @@ use super::super::tests::{FREE, book, descriptors_on, sources};
 use super::super::{BACKGROUND_CALLS, Held, Staging};
 use super::*;
 use crate::library::intake::Space;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
 
 fn hold(sources: &'static Sources, stop: &AtomicBool) -> io::Result<Held> {
     let space = Space::with_free(Arc::new(FREE));
@@ -156,4 +156,27 @@ fn the_reader_joins_a_running_open_but_is_never_stuck_behind_it() {
     assert_eq!(hold(sources, &left).err().unwrap().kind(), io::ErrorKind::Interrupted);
     hung.store(0, Ordering::SeqCst);
     until("late files are closed", || descriptors_on(&real) == 0);
+}
+
+#[test]
+fn a_failed_open_is_reported_while_the_early_one_hangs() {
+    let calls = AtomicUsize::new(0);
+    let done = Arc::new(AtomicBool::new(false));
+    let (sources, fake) = sources({
+        let done = done.clone();
+        move || {
+            let first = calls.fetch_add(1, Ordering::SeqCst) == 0;
+            while first && !done.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+    });
+    sources.open_early(&book(), 1).unwrap();
+    until("asked", || fake.asked.load(Ordering::SeqCst) == 1);
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || tx.send(hold(sources, &AtomicBool::new(false)).err().map(|e| e.kind())));
+    let answer = rx.recv_timeout(Duration::from_secs(5));
+    done.store(true, Ordering::SeqCst);
+    assert_eq!(answer.unwrap(), Some(io::ErrorKind::PermissionDenied));
 }
