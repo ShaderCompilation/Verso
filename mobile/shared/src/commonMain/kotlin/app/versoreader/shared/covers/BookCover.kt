@@ -56,6 +56,13 @@ import okio.Buffer
 /** The shared book cover corners, like a bound jacket. */
 internal val CoverShape = RoundedCornerShape(topStart = 4.dp, topEnd = 9.dp, bottomEnd = 9.dp, bottomStart = 4.dp)
 
+/**
+ * What a cover's shadow is cast from. Android draws a shadow fast only for equal corners; from
+ * [CoverShape] it builds every one again on each frame of a slide. These are its larger corners, so
+ * the shadow never shows outside the cover's own.
+ */
+private val ShadowShape = RoundedCornerShape(9.dp)
+
 /** A cover identified by its core cover key and size. */
 private data class CoverKey(val key: String, val small: Boolean)
 
@@ -123,8 +130,7 @@ internal fun titleCoverColors(colors: ColorScheme): Pair<Color, Color> =
 
 /**
  * A book cover, or the shared placeholder when the art is absent or broken.
- * It casts no shadow unless given an [elevation]: shadows cost drawing time on
- * every frame of a slide.
+ * Its shadow is that of [ShadowShape]; [elevation] 0 casts none.
  */
 @Composable
 fun BookCover(
@@ -133,10 +139,10 @@ fun BookCover(
     imageLoader: ImageLoader,
     modifier: Modifier = Modifier,
     small: Boolean = false,
-    elevation: Dp = 0.dp,
+    elevation: Dp = 2.dp,
 ) {
     // The shadow leaves clipping to the one clip after it.
-    val jacket = modifier.shadow(elevation, CoverShape, clip = false).clip(CoverShape)
+    val jacket = modifier.shadow(elevation, ShadowShape, clip = false).clip(CoverShape)
     if (coverKey.isNullOrBlank()) {
         CoverPlaceholder(title, jacket)
     } else {

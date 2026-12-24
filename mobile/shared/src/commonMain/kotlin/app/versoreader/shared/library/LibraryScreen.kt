@@ -1207,6 +1207,8 @@ private fun GroupCoverTile(cover: LibraryGroupCover, imageLoader: ImageLoader, s
         imageLoader = imageLoader,
         modifier = Modifier.fillMaxSize(),
         small = small,
+        // Up to four in each tile, and they read well without.
+        elevation = 0.dp,
     )
 }
 

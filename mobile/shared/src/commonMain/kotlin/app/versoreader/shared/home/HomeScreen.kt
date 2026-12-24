@@ -559,6 +559,8 @@ private fun HomeHero(
                 // The edge keeps a cover apart from a card of its own color.
                 modifier = modifier.height(layout.coverHeight).width(layout.coverHeight * (2f / 3f))
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CoverShape),
+                // A higher shadow is cut off at the card's edge, which now shows on the page.
+                elevation = 4.dp,
             )
         }
         if (layout.beside) {
