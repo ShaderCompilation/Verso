@@ -76,7 +76,9 @@ fn discard(press: Option<Press>) {
 }
 
 /// Whether the file was deleted or replaced since it was opened, as far as
-/// its file system says.
+/// its file system says. Android's shared storage doesn't tell of a file
+/// replaced by a rename: the book then opens as it was added, and the next
+/// listing finds the new file.
 fn removed(file: &File) -> bool {
     use std::os::unix::fs::MetadataExt;
     file.metadata().is_ok_and(|meta| meta.nlink() == 0)

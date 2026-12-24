@@ -51,7 +51,7 @@ class BookCoverTest {
     private var ink = 0
     private val frames = mutableListOf<Bitmap>()
 
-    /** Answers any key with a red cover once the gate opens, except a broken one. */
+    /** Answers any key with a red or blue cover once the gate opens, except a broken one. */
     private val loader = ImageLoader.Builder(instrumentation.targetContext).components {
         add(Keyer<Any> { data, _ -> data.toString() })
         add(
@@ -61,7 +61,9 @@ class BookCoverTest {
                     gate.await()
                     check("broken" !in data.toString()) { "no such cover" }
                     // A software bitmap, which the frames below can be drawn with.
-                    val art = Bitmap.createBitmap(20, 30, Bitmap.Config.ARGB_8888).apply { eraseColor(RED) }
+                    val art = Bitmap.createBitmap(20, 30, Bitmap.Config.ARGB_8888).apply {
+                        eraseColor(if ("blue" in data.toString()) BLUE else RED)
+                    }
                     ImageFetchResult(art.asImage(), isSampled = false, dataSource = DataSource.DISK)
                 }
             },
@@ -99,6 +101,24 @@ class BookCoverTest {
                         lastFrame()?.let { it.background() == card && it.hasLetter() } == true
                     }
                     assertEquals("descriptions for $coverKey", 1, descriptions())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aCoverFollowsItsKey() {
+        var coverKey by mutableStateOf<String?>("red")
+        show({ Cover(coverKey) }) {
+            for (next in listOf("red", "blue", "broken", "red", null, "blue")) {
+                instrumentation.runOnMainSync { coverKey = next }
+                await("the cover for $next") {
+                    val expected = when (next) {
+                        "red" -> RED
+                        "blue" -> BLUE
+                        else -> card
+                    }
+                    lastFrame()?.background() == expected
                 }
             }
         }
@@ -201,6 +221,7 @@ class BookCoverTest {
 
     private companion object {
         const val RED = 0xFFFF0000.toInt()
+        const val BLUE = 0xFF0000FF.toInt()
 
         /** Longer than a cover's fade. */
         const val SETTLE_MS = 400L
