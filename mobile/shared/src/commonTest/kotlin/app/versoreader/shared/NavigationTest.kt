@@ -1,6 +1,7 @@
 package app.versoreader.shared
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.unit.Velocity
 import app.versoreader.shared.settings.SettingsPage
@@ -343,20 +344,38 @@ class NavigationTest {
             settledPage = { settled },
             isScrollInProgress = { scrolling },
         )
-        val ltr = librarySwipeHandoverConnection(handover, rtl = false)
-        val rtl = librarySwipeHandoverConnection(handover, rtl = true)
+        var outerDisplaced = false
+        val outerFlings = mutableListOf<Float>()
+        val flingOuter: OuterPagerFling = { velocityX ->
+            if (outerDisplaced) outerFlings += velocityX
+            outerDisplaced
+        }
+        val ltr = librarySwipeHandoverConnection(handover, rtl = false, flingOuter)
+        val rtl = librarySwipeHandoverConnection(handover, rtl = true, flingOuter)
+
+        // A release goes to the outer pager when the drag moved it, and otherwise stays inside.
+        suspend fun NestedScrollConnection.release(velocityX: Float, outerMoved: Boolean) {
+            outerDisplaced = outerMoved
+            outerFlings.clear()
+            val velocity = Velocity(velocityX, 0f)
+            assertEquals(if (outerMoved) velocity else Velocity.Zero, onPreFling(velocity))
+            assertEquals(if (outerMoved) listOf(velocityX) else emptyList(), outerFlings)
+            assertFalse(handover.hasActiveGesture)
+            assertFalse(handover.isHandedOver)
+            assertEquals(velocity, onPostFling(Velocity.Zero, velocity))
+        }
 
         // LTR: at first tab (0), dragging right hands over to Home and fling follows.
         assertEquals(Offset.Zero, ltr.onPreScroll(Offset(18f, 0f), NestedScrollSource.UserInput))
         assertEquals(Offset.Zero, ltr.onPostScroll(Offset.Zero, Offset(18f, 0f), NestedScrollSource.UserInput))
-        assertEquals(Velocity.Zero, ltr.onPostFling(Velocity.Zero, Velocity(900f, 0f)))
+        ltr.release(900f, outerMoved = true)
 
         // LTR: at last tab (6), dragging left hands over to Notes and fling follows.
         current = 6
         settled = 6
         assertEquals(Offset.Zero, ltr.onPreScroll(Offset(-20f, 0f), NestedScrollSource.UserInput))
         assertEquals(Offset.Zero, ltr.onPostScroll(Offset.Zero, Offset(-20f, 0f), NestedScrollSource.UserInput))
-        assertEquals(Velocity.Zero, ltr.onPostFling(Velocity.Zero, Velocity(-1100f, 0f)))
+        ltr.release(-1100f, outerMoved = true)
 
         // LTR: fast swipe from Folders (1) into All Books (0) never overshoots into Home.
         current = 1
@@ -365,7 +384,7 @@ class NavigationTest {
         current = 0
         scrolling = true
         assertEquals(Offset(24f, 0f), ltr.onPostScroll(Offset(6f, 0f), Offset(24f, 0f), NestedScrollSource.UserInput))
-        assertEquals(Velocity(800f, 0f), ltr.onPostFling(Velocity(100f, 0f), Velocity(800f, 0f)))
+        ltr.release(800f, outerMoved = false)
         scrolling = false
 
         // LTR: fast swipe from Status (5) into Collections (6) never overshoots into Notes.
@@ -375,7 +394,7 @@ class NavigationTest {
         current = 6
         scrolling = true
         assertEquals(Offset(-18f, 0f), ltr.onPostScroll(Offset(-12f, 0f), Offset(-18f, 0f), NestedScrollSource.UserInput))
-        assertEquals(Velocity(-700f, 0f), ltr.onPostFling(Velocity(-50f, 0f), Velocity(-700f, 0f)))
+        ltr.release(-700f, outerMoved = false)
         scrolling = false
 
         // RTL: first tab (0) hands over on negative X (toward Home), last tab (6) on positive X (toward Notes).
@@ -383,13 +402,13 @@ class NavigationTest {
         settled = 0
         assertEquals(Offset.Zero, rtl.onPreScroll(Offset(-15f, 0f), NestedScrollSource.UserInput))
         assertEquals(Offset.Zero, rtl.onPostScroll(Offset.Zero, Offset(-15f, 0f), NestedScrollSource.UserInput))
-        assertEquals(Velocity.Zero, rtl.onPostFling(Velocity.Zero, Velocity(-600f, 0f)))
+        rtl.release(-600f, outerMoved = true)
 
         current = 6
         settled = 6
         assertEquals(Offset.Zero, rtl.onPreScroll(Offset(15f, 0f), NestedScrollSource.UserInput))
         assertEquals(Offset.Zero, rtl.onPostScroll(Offset.Zero, Offset(15f, 0f), NestedScrollSource.UserInput))
-        assertEquals(Velocity.Zero, rtl.onPostFling(Velocity.Zero, Velocity(600f, 0f)))
+        rtl.release(600f, outerMoved = true)
 
         // RTL: swipe from adjacent tab (1) never overshoots into Home.
         current = 1
@@ -397,7 +416,7 @@ class NavigationTest {
         assertEquals(Offset.Zero, rtl.onPreScroll(Offset(-25f, 0f), NestedScrollSource.UserInput))
         current = 0
         assertEquals(Offset(-25f, 0f), rtl.onPostScroll(Offset.Zero, Offset(-25f, 0f), NestedScrollSource.UserInput))
-        assertEquals(Velocity(-500f, 0f), rtl.onPostFling(Velocity.Zero, Velocity(-500f, 0f)))
+        rtl.release(-500f, outerMoved = false)
 
         // Non-user-input (animation/side effect) never hands over even at an end.
         current = 0

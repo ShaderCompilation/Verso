@@ -290,21 +290,28 @@ internal class LibrarySwipeHandover(
         }
         return availableX
     }
-
-    /** Returns the horizontal velocity to consume (blocking the outer pager). */
-    fun onPostFling(availableX: Float, rtl: Boolean): Float {
-        val start = gestureStartPage
-        val passThrough = handedOverToOuter ||
-            (start != null && shouldHandOverLibrarySwipe(start, pageCount - 1, availableX, rtl))
-        onGestureEnd()
-        return if (passThrough) 0f else availableX
-    }
 }
 
-/** Nested-scroll bridge connecting [LibrarySwipeHandover] to Compose's gesture pipeline. */
+/**
+ * Settles the outer Home/Library/Notes pager after a release at a horizontal velocity.
+ * Returns false, doing nothing, when that pager is at rest on a page.
+ */
+internal typealias OuterPagerFling = suspend (velocityX: Float) -> Boolean
+
+/** The enclosing [TabPager]'s fling, for a pager nested in one of its pages. */
+internal val LocalOuterPagerFling = staticCompositionLocalOf<OuterPagerFling> { { false } }
+
+/**
+ * Nested-scroll bridge connecting [LibrarySwipeHandover] to Compose's gesture pipeline.
+ *
+ * The release goes to the outer pager in onPreFling because it can't get there later: the inner
+ * pager reports no leftover velocity at its ends, and Compose's pager drops the horizontal
+ * velocity its children pass up. Without it a short, quick swipe snaps back.
+ */
 internal fun librarySwipeHandoverConnection(
     handover: LibrarySwipeHandover,
     rtl: Boolean,
+    flingOuter: OuterPagerFling,
 ): NestedScrollConnection = object : NestedScrollConnection {
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
         if (source == NestedScrollSource.UserInput && available.x != 0f && !handover.hasActiveGesture) {
@@ -326,10 +333,20 @@ internal fun librarySwipeHandoverConnection(
         return Offset(blocked, 0f)
     }
 
+    override suspend fun onPreFling(available: Velocity): Velocity {
+        if (available.x == 0f) return Velocity.Zero
+        // Ended first: a touch that interrupts the fling cancels this call.
+        handover.onGestureEnd()
+        return if (flingOuter(available.x)) Velocity(available.x, 0f) else Velocity.Zero
+    }
+
     override suspend fun onPostFling(
         consumed: Velocity,
         available: Velocity,
-    ): Velocity = Velocity(handover.onPostFling(available.x, rtl), 0f)
+    ): Velocity {
+        handover.onGestureEnd()
+        return Velocity(available.x, 0f)
+    }
 }
 
 /**
@@ -483,6 +500,18 @@ internal fun TabPager(
     } else {
         PagerDefaults.flingBehavior(state = state)
     }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val flingFromInside: OuterPagerFling = remember(state, flingBehavior, rtl) {
+        { velocityX ->
+            val displaced = state.currentPageOffsetFraction != 0f
+            if (displaced) {
+                state.scroll {
+                    with(flingBehavior) { performFling(if (rtl) velocityX else -velocityX) }
+                }
+            }
+            displaced
+        }
+    }
 
     HorizontalPager(
         state = state,
@@ -495,7 +524,9 @@ internal fun TabPager(
         val item = Tab.entries[page]
         val active = isPagerPageActive(page, tab, state.settledPage)
         Box(Modifier.fillMaxSize().pagerPageActive(active)) {
-            pageContent(item)
+            CompositionLocalProvider(LocalOuterPagerFling provides flingFromInside) {
+                pageContent(item)
+            }
         }
     }
 }

@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.versoreader.shared.LibrarySwipeHandover
+import app.versoreader.shared.LocalOuterPagerFling
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.PagerCoordinator
 import app.versoreader.shared.STANDARD_MS
@@ -361,8 +362,9 @@ private fun LibraryTabPager(
             isScrollInProgress = { state.isScrollInProgress },
         )
     }
-    val handoverConnection = remember(handover, rtl) {
-        librarySwipeHandoverConnection(handover, rtl)
+    val flingOuter = LocalOuterPagerFling.current
+    val handoverConnection = remember(handover, rtl, flingOuter) {
+        librarySwipeHandoverConnection(handover, rtl, flingOuter)
     }
     var initialized by remember(state) { mutableStateOf(false) }
     var lastBrowse by remember(state) { mutableStateOf(browse) }
