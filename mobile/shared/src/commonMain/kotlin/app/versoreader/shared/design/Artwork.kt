@@ -8,7 +8,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import app.versoreader.shared.core.AppearancePalette
 
@@ -43,8 +46,11 @@ internal fun VersoScene(
     sun: Boolean = true,
     /** Keeps the sun round at this size in a scene much wider than it is tall; null stretches it with the scene. */
     sunRadius: Dp? = null,
+    /** The page the scene fades into, whose lightness the front hill then follows; null keeps the hill dark. */
+    page: Color? = null,
 ) {
     val colors = sceneColors(palette, tone)
+    val front = frontHill(colors, page)
     Canvas(modifier) {
         scale(size.width / 360f, size.height / 270f, pivot = Offset.Zero) {
             drawRect(colors.sky, size = Size(360f, 270f))
@@ -85,18 +91,28 @@ internal fun VersoScene(
                 lineTo(0f, 270f)
                 close()
             }
-            drawPath(deepPath, colors.deep)
-            for (i in 0 until 8) {
+            val waves = List(8) { i ->
                 val offset = i * 6f
-                val wave = Path().apply {
+                Path().apply {
                     moveTo(-1f, 132f + offset)
                     cubicTo(122f, 87f + offset, 208f, 249f + offset, 361f, 135f + offset)
                 }
-                drawPath(wave, Color.White.copy(alpha = 0.26f), style = Stroke(width = 0.7f))
+            }
+            val stroke = Stroke(width = 0.7f)
+            for (wave in waves) drawPath(wave, Color.White.copy(alpha = 0.26f), style = stroke)
+            drawPath(deepPath, front)
+            // White lines would vanish on a light hill.
+            val lines = if (front == colors.deep) Color.White else colors.sea
+            clipPath(deepPath) {
+                for (wave in waves) drawPath(wave, lines.copy(alpha = 0.26f), style = stroke)
             }
         }
     }
 }
+
+/** The front hill's color: dark, or a tint of a light [page], as a dark hill fades into one through gray. */
+internal fun frontHill(colors: SceneColors, page: Color?): Color =
+    if (page == null || page.luminance() < 0.5f) colors.deep else lerp(page, colors.sky, 0.6f)
 
 internal data class SceneColors(
     val sky: Color,

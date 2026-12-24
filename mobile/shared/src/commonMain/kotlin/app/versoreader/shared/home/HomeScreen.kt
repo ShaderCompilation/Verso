@@ -535,7 +535,7 @@ private fun HomeHero(
             .semantics(mergeDescendants = true) {},
     ) {
         val layout = heroLayout(maxWidth, height, fontScale)
-        VersoScene(appearance, Modifier.fillMaxWidth().height(layout.sceneHeight), tone, sunRadius = 28.dp)
+        VersoScene(appearance, Modifier.fillMaxWidth().height(layout.sceneHeight), tone, sunRadius = 28.dp, page = colors.card)
         // The scene fades into the card above the text, which sits at the bottom.
         Canvas(Modifier.matchParentSize()) {
             val textTop = size.height - HeroPadding.toPx() - textHeight

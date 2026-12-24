@@ -1,9 +1,11 @@
 package app.versoreader.shared.design
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import app.versoreader.shared.core.AppearancePalette
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.test.assertNotEquals
 
 class InterfaceThemeTest {
@@ -77,5 +79,23 @@ class InterfaceThemeTest {
             }
         }
         assertEquals(single.size, single.map { sceneColors(it, HomeTone.Sea) }.toSet().size)
+    }
+
+    /** A dark hill fading into a light page looks gray, so Home's front hill follows the page. */
+    @Test
+    fun theFrontHillIsLightOnlyOnALightPage() {
+        for (palette in Palette.entries) {
+            val scene = sceneColors(palette.toAppearancePalette())
+            assertEquals(scene.deep, frontHill(scene, page = null))
+            for (mode in listOf(InterfaceMode.Light, InterfaceMode.Dark, InterfaceMode.Black)) {
+                val page = interfaceScheme(palette, mode, systemDark = false).background
+                val hill = frontHill(scene, page)
+                if (mode == InterfaceMode.Light) {
+                    assertTrue(hill.luminance() > 0.5f, "$palette light hill")
+                } else {
+                    assertEquals(scene.deep, hill, "$palette $mode hill")
+                }
+            }
+        }
     }
 }
