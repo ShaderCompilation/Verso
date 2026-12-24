@@ -1,6 +1,5 @@
 package app.versoreader.shared.library
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -18,8 +17,11 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,7 +72,7 @@ internal fun tabHighlight(tabs: List<TabBounds>, position: Float): TabBounds {
 /**
  * Whether the highlight goes straight to [position]: it does while it follows
  * the pager. Only a jump over pages, which the pager itself doesn't animate, is
- * slid.
+ * slid, in step with [LibraryTabSlide].
  */
 internal fun highlightSnaps(shown: Float, position: Float, reduced: Boolean): Boolean =
     reduced || abs(position - shown) <= 1f
@@ -119,17 +121,18 @@ internal fun LibraryTabs(
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val density = LocalDensity.current
     val bounds = remember { mutableStateMapOf<Int, TabBounds>() }
-    val position = remember { Animatable(selected.ordinal.toFloat()) }
+    var position by remember { mutableFloatStateOf(selected.ordinal.toFloat()) }
     val placed = remember { booleanArrayOf(false) }
 
     LaunchedEffect(pagerState, reduced) {
         snapshotFlow {
             pagerTabPosition(pagerState.currentPage, pagerState.currentPageOffsetFraction, tabs.size)
         }.collectLatest { at ->
-            if (highlightSnaps(position.value, at, reduced)) {
-                position.snapTo(at)
+            if (highlightSnaps(position, at, reduced)) {
+                position = at
             } else {
-                position.animateTo(at, tween(STANDARD_MS))
+                val from = position
+                animateTabJump { position = from + (at - from) * it }
             }
         }
     }
@@ -173,7 +176,7 @@ internal fun LibraryTabs(
                     cornerRadius = CornerRadius(Layout.controlCorner.toPx()),
                 )
                 places.forEach { chip(it, colors.surface) }
-                chip(tabHighlight(places, position.value), colors.primary)
+                chip(tabHighlight(places, position), colors.primary)
             },
         horizontalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
@@ -199,7 +202,7 @@ internal fun LibraryTabs(
                     maxLines = 1,
                     // Read while drawing, so a swipe doesn't recompose the chips.
                     color = {
-                        val under = (1f - abs(position.value - index)).coerceIn(0f, 1f)
+                        val under = (1f - abs(position - index)).coerceIn(0f, 1f)
                         lerp(colors.onSurfaceVariant, colors.onPrimary, under)
                     },
                 )

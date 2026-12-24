@@ -368,6 +368,8 @@ private fun LibraryTabPager(
     }
     var initialized by remember(state) { mutableStateOf(false) }
     var lastBrowse by remember(state) { mutableStateOf(browse) }
+    val slide = rememberLibraryTabSlide()
+    slide.Run()
     val latestOnBrowseSettled by rememberUpdatedState(onBrowseSettled)
     val latestBrowse by rememberUpdatedState(browse)
 
@@ -387,6 +389,7 @@ private fun LibraryTabPager(
         if (state.currentPage != browse.ordinal || state.currentPageOffsetFraction != 0f) {
             val scrollJob = launch {
                 if (shouldSnapPagerJump(firstSync, reduced, state.currentPage, browse.ordinal)) {
+                    if (!firstSync && !reduced) slide.start(forward = browse.ordinal > state.currentPage)
                     state.scrollToPage(browse.ordinal)
                 } else {
                     state.animateScrollToPage(browse.ordinal, animationSpec = tween(STANDARD_MS))
@@ -435,7 +438,7 @@ private fun LibraryTabPager(
 
     HorizontalPager(
         state = state,
-        modifier = Modifier.fillMaxSize().nestedScroll(handoverConnection),
+        modifier = Modifier.fillMaxSize().then(slide.modifier()).nestedScroll(handoverConnection),
         userScrollEnabled = userScrollEnabled,
         beyondViewportPageCount = 1,
         flingBehavior = flingBehavior,

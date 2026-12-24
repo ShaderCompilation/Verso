@@ -1,11 +1,17 @@
 package app.versoreader.shared.library
 
+import androidx.compose.runtime.BroadcastFrameClock
 import app.versoreader.shared.core.BookItem
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class LibraryMotionTest {
     /** Four 100 px tabs with 4 px gaps in a 250 px row: 162 px of scroll. */
     private val tabs = List(4) { TabBounds(it * 104f, 100f) }
@@ -53,6 +59,37 @@ class LibraryMotionTest {
         // Turned back halfway through a slide: it still has a way to go.
         assertFalse(highlightSnaps(shown = 2.5f, position = 0f, reduced = false))
         assertTrue(highlightSnaps(shown = 0f, position = 4f, reduced = true))
+    }
+
+    @Test
+    fun aTabJumpSlidesThePagesSideBySideTowardTheTabOpened() {
+        for ((forward, rtl, side) in listOf(
+            Triple(true, false, 1f),
+            Triple(false, false, -1f),
+            Triple(true, true, -1f),
+            Triple(false, true, 1f),
+        )) {
+            val at = tabSlideOffsets(progress = 0.25f, width = 400f, forward, rtl)
+            assertEquals(TabSlideOffsets(leaving = -100f * side, arriving = 300f * side), at, "forward $forward, rtl $rtl")
+        }
+    }
+
+    @Test
+    fun aTabJumpIsStillSeenWhenThePageHoldsUpAFrame() = runTest {
+        val clock = BroadcastFrameClock()
+        var progress = 0f
+        val motion = launch(clock) { animateTabJump { progress = it } }
+        fun frame(ms: Long) {
+            runCurrent()
+            clock.sendFrame(ms * 1_000_000)
+            runCurrent()
+        }
+        frame(0)
+        frame(300)
+        assertTrue(progress < 0.1f, "one late frame moved it to $progress")
+        for (step in 1L..11L) frame(300 + step * 20)
+        assertEquals(1f, progress)
+        assertTrue(motion.isCompleted)
     }
 
     @Test

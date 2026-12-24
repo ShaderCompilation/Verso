@@ -204,7 +204,10 @@ internal fun isPagerPageActive(page: Int, selectedTab: Tab, settledPage: Int): B
 /** Initial syncs and reduced motion jump directly instead of animating across pages. */
 internal fun shouldSnapPager(firstSync: Boolean, reduced: Boolean): Boolean = firstSync || reduced
 
-/** Initial syncs, reduced motion, and jumps across more than one page snap directly. */
+/**
+ * Initial syncs, reduced motion, and jumps across more than one page snap directly.
+ * Library draws its own slide over such a jump, so the pages in between never show.
+ */
 internal fun shouldSnapPagerJump(
     firstSync: Boolean,
     reduced: Boolean,
