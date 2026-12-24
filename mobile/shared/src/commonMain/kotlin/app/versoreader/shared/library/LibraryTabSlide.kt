@@ -69,6 +69,7 @@ internal class LibraryTabSlide(private val layer: GraphicsLayer) {
     }
 
     private var leaving by mutableStateOf<Leaving?>(null)
+    val running: Boolean get() = leaving != null
 
     /**
      * Pictures what is on screen, a slide still under way included. The pager

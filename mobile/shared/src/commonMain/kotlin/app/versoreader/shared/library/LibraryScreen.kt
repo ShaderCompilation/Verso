@@ -290,13 +290,14 @@ fun LibraryScreen(
                     onDismissUnreadable = onDismissUnreadable,
                     modifier = Modifier.padding(horizontal = gutter),
                 )
-                val pageContent: @Composable (LibraryUiState, Boolean) -> Unit = { pageState, onScreen ->
+                val pageContent: @Composable (LibraryUiState, Boolean, LibraryFill.Page?) -> Unit = { pageState, onScreen, fill ->
                     val trace = pageTrace(pageState)
                     Box(Modifier.tracedMeasure(trace.measure), propagateMinConstraints = true) {
                         TracedComposition(trace.compose) {
                             LibraryContent(
                                 state = pageState,
                                 onScreen = onScreen,
+                                fill = fill,
                                 imageLoader = imageLoader,
                                 gutter = gutter,
                                 wide = wide,
@@ -327,16 +328,20 @@ fun LibraryScreen(
                             userScrollEnabled = canSwipe && !state.selectionActive,
                             onBrowseSettled = onBrowseSwipe,
                             modifier = Modifier.underCover(state.searchActive, state.path.isNotEmpty()),
-                        ) { pageBrowse ->
+                        ) { pageBrowse, fill ->
                             val page = state.pageState(pageBrowse)
                             // Nobody sees a covered page's spinner, and it would ask for every frame.
-                            if (inPager || page.books != null) pageContent(page, inPager && pageBrowse == state.browse)
+                            if (inPager || page.books != null) {
+                                pageContent(page, inPager && pageBrowse == state.browse, fill)
+                            }
                         }
                     }
                     VersoSwap(target = surface, modifier = Modifier.fillMaxSize()) { target ->
                         val shown = keptWhileLeaving(target == surface, state)
                         Box(Modifier.fillMaxSize()) {
-                            if (shown.searchActive || shown.path.isNotEmpty()) pageContent(shown.contentState(), true)
+                            if (shown.searchActive || shown.path.isNotEmpty()) {
+                                pageContent(shown.contentState(), true, null)
+                            }
                         }
                     }
                 }
@@ -373,6 +378,7 @@ private fun <T> keptWhileLeaving(current: Boolean, value: T): T {
 /**
  * Library's tabs side by side. While [covered] by a group or search it never reports a tab,
  * slides, or takes input, and it moves to a new [browse] once [coverSettled], or when uncovered.
+ * The pages beside the one in view fill once a slide is over; see [LibraryFill].
  */
 @Composable
 private fun LibraryTabPager(
@@ -383,7 +389,7 @@ private fun LibraryTabPager(
     userScrollEnabled: Boolean,
     onBrowseSettled: (LibraryBrowse) -> Unit,
     modifier: Modifier = Modifier,
-    pageContent: @Composable (LibraryBrowse) -> Unit,
+    pageContent: @Composable (LibraryBrowse, LibraryFill.Page) -> Unit,
 ) {
     val reduced = LocalReducedMotion.current
     val focusManager = LocalFocusManager.current
@@ -410,8 +416,13 @@ private fun LibraryTabPager(
     val slide = rememberLibraryTabSlide()
     slide.Run()
     val latestOnBrowseSettled by rememberUpdatedState(onBrowseSettled)
-    val latestBrowse by rememberUpdatedState(browse)
-    val latestCovered by rememberUpdatedState(covered)
+    val browseNow = rememberUpdatedState(browse)
+    val latestBrowse by browseNow
+    val coveredNow = rememberUpdatedState(covered)
+    val latestCovered by coveredNow
+    val fill = remember(state) { LibraryFill(state, browseNow, coveredNow) }
+    // Under a cover, not while that is still arriving.
+    fill.Run { !slide.running && (!covered || coverSettled) }
     val wasCovered = remember(state) { booleanArrayOf(covered) }
 
     SideEffect {
@@ -469,6 +480,7 @@ private fun LibraryTabPager(
     LaunchedEffect(state) {
         launch {
             state.interactionSource.interactions.collect { interaction ->
+                if (interaction is DragInteraction) fill.dragging = interaction is DragInteraction.Start
                 if (interaction is DragInteraction.Start) {
                     coordinator.onUserDragStart()
                     if (!handover.isHandedOver) handover.onGestureStart()
@@ -506,7 +518,7 @@ private fun LibraryTabPager(
         val item = LibraryBrowse.entries[page]
         val active = isPagerIndexActive(page, browse.ordinal, state.settledPage)
         Box(Modifier.fillMaxSize().pagerPageActive(active)) {
-            pageContent(item)
+            pageContent(item, fill.page(item))
         }
     }
 }
@@ -621,6 +633,8 @@ private fun LibraryContent(
     state: LibraryUiState,
     /** False for a pager page beside the one in view. */
     onScreen: Boolean,
+    /** Decides when a pager page's items are whole; null has them whole at once. */
+    fill: LibraryFill.Page?,
     imageLoader: ImageLoader,
     gutter: Dp,
     wide: Boolean,
@@ -709,6 +723,7 @@ private fun LibraryContent(
                     gridItems(groups, key = { "group:${it.key}" }, span = { GridItemSpan(columns / 2) }) { group ->
                         GroupGridItem(
                             group = group,
+                            filled = fill?.itemFilled() ?: true,
                             browse = browse,
                             imageLoader = imageLoader,
                             previews = collectionPreviews,
@@ -737,6 +752,7 @@ private fun LibraryContent(
                     gridItems(books, key = { "book:${it.id}" }, span = { GridItemSpan(bookSpan) }) { book ->
                         BookGridItem(
                             book = book,
+                            filled = fill?.itemFilled() ?: true,
                             imageLoader = imageLoader,
                             showSeriesBadges = showSeriesBadges,
                             showFormatBadges = showFormatBadges,
@@ -787,6 +803,7 @@ private fun LibraryContent(
                     listItems(groups, key = { "group:${it.key}" }) { group ->
                         GroupRow(
                             group = group,
+                            filled = fill?.itemFilled() ?: true,
                             browse = browse,
                             imageLoader = imageLoader,
                             previews = collectionPreviews,
@@ -814,6 +831,7 @@ private fun LibraryContent(
                     listItems(books, key = { "book:${it.id}" }) { book ->
                         BookRow(
                             book = book,
+                            filled = fill?.itemFilled() ?: true,
                             imageLoader = imageLoader,
                             showFormatBadges = showFormatBadges,
                             originLabel = if (browse == LibraryBrowse.Folders) {
@@ -969,6 +987,8 @@ private fun EmptyLibrary(state: LibraryUiState, onImport: () -> Unit) {
 @Composable
 private fun GroupGridItem(
     group: LibraryGroup,
+    /** False for a shell of the same size: see [LibraryFill]. */
+    filled: Boolean,
     browse: LibraryBrowse,
     imageLoader: ImageLoader,
     previews: CollectionPreviews,
@@ -982,7 +1002,9 @@ private fun GroupGridItem(
     Column(
         modifier = modifier.fillMaxWidth()
             .then(
-                if (selectionActive) {
+                if (!filled) {
+                    Modifier
+                } else if (selectionActive) {
                     Modifier.semantics { this.selected = selected }
                         .clickable(role = Role.Checkbox, onClick = onClick)
                 } else {
@@ -996,13 +1018,15 @@ private fun GroupGridItem(
             ),
     ) {
         Box(modifier = Modifier.movingCover("group:${group.key}").fillMaxWidth().aspectRatio(1.2f)) {
-            GroupCoverArt(
-                covers = group.covers,
-                browse = browse,
-                imageLoader = imageLoader,
-                previews = previews,
-            )
-            if (selectionActive) {
+            if (filled) {
+                GroupCoverArt(
+                    covers = group.covers,
+                    browse = browse,
+                    imageLoader = imageLoader,
+                    previews = previews,
+                )
+            }
+            if (filled && selectionActive) {
                 Box(modifier = Modifier.align(Alignment.TopEnd).padding(Space.s)) {
                     SelectionTick(selected = selected)
                 }
@@ -1029,7 +1053,9 @@ private fun GroupGridItem(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (!selectionActive) {
+            if (!filled) {
+                if (!selectionActive) Spacer(Modifier.size(Layout.touchTarget))
+            } else if (!selectionActive) {
                 IconButton(onClick = onLongClick, modifier = Modifier.size(Layout.touchTarget)) {
                     Icon(
                         DesignIcons.More,
@@ -1047,6 +1073,7 @@ private fun GroupGridItem(
 @Composable
 private fun GroupRow(
     group: LibraryGroup,
+    filled: Boolean,
     browse: LibraryBrowse,
     imageLoader: ImageLoader,
     previews: CollectionPreviews,
@@ -1061,7 +1088,9 @@ private fun GroupRow(
         Row(
             modifier = Modifier.fillMaxWidth()
                 .then(
-                    if (selectionActive) {
+                    if (!filled) {
+                        Modifier
+                    } else if (selectionActive) {
                         Modifier.semantics { this.selected = selected }
                             .clickable(role = Role.Checkbox, onClick = onClick)
                     } else {
@@ -1078,13 +1107,15 @@ private fun GroupRow(
             horizontalArrangement = Arrangement.spacedBy(Space.m),
         ) {
             Box(modifier = Modifier.movingCover("group:${group.key}").width(84.dp).aspectRatio(1.2f)) {
-                GroupCoverArt(
-                    covers = group.covers,
-                    browse = browse,
-                    imageLoader = imageLoader,
-                    previews = previews,
-                )
-                if (selectionActive) {
+                if (filled) {
+                    GroupCoverArt(
+                        covers = group.covers,
+                        browse = browse,
+                        imageLoader = imageLoader,
+                        previews = previews,
+                    )
+                }
+                if (filled && selectionActive) {
                     Box(modifier = Modifier.align(Alignment.TopEnd).padding(Space.xs)) {
                         SelectionTick(selected = selected)
                     }
@@ -1106,7 +1137,9 @@ private fun GroupRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (!selectionActive) {
+            if (!filled) {
+                if (!selectionActive) Spacer(Modifier.size(Layout.touchTarget))
+            } else if (!selectionActive) {
                 IconButton(onClick = onLongClick) {
                     Icon(
                         DesignIcons.More,
@@ -1305,6 +1338,7 @@ private fun CoverStack(covers: List<LibraryGroupCover>, imageLoader: ImageLoader
 @Composable
 private fun BookGridItem(
     book: BookItem,
+    filled: Boolean,
     imageLoader: ImageLoader,
     showSeriesBadges: Boolean,
     showFormatBadges: Boolean,
@@ -1319,7 +1353,9 @@ private fun BookGridItem(
     val formatBadge = bookFormatBadge(book, showFormatBadges)
     Column(
         modifier = modifier.then(
-            if (selectionActive) {
+            if (!filled) {
+                Modifier
+            } else if (selectionActive) {
                 Modifier.semantics { this.selected = selected }
                     .clickable(role = Role.Checkbox, onClick = onClick)
             } else {
@@ -1332,56 +1368,58 @@ private fun BookGridItem(
         ),
     ) {
         Box(modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
-            BookCover(
-                coverKey = book.coverKey,
-                title = book.title,
-                imageLoader = imageLoader,
-                modifier = Modifier.movingCover("book:${book.id}").fillMaxSize(),
-            )
-            if (selectionActive) {
-                Box(modifier = Modifier.align(Alignment.TopEnd).padding(Space.s)) {
-                    SelectionTick(selected = selected)
+            if (filled) {
+                BookCover(
+                    coverKey = book.coverKey,
+                    title = book.title,
+                    imageLoader = imageLoader,
+                    modifier = Modifier.movingCover("book:${book.id}").fillMaxSize(),
+                )
+                if (selectionActive) {
+                    Box(modifier = Modifier.align(Alignment.TopEnd).padding(Space.s)) {
+                        SelectionTick(selected = selected)
+                    }
+                } else if (seriesBadge != null) {
+                    Box(modifier = Modifier.align(Alignment.TopEnd).padding(Space.xs)) {
+                        CoverBadge(
+                            text = seriesBadge,
+                            description = tr(
+                                "library-series-badge",
+                                mapOf("number" to seriesBadge, "series" to book.series),
+                            ),
+                        )
+                    }
                 }
-            } else if (seriesBadge != null) {
-                Box(modifier = Modifier.align(Alignment.TopEnd).padding(Space.xs)) {
-                    CoverBadge(
-                        text = seriesBadge,
-                        description = tr(
-                            "library-series-badge",
-                            mapOf("number" to seriesBadge, "series" to book.series),
-                        ),
-                    )
+                if (formatBadge != null) {
+                    Box(modifier = Modifier.align(Alignment.BottomStart).padding(start = Space.s, bottom = Space.s)) {
+                        CoverBadge(text = formatBadge)
+                    }
                 }
-            }
-            if (formatBadge != null) {
-                Box(modifier = Modifier.align(Alignment.BottomStart).padding(start = Space.s, bottom = Space.s)) {
-                    CoverBadge(text = formatBadge)
-                }
-            }
-            if (!selectionActive) {
-                val actionsLabel = tr("book-actions-for", mapOf("title" to book.title))
-                Box(
-                    modifier = Modifier.align(Alignment.BottomEnd)
-                        .size(Layout.touchTarget)
-                        .clickable(
-                            role = Role.Button,
-                            onClickLabel = actionsLabel,
-                            onClick = onLongClick,
-                        ),
-                    contentAlignment = Alignment.BottomEnd,
-                ) {
-                    Surface(
-                        modifier = Modifier.padding(Space.xs).size(28.dp),
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                if (!selectionActive) {
+                    val actionsLabel = tr("book-actions-for", mapOf("title" to book.title))
+                    Box(
+                        modifier = Modifier.align(Alignment.BottomEnd)
+                            .size(Layout.touchTarget)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = actionsLabel,
+                                onClick = onLongClick,
+                            ),
+                        contentAlignment = Alignment.BottomEnd,
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = DesignIcons.More,
-                                contentDescription = actionsLabel,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(16.dp),
-                            )
+                        Surface(
+                            modifier = Modifier.padding(Space.xs).size(28.dp),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = DesignIcons.More,
+                                    contentDescription = actionsLabel,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -1445,6 +1483,8 @@ internal fun BookRow(
     book: BookItem,
     imageLoader: ImageLoader,
     showFormatBadges: Boolean,
+    /** False for a shell of the same size: see [LibraryFill]. */
+    filled: Boolean = true,
     originLabel: String? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -1462,7 +1502,9 @@ internal fun BookRow(
         Row(
             modifier = Modifier.fillMaxWidth()
                 .then(
-                    if (selectionActive) {
+                    if (!filled) {
+                        Modifier
+                    } else if (selectionActive) {
                         Modifier.semantics { this.selected = selected }
                             .clickable(role = Role.Checkbox, onClick = onClick)
                     } else {
@@ -1476,13 +1518,18 @@ internal fun BookRow(
                 .padding(vertical = Space.s),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BookCover(
-                coverKey = book.coverKey,
-                title = book.title,
-                imageLoader = imageLoader,
-                modifier = Modifier.movingCover("book:${book.id}").width(54.dp).aspectRatio(2f / 3f),
-                small = true,
-            )
+            val coverSize = Modifier.width(54.dp).aspectRatio(2f / 3f)
+            if (filled) {
+                BookCover(
+                    coverKey = book.coverKey,
+                    title = book.title,
+                    imageLoader = imageLoader,
+                    modifier = Modifier.movingCover("book:${book.id}").then(coverSize),
+                    small = true,
+                )
+            } else {
+                Spacer(coverSize)
+            }
             Spacer(Modifier.width(Space.l))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -1522,6 +1569,8 @@ internal fun BookRow(
             if (selectionActive) {
                 Spacer(Modifier.width(Space.s))
                 SelectionTick(selected = selected)
+            } else if (onMoreClick != null && !filled) {
+                Spacer(Modifier.size(Layout.touchTarget))
             } else if (onMoreClick != null) {
                 IconButton(onClick = onMoreClick) {
                     Icon(

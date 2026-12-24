@@ -53,6 +53,21 @@ class LibraryMotionTest {
     }
 
     @Test
+    fun onlyAPageThatMayBeSeenFillsAtOnce() {
+        fun atOnce(current: Int, target: Int = current, offset: Float = 0f, dragging: Boolean = false, covered: Boolean = false) =
+            (0..6).filter { fillsAtOnce(it, selected = 1, current, target, offset, dragging, covered) }
+        assertEquals(listOf(1), atOnce(current = 1))
+        // Both pages of a slide, at either end of it, but not the one beyond.
+        assertEquals(listOf(0, 1), atOnce(current = 0, offset = 0.2f))
+        assertEquals(listOf(0, 1), atOnce(current = 1, offset = -0.2f))
+        assertEquals(listOf(1), atOnce(current = 1, offset = 0.0001f))
+        // TalkBack scrolls the pager before the tab changes.
+        assertEquals(listOf(1, 2), atOnce(current = 1, target = 2))
+        assertEquals((0..6).toList(), atOnce(current = 1, dragging = true))
+        assertEquals(emptyList(), atOnce(current = 1, dragging = true, covered = true))
+    }
+
+    @Test
     fun theHighlightSlidesOnlyOverATabJumpAndNeverWithReducedMotion() {
         assertTrue(highlightSnaps(shown = 1f, position = 1.4f, reduced = false))
         assertFalse(highlightSnaps(shown = 0f, position = 4f, reduced = false))
