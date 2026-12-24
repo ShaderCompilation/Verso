@@ -36,6 +36,7 @@ import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.LocalReducedMotion
+import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.launch
 import androidx.compose.material3.Button as MaterialButton
 import androidx.compose.material3.DropdownMenuItem as MaterialDropdownMenuItem
@@ -67,14 +68,34 @@ private val stillRipple = RippleConfiguration(
 
 /** The ripple, or a still fill of the same bounds when motion is reduced. The app's default indication. */
 internal object PressIndication : IndicationNodeFactory {
-    override fun create(interactionSource: InteractionSource): DelegatableNode = PressNode(interactionSource)
+    override fun create(interactionSource: InteractionSource): DelegatableNode =
+        PressNode(interactionSource, interactionSource)
     override fun equals(other: Any?): Boolean = other === this
     override fun hashCode(): Int = -1
 }
 
-private class PressNode(source: InteractionSource) : DelegatingNode() {
+/**
+ * [PressIndication] without the press ripple, for a control whose own motion answers the tap:
+ * a ripple has the whole screen drawn again. Focus and the still fill stay.
+ */
+internal object QuietPressIndication : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode =
+        PressNode(interactionSource.withoutPresses(), interactionSource)
+    override fun equals(other: Any?): Boolean = other === this
+    override fun hashCode(): Int = -2
+}
+
+/** This source as a ripple that must not answer presses sees it. */
+internal fun InteractionSource.withoutPresses(): InteractionSource {
+    val source = this
+    return object : InteractionSource {
+        override val interactions = source.interactions.filterNot { it is PressInteraction }
+    }
+}
+
+private class PressNode(rippleSource: InteractionSource, source: InteractionSource) : DelegatingNode() {
     init {
-        delegate(ripple().create(source))
+        delegate(ripple().create(rippleSource))
         delegate(StillPressNode(source))
     }
 }

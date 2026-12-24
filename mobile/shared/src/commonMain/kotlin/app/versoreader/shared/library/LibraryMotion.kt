@@ -117,7 +117,8 @@ internal fun LibraryLayoutSwitch(
     LaunchedEffect(mode) {
         if (shown.mode != mode) {
             inFlight = inFlight || moves
-            if (moves) withFrameNanos { }
+            // Only moving covers need a frame to take their places first.
+            if (moves && LAYOUT_MOTION == LayoutMotion.Covers) withFrameNanos { }
             latestOnSwitch(shown.mode, mode)
             shown = ShownLayout(mode, shown.turn + 1)
         }

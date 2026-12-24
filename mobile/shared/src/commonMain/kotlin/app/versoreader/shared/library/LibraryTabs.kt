@@ -194,7 +194,7 @@ internal fun LibraryTabs(
                     ) { onBrowseChange(browse) },
                 contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.matchParentSize().versoControlBounds(source))
+                Box(Modifier.matchParentSize().versoControlBounds(source, ripple = false))
                 BasicText(
                     text = label(browse),
                     modifier = Modifier.padding(horizontal = Space.m, vertical = Space.s),

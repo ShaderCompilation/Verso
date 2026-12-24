@@ -137,7 +137,7 @@ class AndroidVersoCore(
                     rustStrings?.let { retiredStrings += it }
                     rustStrings = strings
                     currentLanguageCode = resolution.code
-                    stringsFlow.value = RustStringsAdapter(strings)
+                    stringsFlow.value = cachedStrings(strings)
                 } catch (e: Exception) {
                     VersoLog.e("VersoCore", "switching language failed: $e")
                 }
@@ -283,7 +283,7 @@ class AndroidVersoCore(
             rustStrings?.close()
             rustStrings = strings
             currentLanguageCode = strings.code()
-            stringsFlow.value = RustStringsAdapter(strings)
+            stringsFlow.value = cachedStrings(strings)
             books.open(app.library())
             network?.let { monitor ->
                 app.setNetworkLink(monitor.current())
@@ -329,7 +329,7 @@ class AndroidVersoCore(
             val english = RustStrings("en")
             rustStrings = english
             currentLanguageCode = "en"
-            stringsFlow.value = RustStringsAdapter(english)
+            stringsFlow.value = cachedStrings(english)
         } catch (e: Exception) {
             VersoLog.e("VersoCore", "fallback strings failed: $e")
         }
@@ -404,6 +404,9 @@ class AndroidVersoCore(
         if (fonts.isNotEmpty()) fontsReady.value = fonts
     }
 }
+
+/** One cache per Rust object, so a language change starts empty. */
+private fun cachedStrings(strings: RustStrings): Strings = CachedStrings(RustStringsAdapter(strings))
 
 private class RustStringsAdapter(private val strings: RustStrings) : Strings {
     override val code: String get() = strings.code()

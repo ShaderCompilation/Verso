@@ -205,9 +205,12 @@ fun Modifier.versoControlFill(color: Color, shape: Shape = Layout.controlShape):
  * For a control that draws its own fill, or none, and isn't a [VersoChip]: clips the fill and the
  * press to [shape], [Layout.controlInset] inside the touch area. Put it after the click,
  * which takes [source] with no indication of its own, on a control at least [Layout.touchTarget] high.
+ * Without [ripple] a press shows only when motion is reduced.
  */
-fun Modifier.versoControlBounds(source: InteractionSource, shape: Shape = Layout.controlShape): Modifier =
-    padding(vertical = Layout.controlInset).clip(shape).indication(source, PressIndication)
+fun Modifier.versoControlBounds(
+    source: InteractionSource, shape: Shape = Layout.controlShape, ripple: Boolean = true,
+): Modifier = padding(vertical = Layout.controlInset).clip(shape)
+    .indication(source, if (ripple) PressIndication else QuietPressIndication)
 
 @Composable
 fun VersoButton(
