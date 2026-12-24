@@ -53,10 +53,11 @@ pub trait Opener: Send + Sync {
     /// A new read-only descriptor with an offset of its own. May block; it
     /// runs on a thread that can be left behind.
     fn open(&self, path: &Path) -> io::Result<File>;
-    /// Fails with [`stale`] when what `open` gave, `size` bytes long, isn't
-    /// the book that was added at `path`. A staged stream may have no
-    /// listed size. May block, as `open`.
-    fn check(&self, path: &Path, size: u64, staged: bool) -> io::Result<()>;
+    /// Fails with [`stale`] when `file`, `size` bytes long, isn't the book
+    /// that was added at `path`. `file` is what `open` gave, or with `staged`
+    /// our copy of a stream, whose own date means nothing. A staged stream may
+    /// have no listed size. May block, as `open`; leaves the offset alone.
+    fn check(&self, path: &Path, file: &File, size: u64, staged: bool) -> io::Result<()>;
     /// Remember a change detected on a held descriptor, without provider I/O.
     fn changed(&self, _path: &Path) {}
     /// The stamp the book was added with, without asking the provider.
@@ -271,7 +272,7 @@ impl Provider {
         self.ask(caller, move |opener| {
             let file = opener.open(&path)?;
             if verify && is_seekable(&file) {
-                opener.check(&path, file.metadata()?.len(), false)?;
+                opener.check(&path, &file, file.metadata()?.len(), false)?;
             }
             Ok(file)
         })
@@ -466,8 +467,8 @@ impl Sources {
         let staged = !is_seekable(&file);
         if staged {
             file = stage(file, staging, stop)?;
-            let (path, size) = (path.to_owned(), file.metadata()?.len());
-            provider.ask(Caller::Reader(stop), move |opener| opener.check(&path, size, true))?;
+            let (path, size, copy) = (path.to_owned(), file.metadata()?.len(), file.try_clone()?);
+            provider.ask(Caller::Reader(stop), move |opener| opener.check(&path, &copy, size, true))?;
         }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let seen = seen(&file);

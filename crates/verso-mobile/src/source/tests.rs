@@ -6,6 +6,7 @@ use crate::{
     LibraryQuery, LibraryQuerySource, LibrarySort, MobileError, SizeLimit,
 };
 use std::collections::{HashMap, VecDeque};
+use std::io::Read;
 use std::os::fd::IntoRawFd;
 use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
@@ -403,6 +404,9 @@ struct Files {
     /// The document whose opens hang.
     hung: Mutex<String>,
     opens: Mutex<Vec<String>>,
+    /// What a date query answers, and how many there were.
+    date: Mutex<Option<u64>>,
+    dates: AtomicUsize,
 }
 
 impl BookSource for Files {
@@ -417,7 +421,8 @@ impl BookSource for Files {
         }
     }
     fn modified_ms(&self, _: String, _: String) -> Option<u64> {
-        None
+        self.dates.fetch_add(1, Ordering::SeqCst);
+        *self.date.lock_unpoisoned()
     }
     fn root_document(&self, _: String) -> ProviderDocumentReply {
         ProviderDocumentReply { document: None, problem: Some(ProviderProblem::Unsupported) }
@@ -446,6 +451,8 @@ impl Files {
             errors: Mutex::default(),
             hung: Mutex::default(),
             opens: Mutex::default(),
+            date: Mutex::default(),
+            dates: AtomicUsize::new(0),
         })
     }
     /// Writes `id` and gives its listed document, called the same.
@@ -480,6 +487,42 @@ fn a_write_detected_on_relayout_forces_a_read_even_when_the_listing_is_unchanged
     let restored = update(&library, vec![root]).remove(0);
     assert_eq!(restored.id, first.id);
     assert!(source::open(&restored.path).is_ok());
+}
+
+#[test]
+fn only_the_providers_own_file_with_the_listed_date_saves_the_date_query() {
+    const LISTED: u64 = 1_700_000_000_123;
+    let (_dir, app) = test_app(TestWaker::new());
+    let files = Files::new();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    let mut document = files.book("book.epub", "reader.epub");
+    document.modified_ms = Some(LISTED);
+    let original = files.dir.path().join("book.epub");
+    let date = |time: Duration| {
+        File::options().write(true).open(&original).unwrap().set_modified(std::time::UNIX_EPOCH + time).unwrap();
+    };
+    // Finer than the provider lists.
+    date(Duration::from_millis(LISTED) + Duration::from_nanos(456_789));
+    let book = update(&library, vec![listing("a", vec![document])]).remove(0);
+    let asked = || files.dates.swap(0, Ordering::SeqCst);
+    asked();
+
+    let mut read = Vec::new();
+    source::open(&book.path).unwrap().read_to_end(&mut read).unwrap();
+    assert!(read == std::fs::read(&original).unwrap(), "from the start");
+    assert_eq!(asked(), 0);
+    // A copy of a stream has a date of its own, however it looks.
+    let opener = PhoneOpener(Arc::downgrade(&app.links), files.clone());
+    opener.check(&book.path, &File::open(&original).unwrap(), read.len() as u64, true).unwrap();
+    assert_eq!(asked(), 1);
+    // Another date, here in whole seconds: the provider decides.
+    date(Duration::from_secs(LISTED / 1000));
+    *files.date.lock_unpoisoned() = Some(LISTED);
+    source::open(&book.path).unwrap();
+    assert_eq!(asked(), 1);
+    *files.date.lock_unpoisoned() = Some(LISTED + 1);
+    assert!(source::is_stale(&source::open(&book.path).err().unwrap().into()));
 }
 
 struct Batch {

@@ -19,7 +19,7 @@ impl<F: Fn() -> io::Result<File> + Send + Sync> Opener for Fake<F> {
         self.asked.fetch_add(1, Ordering::SeqCst);
         (self.give)()
     }
-    fn check(&self, _: &Path, size: u64, _: bool) -> io::Result<()> {
+    fn check(&self, _: &Path, _: &File, size: u64, _: bool) -> io::Result<()> {
         if self.added.lock_unpoisoned().is_some_and(|added| added != size) { Err(stale("changed")) } else { Ok(()) }
     }
     fn stamp(&self, _: &Path) -> io::Result<Stamp> {
@@ -231,7 +231,7 @@ fn every_format_reads_the_same_through_a_descriptor() {
         fn open(&self, path: &Path) -> io::Result<File> {
             File::open(self.0.join(path.file_name().unwrap()))
         }
-        fn check(&self, path: &Path, size: u64, _: bool) -> io::Result<()> {
+        fn check(&self, path: &Path, _: &File, size: u64, _: bool) -> io::Result<()> {
             assert_eq!(size, self.stamp(path)?.size);
             Ok(())
         }

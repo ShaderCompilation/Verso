@@ -16,6 +16,7 @@ use std::os::fd::FromRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use verso_core::library::format::BookFormat;
@@ -366,7 +367,7 @@ impl Opener for PhoneOpener {
         Err(error.unwrap_or_else(|| io::ErrorKind::PermissionDenied.into()))
     }
 
-    fn check(&self, path: &Path, size: u64, staged: bool) -> io::Result<()> {
+    fn check(&self, path: &Path, file: &File, size: u64, staged: bool) -> io::Result<()> {
         let links = self.links()?;
         // Being added: what is read now becomes what is expected.
         if links.pending(path).is_some() {
@@ -375,6 +376,11 @@ impl Opener for PhoneOpener {
         let route = self.route(path)?;
         let moved_on = || {
             let listed = route.document.modified_ms?;
+            // The provider's own file still has the listed date: no need to
+            // ask. The size is compared below, before this.
+            if !staged && modified_ms(file) == Some(listed) {
+                return Some(false);
+            }
             let now = route.grants.iter().find_map(|uri| self.1.modified_ms(uri.clone(), route.document.id.clone()))?;
             Some(now != listed)
         };
@@ -399,6 +405,15 @@ impl Opener for PhoneOpener {
     fn stamp(&self, path: &Path) -> io::Result<Stamp> {
         Ok(self.route(path)?.stamp())
     }
+}
+
+/// The open file's date as a provider lists one: whole milliseconds, where 0
+/// means unknown. One that lists whole seconds just gets asked, unless the
+/// file has no fraction either.
+fn modified_ms(file: &File) -> Option<u64> {
+    let meta = file.metadata().ok().filter(|meta| meta.is_file())?;
+    let since = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    u64::try_from(since.as_millis()).ok().filter(|&ms| ms > 0)
 }
 
 fn invalid(detail: impl ToString) -> ImportError {

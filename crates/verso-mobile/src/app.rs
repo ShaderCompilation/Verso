@@ -204,7 +204,7 @@ pub struct App {
     pub(crate) store: Store,
     pub(crate) paths: Arc<CorePaths>,
     network: Arc<PhoneNetwork>,
-    links: Arc<Links>,
+    pub(crate) links: Arc<Links>,
     settings: Arc<SavedSettings>,
     /// Set by `open_credentials`; shared with progress sync's login saver.
     secrets: Arc<OnceLock<Arc<SecretStore>>>,
