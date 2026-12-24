@@ -14,12 +14,12 @@ import app.versoreader.shared.core.FixedViewport
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightMark
 import app.versoreader.shared.core.HighlightStyle
+import app.versoreader.shared.core.LentPixels
 import app.versoreader.shared.core.LookupError
 import app.versoreader.shared.core.LookupResult
 import app.versoreader.shared.core.LookupState
 import app.versoreader.shared.core.NextBook
 import app.versoreader.shared.core.OpenReaderResult
-import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReaderChrome
 import app.versoreader.shared.core.ReaderContents
@@ -2910,7 +2910,7 @@ class ReaderViewModel(
         if (id <= endedPreviews) return
         viewModelScope.launch {
             val decoded = try {
-                platform.decodePage(event.pixels)
+                platform.decodePreview(event.pixels)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -3167,7 +3167,7 @@ class ReaderViewModel(
             if (cached.revision == page.revision && cached.frame.page.generation == page.generation) return cached
         }
         val copyStart = TimeSource.Monotonic.markNow()
-        val pixels: PagePixels? = try {
+        val pixels: LentPixels? = try {
             session.pixels(page)
         } catch (e: CancellationException) {
             throw e
@@ -3179,7 +3179,7 @@ class ReaderViewModel(
         if (pixels == null) return null
         val decodeStart = TimeSource.Monotonic.markNow()
         val decoded: PageBitmap? = try {
-            platform.decodePage(pixels)
+            pixels.use { platform.loadPage(it) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {

@@ -3,7 +3,7 @@ package app.versoreader.shared.reader
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.LayoutDirection
-import app.versoreader.shared.core.AreaPixels
+import app.versoreader.shared.core.LentPixels
 import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.core.ReaderScreen
@@ -26,11 +26,13 @@ interface PageDecoder {
     val memoryLow: Flow<Unit>
         get() = emptyFlow()
 
-    suspend fun decodePage(pixels: PagePixels): PageBitmap?
+    /** Copies a drawn page into a bitmap of its own; the caller closes [pixels] after it. */
+    suspend fun loadPage(pixels: LentPixels): PageBitmap?
+    suspend fun decodePreview(pixels: PagePixels): PageBitmap?
     suspend fun decodeImage(image: ReaderImage): PageBitmap?
 
     /** Copies a drawn area into [reuse]'s bitmaps, and new ones where those are missing. */
-    suspend fun loadArea(pixels: AreaPixels, reuse: AreaBitmap?): AreaBitmap?
+    suspend fun loadArea(pixels: LentPixels, reuse: AreaBitmap?): AreaBitmap?
 
     /** Frees the bitmap of a closed image viewer. */
     fun releaseImage(bitmap: ImageBitmap?)

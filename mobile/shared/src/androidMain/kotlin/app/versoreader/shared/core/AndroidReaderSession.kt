@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
-import uniffi.verso_mobile.AreaPixels as RustAreaPixels
 import uniffi.verso_mobile.BookmarkToggle as RustBookmarkToggle
 import uniffi.verso_mobile.ExclusionChange as RustExclusionChange
 import uniffi.verso_mobile.FinishUndo as RustFinishUndo
@@ -22,6 +21,7 @@ import uniffi.verso_mobile.FixedFit as RustFixedFit
 import uniffi.verso_mobile.FixedViewport as RustFixedViewport
 import uniffi.verso_mobile.HighlightColor as RustHighlightColor
 import uniffi.verso_mobile.HighlightStyle as RustHighlightStyle
+import uniffi.verso_mobile.LentPixels as RustLentPixels
 import uniffi.verso_mobile.PagePixels as RustPagePixels
 import uniffi.verso_mobile.ReaderChrome as RustReaderChrome
 import uniffi.verso_mobile.ReaderContents as RustReaderContents
@@ -134,8 +134,8 @@ internal class AndroidReaderSession(
     override fun pullPastEnd() =
         run("pull_past_end") { it.pullPastEnd() }
 
-    override suspend fun areaPixels(area: Long): AreaPixels? =
-        ask("area_pixels", null) { session -> session.areaPixels(area.toULong())?.let(::BridgeAreaPixels) }
+    override suspend fun areaPixels(area: Long): LentPixels? =
+        lend("area_pixels") { it.areaPixels(area.toULong()) }
 
     override suspend fun presentedPlace(area: Long, page: Int, panX: Float, panY: Float, settled: Boolean): Boolean =
         ask("presented_place", false) { it.presentedPlace(area.toULong(), page.toUInt(), panX, panY, settled) }
@@ -153,9 +153,9 @@ internal class AndroidReaderSession(
     override suspend fun neighbour(forward: Boolean): ReaderPage? =
         ask("neighbour", null) { it.neighbour(forward)?.toModel() }
 
-    override suspend fun pixels(page: ReaderPage): PagePixels? = ask("pixels", null) {
+    override suspend fun pixels(page: ReaderPage): LentPixels? = lend("pixels") {
         traced("verso.picture.pixels") {
-            it.pixels(page.generation.toULong(), page.page.toUInt(), page.part.toUInt())?.toModel()
+            it.pixels(page.generation.toULong(), page.page.toUInt(), page.part.toUInt())
         }
     }
 
@@ -414,12 +414,25 @@ internal class AndroidReaderSession(
         dispatcher.post { handle?.let { attempt(what, Unit) { block(it) } } }
     }
 
-    /** Asks the session on the dispatcher; [none] when it is gone or fails. */
-    private suspend fun <T> ask(what: String, none: T, block: (RustReaderSession) -> T): T =
+    /** Asks for pixels, which are closed here when the caller was cancelled before it got them. */
+    private suspend fun lend(what: String, block: (RustReaderSession) -> RustLentPixels?): LentPixels? =
+        ask<BridgeLentPixels?>(what, null, { it?.close() }) { session -> block(session)?.let(::lentPixels) }
+
+    /**
+     * Asks the session on the dispatcher; [none] when it is gone or fails. [unclaimed] gets an answer
+     * whose caller was cancelled, during the call or before it went on with it.
+     */
+    private suspend fun <T> ask(
+        what: String,
+        none: T,
+        unclaimed: (T) -> Unit = {},
+        block: (RustReaderSession) -> T,
+    ): T =
         suspendCancellableCoroutine { continuation ->
             val posted = dispatcher.post {
                 if (continuation.isActive) {
-                    continuation.resume(handle?.let { attempt(what, none) { block(it) } } ?: none)
+                    val answer = handle?.let { attempt(what, none) { block(it) } } ?: none
+                    continuation.resume(answer) { _, late, _ -> attempt("$what, unclaimed", Unit) { unclaimed(late) } }
                 }
             }
             if (!posted && continuation.isActive) continuation.resume(none)
@@ -525,14 +538,25 @@ private fun RustFixedArea.toModel() = FixedArea(
     },
 )
 
-/** Rust's own buffer, read in place: the only copy is the one into the bitmap. */
-private class BridgeAreaPixels(private val pixels: RustAreaPixels) : AreaPixels {
+/** Wraps what Rust lent, or gives it back when even its size can't be read. */
+private fun lentPixels(pixels: RustLentPixels) = try {
+    BridgeLentPixels(pixels)
+} catch (t: Throwable) {
+    pixels.close()
+    throw t
+}
+
+/**
+ * Rust's own buffer, read in place: the only copy is the one into the bitmap. Rust lends no buffer
+ * shorter than its width and height take, so rows inside them are always there to read.
+ */
+private class BridgeLentPixels(private val pixels: RustLentPixels) : LentPixels {
     override val width = pixels.width().toInt()
     override val height = pixels.height().toInt()
 
     override fun copyTo(bitmap: ImageBitmap, firstRow: Int) {
         val stride = width.toLong() * 4
-        require(bitmap.width == width && firstRow + bitmap.height <= height)
+        require(bitmap.width == width && firstRow >= 0 && bitmap.height <= height - firstRow)
         val rows = Pointer(pixels.address().toLong()).getByteBuffer(firstRow * stride, bitmap.height * stride)
         bitmap.asAndroidBitmap().copyPixelsFromBuffer(rows)
     }

@@ -325,7 +325,7 @@ class ReaderContinuousTest {
         advanceUntilIdle()
         assertEquals(6L, shown.last())
         assertEquals(2, decoder.areaBitmaps.toSet().size)
-        assertEquals(0, session.areasLent)
+        assertEquals(0, session.pixelsLent)
     }
 
     @Test
@@ -346,7 +346,7 @@ class ReaderContinuousTest {
         loader.load(session, area(2))
         advanceUntilIdle()
         assertEquals(listOf(1L) to listOf(2L), shown to failed)
-        assertEquals(0, session.areasLent)
+        assertEquals(0, session.pixelsLent)
 
         // With memory short, the spare goes and the next area makes its own.
         loader.load(session, area(3))

@@ -6,7 +6,7 @@
 //! - **Pages.** The session holds the target page. `turn` and the `go_to`
 //!   calls move it, and a `Page` event says it is drawn; `neighbour` names the
 //!   page a turn would land on once it is (`NeighbourReady`), and `pixels`
-//!   copies one out. Page numbers belong to a layout generation, and a page's
+//!   lends one to copy. Page numbers belong to a layout generation, and a page's
 //!   `revision` grows whenever its pixels are drawn again.
 //! - **Positions.** Only `presented` gives a page to the position writer, and
 //!   only one of the current generation. The rest of the Kindle's
@@ -25,7 +25,8 @@
 //! `annotations` (highlights, notes, bookmarks, export), `selection`
 //! (temporary selection with handles and highlight hit-test), `search`,
 //! `links` (links, footnotes and the way back), `history` (the return
-//! history), `sync` (progress sync's part) and `images`.
+//! history), `sync` (progress sync's part), `images`, and `lent` (a picture
+//! Kotlin copies from Rust's memory).
 
 #[cfg(test)]
 mod accessibility_tests;
@@ -49,6 +50,7 @@ mod history;
 mod history_tests;
 mod images;
 mod layout;
+mod lent;
 #[cfg(test)]
 mod linked_tests;
 mod links;
@@ -98,8 +100,8 @@ use crate::error::MobileError;
 use crate::jobs::JobWorker;
 use crate::settings::{SavedSettings, TypographySettings};
 pub(crate) use annotations::created_minute;
-pub use continuous::AreaPixels;
 use layout::TextSettings;
+pub use lent::LentPixels;
 pub use online::ReaderOnlineLanguages;
 pub(crate) use open::{BookThread, OpenBook};
 use open::{Job, Note};
@@ -375,8 +377,9 @@ impl ReaderSession {
         self.with("ReaderSession::neighbour", |s| s.neighbour(forward))
     }
 
-    /// Copies a drawn page's pixels; `None` when it isn't kept any more.
-    pub fn pixels(&self, generation: u64, page: u32, part: u32) -> Result<Option<PagePixels>, MobileError> {
+    /// Lends a drawn page's pixels: free the object as soon as they are copied.
+    /// `None` when the page isn't kept any more.
+    pub fn pixels(&self, generation: u64, page: u32, part: u32) -> Result<Option<Arc<LentPixels>>, MobileError> {
         self.with("ReaderSession::pixels", |s| s.pixels(generation, page as usize, part as usize))
     }
 
@@ -468,7 +471,7 @@ impl ReaderSession {
     /// Takes the pixels of the area `FixedArea` announced, once: free the
     /// object as soon as they are copied, as the next area is drawn into the
     /// same memory. None when a newer area is on its way instead.
-    pub fn area_pixels(&self, area: u64) -> Result<Option<Arc<AreaPixels>>, MobileError> {
+    pub fn area_pixels(&self, area: u64) -> Result<Option<Arc<LentPixels>>, MobileError> {
         self.with("ReaderSession::area_pixels", |s| s.area_pixels(area))
     }
 

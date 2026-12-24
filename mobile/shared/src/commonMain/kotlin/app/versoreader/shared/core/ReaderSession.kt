@@ -106,9 +106,10 @@ interface ReaderSession {
 
     /**
      * Takes the pixels of the drawn area [area], once; close them as soon as they are copied. Null
-     * when a newer area is on its way instead.
+     * when a newer area is on its way instead. A caller cancelled before it has them needs to close
+     * nothing.
      */
-    suspend fun areaPixels(area: Long): AreaPixels? = null
+    suspend fun areaPixels(area: Long): LentPixels? = null
 
     /**
      * The screen showed this place of [area]: [page] leading, at ([panX], [panY]). In Continuous it
@@ -138,8 +139,11 @@ interface ReaderSession {
     /** The page a turn would land on, once it is drawn. */
     suspend fun neighbour(forward: Boolean): ReaderPage?
 
-    /** Copies a drawn page's pixels; null when it isn't kept any more. */
-    suspend fun pixels(page: ReaderPage): PagePixels?
+    /**
+     * Lends a drawn page's pixels; close them as soon as they are copied. Null when the page isn't
+     * kept any more. A caller cancelled before it has them needs to close nothing.
+     */
+    suspend fun pixels(page: ReaderPage): LentPixels?
 
     fun goToPage(page: Int)
 
@@ -540,7 +544,7 @@ data class ReaderPageText(
     val truncated: Boolean,
 )
 
-/** A page's opaque RGBA pixels, without row padding. */
+/** A text preview's opaque RGBA pixels, without row padding. */
 class PagePixels(val width: Int, val height: Int, val rgba: ByteArray)
 
 /** What a tap on the displayed page hit, in the order taps are handled. */
@@ -823,8 +827,11 @@ data class FixedAreaPage(
     val drawnHeight: Int,
 )
 
-/** A drawn area's pixels, in memory the next area is drawn into once this is closed. */
-interface AreaPixels : AutoCloseable {
+/**
+ * A drawn page's or area's pixels, in memory the next one is drawn into once this is closed. They
+ * stay as they are until then, also when the book closes first.
+ */
+interface LentPixels : AutoCloseable {
     val width: Int
     val height: Int
 

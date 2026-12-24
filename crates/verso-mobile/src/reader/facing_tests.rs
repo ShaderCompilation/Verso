@@ -54,8 +54,8 @@ fn facing_pages_advance_by_spread_bound_cache_and_finish_on_last_spread() {
     // Cache memory stays bounded: a spread renders into one screen-sized bitmap,
     // never two separate buffers.
     let pixels = session.pixels(first.generation, first.page, first.part).unwrap().expect("drawn spread");
-    assert_eq!((pixels.width, pixels.height), (LANDSCAPE.width, LANDSCAPE.height));
-    assert_eq!(pixels.rgba.len(), LANDSCAPE.page_bytes());
+    assert_eq!((pixels.width(), pixels.height()), (LANDSCAPE.width, LANDSCAPE.height));
+    assert_eq!(pixels.rgba().len(), LANDSCAPE.page_bytes());
 
     // Advance by spread to the last spread (covers odd or even final spread)
     // and time two spreads to verify visible pages count once per spread.

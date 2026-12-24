@@ -58,7 +58,7 @@ fn shared_defaults_per_book_override_and_reset() {
         .pixels(page_after_default.generation, page_after_default.page, page_after_default.part)
         .unwrap()
         .expect("inverted page pixels");
-    assert_eq!(&inv_pixels.rgba[0..4], &[0, 0, 0, 255]);
+    assert_eq!(&inv_pixels.rgba()[0..4], &[0, 0, 0, 255]);
 
     // Customize this PDF only with Manual crop, normal polarity, and Page fit.
     let custom = FixedPageView {
@@ -179,7 +179,7 @@ fn contrast_change_bumps_generation_and_clamps_bounds() {
     );
     assert!(session.pixels(first_page.generation, first_page.page, first_page.part).unwrap().is_none());
     let high_px = session.pixels(high_page.generation, high_page.page, high_page.part).unwrap().unwrap();
-    assert_ne!(normal_px.rgba, high_px.rgba);
+    assert_ne!(normal_px.rgba(), high_px.rgba());
     session.close_book().unwrap();
     closed(&session);
 }

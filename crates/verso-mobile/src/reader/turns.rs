@@ -10,7 +10,8 @@ use verso_core::reader::hidden::PageNumber;
 use verso_core::reader::offer::page_by_progress;
 use verso_core::reader::{Turning, book_percent, main_progress};
 
-use super::types::{PagePixels, ReaderEvent, ReaderPage};
+use super::lent::{LentPixels, Owner};
+use super::types::{ReaderEvent, ReaderPage};
 use super::{Phase, Session};
 
 impl Session {
@@ -363,19 +364,20 @@ impl Session {
         self.cache.get(number, part).map(|page| self.describe(&page))
     }
 
-    pub(super) fn pixels(&self, generation: u64, number: usize, part: usize) -> Option<PagePixels> {
+    /// Lends a drawn page: its own buffer, or a copy with its highlights drawn in.
+    pub(super) fn pixels(&self, generation: u64, number: usize, part: usize) -> Option<Arc<LentPixels>> {
         if generation != self.cache.generation {
             return None;
         }
         if self.fixed
             && part == 0
-            && let Some(rgba) = self.fixed_state.region_pixels(generation, number)
+            && let Some(region) = self.fixed_state.region_pixels(generation, number)
         {
-            return Some(PagePixels { width: self.screen.width, height: self.screen.height, rgba: rgba.to_vec() });
+            return LentPixels::new(self.screen.width, self.screen.height, Owner::Buffer(region));
         }
         let page = self.cache.get(number, part)?;
-        let rgba = if page.painted.is_empty() {
-            page.pixels.to_vec()
+        let owner = if page.painted.is_empty() {
+            Owner::Page(page)
         } else {
             let mut canvas = Canvas::from_rgba(self.screen.width, self.screen.height, page.pixels.to_vec());
             let line = ((0.2 * self.screen.dpi as f32 / 25.4).round() as i32).max(1) * 3 / 2;
@@ -385,9 +387,9 @@ impl Session {
             } else {
                 Paint::draw(&page.painted, &mut canvas, line.max(1));
             }
-            canvas.into_bytes()
+            Owner::Buffer(Arc::new(canvas.into_bytes().into()))
         };
-        Some(PagePixels { width: self.screen.width, height: self.screen.height, rgba })
+        LentPixels::new(self.screen.width, self.screen.height, owner)
     }
 
     pub(super) fn describe(&self, page: &Page) -> ReaderPage {

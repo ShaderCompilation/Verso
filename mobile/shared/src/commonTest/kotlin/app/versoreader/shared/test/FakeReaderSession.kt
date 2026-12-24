@@ -9,11 +9,10 @@ import app.versoreader.shared.core.FinishUndo
 import app.versoreader.shared.core.FixedFit
 import app.versoreader.shared.core.FixedPageView
 import androidx.compose.ui.graphics.ImageBitmap
-import app.versoreader.shared.core.AreaPixels
 import app.versoreader.shared.core.FixedViewport
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
-import app.versoreader.shared.core.PagePixels
+import app.versoreader.shared.core.LentPixels
 import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderEvent
 import app.versoreader.shared.core.ReaderJump
@@ -97,7 +96,8 @@ class FakeReaderSession(
     var pullsPastEnd = 0
     var currentFixedViewport: FixedViewport? = null
     val areaRequests = mutableListOf<Long>()
-    var areasLent = 0
+    /** Pixels of pages and areas not closed yet; below 0 when some were closed twice. */
+    var pixelsLent = 0
     val presentedPlaces = mutableListOf<Triple<Long, Int, Float>>()
     /** Whether each of [presentedPlaces] was at rest. */
     val presentedSettled = mutableListOf<Boolean>()
@@ -643,17 +643,21 @@ class FakeReaderSession(
         pullsPastEnd++
     }
 
-    override suspend fun areaPixels(area: Long): AreaPixels {
-        areaRequests += area
-        areasLent += 1
-        return object : AreaPixels {
-            override val width = 400
-            override val height = 1600
-            override fun copyTo(bitmap: ImageBitmap, firstRow: Int) = Unit
-            override fun close() {
-                areasLent -= 1
-            }
+    private inner class FakePixels(override val width: Int, override val height: Int) : LentPixels {
+        init {
+            pixelsLent += 1
         }
+
+        override fun copyTo(bitmap: ImageBitmap, firstRow: Int) = Unit
+
+        override fun close() {
+            pixelsLent -= 1
+        }
+    }
+
+    override suspend fun areaPixels(area: Long): LentPixels {
+        areaRequests += area
+        return FakePixels(400, 1600)
     }
 
     override suspend fun presentedPlace(area: Long, page: Int, panX: Float, panY: Float, settled: Boolean): Boolean {
@@ -677,10 +681,10 @@ class FakeReaderSession(
         return page.value?.let { pageAt(it.page + if (forward) 1 else -1) }
     }
 
-    override suspend fun pixels(page: ReaderPage): PagePixels? {
+    override suspend fun pixels(page: ReaderPage): LentPixels? {
         pixelRequests += page
         return if (page.generation == layout.value?.generation) {
-            PagePixels(1, 1, byteArrayOf(0, 0, 0, -1))
+            FakePixels(1, 1)
         } else {
             null
         }

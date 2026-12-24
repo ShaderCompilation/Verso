@@ -59,6 +59,7 @@ import app.versoreader.shared.test.HighlightSelectionCall
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -123,6 +124,36 @@ class ReaderViewModelTest {
         assertTrue(session.pixelRequests.any { it.page == 2 }, "the page after the new page is prefetched")
         assertEquals(2, viewModel.state.value.next?.page?.page)
         viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun lentPagesAreClosedOnceHoweverTheirCopiesEnd() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val decoder = FakePageDecoder()
+        val viewModel = ReaderViewModel(core, decoder, FakeSharing())
+        val session = open(core, viewModel)
+        val endings = listOf<Pair<String, suspend () -> PageBitmap?>>(
+            "copied" to { PageBitmap(null) },
+            "out of memory" to { null },
+            "failed" to { error("no bitmap") },
+        )
+        for ((ending, copy) in endings) {
+            decoder.pageCopy = copy
+            decoder.pageCopies = 0
+            viewModel.turn(forward = true)
+            advanceUntilIdle()
+            assertTrue(decoder.pageCopies > 0, ending)
+            assertEquals(0, session.pixelsLent, ending)
+        }
+
+        // The reader goes away during a copy.
+        decoder.pageCopy = { awaitCancellation() }
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        assertTrue(session.pixelsLent > 0, "still being copied")
+        viewModel.viewModelScope.cancel()
+        advanceUntilIdle()
+        assertEquals(0, session.pixelsLent)
     }
 
     @Test

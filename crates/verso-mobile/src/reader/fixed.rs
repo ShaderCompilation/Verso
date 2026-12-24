@@ -7,6 +7,8 @@
 //! edge to edge with at least 15% overlap (`pdf::fixed_stops`). No panel
 //! detection is run on mobile.
 
+use std::sync::Arc;
+
 use verso_core::document::pdf::{self, FixedFrame, FixedPageMetrics, PdfView, View};
 use verso_core::document::thread::{Command, PixelBuf};
 use verso_core::store::FixedOffset;
@@ -45,8 +47,9 @@ pub(super) struct FixedState {
     active_request: Option<(u64, u64, usize, bool)>,
     /// Latest viewport geometry: `(generation, page, frame)`.
     frame: Option<(u64, usize, FixedFrame)>,
-    /// Latest crisp rendered viewport pixels: `(generation, page, pixels)`.
-    region: Option<(u64, usize, PixelBuf)>,
+    /// Latest crisp rendered viewport pixels, shared with whoever copies them:
+    /// `(generation, page, pixels)`.
+    region: Option<(u64, usize, Arc<PixelBuf>)>,
     /// The last move, if it was forward and hasn't finished the book yet.
     pub(super) advance: Option<Advance>,
     /// The `FixedRegion` that moved `verso-book` to another fit or zoom: pages
@@ -125,9 +128,9 @@ impl FixedState {
         self.active_request.is_none()
     }
 
-    pub(super) fn region_pixels(&self, generation: u64, page: usize) -> Option<&[u8]> {
+    pub(super) fn region_pixels(&self, generation: u64, page: usize) -> Option<Arc<PixelBuf>> {
         let (g, p, pixels) = self.region.as_ref()?;
-        (*g == generation && *p == page).then_some(pixels.as_ref())
+        (*g == generation && *p == page).then(|| Arc::clone(pixels))
     }
 }
 
@@ -240,7 +243,7 @@ impl Session {
         }
         self.fixed_state.active_request = None;
         self.fixed_state.frame = Some((generation, page, frame));
-        self.fixed_state.region = Some((generation, page, pixels));
+        self.fixed_state.region = Some((generation, page, Arc::new(pixels)));
         self.announce_fixed_viewport();
         if emit_page {
             self.next_revision += 1;

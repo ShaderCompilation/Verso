@@ -37,7 +37,7 @@ fn a_preview_draws_unsaved_typography_and_cancelling_leaves_the_reader_alone() {
         })
         .expect("the preview arrives");
     assert_eq!((preview.width, preview.height), (SCREEN.width, SCREEN.height));
-    assert_ne!(preview.rgba, pixels.rgba, "the bigger text draws differently");
+    assert_ne!(preview.rgba, pixels.rgba(), "the bigger text draws differently");
 
     // Nothing of the preview moved the reader, cached its page or touched the
     // way back.
@@ -65,7 +65,7 @@ fn a_preview_draws_unsaved_typography_and_cancelling_leaves_the_reader_alone() {
     assert_eq!(after.raw_progress(), saved.raw_progress());
     assert_eq!(session.return_history().unwrap(), history);
     let pixels_after = session.pixels(page.generation, page.page, page.part).unwrap().expect("a drawn page");
-    assert_eq!(pixels_after.rgba, pixels.rgba, "the page is the one it had");
+    assert_eq!(pixels_after.rgba(), pixels.rgba(), "the page is the one it had");
 }
 
 #[test]

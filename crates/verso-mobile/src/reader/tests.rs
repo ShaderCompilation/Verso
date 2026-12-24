@@ -218,8 +218,8 @@ fn a_theme_colours_the_page_and_only_its_layout_saves_a_place() {
     let (light, old) = laid_out(&session);
     let corner = |page: &ReaderPage| {
         let pixels = session.pixels(page.generation, page.page, page.part).unwrap().expect("a drawn page");
-        assert_eq!(pixels.rgba.len(), (pixels.width * pixels.height * 4) as usize);
-        u32::from_be_bytes([pixels.rgba[3], pixels.rgba[0], pixels.rgba[1], pixels.rgba[2]])
+        assert_eq!(pixels.rgba().len(), (pixels.width() * pixels.height() * 4) as usize);
+        u32::from_be_bytes([pixels.rgba()[3], pixels.rgba()[0], pixels.rgba()[1], pixels.rgba()[2]])
     };
     assert_eq!((light.background_color, corner(&old)), (0xFFFF_FFFF, 0xFFFF_FFFF));
 
@@ -282,10 +282,77 @@ fn contrast_redraws_the_page_in_the_same_layout() {
         .expect("the page is redrawn");
     assert!(page.revision > first.revision);
     let after = session.pixels(page.generation, page.page, page.part).unwrap().expect("redrawn page pixels");
-    assert_ne!(after.rgba, before.rgba, "the redrawn page has new pixels");
+    assert_ne!(after.rgba(), before.rgba(), "the redrawn page has new pixels");
     assert!(present(&session, &page), "presented still works after a redraw");
     assert!(flushed(&session));
     assert!(shelf.saved(&session).is_some());
+}
+
+#[test]
+fn a_lent_picture_outlives_its_page_the_reader_and_the_book_thread() {
+    let shelf = Shelf::new(&["reader.epub", "text.pdf"]);
+    let lend = |session: &ReaderSession, page: &ReaderPage| {
+        let lent = session.pixels(page.generation, page.page, page.part).unwrap().expect("a drawn page");
+        let copy = lent.rgba().to_vec();
+        (lent, copy)
+    };
+
+    // A zoomed page's view, which later zooms replace.
+    let session = shelf.open("text.pdf");
+    let (_, first) = laid_out(&session);
+    assert!(session.set_fixed_zoom_pan(crate::settings::FixedFit::Zoom, 220, 0.0, 0.0).unwrap());
+    let events = wait(&session, |event| matches!(event, ReaderEvent::Page { page } if page.revision > first.revision));
+    let zoomed = events.iter().rev().find_map(|event| match event {
+        ReaderEvent::Page { page } => Some(page.clone()),
+        _ => None,
+    });
+    let zoomed = lend(&session, &zoomed.unwrap());
+    {
+        let state = session.state.lock_unpoisoned();
+        let region = state.fixed_state.region_pixels(first.generation, 0).expect("a zoomed view");
+        assert_eq!(region.as_ptr() as u64, zoomed.0.address(), "lent, not copied");
+    }
+    session.close_book().unwrap();
+    closed(&session);
+    drop(session);
+
+    // A text page, which a new contrast drops from the cache.
+    let session = shelf.open("reader.epub");
+    let (_, first) = laid_out(&session);
+    let text = lend(&session, &first);
+    let cached = session.state.lock_unpoisoned().cache.get(first.page as usize, 0).unwrap();
+    assert_eq!(cached.pixels.as_ptr() as u64, text.0.address(), "lent, not copied");
+    drop(cached);
+    let mut settings = shelf.app.settings().unwrap();
+    settings.typography.contrast += 8;
+    shelf.app.update_settings(settings).unwrap();
+    assert!(session.settings_changed().unwrap());
+    // Drawn into other memory, though the first page is out of the cache.
+    let redrawn = page_shown(&session, first.page);
+    assert_ne!(lend(&session, &redrawn).0.address(), text.0.address());
+    session.close_book().unwrap();
+    closed(&session);
+    drop(session);
+    let thread = shelf.app.book_thread.lock_unpoisoned().take().unwrap();
+    assert!(Arc::into_inner(thread).map(drop).is_some(), "the book thread has ended");
+
+    for (lent, copy) in [zoomed, text] {
+        // SAFETY: `lent` is alive, and vouches for this many bytes at its address.
+        let bytes = unsafe { std::slice::from_raw_parts(lent.address() as *const u8, copy.len()) };
+        assert_eq!(copy.len(), (lent.width() * lent.height() * 4) as usize);
+        assert!(bytes == copy, "the pixels changed while they were lent");
+    }
+}
+
+#[test]
+fn a_buffer_shorter_than_its_picture_is_never_lent() {
+    let lend =
+        |width, height, len: usize| LentPixels::new(width, height, lent::Owner::Buffer(Arc::new(vec![0; len].into())));
+    assert!(lend(2, 3, 24).is_some());
+    assert!(lend(2, 3, 32).is_some(), "an area's buffer may be longer");
+    for (width, height, len) in [(2, 3, 23), (2, 3, 0), (0, 3, 24), (u32::MAX, u32::MAX, 24)] {
+        assert!(lend(width, height, len).is_none(), "{width}x{height} from {len}");
+    }
 }
 
 #[test]
@@ -434,7 +501,7 @@ fn turns_follow_the_pages_and_a_new_size_keeps_the_place() {
     let (turned, page) = laid_out(&session);
     assert!(turned.generation > layout.generation && page.page > 0);
     let pixels = session.pixels(page.generation, page.page, page.part).unwrap().unwrap();
-    assert_eq!((pixels.width, pixels.height, pixels.rgba.len()), (600, 400, 600 * 400 * 4));
+    assert_eq!((pixels.width(), pixels.height(), pixels.rgba().len()), (600, 400, 600 * 400 * 4));
     session.go_to_page(0).unwrap();
     page_shown(&session, 0);
     // A jump made while the book is laid out waits for the new pages.
@@ -826,7 +893,7 @@ fn lora_renders_distinct_greek_letters_through_fallback() {
         let pixels = session.pixels(page.generation, page.page, page.part).unwrap().unwrap();
         session.close_book().unwrap();
         closed(&session);
-        pixels.rgba
+        pixels.rgba().to_vec()
     };
     assert!(render("a.txt") != render("b.txt"));
 }

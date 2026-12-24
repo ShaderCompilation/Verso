@@ -145,7 +145,7 @@ fn word_selection_drag_highlight_paints_hits_and_reopens() {
     let repainted = repainted.unwrap();
     assert!(present(&session, &repainted));
     let after_pixels = session.pixels(repainted.generation, repainted.page, repainted.part).unwrap().unwrap();
-    assert_ne!(before_pixels.rgba, after_pixels.rgba, "the highlight paints on the page");
+    assert_ne!(before_pixels.rgba(), after_pixels.rgba(), "the highlight paints on the page");
 
     let hit = extended.rects.first().unwrap();
     let (hx, hy) = (hit.x + hit.width / 2, hit.y + hit.height / 2);

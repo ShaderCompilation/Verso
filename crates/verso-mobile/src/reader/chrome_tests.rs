@@ -501,7 +501,7 @@ fn a_header_beside_the_camera_lays_out_as_if_it_were_off() {
     let session = open("reader.epub", SCREEN);
     let (off, first) = laid_out(&session);
     let drawn = |page: &ReaderPage, session: &ReaderSession| {
-        session.pixels(page.generation, page.page, page.part).unwrap().unwrap().rgba
+        session.pixels(page.generation, page.page, page.part).unwrap().unwrap().rgba().to_vec()
     };
     let without = drawn(&first, &session);
     session.close_book().unwrap();

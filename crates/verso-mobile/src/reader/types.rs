@@ -241,7 +241,8 @@ pub struct ReaderPageText {
     pub truncated: bool,
 }
 
-/// A page's opaque RGBA pixels, without row padding.
+/// A preview's opaque RGBA pixels, without row padding. A page's are lent
+/// (`LentPixels`).
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct PagePixels {
     pub width: u32,

@@ -1,7 +1,7 @@
 package app.versoreader.shared.test
 
 import androidx.compose.ui.graphics.ImageBitmap
-import app.versoreader.shared.core.AreaPixels
+import app.versoreader.shared.core.LentPixels
 import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.reader.AreaBitmap
@@ -16,7 +16,16 @@ class FakePageDecoder : PageDecoder {
     var imageDecodes = 0
     var releasedImages = 0
 
-    override suspend fun decodePage(pixels: PagePixels): PageBitmap? = PageBitmap(null)
+    /** What a page's copy does; [pageCopies] counts those begun. */
+    var pageCopy: suspend () -> PageBitmap? = { PageBitmap(null) }
+    var pageCopies = 0
+
+    override suspend fun loadPage(pixels: LentPixels): PageBitmap? {
+        pageCopies += 1
+        return pageCopy()
+    }
+
+    override suspend fun decodePreview(pixels: PagePixels): PageBitmap? = PageBitmap(null)
 
     override suspend fun decodeImage(image: ReaderImage): PageBitmap? {
         imageDecodes += 1
@@ -30,7 +39,7 @@ class FakePageDecoder : PageDecoder {
     var areaFailures = 0
     override val memoryLow = MutableSharedFlow<Unit>()
 
-    override suspend fun loadArea(pixels: AreaPixels, reuse: AreaBitmap?): AreaBitmap? {
+    override suspend fun loadArea(pixels: LentPixels, reuse: AreaBitmap?): AreaBitmap? {
         if (reuse != null) areaReuses += 1
         if (areaFailures > 0) {
             areaFailures -= 1

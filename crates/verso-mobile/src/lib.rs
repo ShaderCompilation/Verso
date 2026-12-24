@@ -54,8 +54,8 @@ pub use online::{
     wikipedia_editions,
 };
 pub use reader::{
-    AnnotationItem, AnnotationKind, AnnotationsSnapshot, AreaPixels, BookmarkToggle, ContentsEntry, ExclusionChange,
-    FinishUndo, FixedArea, FixedAreaPage, FixedViewport, HighlightColor, HighlightStyle, PagePixels, ReaderChrome,
+    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange, FinishUndo,
+    FixedArea, FixedAreaPage, FixedViewport, HighlightColor, HighlightStyle, LentPixels, PagePixels, ReaderChrome,
     ReaderContents, ReaderEvent, ReaderFailure, ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout,
     ReaderOnlineLanguages, ReaderPage, ReaderPageText, ReaderPageWords, ReaderScreen, ReaderSelection, ReaderSession,
     ReaderSyncOffer, ReaderTap, ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot,

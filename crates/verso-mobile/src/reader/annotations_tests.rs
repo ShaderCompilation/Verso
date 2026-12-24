@@ -114,7 +114,7 @@ fn highlight_survives_reopen_with_exact_kindle_record_bytes_and_paints_page() {
     }
     let repainted = repainted.unwrap();
     let after_pixels = session.pixels(repainted.generation, repainted.page, repainted.part).unwrap().unwrap();
-    assert_ne!(before_pixels.rgba, after_pixels.rgba, "highlight should paint on the page");
+    assert_ne!(before_pixels.rgba(), after_pixels.rgba(), "highlight should paint on the page");
 
     // Verify exact Kindle record bytes (defaults `kind`, `style`, `color` left out).
     let record_path = shelf.app.store.annotation_dir().join(format!("{id}.json"));
@@ -534,7 +534,7 @@ fn highlight_paints_visibly_on_dark_and_black_themes() {
     wait_annotations_ready(&session);
 
     let before = session.pixels(page0.generation, page0.page, page0.part).unwrap().unwrap();
-    assert_eq!(&before.rgba[..4], &[0, 0, 0, 255], "Black theme clears margin to black");
+    assert_eq!(&before.rgba()[..4], &[0, 0, 0, 255], "Black theme clears margin to black");
 
     let (start, end, quotation) = opening_range(&session, page0.page);
     session
@@ -556,7 +556,7 @@ fn highlight_paints_visibly_on_dark_and_black_themes() {
     let black_after = session.pixels(repainted.generation, repainted.page, repainted.part).unwrap().unwrap();
     let yellow_dark = verso_core::gfx::Tint::of(Color::Yellow).dark_shades().0;
     let tinted_black = black_after
-        .rgba
+        .rgba()
         .as_chunks::<4>()
         .0
         .iter()
@@ -571,10 +571,10 @@ fn highlight_paints_visibly_on_dark_and_black_themes() {
     let (_dark_layout, dark_page) = laid_out(&session);
     wait_annotations_ready(&session);
     let dark_pixels = session.pixels(dark_page.generation, dark_page.page, dark_page.part).unwrap().unwrap();
-    let bg = [dark_pixels.rgba[0], dark_pixels.rgba[1], dark_pixels.rgba[2]];
+    let bg = [dark_pixels.rgba()[0], dark_pixels.rgba()[1], dark_pixels.rgba()[2]];
     assert!(bg[0] > 0 && bg[0] < 60, "Dark theme has a dark non-black background: {bg:?}");
     let expected = [bg[0].max(yellow_dark.r), bg[1].max(yellow_dark.g), bg[2].max(yellow_dark.b), 255];
-    let tinted_dark = dark_pixels.rgba.as_chunks::<4>().0.iter().filter(|&&p| p == expected).count();
+    let tinted_dark = dark_pixels.rgba().as_chunks::<4>().0.iter().filter(|&&p| p == expected).count();
     assert!(tinted_dark > 50, "yellow highlight must visibly tint Dark background; got {tinted_dark} pixels");
 
     session.close_book().unwrap();
@@ -683,7 +683,7 @@ fn a_notes_style_edit_repaints_the_open_page() {
     let yellow = Tint::of(MarkColor::Yellow).shades(false).0;
     let before = session.pixels(painted.generation, painted.page, painted.part).unwrap().unwrap();
     let yellow_before =
-        before.rgba.as_chunks::<4>().0.iter().filter(|&&p| p == [yellow.r, yellow.g, yellow.b, 255]).count();
+        before.rgba().as_chunks::<4>().0.iter().filter(|&&p| p == [yellow.r, yellow.g, yellow.b, 255]).count();
     assert!(yellow_before > 50, "the yellow fill is painted first; got {yellow_before} pixels");
 
     // The same edit through Notes: the open reader makes it, and the page is
@@ -722,7 +722,7 @@ fn a_notes_style_edit_repaints_the_open_page() {
     .unwrap();
     let after = session.pixels(repainted.generation, repainted.page, repainted.part).unwrap().unwrap();
     let green_line = Tint::of(MarkColor::Green).shades(false).1;
-    let pixels = after.rgba.as_chunks::<4>().0;
+    let pixels = after.rgba().as_chunks::<4>().0;
     let green = pixels.iter().filter(|&&p| p == [green_line.r, green_line.g, green_line.b, 255]).count();
     let yellow_after = pixels.iter().filter(|&&p| p == [yellow.r, yellow.g, yellow.b, 255]).count();
     assert!(green > 0, "the strikethrough line is painted in green; got {green} pixels");

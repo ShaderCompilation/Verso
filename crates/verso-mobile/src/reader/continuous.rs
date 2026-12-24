@@ -29,6 +29,7 @@ use verso_core::stats::tracker::Moment;
 use verso_core::store::FixedOffset;
 
 use super::fixed::Advance;
+use super::lent::{LentPixels, Owner};
 use super::types::{FixedArea, FixedAreaPage, ReaderEvent};
 use super::{Phase, Session};
 use crate::settings::FixedLayout;
@@ -163,32 +164,6 @@ impl ContinuousState {
     #[cfg(test)]
     pub(super) fn slot(&self) -> f32 {
         self.area.as_ref().map_or(1.0, |a| a.area.pages[0].slot)
-    }
-}
-
-/// One drawn area's pixels, lent to Kotlin to copy into a bitmap: opaque RGBA
-/// rows of the area's width. Dropping it gives the buffer back for the next.
-#[derive(uniffi::Object)]
-pub struct AreaPixels {
-    width: u32,
-    height: u32,
-    pixels: PixelBuf,
-}
-
-#[uniffi::export]
-impl AreaPixels {
-    pub fn width(&self) -> u32 {
-        self.width
-    }
-
-    pub fn height(&self) -> u32 {
-        self.height
-    }
-
-    /// Where the pixels lie in this process, valid while this object lives:
-    /// they are copied once, straight into the bitmap.
-    pub fn address(&self) -> u64 {
-        self.pixels.as_ptr() as u64
     }
 }
 
@@ -487,13 +462,13 @@ impl Session {
 
     /// Hands over the pixels of area `id`, once; None when a newer area is on
     /// its way instead.
-    pub(super) fn area_pixels(&mut self, id: u64) -> Option<Arc<AreaPixels>> {
+    pub(super) fn area_pixels(&mut self, id: u64) -> Option<Arc<LentPixels>> {
         let drawn = self.continuous.area.as_mut().filter(|a| a.id == id)?;
         let pixels = drawn.pixels.take()?;
         drawn.taken = true;
         let (width, height) = (drawn.area.width as u32, drawn.area.height as u32);
         self.draw_continuous();
-        Some(Arc::new(AreaPixels { width, height, pixels }))
+        LentPixels::new(width, height, Owner::Buffer(Arc::new(pixels)))
     }
 
     /// Moves the place so that `hit`, in 10,000ths of page `page`, is in the

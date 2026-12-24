@@ -17,11 +17,11 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import app.versoreader.shared.core.AreaPixels
 import app.versoreader.shared.core.FixedArea
 import app.versoreader.shared.core.FixedAreaPage
 import app.versoreader.shared.core.FixedLayout
 import app.versoreader.shared.core.FixedViewport
+import app.versoreader.shared.core.LentPixels
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderSession
 import app.versoreader.shared.core.SearchHitMark
@@ -399,7 +399,7 @@ internal class FixedAreaLoader(
     private suspend fun copy(session: ReaderSession, area: FixedArea) {
         val trimsBefore = trims
         val start = TimeSource.Monotonic.markNow()
-        val pixels: AreaPixels = session.areaPixels(area.id) ?: return
+        val pixels: LentPixels = session.areaPixels(area.id) ?: return
         val loaded = pixels.use {
             load(it, spare) ?: run {
                 // Out of memory, most likely: the spare's may be enough.
@@ -423,7 +423,7 @@ internal class FixedAreaLoader(
         shownId = area.id
     }
 
-    private suspend fun load(pixels: AreaPixels, reuse: AreaBitmap?): AreaBitmap? = try {
+    private suspend fun load(pixels: LentPixels, reuse: AreaBitmap?): AreaBitmap? = try {
         decoder.loadArea(pixels, reuse)
     } catch (e: CancellationException) {
         throw e

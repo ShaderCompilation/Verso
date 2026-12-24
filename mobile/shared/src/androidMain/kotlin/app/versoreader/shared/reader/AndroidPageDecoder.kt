@@ -6,7 +6,7 @@ import android.graphics.Bitmap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import app.versoreader.shared.core.AreaPixels
+import app.versoreader.shared.core.LentPixels
 import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.core.VersoLog
@@ -24,13 +24,28 @@ import kotlinx.coroutines.withContext
 private const val STRIP_SIDE = 1024
 private const val STRIP_PAUSE_MS = 8L
 
-/** Decodes page pixels off the main thread; app-scoped and keeps no activity. */
+/** Copies page pixels into bitmaps off the main thread; app-scoped and keeps no activity. */
 class AndroidPageDecoder(context: Context) : PageDecoder {
     private val debug: Boolean =
         (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
-    override suspend fun decodePage(pixels: PagePixels): PageBitmap? =
-        decode(pixels.width, pixels.height, pixels.rgba, "page", "verso.picture.decode")
+    // No cancellation cuts the copy short: withContext returns only after it, and then the caller
+    // closes the pixels.
+    override suspend fun loadPage(pixels: LentPixels): PageBitmap? = withContext(Dispatchers.Default) {
+        try {
+            traced("verso.picture.decode") {
+                val image = Bitmap.createBitmap(pixels.width, pixels.height, Bitmap.Config.ARGB_8888).asImageBitmap()
+                pixels.copyTo(image, 0)
+                PageBitmap(image)
+            }
+        } catch (t: Throwable) {
+            VersoLog.e("Reader", "copying a page failed: $t")
+            null
+        }
+    }
+
+    override suspend fun decodePreview(pixels: PagePixels): PageBitmap? =
+        decode(pixels.width, pixels.height, pixels.rgba, "preview", "verso.picture.preview")
 
     override suspend fun decodeImage(image: ReaderImage): PageBitmap? =
         decode(image.width, image.height, image.rgba, "image", "verso.picture.image")
@@ -42,7 +57,7 @@ class AndroidPageDecoder(context: Context) : PageDecoder {
         _memoryLow.tryEmit(Unit)
     }
 
-    override suspend fun loadArea(pixels: AreaPixels, reuse: AreaBitmap?): AreaBitmap? =
+    override suspend fun loadArea(pixels: LentPixels, reuse: AreaBitmap?): AreaBitmap? =
         withContext(Dispatchers.Default) {
             try {
                 // Every strip has the same memory, which fits fewer rows of a wider area.
