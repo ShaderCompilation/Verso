@@ -1,7 +1,9 @@
 package app.versoreader
 
+import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -18,29 +20,96 @@ class TabSwipeTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
     @Test
-    fun aShortQuickSwipeLeavesLibraryAtBothEnds() {
+    fun aShortQuickSwipeLeavesLibraryAtBothEnds() = app(reduced = false) {
+        goToBooks()
+        flick(toRight = true)
+        awaitSelected("Home")
+
+        goToBooks()
+        for (tab in listOf("Folders", "Authors", "Series", "Genres", "Status", "Collections")) {
+            flick(toRight = false)
+            awaitSelected(tab)
+        }
+        flick(toRight = false)
+        awaitSelected("Notes")
+    }
+
+    /** Library's own pager hands the drag over, which doesn't count as scrolling in the tabs' pager. */
+    @Test
+    fun aHeldSwipeChoosesNoTabUntilItIsReleased() {
+        for (reduced in listOf(false, true)) {
+            app(reduced) {
+                goToBooks()
+                drag {
+                    moveTo(0.85f)
+                    SystemClock.sleep(SETTLE_MS)
+                    check(selected("Library")) { "a tab was chosen under the finger" }
+                    moveTo(0.25f)
+                    SystemClock.sleep(SETTLE_MS)
+                    up()
+                }
+                awaitSelected("Library")
+                awaitSelected("Books")
+
+                // Slowly past halfway, which leaves no fling to finish it.
+                drag {
+                    moveTo(0.85f)
+                    SystemClock.sleep(SETTLE_MS)
+                    up()
+                }
+                awaitSelected("Home")
+
+                // Taken away by the system, the pager settles, and the next swipe still counts.
+                goToBooks()
+                drag {
+                    moveTo(0.85f)
+                    up(MotionEvent.ACTION_CANCEL)
+                }
+                awaitSelected("Home")
+                goToBooks()
+            }
+        }
+    }
+
+    @Test
+    fun aSwipeCutOffByASheetLeavesTheTabWhole() = app(reduced = false) {
+        goToBooks()
+        val place = left("Books")
+        drag {
+            moveTo(0.5f)
+            check(left("Books") > place) { "the page follows the finger" }
+            // The sheet turns both pagers' swiping off, so nothing settles this drag.
+            check(longClickABook()) { "no book to hold" }
+            SystemClock.sleep(SETTLE_MS)
+            up()
+        }
+        SystemClock.sleep(SETTLE_MS)
+        instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        awaitSelected("Library")
+        awaitSelected("Books")
+        check(left("Books") == place) { "the page stayed at ${left("Books")}, not $place" }
+        flick(toRight = true)
+        awaitSelected("Home")
+    }
+
+    private fun goToBooks() {
+        flick(toRight = false)
+        awaitSelected("Library")
+        awaitSelected("Books")
+    }
+
+    /** The home scenario from its start, on Home. */
+    private fun app(reduced: Boolean, test: () -> Unit) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val launch = Intent(context, MainActivity::class.java).apply {
             putExtra(DebugHarness.EXTRA_SCENARIO, "home")
             putExtra(DebugHarness.EXTRA_RESET, true)
+            putExtra(DebugHarness.EXTRA_REDUCED_MOTION, reduced)
         }
         try {
             ActivityScenario.launch<MainActivity>(launch).use {
                 awaitSelected("Home")
-                flick(toRight = false)
-                awaitSelected("Library")
-                awaitSelected("Books")
-                flick(toRight = true)
-                awaitSelected("Home")
-
-                flick(toRight = false)
-                awaitSelected("Library")
-                for (tab in listOf("Folders", "Authors", "Series", "Genres", "Status", "Collections")) {
-                    flick(toRight = false)
-                    awaitSelected(tab)
-                }
-                flick(toRight = false)
-                awaitSelected("Notes")
+                test()
             }
         } finally {
             val normal = Intent(context, MainActivity::class.java).apply {
@@ -49,6 +118,63 @@ class TabSwipeTest {
             ActivityScenario.launch<MainActivity>(normal).close()
         }
     }
+
+    /** Lifts the finger also when [moves] fails: held, it can keep the app from ever being idle. */
+    private fun drag(moves: Drag.() -> Unit) {
+        val drag = Drag()
+        try {
+            drag.moves()
+        } finally {
+            if (drag.down) drag.up(MotionEvent.ACTION_CANCEL)
+        }
+    }
+
+    /** A finger put down near the left edge. Places are parts of the screen's width. */
+    private inner class Drag {
+        private val metrics = instrumentation.targetContext.resources.displayMetrics
+        private val downTime = SystemClock.uptimeMillis()
+        private var at = 0.2f
+        var down = true
+            private set
+
+        init {
+            send(MotionEvent.ACTION_DOWN)
+        }
+
+        fun moveTo(to: Float) {
+            val from = at
+            for (step in 1..20) {
+                SystemClock.sleep(STEP_MS)
+                at = from + (to - from) * step / 20
+                send(MotionEvent.ACTION_MOVE)
+            }
+        }
+
+        fun up(action: Int = MotionEvent.ACTION_UP) {
+            down = false
+            send(action)
+        }
+
+        private fun send(action: Int) {
+            val event = MotionEvent.obtain(
+                downTime, SystemClock.uptimeMillis(), action, metrics.widthPixels * at, metrics.heightPixels * 0.6f, 0,
+            )
+            instrumentation.sendPointerSync(event)
+            event.recycle()
+        }
+    }
+
+    private fun nodes(): Sequence<AccessibilityNodeInfo> {
+        fun below(node: AccessibilityNodeInfo): Sequence<AccessibilityNodeInfo> = sequenceOf(node) +
+            (0 until node.childCount).asSequence().mapNotNull(node::getChild).filter { it.refresh() }.flatMap(::below)
+        return instrumentation.uiAutomation.rootInActiveWindow?.takeIf { it.refresh() }?.let(::below).orEmpty()
+    }
+
+    private fun left(text: String): Int =
+        Rect().also { nodes().first { it.text?.toString() == text }.getBoundsInScreen(it) }.left
+
+    private fun longClickABook(): Boolean = nodes()
+        .first { it.isLongClickable && it.isVisibleToUser }.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)
 
     /** A quarter of the screen's width: too short to change the page without its speed. */
     private fun flick(toRight: Boolean) {

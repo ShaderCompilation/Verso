@@ -4,6 +4,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
@@ -25,6 +27,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -42,7 +46,6 @@ import app.versoreader.shared.settings.SettingsPage
 import kotlin.math.abs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
@@ -424,6 +427,43 @@ internal val LocalPageShown = compositionLocalOf { true }
 /** How long the first page has to itself before the others are built. */
 private const val PAGES_IDLE_MS = 500L
 
+/** How long a pager let go between two pages may take to start its own settling. */
+private const val SETTLE_START_MS = 100L
+
+/**
+ * What moves a pager. A drag that a pager inside it hands over isn't a scroll to [pager], and
+ * nothing scrolls between lifting the finger and the fling that settles the page either.
+ */
+private class PagerTouch(private val pager: PagerState) {
+    private var fingerDown by mutableStateOf(false)
+
+    /** Neither a finger nor a scroll has the pager. */
+    val free: Boolean get() = !fingerDown && !pager.isScrollInProgress
+
+    /** The page the pager came to rest on, or null while it can still end up on another. */
+    val restingPage: Int?
+        get() = pager.currentPage.takeIf { free && !betweenPages }
+
+    /** Less than a pixel is only rounding. */
+    val betweenPages: Boolean get() = abs(pager.currentPageOffsetFraction) > 0.001f
+
+    /** Sees every touch in the pager, also those its pages use, and takes none. */
+    val modifier = Modifier.pointerInput(this) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            fingerDown = true
+            try {
+                // A cancelled gesture ends with an event that has every finger up.
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                } while (event.changes.any { it.pressed })
+            } finally {
+                fingerDown = false
+            }
+        }
+    }
+}
+
 /** Keeps an offscreen or unsettled pager page out of keyboard focus and TalkBack reach. */
 internal fun Modifier.pagerPageActive(active: Boolean): Modifier =
     if (active) {
@@ -455,6 +495,15 @@ internal fun TabPager(
     var lastTab by remember(state) { mutableStateOf(tab) }
     val latestOnTabSettled by rememberUpdatedState(onTabSettled)
     val latestTab by rememberUpdatedState(tab)
+    val latestReduced by rememberUpdatedState(reduced)
+    val touch = remember(state) { PagerTouch(state) }
+    fun reportRest() {
+        val page = touch.restingPage ?: return
+        val next = coordinator.onPagerState(page, isScrollInProgress = false)
+        if (next != null && next != latestTab) {
+            latestOnTabSettled(next)
+        }
+    }
 
     SideEffect {
         if (tab != coordinator.selectedTab) {
@@ -482,12 +531,10 @@ internal fun TabPager(
             // without emitting DragInteraction.Start on this pager; release pendingTarget.
             if (scrollJob.isCancelled && isActive) {
                 coordinator.onUserDragStart()
-                if (!state.isScrollInProgress) {
-                    val next = coordinator.onPagerState(state.settledPage, false)
-                    if (next != null && next != latestTab) {
-                        latestOnTabSettled(next)
-                    }
-                }
+                reportRest()
+            } else {
+                // There, even if a finger is down by now: its swipe may choose another tab.
+                coordinator.onModelTab(tab, state.settledPage)
             }
         }
     }
@@ -499,14 +546,23 @@ internal fun TabPager(
                 }
             }
         }
-        snapshotFlow { state.settledPage to state.isScrollInProgress }
-            .distinctUntilChanged()
-            .collect { (settledPage, scrolling) ->
-                val next = coordinator.onPagerState(settledPage, scrolling)
-                if (next != null && next != latestTab) {
-                    latestOnTabSettled(next)
+        launch {
+            // A drag cut off by a sheet, which turns swiping off, has no fling to settle it.
+            snapshotFlow { touch.free && touch.betweenPages }.collect { stopped ->
+                if (!stopped) return@collect
+                delay(SETTLE_START_MS)
+                if (!touch.free || !touch.betweenPages) return@collect
+                // Its own job, or a finger that stops it would end the collecting too.
+                launch {
+                    if (latestReduced) {
+                        state.scrollToPage(latestTab.ordinal)
+                    } else {
+                        state.animateScrollToPage(latestTab.ordinal, animationSpec = tween(STANDARD_MS))
+                    }
                 }
             }
+        }
+        snapshotFlow { touch.restingPage }.collect { reportRest() }
     }
 
     val flingBehavior = if (reduced) {
@@ -542,7 +598,7 @@ internal fun TabPager(
 
     HorizontalPager(
         state = state,
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().then(touch.modifier),
         userScrollEnabled = userScrollEnabled,
         beyondViewportPageCount = beyond,
         flingBehavior = flingBehavior,
