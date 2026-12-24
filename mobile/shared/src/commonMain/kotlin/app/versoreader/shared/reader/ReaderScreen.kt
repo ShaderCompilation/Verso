@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.SHORT_MS
+import app.versoreader.shared.beginTrace
 import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.FixedPageView
@@ -91,6 +92,7 @@ import app.versoreader.shared.design.dimAlpha
 import app.versoreader.shared.design.showAction
 import app.versoreader.shared.design.showUndo
 import app.versoreader.shared.design.turnsSlide
+import app.versoreader.shared.endTrace
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.settings.readingTheme
@@ -300,6 +302,8 @@ private fun ReaderScreenBody(
     wikipedia: WikipediaUi?,
     translation: TranslationUi?,
 ) {
+    // To the end of this function: nothing here may return early.
+    beginTrace("verso.reader")
     val onSlideFrame = actions.onSlideFrame
     val onSlideFinished = actions.onSlideFinished
     val onNoticeShown = actions.onNoticeShown
@@ -329,6 +333,9 @@ private fun ReaderScreenBody(
     val slideProgress = remember { Animatable(1f) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var dragAnimation by remember { mutableStateOf<Job?>(null) }
+    // The slide whose progress `slideProgress` holds. It is set in an effect, after the frame
+    // that first shows a slide.
+    var startedSlide by remember { mutableStateOf<Long?>(null) }
     var fixedPreviewScale by remember { mutableFloatStateOf(1f) }
     var fixedPreviewOffset by remember { mutableStateOf(Offset.Zero) }
     var fixedPreviewPivot by remember { mutableStateOf(Offset.Zero) }
@@ -442,6 +449,7 @@ private fun ReaderScreenBody(
         }
         val start = if (!animateTurns) 1f else slide.initialProgress.coerceIn(0f, 1f)
         slideProgress.snapTo(start)
+        startedSlide = slide.id
         withFrameNanos { }
         onSlideFrame(slide.id)
         if (!animateTurns) {
@@ -489,8 +497,6 @@ private fun ReaderScreenBody(
         },
     ) {
         val shownSlide = slide
-        val progress = if (animateTurns) slideProgress.value else 1f
-        val drag = dragOffset
         Box(modifier = Modifier.fillMaxSize().readerContentActive(!contentExcluded)) {
         Canvas(
             modifier = Modifier
@@ -977,9 +983,12 @@ private fun ReaderScreenBody(
                     }
                 },
         ) {
-            // Read here, while drawing: a scroll draws again without composing.
+            // Read here, while drawing: a scroll, a slide and a drag draw again without composing.
+            val drag = dragOffset
+            // The page is at rest: no slide, finger drag or settling back.
+            val atRest = shownSlide == null && drag == 0f
             val place = if (state.fixedZoom != null) fixedPlace.shown else null
-            val searchMark = state.search?.mark?.takeIf { shownSlide == null && drag == 0f }
+            val searchMark = state.search?.mark?.takeIf { atRest }
             val drawShownPage = { xOffset: Float ->
                 if (place != null) {
                     drawFixedPlace(place, viewport, background, xOffset)
@@ -992,6 +1001,12 @@ private fun ReaderScreenBody(
                 }
             }
             if (shownSlide != null) {
+                val progress = when {
+                    !animateTurns -> 1f
+                    // Not started yet: `slideProgress` still rests where the last slide ended.
+                    startedSlide != shownSlide.id -> shownSlide.initialProgress.coerceIn(0f, 1f)
+                    else -> slideProgress.value
+                }
                 val enterSign = if (shownSlide.forward != rtl) 1f else -1f
                 val fromX = -progress * pageWidth * enterSign
                 val toX = (1f - progress) * pageWidth * enterSign
@@ -1020,7 +1035,7 @@ private fun ReaderScreenBody(
             }
             val selection = annotations.selection
             val shownPage = state.page?.page
-            if (shownSlide == null && drag == 0f && selection != null && shownPage != null &&
+            if (atRest && selection != null && shownPage != null &&
                 selection.generation == shownPage.generation && selection.page == shownPage.page
             ) {
                 drawReaderSelection(
@@ -1041,7 +1056,7 @@ private fun ReaderScreenBody(
             ) {
                 markRects(searchMark, null, viewport).forEach { drawRect(searchHitFill, it.topLeft, it.size) }
             }
-            if (showBookmarkMark && shownSlide == null && drag == 0f) {
+            if (showBookmarkMark && atRest) {
                 drawBookmarkMark(viewport, bookmarkColor, bookmarkHalo)
             }
         }
@@ -1319,6 +1334,7 @@ private fun ReaderScreenBody(
             )
         }
     }
+    endTrace()
 }
 
 /** What the navigation panel shows while the page slider is dragged, without touching the engine. */

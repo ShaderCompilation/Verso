@@ -240,6 +240,8 @@ fun App(
                         Text(text = tr("open-failed"))
                     }
                 } else {
+                    // To the end of this branch, which reads the view models' states.
+                    beginTrace("verso.app")
                     val homeViewModel: HomeViewModel = viewModel(
                         key = "home:$coreKey",
                         factory = viewModelFactory { initializer { HomeViewModel(core) } },
@@ -1505,6 +1507,7 @@ fun App(
                                 .padding(horizontal = Space.l, vertical = 88.dp),
                         )
                     }
+                    endTrace()
                 }
                 }
             }
