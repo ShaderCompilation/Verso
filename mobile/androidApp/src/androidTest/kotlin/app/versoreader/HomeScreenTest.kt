@@ -3,11 +3,21 @@ package app.versoreader
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import android.view.Choreographer
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK
 import android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.core.view.children
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -30,6 +40,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.time.LocalDate
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Home's and the tab bar's real Compose UI on the emulator. */
 @RunWith(AndroidJUnit4::class)
@@ -175,6 +187,156 @@ class HomeScreenTest {
         } finally {
             resetToNormal(context)
         }
+    }
+
+    /** From Library, the middle tab, which has a page on each side. */
+    @Test
+    fun theOtherTabsAreBuiltOneAtATimeWhileNothingMoves() = freshTabs { framesBack, _ ->
+        var frames = framesBack(2_500) {}
+        assertEquals("left alone: $frames", listOf(1, 1), frames.steps())
+
+        // While Notes, gone to first, scrolls on after a flick.
+        frames = framesBack(3_500) {
+            tapTab("Notes")
+            // The slide there is over and the wait begun, but not much longer than the flick lasts.
+            SystemClock.sleep(600)
+            touches(0.6f to 0.5f)
+        }
+        assertEquals("flicked: $frames", listOf(1, 1), frames.steps())
+        val scrolled = frames.zipWithNext().last { (before, after) -> before.scroll != after.scroll }.second.at
+        val built = frames.first { "Home" in it.built }.at
+        assertTrue("Home came at $built, too soon after the scroll: $frames", built - scrolled > 400)
+
+        // Under a finger that rests.
+        frames = framesBack(1_500) { touches(0.6f to 0.5f, holdMs = 1_600) }
+        assertEquals("held: $frames", emptyList<Int>(), frames.steps())
+    }
+
+    @Test
+    fun aTabGoneToBeforeItIsBuiltIsThereAtOnce() = freshTabs { framesBack, rest ->
+        // Coming back slides Library in from a little to the left, which isn't a tab change.
+        for ((tab, moved) in listOf<Pair<String, (Float) -> Boolean>>(
+            "Home" to { it > rest + 1 },
+            "Notes" to { it < rest - 500 },
+        )) {
+            val frames = framesBack(1_000) { tapTab(tab) }
+            assertTrue("$tab came late: $frames", (frames.firstOrNull { tab in it.built }?.at ?: 1_000) < 500)
+            val coming = frames.filter { it.libraryLeft?.let(moved) == true }
+            assertTrue("$tab came: $frames", coming.isNotEmpty())
+            assertTrue("$tab came empty: $frames", coming.all { tab in it.built })
+        }
+    }
+
+    /** One frame: the tabs whose pages have their content, where Library is and how far a page is scrolled. */
+    private data class TabFrame(val at: Long, val built: Set<String>, val libraryLeft: Float?, val scroll: Float) {
+        override fun toString() = "$at:${built.joinToString("") { it.take(1) }}@$libraryLeft/$scroll"
+    }
+
+    /** How many tabs each frame added that added any. */
+    private fun List<TabFrame>.steps() = zipWithNext { a, b -> (b.built - a.built).size }.filter { it > 0 }
+
+    /**
+     * Runs with a way to come back to Library from Settings, which makes the tabs' pager anew, and
+     * with where Library rests. Coming back gives the frames that changed something in the given
+     * time from the first one that shows it, while the given touches run.
+     */
+    private fun freshTabs(test: (framesBack: (Long, () -> Unit) -> List<TabFrame>, rest: Float) -> Unit) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val launch = Intent(context, MainActivity::class.java).apply {
+            putExtra(DebugHarness.EXTRA_SCENARIO, "notes")
+            putExtra(DebugHarness.EXTRA_RESET, true)
+        }
+        try {
+            ActivityScenario.launch<MainActivity>(launch).use { scenario ->
+                awaitText("CONTINUE READING")
+                // Home's own link to Library, which the tap may hit, moves while the page fills.
+                SystemClock.sleep(1_000)
+                tapTab("Library")
+                awaitLabel("Books")
+                SystemClock.sleep(1_000)
+                var rest = 0f
+                scenario.onActivity { rest = checkNotNull(tabFrame(it.window.decorView, 0).libraryLeft) }
+                test({ forMs, touches ->
+                    tapTab("Library")
+                    SystemClock.sleep(1_000)
+                    // The node found may be from before the last way back.
+                    await("Settings") { findNode("Settings") { true }?.performAction(ACTION_CLICK) == true }
+                    SystemClock.sleep(1_000)
+                    lateinit var activity: MainActivity
+                    scenario.onActivity { activity = it }
+                    tabFramesBack(activity, forMs, touches)
+                }, rest)
+            }
+        } finally {
+            resetToNormal(context)
+        }
+    }
+
+    private fun tabFramesBack(activity: MainActivity, forMs: Long, touches: () -> Unit): List<TabFrame> {
+        val frames = mutableListOf<TabFrame>()
+        val shown = CountDownLatch(1)
+        val done = CountDownLatch(1)
+        val handler = Handler(Looper.getMainLooper())
+        var start = 0L
+        fun sample(): Unit = Choreographer.getInstance().postFrameCallback {
+            // Behind the frame's own layout and drawing.
+            handler.postAtFrontOfQueue {
+                val now = SystemClock.uptimeMillis()
+                val frame = tabFrame(activity.window.decorView, now - start)
+                if (start == 0L && frame.libraryLeft != null) {
+                    start = now
+                    shown.countDown()
+                }
+                if (start != 0L) frames += frame.copy(at = now - start)
+                if (start == 0L || now - start < forMs) sample() else done.countDown()
+            }
+        }
+        instrumentation.runOnMainSync {
+            activity.onBackPressedDispatcher.onBackPressed()
+            sample()
+        }
+        check(shown.await(10, TimeUnit.SECONDS)) { "Library didn't come back" }
+        touches()
+        check(done.await(forMs + 10_000, TimeUnit.MILLISECONDS)) { "no frames" }
+        return frames.filterIndexed { index, frame ->
+            index == 0 || frame.copy(at = 0) != frames[index - 1].copy(at = 0)
+        }
+    }
+
+    private fun tabFrame(root: View, at: Long): TabFrame {
+        fun composeRoot(view: View): RootForTest? = view as? RootForTest
+            ?: (view as? ViewGroup)?.children?.firstNotNullOfOrNull(::composeRoot)
+        val texts = mutableMapOf<String, SemanticsNode>()
+        var scrolled = 0f
+        fun read(node: SemanticsNode) {
+            node.config.getOrNull(SemanticsProperties.Text)?.forEach { texts[it.text] = node }
+            node.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)?.let { scrolled = maxOf(scrolled, it.value()) }
+            node.children.forEach(::read)
+        }
+        read(checkNotNull(composeRoot(root)).semanticsOwner.unmergedRootSemanticsNode)
+        // One text that only this tab's page has.
+        val built = mapOf("Home" to "CONTINUE READING", "Library" to "Folders", "Notes" to "Highlights").filterValues { it in texts }.keys
+        return TabFrame(at, built, texts["Folders"]?.positionInRoot?.x, scrolled)
+    }
+
+    /** One finger in the middle, moving between two parts of the screen's height in 80 ms. */
+    private fun touches(move: Pair<Float, Float>, holdMs: Long = 0) {
+        val metrics = instrumentation.targetContext.resources.displayMetrics
+        val downTime = SystemClock.uptimeMillis()
+        // On time by its own clock, however late the emulator takes it, so a flick keeps its speed.
+        fun send(action: Int, y: Float, after: Long) {
+            SystemClock.sleep((downTime + after - SystemClock.uptimeMillis()).coerceAtLeast(0))
+            val event = MotionEvent.obtain(
+                downTime, downTime + after, action, metrics.widthPixels * 0.5f, metrics.heightPixels * y, 0,
+            )
+            instrumentation.sendPointerSync(event)
+            event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN, move.first, 0)
+        for (step in 1..8) {
+            send(MotionEvent.ACTION_MOVE, move.first + (move.second - move.first) * step / 8, step * 10L)
+        }
+        send(MotionEvent.ACTION_UP, move.second, 80 + holdMs)
     }
 
     /** Taps a tab's label. Read afresh: a cached tab may still say it is the selected one. */

@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -42,6 +43,7 @@ import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.i18n.tr
+import app.versoreader.shared.library.fillsAtOnce
 import app.versoreader.shared.settings.SettingsPage
 import kotlin.math.abs
 import kotlinx.coroutines.flow.Flow
@@ -424,18 +426,38 @@ internal class TabPagerCoordinator(initialTab: Tab) {
  */
 internal val LocalPageShown = compositionLocalOf { true }
 
-/** How long the first page has to itself before the others are built. */
+/** How long the page in view has to itself, with nothing moving, before each other one is built. */
 private const val PAGES_IDLE_MS = 500L
 
 /** How long a pager let go between two pages may take to start its own settling. */
 private const val SETTLE_START_MS = 100L
 
 /**
- * What moves a pager. A drag that a pager inside it hands over isn't a scroll to [pager], and
- * nothing scrolls between lifting the finger and the fling that settles the page either.
+ * What moves a pager and the pages in it. A drag that a pager inside it hands over isn't a scroll
+ * to [pager], and nothing scrolls between lifting the finger and the fling that settles the page
+ * either.
  */
 private class PagerTouch(private val pager: PagerState) {
     private var fingerDown by mutableStateOf(false)
+
+    /** Goes up with each touch, and with each frame of a scroll or fling in a page. */
+    private var moves = 0
+
+    private val scrolls = object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+            moves++
+            return Offset.Zero
+        }
+    }
+
+    /** Returns once nothing has touched or moved the pager or its pages for [forMs]. */
+    suspend fun awaitRest(forMs: Long) {
+        do {
+            snapshotFlow { free }.first { it }
+            val before = moves
+            delay(forMs)
+        } while (!free || moves != before)
+    }
 
     /** Neither a finger nor a scroll has the pager. */
     val free: Boolean get() = !fingerDown && !pager.isScrollInProgress
@@ -448,10 +470,11 @@ private class PagerTouch(private val pager: PagerState) {
     val betweenPages: Boolean get() = abs(pager.currentPageOffsetFraction) > 0.001f
 
     /** Sees every touch in the pager, also those its pages use, and takes none. */
-    val modifier = Modifier.pointerInput(this) {
+    val modifier = Modifier.nestedScroll(scrolls).pointerInput(this) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             fingerDown = true
+            moves++
             try {
                 // A cancelled gesture ends with an event that has every finger up.
                 do {
@@ -584,15 +607,15 @@ internal fun TabPager(
     }
 
     // All three pages stay built, so a tab change builds none. Not from the start: a start or a
-    // return from another screen builds the page in view alone, and then one more at a time.
-    var beyond by remember(state) { mutableIntStateOf(0) }
+    // return from another screen builds the page in view alone, and the others stay empty until
+    // they come into view or, one at a time, until nothing moves.
+    val built = remember(state) { mutableStateListOf(*Array(Tab.entries.size) { false }) }
     LaunchedEffect(state) {
         withFrameNanos { }
-        delay(PAGES_IDLE_MS)
-        while (beyond < Tab.entries.lastIndex) {
-            snapshotFlow { state.isScrollInProgress }.first { !it }
-            beyond++
-            withFrameNanos { }
+        while (false in built) {
+            touch.awaitRest(PAGES_IDLE_MS)
+            val next = built.indexOf(false)
+            if (next >= 0) built[next] = true
         }
     }
 
@@ -600,18 +623,27 @@ internal fun TabPager(
         state = state,
         modifier = modifier.fillMaxSize().then(touch.modifier),
         userScrollEnabled = userScrollEnabled,
-        beyondViewportPageCount = beyond,
+        beyondViewportPageCount = Tab.entries.lastIndex,
         flingBehavior = flingBehavior,
         key = { Tab.entries[it].name },
     ) { page ->
         val item = Tab.entries[page]
         val active = isPagerPageActive(page, tab, state.settledPage)
+        val atOnce by remember(state, page) {
+            derivedStateOf {
+                fillsAtOnce(
+                    page, latestTab.ordinal, state.currentPage, state.targetPage, state.currentPageOffsetFraction,
+                    dragging = false, hidden = false,
+                )
+            }
+        }
+        if (atOnce) SideEffect { built[page] = true }
         Box(Modifier.fillMaxSize().pagerPageActive(active)) {
             CompositionLocalProvider(
                 LocalOuterPagerFling provides flingFromInside,
                 LocalPageShown provides active,
             ) {
-                pageContent(item)
+                if (atOnce || built[page]) pageContent(item)
             }
         }
     }
