@@ -1,5 +1,6 @@
 package app.versoreader.shared.reader
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.Orientation
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -31,11 +31,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -45,7 +48,6 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.LocalReducedMotion
@@ -69,6 +71,42 @@ import kotlinx.coroutines.launch
  * full: 3/5 of the page, or [minHeight], which a card needs to be of use.
  */
 internal fun lookupLimit(height: Int, minHeight: Int): Int = maxOf(height * 3 / 5, minHeight).coerceAtMost(height)
+
+/** How far the whole surface is slid off the page, as it opens and closes. */
+@Stable
+internal class LookupSlide(open: Boolean) {
+    private val away = Animatable(if (open) 0f else 1f)
+
+    /** The part of its own height it is below its place: 1 is out of sight. */
+    val part: Float get() = away.value
+
+    suspend fun enter(durationMs: Int) = to(0f, durationMs)
+
+    /** Does nothing after a drag that took it off the page already. */
+    suspend fun exit(durationMs: Int) = to(1f, durationMs)
+
+    /** A drag took it off the page. */
+    suspend fun left() = away.snapTo(1f)
+
+    private suspend fun to(part: Float, durationMs: Int) {
+        when {
+            away.value == part -> Unit
+            durationMs > 0 -> away.animateTo(part, tween(durationMs, easing = StandardEasing))
+            else -> away.snapTo(part)
+        }
+    }
+}
+
+/**
+ * While [only], what is inside is still drawn in its place, but touches go to
+ * what is under it: it is laid out beside the page, and drawn back where it was.
+ */
+internal fun Modifier.drawnOnly(only: Boolean): Modifier = if (!only) this else this
+    .drawWithContent { translate(left = -2 * size.width) { this@drawWithContent.drawContent() } }
+    .layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, placeable.height) { placeable.place(2 * placeable.width, 0) }
+    }
 
 /** Where the surface comes to rest. */
 internal enum class LookupRest { Closed, Normal, Full }
@@ -238,6 +276,7 @@ private class LookupPull(
 internal fun LookupSurface(
     /** Where the normal height stops, in pixels. */
     limit: Int,
+    slide: LookupSlide,
     viewport: ReaderViewport,
     title: String,
     full: Boolean,
@@ -262,7 +301,10 @@ internal fun LookupSurface(
         move?.cancel()
         move = scope.launch {
             height.settle(to, latestDuration)
-            if (to == LookupRest.Closed) latestOnClose()
+            if (to == LookupRest.Closed) {
+                slide.left()
+                latestOnClose()
+            }
         }
     }
     LaunchedEffect(full) { if (height.target != full) settle(if (full) LookupRest.Full else LookupRest.Normal) }
@@ -286,7 +328,12 @@ internal fun LookupSurface(
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .offset { IntOffset(0, height.sunk) }
+                .layout { measurable, constraints ->
+                    val card = measurable.measure(constraints)
+                    layout(card.width, card.height) {
+                        card.place(0, height.sunk + (slide.part * card.height).roundToInt())
+                    }
+                }
                 .widthIn(max = 640.dp)
                 .fillMaxWidth()
                 .semantics { paneTitle = title }

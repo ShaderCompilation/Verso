@@ -3,6 +3,7 @@ package app.versoreader.shared.reader
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -66,6 +69,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.versoreader.shared.LocalReducedMotion
+import app.versoreader.shared.SHORT_MS
+import app.versoreader.shared.STANDARD_MS
 import app.versoreader.shared.core.DictionaryLanguage
 import app.versoreader.shared.core.LookupBlock
 import app.versoreader.shared.core.LookupBlockKind
@@ -81,6 +87,7 @@ import app.versoreader.shared.design.VersoFilterChip
 import app.versoreader.shared.design.Layout as Sizes
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoRow
+import app.versoreader.shared.design.motionMillis
 import app.versoreader.shared.design.readingFont
 import app.versoreader.shared.dictionaries.BookGroupDialog
 import app.versoreader.shared.dictionaries.BookGroupOption
@@ -217,13 +224,78 @@ class LookupActions(
     val translation: TranslationActions,
 )
 
+/** What the card shows, kept while it slides away after the reader's state dropped it. */
+private data class HeldLookup(
+    val lookup: ReaderLookupUi,
+    val annotations: ReaderAnnotationUi,
+    val wikipedia: WikipediaUi?,
+    val translation: TranslationUi?,
+)
+
+/** Counts the times the card was opened, so each gets a card of its own. */
+private class LookupOpenings(var open: Boolean) {
+    var count = 0
+}
+
+/** Slides the card in when a lookup opens and out when it closes; a new one comes up from wherever the last one got to. */
+@Composable
+internal fun ReaderLookupHost(
+    lookup: ReaderLookupUi?,
+    annotations: ReaderAnnotationUi,
+    viewport: ReaderViewport,
+    large: Boolean,
+    lookupActions: LookupActions,
+    actions: ReaderActions,
+    wikipedia: WikipediaUi?,
+    translation: TranslationUi?,
+) {
+    val open = lookup != null
+    val reducedMotion = LocalReducedMotion.current
+    // One that is open already, as after a rotation, doesn't slide in again.
+    val slide = remember { LookupSlide(open) }
+    val openings = remember { LookupOpenings(open) }
+    if (open && !openings.open) openings.count++
+    openings.open = open
+    var held by remember { mutableStateOf<HeldLookup?>(null) }
+    if (lookup != null) held = HeldLookup(lookup, annotations, wikipedia, translation)
+    val focus = LocalFocusManager.current
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(open) {
+        if (open) {
+            slide.enter(motionMillis(reducedMotion, STANDARD_MS))
+        } else {
+            // The keyboard goes with the card, unless what opened next has it.
+            if (focused) focus.clearFocus()
+            slide.exit(motionMillis(reducedMotion, SHORT_MS))
+            held = null
+        }
+    }
+    val shown = held ?: return
+    key(openings.count) {
+        Box(Modifier.onFocusChanged { focused = it.hasFocus }.drawnOnly(!open)) {
+            ReaderLookupCard(
+                lookup = shown.lookup,
+                annotations = shown.annotations,
+                viewport = viewport,
+                large = large,
+                slide = slide,
+                lookupActions = lookupActions,
+                actions = actions,
+                wikipedia = shown.wikipedia,
+                translation = shown.translation,
+            )
+        }
+    }
+}
+
 /** The tabs beside the selection, with the actions on the selected text under them. */
 @Composable
-internal fun ReaderLookupCard(
+private fun ReaderLookupCard(
     lookup: ReaderLookupUi,
     annotations: ReaderAnnotationUi,
     viewport: ReaderViewport,
     large: Boolean,
+    slide: LookupSlide,
     lookupActions: LookupActions,
     actions: ReaderActions,
     wikipedia: WikipediaUi?,
@@ -241,6 +313,7 @@ internal fun ReaderLookupCard(
     val onAdjust = actions.onSelectionAdjustMenu.takeIf { annotations.selection != null }
     LookupSurface(
         limit = limit,
+        slide = slide,
         viewport = viewport,
         title = tr(lookup.tab.label),
         full = lookup.full,

@@ -1147,19 +1147,16 @@ private fun ReaderScreenBody(
                 onClose = actions.onFootnoteDismiss,
             )
         }
-        val lookup = state.lookup
-        if (lookup != null) {
-            ReaderLookupCard(
-                lookup = lookup,
-                annotations = annotations,
-                viewport = viewport,
-                large = state.settings?.largeDefinitions == true,
-                lookupActions = actions.lookup,
-                actions = actions,
-                wikipedia = wikipedia,
-                translation = translation,
-            )
-        }
+        ReaderLookupHost(
+            lookup = state.lookup,
+            annotations = annotations,
+            viewport = viewport,
+            large = state.settings?.largeDefinitions == true,
+            lookupActions = actions.lookup,
+            actions = actions,
+            wikipedia = wikipedia,
+            translation = translation,
+        )
         val sheet = state.sheet
         if (sheet != null) {
             ReaderSheetsHost(
