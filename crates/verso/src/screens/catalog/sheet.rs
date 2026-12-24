@@ -2,14 +2,8 @@
 //! download actions, following the download service's status.
 
 use super::COVER_W;
-use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
-use crate::library::covers::CoverImage;
-use crate::library::format::BookFormat;
-use crate::net::FetchError;
-use crate::opds::downloads::{DownloadError, Key, Status, Step};
-use crate::opds::feed::{Access, Acquisition, Entry};
 use crate::platform::KeyAction;
 use crate::screens::books::{cover_title_style, synopsis_html};
 use crate::screens::dictionary::styled_blocks;
@@ -18,6 +12,11 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Sheet};
+use verso_core::geom::Rect;
+use verso_core::library::covers::CoverImage;
+use verso_core::library::format::BookFormat;
+use verso_core::opds::downloads::{DownloadError, Key, Status, Step};
+use verso_core::opds::feed::{Access, Acquisition, Entry};
 
 /// What the book sheet shows, from the download service's status: the
 /// book is in the library, a download is queued or running, it failed
@@ -235,9 +234,10 @@ impl BookSheet {
         // the text is the details alone. Nothing is loading here —
         // the feed is parsed whole before the sheet opens — so no
         // *Loading…* placeholder stands in for an absent one.
-        let blocks: Vec<_> = styled_blocks(&crate::dictionary::html_blocks(&html), t, l10n).collect();
+        let blocks: Vec<_> = styled_blocks(&verso_core::dictionary::html_blocks(&html), t, l10n).collect();
         // The details lead the paged text, so they never share its lines.
-        let mut lead: Vec<_> = styled_blocks(&[crate::dictionary::Block::plain(details.clone())], t, l10n).collect();
+        let mut lead: Vec<_> =
+            styled_blocks(&[verso_core::dictionary::Block::plain(details.clone())], t, l10n).collect();
         lead.extend(blocks);
         let blocks = lead;
         let text = PagedText::new(blocks, "catalogue summary");
@@ -282,7 +282,7 @@ impl BookSheet {
             BookState::Gone => Some(l10n.t("catalog-book-gone").into_owned()),
             BookState::Waiting { .. } => Some(l10n.t("catalog-state-waiting").into_owned()),
             BookState::Working(step, _) => Some(state_line(step, l10n)),
-            BookState::Failed(error, _) => Some(download_error_line(error, l10n)),
+            BookState::Failed(error, _) => Some(crate::screens::format::catalog_download_error_line(error, l10n)),
         };
         self.place(t, l10n);
     }
@@ -559,43 +559,12 @@ pub(super) fn state_line(step: &Step, l10n: L10n) -> String {
     }
 }
 
-/// A download failure as the sheet shows it. `Invalid` and `HiddenText`
-/// carry intake's own wording; the rest map onto the catalogue's words.
-fn download_error_line(error: &DownloadError, l10n: L10n) -> String {
-    use crate::update::CheckError;
-    match error {
-        DownloadError::Network(CheckError::WifiOff) => l10n.t("catalog-err-wifi-off").into_owned(),
-        DownloadError::Network(CheckError::NotConnected) => l10n.t("catalog-err-not-connected").into_owned(),
-        DownloadError::Network(_) => l10n.t("catalog-err-no-connection").into_owned(),
-        DownloadError::Login => l10n.t("catalog-err-login").into_owned(),
-        DownloadError::Forbidden => l10n.t("catalog-err-forbidden").into_owned(),
-        DownloadError::NotFound => l10n.t("catalog-err-not-found").into_owned(),
-        DownloadError::Status(code) => l10n.fmt("catalog-err-status", &[("code", (*code).into())]),
-        DownloadError::Fetch(e) => match e {
-            FetchError::Timeout => l10n.t("catalog-err-timeout").into_owned(),
-            FetchError::Status(429) => l10n.t("catalog-err-busy").into_owned(),
-            FetchError::Status(code) => l10n.fmt("catalog-err-status", &[("code", (*code).into())]),
-            FetchError::TooLarge(_) => l10n.t("catalog-err-too-large").into_owned(),
-            _ => l10n.t("catalog-err-unreachable").into_owned(),
-        },
-        DownloadError::TooLarge => l10n.t("catalog-err-too-large").into_owned(),
-        DownloadError::SpaceFull => l10n.fmt("catalog-err-space", &[("device", crate::platform::device_name().into())]),
-        DownloadError::Invalid(msg) => l10n.fmt("catalog-sheet-error", &[("error", msg.clone().into())]),
-        DownloadError::HiddenText(msg) => l10n.fmt("catalog-sheet-error", &[("error", msg.clone().into())]),
-        DownloadError::Io(_) => l10n.t("catalog-err-disk").into_owned(),
-        DownloadError::LiveDataEdited => l10n.t("catalog-err-live-edited").into_owned(),
-        DownloadError::UnsupportedFormat => l10n.t("catalog-err-unsupported").into_owned(),
-        DownloadError::UnknownCatalog => l10n.t("catalog-err-unknown-catalog").into_owned(),
-        DownloadError::Cancelled => l10n.t("common-cancel").into_owned(),
-    }
-}
-
 /// The formats a book offers that Verso reads, named once each, EPUB first.
 pub(super) fn format_list(acquisitions: &[Acquisition]) -> String {
     let mut seen: Vec<BookFormat> = Vec::new();
     for acquisition in acquisitions {
         if let Some(format) = acquisition.format
-            && acquisition.access != crate::opds::feed::Access::Other
+            && acquisition.access != verso_core::opds::feed::Access::Other
             && !seen.contains(&format)
         {
             seen.push(format);

@@ -25,21 +25,23 @@ mod state;
 mod status;
 pub mod whats_new;
 
-use crate::lock::MutexExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
+use verso_core::lock::MutexExt;
 
 use verso_update::check::{self, Module, ModuleRefusal, ModuleState, Offer, Outcome, Refusal, State};
 use verso_update::launcher::{self, Rollback};
 use verso_update::stage::{AWAKE_MARKER, Staged};
 use verso_update::{INSTALLED_PATH, Installed, MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, Manifest, Version};
 
-use crate::net::{Client, FetchError};
-use crate::platform::wifi::{self, Hold, Keeper, Link};
-use crate::platform::{Battery, Waker, awake};
+use crate::platform::awake;
+use crate::platform::wifi::{self, Hold, Keeper};
 use download::{DownloadError, Pacer, Step};
+use verso_core::device::{Battery, Waker};
+use verso_core::net::{Client, FetchError};
+use verso_core::network::{Link, Unreached, Wait};
 use whats_new::{Due, WhatsNew};
 
 use checking::fetch_release;
@@ -71,18 +73,8 @@ fn manifest_url(configured: Option<&str>, kobo: bool) -> String {
         None => format!("{RELEASES_URL}{}", manifest_path(kobo)),
     }
 }
-/// A check is two small files; give up rather than keep a thread waiting.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
-/// An archive download gives up when no data arrives for this long; a
-/// retry continues where it stopped.
-const IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 /// How often a wait for Wi-Fi looks at Cancel.
 const WIFI_POLL: Duration = Duration::from_millis(250);
-/// After a wake Wi-Fi takes about a minute to reconnect, so a due check
-/// looks at it every [`WAKE_POLL`] until [`WAKE_WINDOW`] has passed.
-const WAKE_POLL: Duration = Duration::from_secs(5);
-const WAKE_WINDOW: Duration = Duration::from_secs(120);
 /// In Automatic Wi-Fi mode, how long after the last successful check an
 /// automatic one turns Wi-Fi on for itself.
 pub const DAILY_CHECK: u64 = 24 * 60 * 60;
@@ -184,32 +176,7 @@ impl Source {
     }
 }
 
-/// How long a check may take: per connection, and per request.
-#[derive(Clone, Copy, Debug)]
-pub struct Timeouts {
-    pub connect: Duration,
-    pub total: Duration,
-    /// For archives: the longest wait for more data.
-    pub idle: Duration,
-    /// After a wake: how often to look for a network, and for how long.
-    pub wake_poll: Duration,
-    pub wake_window: Duration,
-    /// Automatic Wi-Fi: the longest wait for a network.
-    pub wifi: Duration,
-}
-
-impl Default for Timeouts {
-    fn default() -> Self {
-        Self {
-            connect: CONNECT_TIMEOUT,
-            total: CHECK_TIMEOUT,
-            idle: IDLE_TIMEOUT,
-            wake_poll: WAKE_POLL,
-            wake_window: WAKE_WINDOW,
-            wifi: wifi::CONNECT_WAIT,
-        }
-    }
-}
+pub use verso_core::net::Timeouts;
 
 /// The simulator's extra trusted key (`VERSO_UPDATE_KEY`). Never on the
 /// Kindle: only the built-in keys may sign what it installs.
@@ -337,6 +304,17 @@ impl CheckFailure {
             return CheckFailure::Status(status);
         }
         Self::CODES.iter().find(|(_, c)| *c == code).map_or(CheckFailure::Unknown, |(f, _)| *f)
+    }
+}
+
+impl From<Unreached> for CheckError {
+    fn from(e: Unreached) -> Self {
+        match e {
+            Unreached::Off => CheckError::WifiOff,
+            Unreached::Connecting => CheckError::NotConnected,
+            // The caller replaces a cancelled wait's error.
+            Unreached::NoConnection | Unreached::Cancelled => CheckError::NoConnection,
+        }
     }
 }
 
@@ -583,9 +561,7 @@ struct KeepAwake<'a> {
 /// [`KeepAwake`] that owns its updater, for dictionary downloads.
 pub(crate) struct AwakeGuard(Arc<Updates>);
 
-pub fn unix_now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
+pub use verso_core::clock::unix_now;
 
 #[cfg(test)]
 mod tests;

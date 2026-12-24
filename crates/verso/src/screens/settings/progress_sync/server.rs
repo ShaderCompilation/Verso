@@ -10,20 +10,21 @@
 //! and *Sign in again* without signing out first.
 //! The test runs on `verso-sync` like *Sync now*; its answer shows on this
 //! page only.
-use crate::geom::Rect;
+use crate::app_store::Settings;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::platform::TextInput;
 use crate::screens::format;
 use crate::screens::{Action, EventCx};
-use crate::store::Settings;
-use crate::sync::kosync::is_plain_http;
-use crate::sync::service::{Ask, Job, SignInStep};
-use crate::sync::{Preset, SyncError, parse_address, password_key};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, TextField};
+use verso_core::geom::Rect;
+use verso_core::sync::SyncError;
+use verso_core::sync::config::{Preset, parse_address, password_key};
+use verso_core::sync::kosync::is_plain_http;
+use verso_core::sync::service::{Ask, Job, SignInStep};
 
 use super::super::input_panel::{InputPanel, PanelEvent};
 use super::super::model::{Page, Row, RowEvent, RowId, Section};
@@ -138,7 +139,7 @@ impl SyncServerPage {
 
     /// Readest refused the saved key, as far as the last test or sync shows:
     /// only then is signing in again offered beside *Sign out*.
-    fn key_refused(&self, sync: &crate::sync::Config) -> bool {
+    fn key_refused(&self, sync: &verso_core::sync::config::Config) -> bool {
         self.tested == Some(Err(SyncError::Unauthorized))
             || self.env.store.sync_started().is_some_and(|service| service.status().stopped_for(sync))
     }
@@ -317,7 +318,7 @@ pub(super) fn fit_samples(
     text: &mut crate::gfx::TextRenderer,
     l10n: L10n,
 ) -> Vec<crate::ui::fit::Parts> {
-    use crate::sync::service::SignInError;
+    use verso_core::sync::service::SignInError;
     let code = SignInStep::Code {
         code: "ABCD-EFGH".into(),
         link: "https://web.readest.com/link?code=ABCD-EFGH".into(),

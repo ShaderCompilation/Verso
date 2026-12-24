@@ -35,7 +35,7 @@ impl Fixture {
     }
 
     fn start_code(&self, device: Device, require_code: bool) -> Session {
-        let store = crate::store::Store::at(self.dir.path().join("data"));
+        let store = crate::app_store::Store::at(self.dir.path().join("data"));
         let books = self.dir.path().join("books");
         let _ = std::fs::create_dir_all(&books);
         let _ = store.save_library_folders(vec![books]);

@@ -30,19 +30,11 @@ pub use style_picker::style_icon;
 pub use tabs::{Languages, Tab, Tabs};
 
 use crate::{
-    dictionary::{
-        Block, BlockKind, ContextWindow, Dictionary, Notice, Source, Style,
-        languages::{Script, word_script},
-        sets::Set,
-        worker::{Match, State, Worker},
-    },
-    geom::{Point, Rect},
     gfx::{
         HAlign, Icon, SpanStyle, StyledBlock, StyledPagination, StyledParagraph, StyledSpan, StyledWordHit,
         TextRenderer, TextStyle, Weight,
     },
     i18n::L10n,
-    online::{Error, QUERY_LIMIT, translate::Provider, wikipedia::Edition},
     platform::{RefreshMode, TextInput},
     screens::{EventCx, dictionaries::set_display_name, format},
     ui::{
@@ -60,6 +52,18 @@ use pickers::{Chooser, Chosen, DropDown};
 use std::rc::Rc;
 use style_picker::{Picked, StylePicker};
 use tabs::{Replies, too_long};
+use verso_core::{
+    dictionary::languages::{Script, word_script},
+    geom::{Point, Rect},
+};
+use verso_core::{
+    dictionary::{
+        Block, BlockKind, ContextWindow, Dictionary, Notice, Source, Style,
+        sets::Set,
+        worker::{Match, State, Worker},
+    },
+    online::{Error, QUERY_LIMIT, translate::Provider, wikipedia::Edition},
+};
 use verso_update::check::Module;
 use wikipedia::Wikipedia;
 
@@ -78,7 +82,7 @@ pub struct Lookup {
     sheet: Sheet,
     worker: Rc<Worker>,
     request: u64,
-    selection: crate::dictionary::sets::Selection,
+    selection: verso_core::dictionary::sets::Selection,
     active_set: String,
     /// Whether `active_set` came from a worker reply rather than the placeholder.
     set_known: bool,
@@ -172,12 +176,12 @@ pub struct Lookup {
     catalog: Vec<Dictionary>,
     sources: Vec<Source>,
     /// Search diagnostics, shown as an incomplete notice only on a miss.
-    warnings: Vec<crate::dictionary::worker::Warning>,
+    warnings: Vec<verso_core::dictionary::worker::Warning>,
     selected: Option<String>,
     state: State,
     /// A reply consumed during drawing still needs its save failure shown by
     /// the next event pass, which can create an app toast.
-    pending_save_error: Option<crate::dictionary::worker::PrefsError>,
+    pending_save_error: Option<verso_core::dictionary::worker::PrefsError>,
     /// No frame has been drawn for the current request yet; only that draw
     /// waits briefly for its reply.
     first_frame: bool,
@@ -210,7 +214,7 @@ impl Lookup {
         t: &Theme,
         screen: Rect,
         word: Option<Rect>,
-        selection: crate::dictionary::sets::Selection,
+        selection: verso_core::dictionary::sets::Selection,
         tabs: Tabs,
     ) -> Self {
         Self::in_context(query, None, worker, t, screen, word, selection, tabs, L10n::default())
@@ -227,7 +231,7 @@ impl Lookup {
         t: &Theme,
         screen: Rect,
         word: Option<Rect>,
-        selection: crate::dictionary::sets::Selection,
+        selection: verso_core::dictionary::sets::Selection,
         tabs: Tabs,
         l10n: L10n,
     ) -> Self {
@@ -255,7 +259,7 @@ impl Lookup {
             worker,
             request,
             selection,
-            active_set: crate::dictionary::sets::DEFAULT.into(),
+            active_set: verso_core::dictionary::sets::DEFAULT.into(),
             set_known: false,
             query: query.into(),
             context,
@@ -445,7 +449,7 @@ impl Lookup {
     }
     /// The middle of ⤢ (⤡ while expanded).
     #[cfg(test)]
-    pub(crate) fn expand_point(&self) -> crate::geom::Point {
+    pub(crate) fn expand_point(&self) -> verso_core::geom::Point {
         self.expand.rect().center()
     }
     #[cfg(test)]
@@ -459,12 +463,12 @@ impl Lookup {
     }
     /// The middle of an action strip button (Highlight, Note, Search, Extend).
     #[cfg(test)]
-    pub(crate) fn action_point(&self, index: usize) -> crate::geom::Point {
+    pub(crate) fn action_point(&self, index: usize) -> verso_core::geom::Point {
         self.actions[index].rect().center()
     }
     /// Shows the style picker in the action strip's place, `mark`
     /// selected; `color` screens also pick a colour.
-    pub fn pick_style(&mut self, t: &Theme, mark: crate::annotations::Mark, color: bool) {
+    pub fn pick_style(&mut self, t: &Theme, mark: verso_core::annotations::mark::Mark, color: bool) {
         self.style_picker = Some(StylePicker::new(mark, color));
         self.place(t);
     }

@@ -10,9 +10,7 @@ fn store_books_group_read_only_and_download_as_epub() {
     std::fs::create_dir_all(&kepub).unwrap();
     let path = kepub.join("2edaaf40-6f9e-4f2e");
     std::fs::write(&path, fixture_bytes("library3.epub")).unwrap();
-    // The worker takes the store folder from where it's built, as on a Kobo.
-    let _kobo = crate::platform::storage::override_store_books(&kepub);
-    let env = Env::new();
+    let env = Env::on_store(|store| store.with_store_books(&kepub));
 
     let started = Instant::now();
     let book = loop {
@@ -39,9 +37,10 @@ fn store_books_group_read_only_and_download_as_epub() {
 
     // The store folder is never offered as an upload destination (it is in
     // the tree, so the exclusion below is not vacuous).
-    let tree = Collections::from_index(&env.worker.current(), std::slice::from_ref(&env.library_dir));
+    let tree = Collections::from_index(&env.worker.current(), std::slice::from_ref(&env.library_dir), Some(&kepub));
     assert!(tree.folders.contains_key(&kepub), "the store folder is in the tree");
-    let (default, folders) = destination_folders(&env.worker.current(), std::slice::from_ref(&env.library_dir));
+    let (default, folders) =
+        destination_folders(&env.worker.current(), std::slice::from_ref(&env.library_dir), Some(&kepub));
     assert_eq!(default, Some(env.library_dir.clone()));
     assert!(!folders.iter().any(|(p, _)| p.starts_with(&kepub)), "{folders:?}");
 

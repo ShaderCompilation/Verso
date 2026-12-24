@@ -1,8 +1,8 @@
 //! Opening books, the reader's replies and return, reading states, library
 //! warm-up and background pre-layout.
 use super::*;
-use crate::platform::Battery;
-use crate::store::PrelayoutMode;
+use crate::app_store::PrelayoutMode;
+use verso_core::device::Battery;
 
 pub(super) fn prelayout_allowed(mode: PrelayoutMode, battery: Option<Battery>) -> bool {
     match mode {
@@ -140,10 +140,12 @@ impl Books {
     #[cfg(feature = "desktop")]
     pub fn open_path(&mut self, path: PathBuf, t: &Theme) -> anyhow::Result<()> {
         let path = std::fs::canonicalize(&path).unwrap_or(path);
-        let id = crate::store::book_id(&path)?;
-        let metadata = match crate::library::format::BookFormat::from_path(&path) {
-            Some(crate::library::format::BookFormat::Markdown) => crate::markdown::read(&path).unwrap_or_default(),
-            _ => crate::library::Metadata::default(),
+        let id = verso_core::store::book_id(&path)?;
+        let metadata = match verso_core::library::format::BookFormat::from_path(&path) {
+            Some(verso_core::library::format::BookFormat::Markdown) => {
+                verso_core::markdown::read(&path).unwrap_or_default()
+            }
+            _ => verso_core::library::Metadata::default(),
         };
         self.open_book(
             Book {
@@ -153,7 +155,7 @@ impl Books {
                 legacy_id: id,
                 fingerprint: String::new(),
                 fingerprint_attempted: false,
-                stamp: crate::library::Stamp::default(),
+                stamp: verso_core::library::Stamp::default(),
                 metadata,
                 error: None,
                 cover: Cover::Pending,
@@ -235,7 +237,7 @@ impl Books {
         self.warm_seq = self.warm_seq.wrapping_add(1);
         self.warm_touched.insert(id.clone());
         if !guide {
-            self.library.prepare_sleep_cover(book.clone());
+            self.library.request_book_job(book.clone());
         }
         self.library.pause(true);
         self.clear_thumbnails();
@@ -243,9 +245,10 @@ impl Books {
         let font_hinting = settings.font_hinting;
         self.worker.set_dark(settings.dark_mode);
         let (mut layout, typography, page) = self.open_settings(&settings, t);
-        let language = crate::library::language::resolve(&book.metadata.language, saved.language.as_ref());
-        layout.shaping = crate::document::effective_shaping(layout.shaping, &language, &book.metadata.title);
-        layout.rtl = crate::document::book_is_rtl(book.metadata.page_progression, &language);
+        let language = verso_core::library::language::resolve(&book.metadata.language, saved.language.as_ref());
+        layout.shaping =
+            verso_core::document::typography::effective_shaping(layout.shaping, &language, &book.metadata.title);
+        layout.rtl = verso_core::document::book_is_rtl(book.metadata.page_progression, &language);
         self.generation += 1;
         self.reader = Some(Reader::new(
             self.screen,
@@ -278,6 +281,7 @@ impl Books {
             layout,
             typography,
             page,
+            colors: None,
             position: saved.position,
             progress: raw_progress,
             pdf: saved.pdf,
@@ -302,7 +306,7 @@ impl Books {
     }
     /// What a book opens with. Background pre-layout uses the same, so the
     /// layout it caches is the one the reader asks for.
-    fn open_settings(&self, settings: &crate::store::Settings, t: &Theme) -> (Layout, Typography, PageLayout) {
+    fn open_settings(&self, settings: &crate::app_store::Settings, t: &Theme) -> (Layout, Typography, PageLayout) {
         let margin = (7.0 * t.dpi / 25.4).round() as u32;
         let layout = Layout {
             width: self.screen.w as u32,

@@ -346,7 +346,7 @@ fn mixed_selection_delete_confirms_once_and_batches_updates() -> anyhow::Result<
         let mut index = (*books.index).clone();
         index.books.push(survivor);
         books.index = Arc::new(index);
-        books.collections = Arc::new(Collections::from_index(&books.index, &books.roots));
+        books.collections = Arc::new(Collections::from_index(&books.index, &books.roots, None));
         books.refresh(&t);
         books.start_selection(Target::Book("2".into()), cx);
         books.delete_selection(vec![Target::Book("2".into())], cx);
@@ -377,7 +377,7 @@ fn assert_store_book_protected(books: &mut Books, id: &str, t: &Theme, cx: &mut 
     // Select all both leave it out.
     let normal = books
         .shown_books()
-        .find(|b| b.id != id && !crate::library::format::is_store_book(&b.path))
+        .find(|b| b.id != id && !verso_core::library::format::is_store_book(&b.path))
         .map(|b| b.id.clone());
     if let Some(normal) = normal {
         books.start_selection(Target::Book(normal), cx);
@@ -394,7 +394,6 @@ fn assert_store_book_protected(books: &mut Books, id: &str, t: &Theme, cx: &mut 
 #[test]
 fn store_books_hide_actions_and_stay_out_of_bulk_selection() -> anyhow::Result<()> {
     let (store, root) = store_books_fixture("store-protected")?;
-    let _kobo = crate::platform::storage::override_store_books("/store");
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);

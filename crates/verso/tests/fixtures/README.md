@@ -76,6 +76,11 @@ zipped. prose.txt is UTF-8 English and russian.txt is windows-1251 Russian.
 The unzipped files are over 30 KB, the smallest crengine caches. Regenerate with
 `python3 scripts/gen-fb2-txt-fixtures.py`. Licensed with Verso.
 
+styled.epub is an original book with the publisher's own styling (a heading,
+verse lines and a quotation) and one embedded font (Noto Sans IPA, SIL OFL,
+copied from assets/fonts), for the Use book styles and Publisher font checks.
+Licensed with Verso.
+
 rtl.epub is an original Arabic, Hebrew, Persian, and mixed RTL/English EPUB
 with `<html dir="rtl">`, vocalized Arabic and Hebrew, Persian ZWNJ compounds,
 an LTR epigraph, and enough text to trigger `.cr3` caching. Regenerate with
@@ -94,3 +99,8 @@ kavita.opds.xml (Kavita `OpdsService.cs`), standard-ebooks.opds.xml
 (Standard Ebooks `templates/OpdsAcquisitionEntry.php`) and the
 windows-1251 / UTF-16 encoding feeds. None of them carry book text beyond
 short titles.
+
+settings/defaults.json is the `settings.json` a new install saves, and
+settings/changed.json one with every setting changed, saved by Verso 0.6.2 (the
+logins, keys and paths are made up). They stand for existing users' files:
+extend them when a setting is added, but don't change a saved key or value.

@@ -1,12 +1,12 @@
 use super::overview::period_label;
 use super::*;
-use crate::geom::Point;
 use crate::gfx::{Canvas, IconRenderer, TextRenderer};
 use crate::platform::{RefreshMode, Update};
-use crate::stats::aggregate::{Filter, Span};
-use crate::stats::store::{self as files, ReadingSession, Year};
 use crate::ui::damage::{FrameDiff, plan};
 use crate::ui::theme::PAPER;
+use verso_core::geom::Point;
+use verso_core::stats::aggregate::{Filter, Span};
+use verso_core::stats::store::{self as files, ReadingSession, Year};
 
 const PORTRAIT: Rect = Rect::new(0, 0, 1272, 1696);
 
@@ -60,7 +60,7 @@ fn write_files(store: &Store, sessions: &[(&str, &str, u64)], records: &[(&str, 
         }
     }
     std::fs::create_dir_all(files::dir(&dir)).unwrap();
-    crate::store::atomic(&files::dir(&dir).join("books.json"), &books).unwrap();
+    verso_core::store::atomic(&files::dir(&dir).join("books.json"), &books).unwrap();
     let mut years: std::collections::BTreeMap<i32, Year> = Default::default();
     for (i, &(book, date, mins)) in sessions.iter().enumerate() {
         let start = day(date).start(0) + 9 * 3600 + i as u64 * 60;
@@ -77,7 +77,7 @@ fn write_files(store: &Store, sessions: &[(&str, &str, u64)], records: &[(&str, 
         years.entry(day(date).year()).or_default().sessions.push(session);
     }
     for (year, file) in years {
-        crate::store::atomic(&files::dir(&dir).join(format!("{year}.json")), &file).unwrap();
+        verso_core::store::atomic(&files::dir(&dir).join(format!("{year}.json")), &file).unwrap();
     }
 }
 
@@ -184,7 +184,7 @@ fn periods_step_back_to_the_first_day_read_and_never_past_today() {
     assert_eq!(shown(&s), "2025 – 2026");
     assert!(!s.overview.prev.enabled && !s.overview.next.enabled, "All-time doesn't step");
     let new_year =
-        Period { span: crate::stats::aggregate::Span::Week, first: day("2025-12-29"), last: day("2026-01-04") };
+        Period { span: verso_core::stats::aggregate::Span::Week, first: day("2025-12-29"), last: day("2026-01-04") };
     assert_eq!(period_label(new_year, L10n::default()), "29 Dec – 4 Jan 2026");
 }
 
@@ -239,8 +239,8 @@ fn a_goal_picked_inline_is_saved_and_shows_at_once() {
 #[test]
 fn the_goal_steps_by_15_minutes_from_off_to_8_hours() {
     use super::overview::{goal_label, stepped_goal};
-    use crate::store::GoalKind;
     use crate::ui::widgets::Step::{Less, More};
+    use verso_core::stats::goal::GoalKind;
     let steps = [(0, More), (15, Less), (60, More), (465, More), (480, More), (20, More), (20, Less), (999, Less)];
     assert_eq!(steps.map(|(goal, step)| stepped_goal(GoalKind::Time, goal, step)), [15, 0, 75, 480, 480, 30, 15, 465]);
     assert_eq!(
@@ -252,8 +252,8 @@ fn the_goal_steps_by_15_minutes_from_off_to_8_hours() {
 #[test]
 fn the_page_goal_steps_on_its_grid_from_off_to_a_thousand() {
     use super::overview::{goal_label, stepped_goal};
-    use crate::store::GoalKind;
     use crate::ui::widgets::Step::{Less, More};
+    use verso_core::stats::goal::GoalKind;
     // 5 up to 50, 10 up to 200, 50 beyond; ends and off-grid values step to
     // the grid's next one that way.
     let steps = [
@@ -285,8 +285,8 @@ fn the_page_goal_steps_on_its_grid_from_off_to_a_thousand() {
 
 #[test]
 fn switching_the_goal_kind_saves_it_and_shows_that_kinds_kept_value() {
-    use crate::stats::aggregate::{Goal, Measure};
-    use crate::store::GoalKind;
+    use verso_core::stats::aggregate::{Goal, Measure};
+    use verso_core::stats::goal::GoalKind;
     let t = Theme::for_dpi(300);
     let (dir, mut s) = screen_with(&[("2026-12-01", 20)], &t, PORTRAIT);
     s.store
@@ -473,7 +473,7 @@ fn books_tag_those_deleted_in_verso_and_say_when_no_time_was_recorded() {
     let sides: Vec<_> = all.iter().map(|b| super::books::right_side(b, Filter::All, today, L10n::default())).collect();
     let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
     assert_eq!(sides, [pair("1h 30m", "Reading"), pair("1h", "Finished"), pair("Finished", "No time logged")]);
-    let again = crate::stats::aggregate::BookLine { finished: false, ..all[1].clone() };
+    let again = verso_core::stats::aggregate::BookLine { finished: false, ..all[1].clone() };
     assert_eq!(
         super::books::right_side(&again, Filter::All, today, L10n::default()).1,
         "Reading again",
@@ -503,7 +503,7 @@ fn returning_over_the_screen_reads_the_files_again() {
     // Over it, Settings sets a page goal and imports a day; Wi-Fi transfer deletes the book.
     s.store
         .update_settings(|x| {
-            x.daily_goal_kind = crate::store::GoalKind::Pages;
+            x.daily_goal_kind = verso_core::stats::goal::GoalKind::Pages;
             x.daily_reading_goal_mins = 30;
             x.daily_reading_goal_pages = 25;
         })
@@ -542,8 +542,8 @@ fn returning_over_the_screen_reads_the_files_again() {
         ),
         (
             3600,
-            crate::store::GoalKind::Pages,
-            crate::stats::aggregate::Goal { measure: crate::stats::aggregate::Measure::Pages, target: 25 },
+            verso_core::stats::goal::GoalKind::Pages,
+            verso_core::stats::aggregate::Goal { measure: verso_core::stats::aggregate::Measure::Pages, target: 25 },
             "25 pages"
         ),
         "the kind changed under the screen shows on return"
@@ -697,10 +697,11 @@ fn short_page_values_group_below_ten_thousand_and_abbreviate_above() {
 
 #[test]
 fn the_chart_and_calendar_follow_a_page_goal_and_stay_in_time_without_one() {
-    use crate::stats::Totals;
-    use crate::stats::aggregate::{Bar, Goal, Measure, Span};
+    use verso_core::stats::Totals;
+    use verso_core::stats::aggregate::{Bar, Goal, Measure, Span};
     let totals = |secs: u64, pages: u64| Totals { secs, pages, ..Default::default() };
-    let bar = |d: &str, secs: u64, pages: u64| Bar { first: day(d), last: day(d), totals: totals(secs, pages) };
+    let bar =
+        |d: &str, secs: u64, pages: u64| Bar { first: day(d), last: day(d), totals: totals(secs, pages), sessions: 0 };
     let chart = |goal: Goal, bars: Vec<Bar>| super::overview::Chart {
         bars,
         span: Span::Week,
@@ -740,7 +741,7 @@ fn the_chart_and_calendar_follow_a_page_goal_and_stay_in_time_without_one() {
         secs,
         pages,
         pages_goal: goal.measure == Measure::Pages && goal.target > 0,
-        shade: crate::stats::aggregate::shade(&totals(secs, pages), goal),
+        shade: verso_core::stats::aggregate::shade(&totals(secs, pages), goal),
         today: false,
         future: false,
     };

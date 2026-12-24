@@ -6,10 +6,9 @@
 //! reading stats, which asks, then resets every book's on a thread.
 use std::borrow::Cow;
 
-use crate::geom::Rect;
+use crate::app_store::{ProgressStyle, Settings, Store};
 use crate::gfx::{HAlign, Icon};
 use crate::i18n::L10n;
-use crate::platform::Waker;
 use crate::screens::books::ConfirmDelete;
 use crate::screens::folder_choice::{FolderChoice, chosen_folders};
 use crate::screens::folders::FolderPicker;
@@ -17,11 +16,13 @@ use crate::screens::format;
 use crate::screens::koreader_import::{ImportSheet, Outcome};
 use crate::screens::stats::{reset_ended, start_reset};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
-use crate::store::{FolderPreview, ProgressStyle, Settings, Store};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, TopBar};
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
+use verso_core::library::preview::FolderPreview;
 
 use super::layout::CONTROL_MM;
 use super::model::{Page, Row, RowEvent, RowId, Section};
@@ -132,7 +133,7 @@ impl Page for LibraryPage {
         ];
         // The device store's folder (Kobo's .kobo/kepub) exists only on
         // devices with a store; the switch lists its books in the library.
-        if crate::platform::storage::store_books().is_some() {
+        if store.paths().store_books.is_some() {
             let hidden = hidden_store_books(store);
             let mut row = Row::switch("store_books", l10n.t("library-store-books"), settings.show_store_books)
                 .keywords(l10n.keywords("library-kw-store-books"));
@@ -647,9 +648,9 @@ mod tests {
     use super::super::screen::SettingsPage;
     use super::super::screen::tests::{draw, env, settle, tap};
     use super::*;
-    use crate::library::worker::Worker;
     use crate::ui::theme::PAPER;
     use std::path::PathBuf;
+    use verso_core::library::worker::Worker;
 
     fn folders(store: &Store, names: &[&str]) {
         store.update_settings(|s| s.library_folders = Some(names.iter().map(PathBuf::from).collect())).unwrap();
@@ -717,7 +718,7 @@ mod tests {
         // what the worker hides.
         let kepub = dir.path().join("kepub");
         std::fs::create_dir_all(&kepub).unwrap();
-        let _kobo = crate::platform::storage::override_store_books(&kepub);
+        let store = store.with_store_books(&kepub);
         let worker = Worker::stub();
         worker.post_hidden_store_books(2);
         store.install_library_worker(&worker);
@@ -752,17 +753,17 @@ mod tests {
         let store = Store::at(dir.path().join("data"));
         let lib = dir.path().join("lib");
         let books: Vec<_> = (0..2)
-            .map(|i| crate::library::Book {
+            .map(|i| verso_core::library::Book {
                 path: lib.join(format!("{i}.epub")),
-                ..crate::library::selection_tests::book(i)
+                ..verso_core::library::selection_tests::book(i)
             })
             .collect();
         for book in &books {
-            let path = crate::koreader::metadata_path(&book.path).unwrap();
+            let path = verso_core::koreader::metadata_path(&book.path).unwrap();
             std::fs::create_dir_all(path.parent().unwrap())?;
             std::fs::write(&path, "return { last_xpointer = '/k', percent_finished = 0.25 }")?;
         }
-        store.save_library(&crate::library::LibraryIndex { books, ..Default::default() })?;
+        store.save_library(&verso_core::library::LibraryIndex { books, ..Default::default() })?;
         let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
         let env = Env { open_book: Some("1".into()), ..env(&store) };
         let mut page = SettingsPage::new(&t, screen, store.clone(), LibraryPage::new(env));

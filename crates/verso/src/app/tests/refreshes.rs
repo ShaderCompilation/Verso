@@ -52,7 +52,7 @@ fn back_to_back_full_screen_frames_defer_baseline_until_partial_frame() {
     let dot = Rc::new(Cell::new(false));
     let kept = Rc::new(Cell::new(false));
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     let screen = PageScreen { bg: bg.clone(), dot: dot.clone(), kept: kept.clone() };
     let mut app = App::new(&info, Theme::for_dpi(150), Box::new(screen));
     let initial_copies = app.diff.full_copies();
@@ -134,7 +134,7 @@ fn forced_ui_areas_are_not_diffed_or_binarized() {
     }
     let (shade, dot) = (Rc::new(Cell::new(PAPER)), Rc::new(Cell::new(false)));
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     let mut app = App::new(&info, Theme::for_dpi(150), Box::new(Busy { shade: shade.clone(), dot: dot.clone() }));
     app.frame();
     let area = Rect::new(30, 30, 70, 70);
@@ -158,7 +158,7 @@ fn forced_ui_areas_are_not_diffed_or_binarized() {
 fn non_visual_on_tick_does_not_schedule_a_redraw() {
     let ticks = Rc::new(Cell::new(0));
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     let screen = TimedScreen { ticks: ticks.clone(), backgrounds: Rc::new(Cell::new(0)), due: Instant::now() };
     let mut app = App::new(&info, Theme::for_dpi(150), Box::new(screen));
     app.frame();
@@ -192,7 +192,7 @@ fn partial_full_refresh_drops_inner_fast_debt_and_orders_outer_cleanup_first() {
 fn unchanged_gestures_and_background_wakeups_do_not_draw() {
     let mut app = book_app(false);
     app.frame();
-    let p = crate::geom::Point::new(500, 400);
+    let p = verso_core::geom::Point::new(500, 400);
     for g in [Gesture::Down(p), Gesture::Move(p), Gesture::Cancel(p), Gesture::Tap(p)] {
         app.on_gesture(g);
         assert!(!app.needs_redraw);
@@ -216,7 +216,7 @@ fn unchanged_gestures_and_background_wakeups_do_not_draw() {
 fn touch_release_cleans_fast_debt_without_a_screen_change() {
     let mut app = book_app(false);
     app.frame();
-    let p = crate::geom::Point::new(300, 400);
+    let p = verso_core::geom::Point::new(300, 400);
     let rect = Rect::new(0, 0, 20, 20);
     app.on_gesture(Gesture::Down(p));
     app.fast_debt.push(rect);
@@ -335,7 +335,7 @@ fn dark_refresh_action_queues_platform_update_without_flashing() {
         }
     }
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     let full = DarkRefresh { full_updates: true, ..DarkRefresh::default() };
     let mut app = App::new(&info, Theme::for_dpi(150), Box::new(VariantScreen(full)));
     app.frame();

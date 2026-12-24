@@ -1,9 +1,9 @@
 use super::*;
-use crate::library::worker::{CoverPause, Worker};
-use crate::platform::Waker;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use verso_core::device::Waker;
+use verso_core::library::worker::{CoverPause, Worker};
 
 struct Env {
     _dir: tempfile::TempDir,
@@ -203,11 +203,13 @@ fn refusals_name_the_reason_and_leave_nothing_behind() {
     let mut device = env.device();
     assert_eq!(
         send(&mut device, "A/Book.exe", "u1", true, b"MZ").unwrap_err(),
-        intake::sanitize_book_name("Book.exe").unwrap_err().to_string()
+        crate::screens::format::intake_error_plain(&intake::sanitize_book_name("Book.exe").unwrap_err())
     );
     assert_eq!(
         send(&mut device, "A/Book.epub", "u1", true, b"not a zip").unwrap_err(),
-        intake::sniff(BookFormat::Epub, "Book.epub", b"not a zip").unwrap_err().to_string()
+        crate::screens::format::intake_error_plain(
+            &intake::sniff(BookFormat::Epub, "Book.epub", b"not a zip").unwrap_err()
+        )
     );
     env.free.store(10 * 1024 * 1024, Ordering::SeqCst);
     assert_eq!(send(&mut device, "A/Book.epub", "u1", true, &epub()).unwrap_err(), "not enough free space");

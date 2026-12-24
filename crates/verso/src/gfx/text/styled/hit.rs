@@ -20,7 +20,7 @@ pub struct StyledWordHit {
     pub is_link: bool,
     /// The clusters or words around a plain word, for a longer dictionary
     /// match (as a long-press in the book collects them); none for a link.
-    pub context: Option<crate::dictionary::ContextWindow>,
+    pub context: Option<verso_core::dictionary::ContextWindow>,
 }
 
 impl TextRenderer {
@@ -200,7 +200,7 @@ fn is_joiner(cluster: &str) -> bool {
 fn token_at(
     paragraph: &StyledParagraph,
     at: usize,
-) -> Option<(Range<usize>, bool, Option<crate::dictionary::ContextWindow>)> {
+) -> Option<(Range<usize>, bool, Option<verso_core::dictionary::ContextWindow>)> {
     let spans = &paragraph.spans;
     let style = |s: &StyledSpan, flag| s.style.contains(flag);
     let found = spans.iter().position(|s| s.bytes.contains(&at));
@@ -263,7 +263,7 @@ fn unspaced(cluster: &str) -> bool {
 /// spaces, else the word (`word_at`) and up to 2 words before and 3 after,
 /// with only spaces between them. Units join directly or by one space, as
 /// in a long-press's `LookupContext`; a lone unit has no context.
-fn unit_at(text: &str, at: usize) -> Option<(Range<usize>, Option<crate::dictionary::ContextWindow>)> {
+fn unit_at(text: &str, at: usize) -> Option<(Range<usize>, Option<verso_core::dictionary::ContextWindow>)> {
     let cluster = cluster_at(text, at)?;
     if unspaced(&text[cluster.clone()]) {
         let before: Vec<_> = text[..cluster.start]
@@ -279,7 +279,7 @@ fn unit_at(text: &str, at: usize) -> Option<(Range<usize>, Option<crate::diction
         let after = text[cluster.end..].grapheme_indices(true).take_while(|(_, c)| unspaced(c)).take(CLUSTERS_AFTER);
         units.extend(after.map(|(i, c)| cluster.end + i - first..cluster.end + i + c.len() - first));
         let end = units.last().map_or(0, |u| u.end) + first;
-        let context = crate::dictionary::ContextWindow { text: text[first..end].to_owned(), units, anchor };
+        let context = verso_core::dictionary::ContextWindow { text: text[first..end].to_owned(), units, anchor };
         return Some((cluster, (context.units.len() > 1).then_some(context)));
     }
     let word = word_at(text, at)?;
@@ -322,7 +322,7 @@ fn unit_at(text: &str, at: usize) -> Option<(Range<usize>, Option<crate::diction
         }
     }
     let anchor = words.iter().position(|w| *w == word)?;
-    let mut context = crate::dictionary::ContextWindow { anchor, ..Default::default() };
+    let mut context = verso_core::dictionary::ContextWindow { anchor, ..Default::default() };
     for w in &words {
         if !context.text.is_empty() {
             context.text.push(' ');

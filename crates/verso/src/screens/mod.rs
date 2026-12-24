@@ -38,13 +38,14 @@ pub mod update;
 
 use std::time::Instant;
 
-use crate::geom::Rect;
 use crate::gfx::Icon;
-use crate::platform::{Battery, DarkRefresh, KeyAction, Orientation, RefreshMode, TextInput, TurnDirection, Update};
+use crate::platform::{DarkRefresh, KeyAction, Orientation, RefreshMode, TextInput, TurnDirection, Update};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Toast;
+use verso_core::device::Battery;
+use verso_core::geom::Rect;
 
 /// After the last key typed in a search, the wait before results update,
 /// so each key redraws only the field.
@@ -74,7 +75,7 @@ pub enum Action {
     DarkRefresh(DarkRefresh),
     /// Auto-rotate's mode changed (and was saved): start or stop following
     /// the sensor, or keep another side.
-    AutoRotate(crate::store::AutoRotate),
+    AutoRotate(crate::app_store::AutoRotate),
     /// Apply a saved background prelayout mode to the library under Settings.
     PrelayoutChanged,
     /// Open the Top Drawer (quick settings) over this screen.
@@ -91,11 +92,11 @@ pub enum Action {
     /// `Book` is the one `add_book` returned (or the library index's, for
     /// a download recorded in an earlier session), because Books under
     /// the catalogue hasn't taken the worker's new snapshot yet.
-    OpenBook(Box<crate::library::Book>),
+    OpenBook(Box<verso_core::library::Book>),
     /// The interface font was saved: draw the interface in it (`None`:
     /// Inter). The app saves like on exit and rebuilds its screens as they
     /// were, keeping the open book's reader.
-    UiFont(Option<crate::store::UiFont>),
+    UiFont(Option<crate::app_store::UiFont>),
     /// The interface language changed: rebuild the screens in the new language.
     Language,
 }
@@ -109,7 +110,7 @@ pub struct RelayoutState {
     /// The open book's id.
     pub open_book: Option<String>,
     /// The open book's next-in-folder book, preserved across relayout.
-    pub next_book: Option<crate::library::Book>,
+    pub next_book: Option<verso_core::library::Book>,
     /// Library (its saved folder and page) rather than Home.
     pub library_open: bool,
     /// The settings screens open over the other screens, bottom first.
@@ -231,7 +232,7 @@ pub trait Screen {
     /// Opens `book` (`Action::OpenBook`): the app has popped back to this
     /// screen, so Books opens the book the normal way. False where this
     /// screen opens no books; the app then shows the book as gone.
-    fn open_book(&mut self, _book: &crate::library::Book, _cx: &mut EventCx) -> bool {
+    fn open_book(&mut self, _book: &verso_core::library::Book, _cx: &mut EventCx) -> bool {
         false
     }
 
@@ -270,7 +271,7 @@ pub trait Screen {
     /// over it (Settings' *Save books to*). Shared, never cloned, and
     /// never waited on: `None` where no index is held yet, so the caller
     /// falls back to the library folders alone.
-    fn library_snapshot(&self) -> Option<std::sync::Arc<crate::library::LibraryIndex>> {
+    fn library_snapshot(&self) -> Option<std::sync::Arc<verso_core::library::LibraryIndex>> {
         None
     }
 
@@ -380,8 +381,8 @@ pub trait Screen {
 /// The sleep screen: the book's cover, a sleep picture over its background,
 /// or the book's title and authors when it has no cover that decodes.
 pub enum SleepArt {
-    Cover(crate::library::covers::CoverImage),
-    Picture(crate::library::sleep::Picture, crate::store::SleepBackground),
+    Cover(verso_core::library::covers::CoverImage),
+    Picture(crate::library::sleep::Picture, crate::app_store::SleepBackground),
     Title { title: String, authors: String },
 }
 
@@ -440,7 +441,7 @@ mod relayout_state_tests {
     /// redact paths only.
     #[test]
     fn summary_holds_ids_not_titles_or_typed_text() {
-        let mut next = crate::library::selection_tests::book(7);
+        let mut next = verso_core::library::selection_tests::book(7);
         next.metadata.authors = "Some Author".into();
         next.metadata.series = "Some Series".into();
         let state = RelayoutState {

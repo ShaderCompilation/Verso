@@ -5,7 +5,7 @@ use std::sync::Arc;
 use verso_update::{CATALOG_FORMAT, Catalog, Languages, Pack};
 
 use super::*;
-use crate::dictionary::downloads::{Installed, Job, Status, Step};
+use verso_core::dictionary::downloads::{Installed, Job, Status, Step};
 
 pub(crate) fn pack(id: &str, from: &str, to: &str, download: u64) -> Pack {
     Pack {
@@ -72,9 +72,9 @@ fn search_matches_english_and_native_names_and_pair_codes() {
 
 #[test]
 fn language_counts_prefer_saved_detection_then_tags_and_break_ties_by_code() -> anyhow::Result<()> {
-    use crate::library::language::{DETECTOR_VERSION, DetectedLanguage};
-    use crate::library::{LibraryIndex, selection_tests::book};
-    use crate::store::BookState;
+    use verso_core::library::language::{DETECTOR_VERSION, DetectedLanguage};
+    use verso_core::library::{LibraryIndex, selection_tests::book};
+    use verso_core::store::BookState;
 
     let dir = tempfile::tempdir()?;
     let store = Store::at(dir.path().to_owned());
@@ -171,7 +171,7 @@ fn row_state_follows_the_catalog_and_installed_packs() {
 /// rebuilding rows; rows rebuild once when the debounced query changes.
 #[test]
 fn typing_rebuilds_rows_once_per_changed_query() {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
 
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().to_owned());

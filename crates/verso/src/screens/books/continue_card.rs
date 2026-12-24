@@ -4,19 +4,19 @@
 //! its second line up first. Shared by Home and its Settings preview.
 use super::cover_draw::draw_cover_fit;
 use super::thumbnails::{Fit, Thumbnails};
-use crate::geom::Rect;
+use crate::app_store::Store;
 use crate::gfx::{HAlign, TextStyle};
 use crate::home_card::{HomeCard, HomeItem};
 use crate::i18n::L10n;
-use crate::library::Book;
 use crate::platform::RefreshMode;
 use crate::reader::bars::{BarData, ItemText};
 use crate::reader::reading_info::ReadingInfo;
 use crate::screens::format;
 use crate::screens::reader::bars::{BarStyle, slots};
-use crate::store::Store;
 use crate::ui::theme::{INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
+use verso_core::geom::Rect;
+use verso_core::library::Book;
 
 /// What the card's text is built from: the Continue reading book (or the
 /// preview's sample) and what is known about its place.

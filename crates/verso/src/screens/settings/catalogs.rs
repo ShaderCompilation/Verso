@@ -14,24 +14,25 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use crate::geom::Rect;
+use crate::app_store::Store;
 use crate::i18n::L10n;
-use crate::lock::MutexExt;
-use crate::opds::client::{Auth, CatalogueClient, ClientError, is_plain_http};
-use crate::opds::presets::{PRESETS, Preset, complete_address, new_catalog_id, preset_index, preset_name};
 use crate::platform::TextInput;
-use crate::platform::Waker;
-use crate::platform::wifi::{Hold, Link, Wait};
+use crate::platform::wifi::Hold;
 use crate::screens::books::ConfirmDelete;
 use crate::screens::format::sync_address_error;
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
-use crate::store::Store;
-use crate::store::{Catalog, MAX_CATALOG_FIELD_BYTES, MAX_CATALOG_URL_BYTES, MAX_CATALOGS};
-use crate::sync::parse_address;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, TextField, list};
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
+use verso_core::lock::MutexExt;
+use verso_core::network::{CONNECT_WAIT, Link, Wait};
+use verso_core::opds::client::{Auth, CatalogueClient, ClientError, is_plain_http};
+use verso_core::opds::presets::{PRESETS, Preset, complete_address, new_catalog_id, preset_index};
+use verso_core::store::{Catalog, MAX_CATALOG_FIELD_BYTES, MAX_CATALOG_URL_BYTES, MAX_CATALOGS};
+use verso_core::sync::config::parse_address;
 
 use super::input_panel::{InputPanel, PanelEvent};
 use super::model::{Page, Row, RowEvent, RowId, Section, Window};
@@ -50,7 +51,7 @@ pub(super) enum TestError {
     WifiOff,
     Connecting,
     NoConnection,
-    Fetch(crate::net::FetchError),
+    Fetch(verso_core::net::FetchError),
     Login,
     Forbidden,
     NotFound,
@@ -60,7 +61,7 @@ pub(super) enum TestError {
 
 impl TestError {
     fn message(&self, l10n: L10n) -> String {
-        use crate::net::FetchError as F;
+        use verso_core::net::FetchError as F;
         let dev = crate::platform::device_name();
         match self {
             TestError::WifiOff => l10n.fmt("online-err-wifi-off", &[("device", dev.into())]),
@@ -115,11 +116,11 @@ impl From<ClientError> for TestError {
 /// (a hand edit) reads as its preset's name.
 fn catalog_value(catalog: &Catalog, l10n: L10n) -> String {
     if catalog.url.is_empty() {
-        preset_name(&catalog.preset, l10n)
+        crate::screens::format::catalog_preset_name(&catalog.preset, l10n)
     } else {
         let shown: String = catalog.url.chars().take(48).collect();
         let shown = if catalog.url.chars().count() > 48 { format!("{shown}…") } else { shown };
-        format!("{} · {shown}", preset_name(&catalog.preset, l10n))
+        format!("{} · {shown}", crate::screens::format::catalog_preset_name(&catalog.preset, l10n))
     }
 }
 
@@ -157,22 +158,22 @@ pub(super) fn calibre_folder_summary(store: &Store) -> String {
 /// A folder's label inside its library roots, as the web app's folder
 /// lists spell them (`transfer::books::folder_label`; Phase 9 shares it).
 fn folder_label(folder: &std::path::Path, roots: &[PathBuf]) -> String {
-    let roots = crate::library::collections::distinct_roots(roots);
+    let roots = verso_core::library::collections::distinct_roots(roots);
     for root in &roots {
         if let Ok(rel) = folder.strip_prefix(root) {
             if rel.as_os_str().is_empty() {
-                return crate::library::collections::name(root);
+                return verso_core::library::collections::name(root);
             }
             let tail: String =
                 rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join(" / ");
             return if roots.len() == 1 {
                 tail
             } else {
-                format!("{} / {tail}", crate::library::collections::name(root))
+                format!("{} / {tail}", verso_core::library::collections::name(root))
             };
         }
     }
-    crate::library::collections::name(folder)
+    verso_core::library::collections::name(folder)
 }
 
 /// The preset-filling address pattern: a scheme alone (`http://`) is
@@ -290,7 +291,7 @@ struct TestService {
 
 impl TestService {
     fn new(keeper: Arc<crate::platform::wifi::Keeper>) -> Self {
-        Self { keeper, link: Box::new(crate::platform::wifi::link), wait: crate::platform::wifi::CONNECT_WAIT }
+        Self { keeper, link: Box::new(crate::platform::wifi::link), wait: CONNECT_WAIT }
     }
 
     #[cfg(test)]
@@ -311,9 +312,9 @@ impl TestService {
         let url = catalog.url.trim();
         let auth = Arc::new(Auth::new(url, catalog.username.clone(), catalog.password.clone()));
         let client = CatalogueClient::new(url, auth);
-        let answer = client.get_feed(url, crate::opds::atom::FEED_LIMIT).map_err(TestError::from)?;
+        let answer = client.get_feed(url, verso_core::opds::atom::FEED_LIMIT).map_err(TestError::from)?;
         let content_type = answer.content_type.as_deref().unwrap_or("");
-        crate::opds::json::parse_any(&answer.body, &answer.final_url, content_type)
+        verso_core::opds::json::parse_any(&answer.body, &answer.final_url, content_type)
             .map_err(|_| TestError::NotCatalog)?;
         Ok(())
     }
@@ -385,7 +386,7 @@ impl TestWorker {
             let result = service.check(&catalog, &current);
             log::info!(
                 "catalogue test at {}: {} after {:?}",
-                crate::opds::client::log_host(catalog.url.trim()),
+                verso_core::opds::client::log_host(catalog.url.trim()),
                 result.as_ref().map_or_else(TestError::kind, |()| "ok".into()),
                 started.elapsed()
             );
@@ -926,7 +927,7 @@ impl Page for CatalogPage {
         let l10n = store.l10n();
         let mut rows = vec![
             Row::link("preset", l10n.t("catalog-preset"))
-                .value(preset_name(&self.catalog.preset, l10n))
+                .value(crate::screens::format::catalog_preset_name(&self.catalog.preset, l10n))
                 .keywords(l10n.keywords("catalog-kw-preset")),
             Row::link("name", l10n.t("catalog-name"))
                 .value(if self.catalog.name.is_empty() {
@@ -1165,7 +1166,7 @@ impl CatalogPresetScreen {
         let rows = PRESETS
             .iter()
             .map(|preset| {
-                let row = list::Row::new(preset_name(preset.key, l10n));
+                let row = list::Row::new(crate::screens::format::catalog_preset_name(preset.key, l10n));
                 if preset.key == current { row.check() } else { row }
             })
             .collect();
@@ -1250,7 +1251,7 @@ pub(super) struct CatalogFolderScreen {
     /// Books' index snapshot (`Env::library`), shared as-is; the
     /// subfolders it names are the ones offered. Held for the screen's
     /// life, so a reload after `on_return` offers the same folders.
-    library: Option<Arc<crate::library::LibraryIndex>>,
+    library: Option<Arc<verso_core::library::LibraryIndex>>,
     picker: PagedChecklist,
     /// The offered folders in row order (the default row is first and
     /// has no entry here).
@@ -1265,7 +1266,7 @@ impl CatalogFolderScreen {
         t: &Theme,
         screen: Rect,
         store: Store,
-        library: Option<Arc<crate::library::LibraryIndex>>,
+        library: Option<Arc<verso_core::library::LibraryIndex>>,
     ) -> Self {
         let l10n = store.l10n();
         let picker = PagedChecklist::new(page.title(l10n), t, screen);
@@ -1286,8 +1287,11 @@ impl CatalogFolderScreen {
     /// the device store's folder (Collections' `store_books`), which belongs
     /// to the store and isn't scanned for books saved there.
     fn offered(&self, roots: &[PathBuf]) -> Vec<PathBuf> {
-        let tree =
-            self.library.as_deref().map(|index| crate::library::collections::Collections::from_index(index, roots));
+        let store_books = self.store.paths().store_books.as_deref();
+        let tree = self
+            .library
+            .as_deref()
+            .map(|index| verso_core::library::collections::Collections::from_index(index, roots, store_books));
         let mut existing: Vec<PathBuf> = Vec::new();
         for root in roots {
             if !existing.contains(root) {
@@ -1321,7 +1325,7 @@ impl CatalogFolderScreen {
         // (`library_folders()` would read settings again per folder list,
         // and once per row before).
         let settings = self.store.settings();
-        let roots = crate::store::folder_paths(&settings);
+        let roots = self.store.folder_paths(&settings);
         let calibre = self.page == PageId::CalibreFolder;
         let chosen = if calibre { settings.calibre.folder } else { settings.catalog_folder };
         self.folders = self.offered(&roots);

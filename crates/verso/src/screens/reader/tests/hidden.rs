@@ -4,7 +4,7 @@
 //! and the page numbers in Contents, the way back and the KOReader card.
 use super::*;
 use crate::screens::reader::draw::bar_data;
-use crate::store::HiddenSection;
+use verso_core::store::HiddenSection;
 
 fn page_at(number: usize, progress: u32, offset: Option<u64>) -> Arc<Page> {
     let mut page = (*test_page(1, number)).clone();
@@ -84,8 +84,8 @@ fn ranges_arriving_after_first_page_redraw_bars_and_correct_saved_progress() {
     let name = "hidden-textmap-correct";
     remove_store(name);
     let mut settings = with_bars(false, true);
-    settings.page_layout.bottom.slots = [None, None, Some(crate::page_layout::BarItem::Percent)];
-    settings.page_layout.progress = crate::page_layout::ProgressLine::Off;
+    settings.page_layout.bottom.slots = [None, None, Some(verso_core::page_layout::BarItem::Percent)];
+    settings.page_layout.progress = verso_core::page_layout::ProgressLine::Off;
     let mut r = open_reader(name, settings);
     r.hide_notes(Some(true));
     let t = Theme::for_dpi(300);
@@ -382,8 +382,7 @@ fn notes_reader(name: &str, saved: BookState) -> Reader {
     remove_store(name);
     let mut r = open_reader(name, with_bars(false, false));
     r.store.save_book("book", &saved).unwrap();
-    r.finished = saved.finished;
-    r.rereading = saved.finished && saved.rereading;
+    r.status = ReadStatus::opened(&saved);
     r.hide_notes(Some(true));
     test_cx(&Theme::for_dpi(150), |cx| {
         r.receive(
@@ -414,7 +413,7 @@ fn tap_forward(r: &mut Reader, theme: &Theme, next: Option<usize>) {
     if let Some(next) = next {
         r.cache.insert(test_page(1, next), (r.target, 0));
     }
-    tap_at(r, theme, crate::geom::Point::new(550, 400));
+    tap_at(r, theme, verso_core::geom::Point::new(550, 400));
     r.after_present();
 }
 
@@ -442,11 +441,23 @@ fn the_last_main_page_reads_100_and_finishes_and_later_notes_neither_reread_nor_
         crate::i18n::L10n::english(),
     );
     assert_eq!((d.page, d.percent(), d.fraction()), (5, 100, 1.0));
-    assert!(r.finished && saved_label(&mut r).finished, "the last main page marks the book finished");
+    assert!(r.status.finished() && saved_label(&mut r).finished, "the last main page marks the book finished");
     // On into the notes after it: no end sheet.
     tap_forward(&mut r, &t, Some(6));
     assert_eq!(r.shown.as_ref().unwrap().number, 6);
     assert!(matches!(r.overlay, Overlay::None));
+    drop(r);
+
+    // An unfinished book: a turn inside those notes doesn't finish it, one
+    // that crosses the last main page does.
+    let mut r = notes_reader(name, BookState::default());
+    place(&mut r, 6);
+    tap_forward(&mut r, &t, Some(7));
+    assert_eq!(r.shown.as_ref().unwrap().number, 7);
+    assert!(!r.status.finished() && !saved_label(&mut r).finished);
+    place(&mut r, 5);
+    tap_forward(&mut r, &t, Some(6));
+    assert!(r.status.finished());
     drop(r);
 
     // A finished book, in the notes after the last main page: a forward
@@ -458,7 +469,7 @@ fn the_last_main_page_reads_100_and_finishes_and_later_notes_neither_reread_nor_
     assert_eq!(r.shown.as_ref().unwrap().number, 7);
     assert!(matches!(r.overlay, Overlay::None));
     let state = saved_label(&mut r);
-    assert!(!r.rereading && state.finished && !state.rereading && state.status_at == 100);
+    assert!(!r.status.rereading() && state.finished && !state.rereading && state.status_at == 100);
     tap_forward(&mut r, &t, None);
     assert!(matches!(r.overlay, Overlay::End(_)));
     drop(r);
@@ -500,7 +511,7 @@ fn skipping_turns_jump_over_hidden_runs_and_render_the_landing_page_ahead() {
     // After the last main page, the end sheet opens.
     place(&mut r, 5);
     tap_forward(&mut r, &t, None);
-    assert!(matches!(r.overlay, Overlay::End(_)) && r.finished);
+    assert!(matches!(r.overlay, Overlay::End(_)) && r.status.finished());
     drop(r);
     remove_store(name);
 }
@@ -520,7 +531,7 @@ fn the_slider_runs_over_main_pages_and_lands_on_that_main_page() {
     // says; main index 2 is page 4; the end of the slider is the last main
     // page, 5.
     for (x, page) in [(slider.x + slider.w / 3, 2), (slider.x + slider.w * 2 / 3, 4), (slider.right() - 4, 5)] {
-        tap_at(&mut r, &t, crate::geom::Point::new(x, slider.center().y));
+        tap_at(&mut r, &t, verso_core::geom::Point::new(x, slider.center().y));
         assert_eq!(r.target, page);
     }
     drop(r);
@@ -563,14 +574,14 @@ fn contents_the_way_back_and_the_koreader_card_show_main_page_numbers() {
     place(&mut r, 0);
     r.offer = offer::Check::new(&BookState::default(), true);
     r.offer.shown(1, 0);
-    let progress = crate::koreader::Progress {
+    let progress = verso_core::koreader::Progress {
         position: Position::default(),
         percent: 0.6,
-        status: crate::koreader::Status::Reading,
+        status: verso_core::koreader::Status::Reading,
         modified: 100,
         status_day: None,
     };
-    test_cx(&t, |cx| r.koreader_checked(Ok(Some((crate::koreader::OnOpen::Offer, progress))), cx));
+    test_cx(&t, |cx| r.koreader_checked(Ok(Some((verso_core::koreader::OnOpen::Offer, progress))), cx));
     assert_eq!(r.offer.card().expect("the card is up").title, "KOReader: p. 3 · 75%");
     drop(r);
     remove_store(name);
@@ -649,6 +660,38 @@ fn counts(r: &Reader) -> (u32, String, Option<u64>) {
 }
 
 #[test]
+fn late_contents_and_text_map_reach_home_once_presented_with_the_bars_off() {
+    let name = "home-details-late";
+    remove_store(name);
+    let mut r = open_reader(name, with_bars(false, false));
+    r.contents_pending = true;
+    r.target = 4;
+    let t = Theme::for_dpi(300);
+    test_cx(&t, |cx| r.receive(Reply::Page(page_at(4, 4_000, Some(4_000))), cx));
+    r.after_present();
+    r.flush_position().unwrap();
+    assert_eq!(r.store.book("book").reading_info, None, "without the Contents the chapter is unknown");
+
+    let generation = r.cache.generation;
+    let toc = r.toc.clone();
+    test_cx(&t, |cx| r.receive(Reply::Contents { generation, toc }, cx));
+    r.flush_position().unwrap();
+    assert_eq!(r.store.book("book").reading_info, None, "nothing is saved before the next present");
+    r.after_present();
+    r.flush_position().unwrap();
+    let info = r.store.book("book").reading_info.expect("the chapter is known");
+    assert_eq!(info.book_minutes, None, "time left waits for the text map");
+
+    let (_, redraw) = refreshes(&t, |cx| r.receive(Reply::TextMap { generation, map: notes_text_map() }, cx));
+    assert!(redraw, "bars that are on show it at once");
+    r.after_present();
+    r.flush_position().unwrap();
+    assert!(r.store.book("book").reading_info.is_some_and(|i| i.book_minutes.is_some()));
+    drop(r);
+    remove_store(name);
+}
+
+#[test]
 fn a_left_out_chapter_is_out_of_the_counts_until_counted_in_again() {
     let name = "hidden-sections";
     let mut r = sections_reader(name, BookState::default());
@@ -679,6 +722,10 @@ fn a_left_out_chapter_is_out_of_the_counts_until_counted_in_again() {
     let t = Theme::for_dpi(150);
     let toc = r.toc.clone();
     r.relayout();
+    // A save owed while the layout is under way waits for its page.
+    r.save_pending = true;
+    r.after_present();
+    assert!(r.save_pending, "nothing saved from the older layout's page");
     test_cx(&t, |cx| {
         r.menu(cx);
         r.receive(

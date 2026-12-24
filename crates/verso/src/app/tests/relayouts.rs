@@ -18,10 +18,10 @@ fn turning_the_screen_saves_and_rebuilds_the_screens_at_the_new_size() {
     }
     let saves = Rc::new(Cell::new(0));
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     let mut app = App::new(&info, Theme::for_dpi(150), Box::new(Turns(saves.clone())));
     app.frame();
-    tap(&mut app, crate::geom::Point::new(300, 400));
+    tap(&mut app, verso_core::geom::Point::new(300, 400));
     assert_eq!(app.prepare_orientation(), Some((Orientation::Landscape, RelayoutState::default())));
     assert!(app.prepare_orientation().is_none());
     assert_eq!(saves.get(), 1, "positions are saved before the screens are rebuilt");
@@ -50,10 +50,10 @@ fn an_interface_font_change_saves_and_rebuilds_the_screens_at_the_same_size() {
     }
     let saves = Rc::new(Cell::new(0));
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     let mut app = App::new(&info, Theme::for_dpi(150), Box::new(Picks(saves.clone())));
     app.frame();
-    tap(&mut app, crate::geom::Point::new(300, 400));
+    tap(&mut app, verso_core::geom::Point::new(300, 400));
     assert_eq!(app.prepare_orientation(), None, "the screen doesn't turn");
     assert_eq!(app.prepare_rebuild(), Some(RelayoutState::default()));
     assert!(app.prepare_rebuild().is_none());
@@ -76,12 +76,12 @@ fn a_language_change_rebuilds_once_after_the_exit_prompt_and_drops_the_old_toast
         }
     }
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     let mut app = App::new(&info, Theme::for_dpi(150), Box::new(Still));
     let dir = tempfile::tempdir().unwrap();
-    let store = crate::store::Store::at(dir.path().to_path_buf());
+    let store = crate::app_store::Store::at(dir.path().to_path_buf());
     let net = std::sync::Arc::new(crate::screens::top_drawer::tests::FakeNet::new(false, false));
-    let waker = crate::platform::Waker::new(|| {});
+    let waker = verso_core::device::Waker::new(|| {});
     app.set_services(Services { store: store.clone(), waker, net: net.clone(), wifi: net.keeper() });
     let (english, russian) = (crate::i18n::L10n::english(), crate::i18n::locale("ru"));
     assert_eq!(app.l10n, english);
@@ -113,7 +113,7 @@ fn a_color_device_draws_on_a_color_canvas_through_relayout() {
             Action::None
         }
     }
-    use crate::gfx::ColorMode::Color32;
+    use verso_core::gfx::ColorMode::Color32;
     let info = DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: Color32 };
     let mut app = App::new(&info, Theme::for_dpi(150), Box::new(Square));
     app.set_dark(true);
@@ -143,7 +143,7 @@ fn failed_relayout_save_keeps_orientation_pending_until_retry_succeeds() {
         }
     }
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     let mut app = App::new(&info, Theme::for_dpi(150), Box::new(FailsOnce(false)));
     app.orientation_request = Some(Orientation::Landscape);
     app.frame();
@@ -155,7 +155,7 @@ fn failed_relayout_save_keeps_orientation_pending_until_retry_succeeds() {
     assert!(app.toast.is_some());
     assert!(!app.frame().is_empty(), "the save error must be visible");
     assert!(app.prepare_orientation().is_none(), "no retry until the next touch ends");
-    app.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
+    app.on_gesture(Gesture::Cancel(verso_core::geom::Point::default()));
     assert_eq!(app.prepare_orientation().map(|(o, _)| o), Some(Orientation::Landscape));
     assert!(app.prepare_orientation().is_none(), "a successful preparation consumes the request once");
 }
@@ -181,7 +181,7 @@ fn idle_layout_runs_one_step_per_turn_and_redraws_only_visible_progress() {
     }
     let remaining = Rc::new(Cell::new(3));
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     let mut app = App::new(&info, Theme::for_dpi(150), Box::new(LayoutScreen { remaining: remaining.clone() }));
     assert!(!app.frame().is_empty());
     assert_eq!(remaining.get(), 3, "present the initial frame before more layout");

@@ -10,7 +10,7 @@
 //! request's reply arrives, by generation, so a stale reply after Back is
 //! dropped. Parsing and cover decoding happen on the thread; the UI gets a
 //! finished [`Feed`] or a scaled cover. Downloads run on
-//! [`crate::opds::downloads::Downloads`], shared through the store; opening
+//! [`verso_core::opds::downloads::Downloads`], shared through the store; opening
 //! the page activates it (with the page's waker) so the cold records load on
 //! its thread, and rows and the sheet follow its `Status::revision`. An
 //! open catalogue holds Wi-Fi in Automatic mode, like an open Wikipedia
@@ -29,29 +29,31 @@ mod worker;
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::geom::Rect;
+use crate::app_store::Store;
 use crate::gfx::{HAlign, Icon};
 use crate::i18n::L10n;
-use crate::opds::downloads::{Download, Downloads, Key, Status};
-use crate::opds::feed::{Access, Acquisition, ENTRY_LIMIT, Entry, EntryKind, Feed, Search};
-use crate::opds::opensearch::Template;
 use crate::platform::wifi::Hold;
-use crate::platform::{KeyAction, TextInput, Waker};
+use crate::platform::{KeyAction, TextInput};
 use crate::screens::{Action, EventCx, Screen};
-use crate::store::{Catalog as SavedCatalog, Store};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, IconButton, Keyboard, List, ListEvent, Pager, TextField, TopBar};
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
+use verso_core::opds::downloads::{Download, Downloads, Key, Status};
+use verso_core::opds::feed::{Access, Acquisition, ENTRY_LIMIT, Entry, EntryKind, Feed, Search};
+use verso_core::opds::opensearch::Template;
+use verso_core::store::Catalog as SavedCatalog;
 
 use sheet::{BookSheet, BookState, SheetChoice, format_list, state_line};
 pub use worker::FetchFail;
 use worker::{Ask, Got, Service, Worker};
 
 /// The cover slot in the book sheet, on a monochrome screen.
-const COVER_W: u32 = crate::library::covers::WIDTH;
+const COVER_W: u32 = verso_core::library::covers::WIDTH;
 /// The cover slot's height, shared by the sheet and cover decoding.
-const COVER_H: u32 = crate::library::covers::HEIGHT;
+const COVER_H: u32 = verso_core::library::covers::HEIGHT;
 /// The most parsed-feed bytes the Back stack keeps: titles, entries and the
 /// links they retain, as the plan counts them.
 const STACK_BYTES: usize = 2 * 1024 * 1024;
@@ -970,7 +972,7 @@ impl Catalog {
 /// book (authors and formats under its title, and its download state on
 /// the right: progress while it downloads, *In library* once it has).
 fn row_for(
-    entry: &crate::opds::feed::Entry,
+    entry: &verso_core::opds::feed::Entry,
     catalog_id: &str,
     status: &Status,
     l10n: L10n,
@@ -1019,7 +1021,7 @@ fn row_for(
 /// full HTML is the book sheet's. Blocks' text joined, whitespace collapsed.
 fn plain_summary(html: &str) -> String {
     let mut out = String::new();
-    for block in crate::dictionary::html_blocks(html) {
+    for block in verso_core::dictionary::html_blocks(html) {
         if !block.text.is_empty() {
             if !out.is_empty() {
                 out.push(' ');

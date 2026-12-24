@@ -14,7 +14,7 @@ fn book_actions_hide_inapplicable_removal_and_keep_delete_routing() -> anyhow::R
     books.navigation.folder = Some("/books/Fiction/Nested".into());
     books.refresh(&t);
     // Browsing in Library never offers the removal.
-    let reading = BookState { position: crate::document::Position("saved-position".into()), ..Default::default() };
+    let reading = BookState { position: verso_core::document::Position("saved-position".into()), ..Default::default() };
     store.save_book("0", &reading).unwrap();
     books.set_book_state("0".into(), reading);
     books.open_menu("0".into(), Point::new(600, 600), &t);
@@ -31,7 +31,7 @@ fn book_actions_hide_inapplicable_removal_and_keep_delete_routing() -> anyhow::R
             ("saved-position", false, false, true, false, false, 5),
         ] {
             let state = BookState {
-                position: crate::document::Position(position.into()),
+                position: verso_core::document::Position(position.into()),
                 hidden_from_continue: hidden,
                 finished,
                 did_not_finish: dnf,
@@ -53,7 +53,8 @@ fn book_actions_hide_inapplicable_removal_and_keep_delete_routing() -> anyhow::R
             assert_eq!(store.book("0").hidden_from_continue, hidden);
             books.overlay = None;
         }
-        let state = BookState { position: crate::document::Position("saved-position".into()), ..Default::default() };
+        let state =
+            BookState { position: verso_core::document::Position("saved-position".into()), ..Default::default() };
         store.save_book("0", &state).unwrap();
         books.set_book_state("0".into(), state);
         books.open_menu("0".into(), Point::new(600, 600), &t);
@@ -64,7 +65,8 @@ fn book_actions_hide_inapplicable_removal_and_keep_delete_routing() -> anyhow::R
         assert!(store.book("0").hidden_from_continue);
         assert!(books.confirm().is_none());
         // Marking did not finish persists and clears on Mark unfinished.
-        let state = BookState { position: crate::document::Position("saved-position".into()), ..Default::default() };
+        let state =
+            BookState { position: verso_core::document::Position("saved-position".into()), ..Default::default() };
         store.save_book("0", &state).unwrap();
         books.set_book_state("0".into(), state);
         books.open_menu("0".into(), Point::new(600, 600), &t);
@@ -85,11 +87,11 @@ fn book_actions_hide_inapplicable_removal_and_keep_delete_routing() -> anyhow::R
 
 #[test]
 fn details_reset_asks_then_clears_the_books_stats_off_the_ui_thread() -> anyhow::Result<()> {
-    use crate::stats::store::{ReadingSession, Year};
+    use verso_core::stats::store::{ReadingSession, Year};
     let (store, _root) = collection_fixture("reset-stats")?;
-    let stats = crate::stats::BookStats { read_secs: 600, sessions: 1, ..Default::default() };
+    let stats = verso_core::stats::BookStats { read_secs: 600, sessions: 1, ..Default::default() };
     store.save_book("0", &BookState { finished: true, stats: Some(stats), ..Default::default() })?;
-    let year = crate::stats::store::dir(&store.root()).join("2026.json");
+    let year = verso_core::stats::store::dir(&store.root()).join("2026.json");
     std::fs::create_dir_all(year.parent().unwrap())?;
     let session = |id: u64, book: &str| ReadingSession {
         id,
@@ -99,20 +101,20 @@ fn details_reset_asks_then_clears_the_books_stats_off_the_ui_thread() -> anyhow:
         ..Default::default()
     };
     let sessions = vec![session(1, "0"), session(2, "1")];
-    crate::store::atomic(&year, &Year { sessions, ..Default::default() })?;
+    verso_core::store::atomic(&year, &Year { sessions, ..Default::default() })?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
     books.navigation.folder = Some("/books/Fiction/Nested".into());
     books.refresh(&t);
     with_cx(&t, screen, |cx| {
-        books.book_menu_chosen("0".into(), BookAction::Details, cx);
+        books.book_menu_chosen("0".into(), BookAction::Details, store.book_saves(), cx);
         let reset = books.details().unwrap().reset.as_ref().unwrap().1.rect().center();
         tap(&mut books, reset, cx);
         let cancel = books.confirm().expect("asks first").cancel.rect().center();
         tap(&mut books, cancel, cx);
         assert!(books.confirm().is_none() && books.stats_reset.is_none(), "Cancel keeps everything");
-        books.book_menu_chosen("0".into(), BookAction::Details, cx);
+        books.book_menu_chosen("0".into(), BookAction::Details, store.book_saves(), cx);
         tap(&mut books, reset, cx);
         let accept = books.confirm().unwrap().delete.rect().center();
         tap(&mut books, accept, cx);
@@ -125,7 +127,7 @@ fn details_reset_asks_then_clears_the_books_stats_off_the_ui_thread() -> anyhow:
     let left: Year = serde_json::from_slice(&std::fs::read(&year)?)?;
     assert_eq!(left.sessions.iter().map(|s| s.book_id.as_str()).collect::<Vec<_>>(), ["1"]);
     // Without time recorded, Details has no Reset.
-    with_cx(&t, screen, |cx| books.book_menu_chosen("0".into(), BookAction::Details, cx));
+    with_cx(&t, screen, |cx| books.book_menu_chosen("0".into(), BookAction::Details, store.book_saves(), cx));
     assert!(books.details().unwrap().reset.is_none());
     Ok(())
 }
@@ -147,12 +149,12 @@ fn delete_asks_first_then_removes_file_state_index_and_cover() -> anyhow::Result
     let mut index = store.library();
     index.books[0].path = file.clone();
     index.books[0].stamp = library::worker::stamp(&std::fs::metadata(&file)?)?;
-    let cover = library::covers::key(&index.books[0], crate::gfx::ColorMode::Gray8, false);
+    let cover = library::covers::key(&index.books[0], verso_core::gfx::ColorMode::Gray8, false);
     index.books[0].cover = Cover::Ready(cover.clone());
     store.save_library(&index)?;
     std::fs::create_dir_all(store.cover_path("x").parent().unwrap())?;
-    std::fs::write(crate::library::covers::in_shard(store.cover_path(&cover)), b"png")?;
-    std::fs::write(crate::library::covers::in_shard(store.small_cover_path(&cover)), b"png")?;
+    std::fs::write(verso_core::library::covers::in_shard(store.cover_path(&cover)), b"png")?;
+    std::fs::write(verso_core::library::covers::in_shard(store.small_cover_path(&cover)), b"png")?;
     store.save_book("0", &BookState { progress: 1234, ..Default::default() })?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
@@ -507,7 +509,7 @@ fn synopsis_html_keeps_markup_and_plain_paragraphs() {
         synopsis_html("One & two\nlines.\r\n\r\n  Next 1 < 2.\n\n\n"),
         "<p>One &amp; two<br>lines.</p><p>Next 1 &lt; 2.</p>"
     );
-    let blocks = crate::dictionary::html_blocks(&synopsis_html("First.\n\nSecond."));
+    let blocks = verso_core::dictionary::html_blocks(&synopsis_html("First.\n\nSecond."));
     let texts: Vec<_> = blocks.iter().filter(|b| !b.text.is_empty()).map(|b| b.text.as_str()).collect();
     assert_eq!(texts, ["First.", "Second."]);
 }
@@ -521,7 +523,7 @@ fn synopsis_shows_from_the_menu_only_for_books_that_have_one() -> anyhow::Result
     settings.library_folder = Some(root.join("books-folder"));
     store.save_settings(&settings)?;
     let with = root.join("books-folder/0.epub");
-    crate::library::epub::tests::fixture(
+    verso_core::library::epub::tests::fixture(
         &with,
         r#"<package><metadata><title>T</title><description>&lt;p&gt;A &lt;i&gt;sweeping&lt;/i&gt; saga.&lt;/p&gt;</description></metadata></package>"#,
         &[],
@@ -596,7 +598,8 @@ fn synopsis_shows_from_the_menu_only_for_books_that_have_one() -> anyhow::Result
 fn status_waits_for_states_then_follows_marking_finished() -> anyhow::Result<()> {
     // 36 books: more states than are read on the UI thread.
     let (store, root) = warm_fixture("status", 0)?;
-    let reading = BookState { position: crate::document::Position("p".into()), last_opened: 5, ..Default::default() };
+    let reading =
+        BookState { position: verso_core::document::Position("p".into()), last_opened: 5, ..Default::default() };
     store.save_book("0", &reading)?;
     store.save_book("1", &BookState { finished: true, ..reading })?;
     let t = Theme::for_dpi(300);
@@ -631,7 +634,7 @@ fn status_waits_for_states_then_follows_marking_finished() -> anyhow::Result<()>
 
 #[test]
 fn book_details_show_reading_stats_once_recorded() {
-    use crate::reader::speed::ReadingSpeed;
+    use verso_core::reader::speed::ReadingSpeed;
     let l10n = L10n::default();
     let established = ReadingSpeed { chars_per_sec: 20.0, samples: 40 };
     assert_eq!(reading_stats(&BookState::default(), l10n), None, "nothing read");
@@ -641,7 +644,7 @@ fn book_details_show_reading_stats_once_recorded() {
     let speed = BookState { reading_speed: Some(established), ..Default::default() };
     assert_eq!(reading_stats(&speed, l10n).as_deref(), Some("Reading stats\nReading pace: 240 words/min"));
     // Recorded time: the pace comes from timed turns, not the estimate.
-    let stats = crate::stats::BookStats {
+    let stats = verso_core::stats::BookStats {
         read_secs: 6 * 3600 + 12 * 60,
         read_pages: 248,
         read_chars: 250 * 60 * 5,
@@ -651,10 +654,10 @@ fn book_details_show_reading_stats_once_recorded() {
         ..Default::default()
     };
     let read = BookState { stats: Some(stats.clone()), ..speed.clone() };
-    let first = crate::screens::format::date(crate::clock::LocalDateTime::at(1_795_000_000).unwrap(), l10n);
+    let first = crate::screens::format::date(verso_core::clock::LocalDateTime::at(1_795_000_000).unwrap(), l10n);
     let text = reading_stats(&read, l10n).unwrap();
     // The day it was recorded on, after travel to another zone.
-    let recorded = crate::stats::BookStats { first_read_day: "2026-11-17".into(), ..stats };
+    let recorded = verso_core::stats::BookStats { first_read_day: "2026-11-17".into(), ..stats };
     let travelled = reading_stats(&BookState { stats: Some(recorded), ..speed }, l10n).unwrap();
     assert!(travelled.ends_with("First read: 17 Nov 2026"), "{travelled}");
     assert_eq!(
@@ -663,7 +666,7 @@ fn book_details_show_reading_stats_once_recorded() {
             "Reading stats\nTime read: 6 h 12 min\nReading pace: 250 words/min\nPages read: 248\nDays read: 8\nFirst read: {first}"
         )
     );
-    let book = crate::library::selection_tests::book(0);
+    let book = verso_core::library::selection_tests::book(0);
     let t = Theme::for_dpi(300);
     let details = Details::new(&t, Rect::new(0, 0, 1272, 1696), &book, &read, l10n);
     assert!(details.content.ends_with(&format!("\n\n{text}")), "{}", details.content);
@@ -672,14 +675,15 @@ fn book_details_show_reading_stats_once_recorded() {
 #[test]
 fn status_text_names_new_progress_finished_and_rereading() {
     let l10n = L10n::default();
-    let reading = BookState { position: crate::document::Position("p".into()), progress: 3456, ..Default::default() };
+    let reading =
+        BookState { position: verso_core::document::Position("p".into()), progress: 3456, ..Default::default() };
     assert_eq!(status(&BookState::default(), l10n), "New");
     assert_eq!(status(&reading, l10n), "34%");
     let finished = BookState { finished: true, ..reading };
     assert_eq!(status(&finished, l10n), "Finished", "no date for books marked before dates were kept");
     let rereading = BookState { rereading: true, ..finished.clone() };
     assert_eq!(status(&rereading, l10n), "Finished · re-reading 34%");
-    let at = crate::screens::format::date(crate::clock::LocalDateTime::at(1_795_000_000).unwrap(), l10n);
+    let at = crate::screens::format::date(verso_core::clock::LocalDateTime::at(1_795_000_000).unwrap(), l10n);
     assert_eq!(
         status(&BookState { status_at: 1_795_000_000, ..rereading }, l10n),
         format!("Finished · {at} · re-reading 34%")
@@ -782,11 +786,18 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
     let label = |books: &Books| books.menu().unwrap().items[3].1.clone();
     with_cx(&t, screen, |cx| {
         // A partly finished folder offers "Mark all finished"; the book menu follows each book.
-        books.mark_book(&ids[0], true, cx);
+        books.mark_book(&ids[0], true, store.book_saves(), cx);
         assert!(store.book(&ids[0]).finished && books.is_finished(&ids[0]));
         assert!(store.book(&ids[0]).status_at > 0, "Mark finished dates the book");
         assert!(status(&store.book(&ids[0]), L10n::default()).starts_with("Finished · "), "Details shows the date");
-        assert!(crate::stats::store::read_books(&store.root()).books[&ids[0]].finished, "and the statistics");
+        assert!(verso_core::stats::store::read_books(&store.root()).books[&ids[0]].finished, "and the statistics");
+        // Marked again from a menu older than the finish: one finish, and still a toast.
+        books.set_book_state(ids[0].clone(), BookState::default());
+        cx.toast.take();
+        books.mark_book(&ids[0], true, store.book_saves(), cx);
+        assert_eq!(verso_core::stats::store::read_books(&store.root()).books[&ids[0]].finished_dates.len(), 1);
+        assert!(books.is_finished(&ids[0]), "the cache takes the saved record");
+        assert_eq!(cx.toast.as_ref().map(|t| t.text.as_str()), Some("Marked finished"));
         books.open_menu(ids[0].clone(), Point::new(200, 600), &t);
         assert_eq!(books.menu().unwrap().items[2].1, "Mark unfinished");
         books.open_menu(ids[1].clone(), Point::new(200, 600), &t);
@@ -802,7 +813,7 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         tap(&mut books, accept, cx);
         assert!(books.has_pending_work() && books.confirm().unwrap().working);
         cx.toast.take();
-        let reads = crate::store::book_edit_reads();
+        let reads = verso_core::store::book_edit_reads();
         books.run_pending_work(cx);
         assert!(!books.has_pending_work());
         assert!(!books.pending_marks.is_empty(), "the confirmed batch is pending its worker reply");
@@ -810,14 +821,14 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         tap(&mut books, cancel, cx);
         assert!(books.confirm().is_some(), "the sheet ignores touches while marking");
         assert!(cx.toast.is_none(), "dispatch does not report completion early");
-        assert_eq!(crate::store::book_edit_reads(), reads, "dispatch performs no record reads on the UI thread");
+        assert_eq!(verso_core::store::book_edit_reads(), reads, "dispatch performs no record reads on the UI thread");
         wait_marking(&mut books, cx);
         assert!(books.confirm().is_none(), "the progress sheet closes once the reply lands");
         assert_eq!(cx.toast.as_ref().map(|t| t.text.as_str()), Some("Marked 19 books in “Fiction” finished"));
         assert!(books.folder_book_ids("/books/Fiction".as_ref()).iter().all(|id| store.book(id).finished));
         assert!(!store.book("20").finished, "a book outside the folder is untouched");
         assert!(ids.iter().all(|id| store.book(id).status_at > 0), "Mark all finished dates every book");
-        let named = crate::stats::store::read_books(&store.root());
+        let named = verso_core::stats::store::read_books(&store.root());
         assert!(
             ids[1..].iter().all(|id| named.books.get(id).is_some_and(|b| !b.title.is_empty())),
             "statistics name subfolders' books"
@@ -828,7 +839,7 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         // Unmarking one book turns the folder back to "Mark all finished"; positions stay.
         let before = store.book(&ids[3]).position.clone();
         store.save_book(&ids[3], &BookState { status_at: 1, rereading: true, ..store.book(&ids[3]) }).unwrap();
-        books.mark_book(&ids[3], false, cx);
+        books.mark_book(&ids[3], false, store.book_saves(), cx);
         let unmarked = store.book(&ids[3]);
         assert!(!unmarked.finished && !unmarked.rereading && unmarked.status_at > 1);
         assert_eq!(store.book(&ids[3]).position, before);
@@ -862,7 +873,6 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
 #[test]
 fn folder_mark_all_picks_the_store_folders_books_by_the_tree() -> anyhow::Result<()> {
     let (store, root) = store_books_fixture("mark-store")?;
-    let _kobo = crate::platform::storage::override_store_books("/store");
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
@@ -883,7 +893,6 @@ fn folder_mark_all_picks_the_store_folders_books_by_the_tree() -> anyhow::Result
 #[test]
 fn the_store_folder_shows_its_name_and_blocks_folder_actions() -> anyhow::Result<()> {
     let (store, root) = store_books_fixture("store-folder")?;
-    let _kobo = crate::platform::storage::override_store_books("/store");
     // Fiction's books hide, so the store folder leads the grid: `page_start`
     // names a page's first item only.
     let mut index = store.library();
@@ -971,40 +980,53 @@ fn pinning_books_respects_limit_and_status_rules() -> anyhow::Result<()> {
     with_cx(&t, screen, |cx| {
         // Pin four books from Library (including an unopened one).
         for id in ["0", "1", "2", "3"] {
-            books.set_pinned(id, true, cx);
+            books.set_pinned(id, true, store.book_saves(), cx);
             assert!(store.book(id).pinned(), "book {id} should be pinned");
         }
         assert_eq!(books.pinned_count(), 4);
         // A fifth pin is rejected.
-        books.set_pinned("4", true, cx);
+        books.set_pinned("4", true, store.book_saves(), cx);
         assert!(!store.book("4").pinned(), "5th pin must be blocked by the cap");
         // Marking finished keeps the pin.
-        books.mark_book("1", true, cx);
+        books.mark_book("1", true, store.book_saves(), cx);
         assert!(store.book("1").finished && store.book("1").pinned());
         // Marking did-not-finish clears the pin and frees a slot.
-        books.mark_did_not_finish("2", cx);
+        books.mark_did_not_finish("2", store.book_saves(), cx);
         assert!(store.book("2").did_not_finish && store.book("2").pinned_at == 0);
         assert_eq!(books.pinned_count(), 3);
         // A did-not-finish book isn't offered a pin, and pinning it changes nothing.
         books.open_menu("2".into(), Point::new(600, 600), &t);
         assert!(!books.menu().unwrap().items.iter().any(|(_, l)| l.contains("Pin")));
         books.overlay = None;
-        books.set_pinned("2", true, cx);
+        books.set_pinned("2", true, store.book_saves(), cx);
         assert!(store.book("2").did_not_finish && store.book("2").pinned_at == 0);
-        books.set_pinned("4", true, cx);
+        books.set_pinned("4", true, store.book_saves(), cx);
         assert!(store.book("4").pinned());
         // Remove from Home clears the pin.
-        books.hide_from_continue("3", cx);
+        // Its record has a newer place than the screen's cache: the edit keeps it.
+        let place = verso_core::document::Position("newer".into());
+        store.save_book("3", &BookState { position: place.clone(), ..store.book("3") }).unwrap();
+        books.hide_from_continue("3", store.book_saves(), cx);
         assert!(store.book("3").hidden_from_continue && store.book("3").pinned_at == 0);
+        assert_eq!((&store.book("3").position, &books.states["3"].position), (&place, &place));
         // Unpinning clears the pin and updates the menu label.
         books.open_menu("0".into(), Point::new(600, 600), &t);
         assert!(books.menu().unwrap().items.iter().any(|(_, l)| l == "Unpin from Home"));
         books.overlay = None;
-        books.set_pinned("0", false, cx);
+        books.set_pinned("0", false, store.book_saves(), cx);
         assert!(!store.book("0").pinned());
         books.open_menu("0".into(), Point::new(600, 600), &t);
         assert!(books.menu().unwrap().items.iter().any(|(_, l)| l == "Pin to Home"));
         books.overlay = None;
+        // A book deleted while its menu is open doesn't get its record back.
+        books.open_menu("5".into(), Point::new(600, 600), &t);
+        let menu = books.menu().unwrap();
+        let pin = menu.items.iter().position(|(_, l)| l == "Pin to Home").unwrap();
+        let at = menu.item_rects(&t)[pin].center();
+        store.remove_book("5").unwrap();
+        tap(&mut books, at, cx);
+        assert!(!store.root().join("books/5.json").exists());
+        assert_eq!(cx.toast.as_ref().map(|t| t.text.as_str()), Some("This book is no longer in the library"));
         // With Recent books off a pin would show nowhere, so none is offered.
         books.home_recent_books = false;
         books.open_menu("0".into(), Point::new(600, 600), &t);

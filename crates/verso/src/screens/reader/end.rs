@@ -4,7 +4,6 @@
 //! the book. A tap outside or the × closes it, and the book stays finished.
 //! Under the title, one quiet line says how long the book took to read
 //! (`read_line`), counting the sitting not yet written.
-use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::i18n::L10n;
 use crate::screens::format::duration;
@@ -12,6 +11,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Sheet};
+use verso_core::geom::Rect;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum EndEvent {
@@ -39,7 +39,7 @@ const READ_MM: f32 = 5.5;
 
 /// `Read in 6 h 12 min across 8 days` or `Read in 45 min`; nothing under a
 /// minute.
-pub(super) fn read_line(stats: &crate::stats::BookStats, l10n: L10n) -> Option<String> {
+pub(super) fn read_line(stats: &verso_core::stats::BookStats, l10n: L10n) -> Option<String> {
     if stats.read_secs < 60 {
         return None;
     }
@@ -68,7 +68,7 @@ impl EndSheet {
         let mut home =
             Button::new(l10n.t("end-home"), if next.is_some() { ButtonKind::Secondary } else { ButtonKind::Primary });
         let mut next = next.map(|title| {
-            let label = l10n.fmt("end-next-book", &[("title", crate::gfx::isolate_bidi(title).into())]);
+            let label = l10n.fmt("end-next-book", &[("title", verso_core::gfx::isolate_bidi(title).into())]);
             Button::new(label, ButtonKind::Primary)
         });
         // Undo and Home split what Next leaves of the bottom row.
@@ -192,7 +192,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geom::Point;
+    use verso_core::geom::Point;
 
     fn tap(sheet: &mut EndSheet, p: Point) -> Option<EndEvent> {
         sheet.on_gesture(&Gesture::Down(p));

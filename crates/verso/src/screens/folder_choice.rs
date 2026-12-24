@@ -17,18 +17,18 @@
 //! under the rows says how to reach them.
 use std::path::{Path, PathBuf};
 
-use crate::geom::Rect;
+use crate::app_store::{Settings, Store, with_folder};
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::library::discovery::{self, COUNT_CAP, Discovery, Folder};
-use crate::platform::Waker;
 use crate::screens::EventCx;
 use crate::screens::folders::display_folder;
-use crate::store::{Settings, Store, with_folder};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{List, ListEvent, Pager, PagerEvent, Row};
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
 
 /// The status line under the rows: up to three lines of small text
 /// ([`no_books_text`] and [`loose_text`] are the longest).
@@ -103,8 +103,8 @@ impl FolderChoice {
         let mut this = Self {
             folders: chosen_folders(&store),
             auto_tick: tick_found && !saved(&store.settings()),
-            root: if overridden { None } else { crate::store::storage_root() },
-            koreader_settings: crate::koreader::bulk::koreader_dir()
+            root: if overridden { None } else { store.paths().storage.clone() },
+            koreader_settings: verso_core::koreader::bulk::koreader_dir(store.paths())
                 .filter(|_| !overridden)
                 .map(|k| k.join("settings.reader.lua")),
             store,

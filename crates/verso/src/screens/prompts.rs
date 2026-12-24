@@ -1,6 +1,5 @@
 //! The small app-wide prompts: confirm exit (or SSH still running on exit),
 //! and USB connected.
-use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::screens::{Action, EventCx, Screen};
@@ -8,6 +7,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Sheet};
+use verso_core::geom::Rect;
 
 #[derive(Clone, Copy)]
 pub enum ExitChoice {

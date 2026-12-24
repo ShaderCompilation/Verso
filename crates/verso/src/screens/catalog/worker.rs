@@ -5,18 +5,20 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::{COVER_H, COVER_W};
-use crate::gfx::ColorMode;
+use crate::app_store::Store;
 use crate::i18n::L10n;
-use crate::library::covers::{self, CoverImage};
-use crate::lock::MutexExt;
-use crate::net::FetchError;
-use crate::opds::atom::FEED_LIMIT;
-use crate::opds::client::{Auth, CatalogueClient, ClientError, log_host};
-use crate::opds::feed::Feed;
-use crate::opds::opensearch::{DESCRIPTION_LIMIT, Template};
-use crate::platform::Waker;
-use crate::platform::wifi::{Hold, Keeper, Link, Wait};
-use crate::store::{Catalog as SavedCatalog, Store};
+use crate::platform::wifi::{Hold, Keeper};
+use verso_core::device::Waker;
+use verso_core::gfx::ColorMode;
+use verso_core::library::covers::{self, CoverImage};
+use verso_core::lock::MutexExt;
+use verso_core::net::FetchError;
+use verso_core::network::{CONNECT_WAIT, Link, Wait};
+use verso_core::opds::atom::FEED_LIMIT;
+use verso_core::opds::client::{Auth, CatalogueClient, ClientError, log_host};
+use verso_core::opds::feed::Feed;
+use verso_core::opds::opensearch::{DESCRIPTION_LIMIT, Template};
+use verso_core::store::Catalog as SavedCatalog;
 
 /// The most bytes one cover fetch may hold (the thumbnail link preferred).
 pub(super) const COVER_LIMIT: u64 = 2 * 1024 * 1024;
@@ -25,7 +27,7 @@ const COVER_PIXELS: u64 = 4 * 1024 * 1024;
 /// Bounds fetch threads, as in `online::worker`.
 const MAX_THREADS: usize = 3;
 /// How long a fetch waits for Automatic Wi-Fi to join a network.
-const WIFI_WAIT: Duration = crate::platform::wifi::CONNECT_WAIT;
+const WIFI_WAIT: Duration = CONNECT_WAIT;
 
 /// Why a fetch couldn't reach the catalogue. The client errors, an HTML
 /// body and an unreadable feed map onto lookup's words; `NotCatalog` is the
@@ -304,7 +306,7 @@ impl Service {
                 let answer = client.get_feed(url, FEED_LIMIT).map_err(FetchFail::from)?;
                 let content_type = answer.content_type.as_deref().unwrap_or("");
                 let feed =
-                    crate::opds::json::parse_any(&answer.body, &answer.final_url, content_type).map_err(|_| {
+                    verso_core::opds::json::parse_any(&answer.body, &answer.final_url, content_type).map_err(|_| {
                         log::info!("catalogues: feed at {}: not a catalogue", log_host(url));
                         FetchFail::NotCatalog
                     })?;
@@ -312,7 +314,7 @@ impl Service {
             }
             Ask::Description(url) => {
                 let answer = client.get(url, DESCRIPTION_LIMIT).map_err(FetchFail::from)?;
-                let template = crate::opds::opensearch::parse(&answer.body, &answer.final_url).ok().flatten();
+                let template = verso_core::opds::opensearch::parse(&answer.body, &answer.final_url).ok().flatten();
                 Ok(Got::Description(template))
             }
             Ask::Cover(url) => {

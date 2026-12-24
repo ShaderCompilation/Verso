@@ -3,11 +3,12 @@
 
 use super::layout::{MIN_ROW_TILE_MM, row_parts};
 use super::*;
-use crate::geom::Point;
+use crate::app_store::{LEGACY_DRAWER_TILES, Store};
 use crate::gfx::Canvas;
 use crate::gfx::{IconRenderer, TextRenderer};
-use crate::store::{LEGACY_DRAWER_TILES, Store};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use verso_core::geom::Point;
+use verso_core::network::Link;
 
 mod networking;
 mod placing;
@@ -125,8 +126,8 @@ impl FakeNet {
 }
 
 impl wifi::Radio for FakeNet {
-    fn link(&self) -> anyhow::Result<wifi::Link> {
-        Ok(if *self.wifi.lock().unwrap() { wifi::Link::Connected } else { wifi::Link::Off })
+    fn link(&self) -> anyhow::Result<Link> {
+        Ok(if *self.wifi.lock().unwrap() { Link::Connected } else { Link::Off })
     }
     fn bluetooth_staying_on(&self) -> bool {
         false

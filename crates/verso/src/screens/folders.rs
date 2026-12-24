@@ -5,22 +5,23 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use crate::geom::Rect;
+use crate::app_store::{Store, narrowed_to, with_folder};
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::screens::{Action, EventCx, Screen};
-use crate::store::{Store, narrowed_to, with_folder};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, List, ListEvent, Pager, PagerEvent, Row, TopBar};
+use verso_core::geom::Rect;
 
 /// A folder as people know it: relative to the device's storage
 /// ("documents/Tolkien"), or with `~` for the desktop home folder.
 pub fn display_folder(path: &Path, l10n: L10n) -> String {
     // On the desktop, `VERSO_STORAGE` plays the device's storage.
     let storage = l10n.fmt("folder-storage", &[("device", crate::platform::device_name().into())]);
-    let base: Option<(PathBuf, &str)> = crate::store::storage_root().map(|root| (root, storage.as_str()));
+    let root = crate::platform::storage::paths().storage.clone();
+    let base: Option<(PathBuf, &str)> = root.map(|root| (root, storage.as_str()));
     #[cfg(feature = "desktop")]
     let base = base.or_else(|| std::env::var_os("HOME").map(|home| (PathBuf::from(home), "~")));
     display_relative(path, base.as_ref().map(|(p, name)| (p.as_path(), *name)))

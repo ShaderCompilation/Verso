@@ -285,7 +285,8 @@ impl Books {
     /// Every new index or folder list goes through here, so preview picks and
     /// sort keys, which hold index positions, never outlive their index.
     pub(super) fn rebuild_collections(&mut self) {
-        self.collections = Arc::new(Collections::from_index(&self.index, &self.roots));
+        self.collections =
+            Arc::new(Collections::from_index(&self.index, &self.roots, self.store.paths().store_books.as_deref()));
         self.groups = None;
         self.index_states_changed();
         self.previews.index_changed();
@@ -668,7 +669,7 @@ fn shown_letter(c: char) -> Option<char> {
     if c.is_ascii() {
         return Some(if c.is_ascii_digit() { '#' } else { c.to_ascii_uppercase() });
     }
-    let folded = crate::library::search::fold(&c.to_string());
+    let folded = verso_core::library::search::fold(&c.to_string());
     let first = folded.chars().next()?;
     if first.is_ascii_digit() {
         return Some('#');

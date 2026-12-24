@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use super::http::{Body, Response};
 use super::upload::{ActivitySink, err, read_json, restart_first};
 use super::{Activity, SettingChange};
-use crate::store::{Settings, Store};
-use crate::sync::{AddressError, parse_address, password_key};
+use crate::app_store::{Settings, Store};
+use verso_core::sync::config::{AddressError, parse_address, password_key};
 
 const MAX_BODY: usize = 2048;
 /// The longest address, username and password, as the Kindle's fields take.
@@ -197,7 +197,7 @@ mod tests {
 
     #[test]
     fn readest_login_is_reported_and_left_alone_by_puts() {
-        use crate::sync::{Preset, ReadestLogin};
+        use verso_core::sync::config::{Preset, ReadestLogin};
         let env = Env::new();
         let login = ReadestLogin {
             username: "reader@example.com".into(),
@@ -224,7 +224,7 @@ mod tests {
         assert_eq!(sync.readest, login, "the Readest login is left alone");
         assert_eq!(sync.address, "https://other.example");
         assert_eq!(sync.username, "other");
-        assert_eq!(sync.key, crate::sync::password_key("hunter2"));
+        assert_eq!(sync.key, verso_core::sync::config::password_key("hunter2"));
         assert_eq!(body["readest_signed_in"], true);
     }
 }

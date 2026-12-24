@@ -89,7 +89,7 @@ pub fn advertise(hostname: &str) {
 #[cfg(any(feature = "kindle", feature = "kobo", test))]
 fn copy_atomic(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
     let bytes = std::fs::read(src)?;
-    crate::store::atomic_bytes(dst, &bytes)
+    verso_core::store::atomic_bytes(dst, &bytes)
 }
 
 /// Takes over KOReader's keys on the first start, writing via `atomic_bytes`

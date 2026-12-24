@@ -1,14 +1,14 @@
 use super::sheet::format_buttons;
 use super::worker::COVER_LIMIT;
 use super::*;
-use crate::library::format::BookFormat;
-use crate::net::tests::{Reply as Http, Request, Server};
-use crate::opds::downloads::Step;
-use crate::opds::downloads::{Downloads as DlService, Status as DlStatus};
 use crate::platform::wifi::tests::FakeRadio;
 use crate::platform::wifi::{Keeper, Radio as _};
 use std::sync::Mutex;
 use std::time::Duration;
+use verso_core::library::format::BookFormat;
+use verso_core::net::test_server::{Reply as Http, Request, Server};
+use verso_core::opds::downloads::Step;
+use verso_core::opds::downloads::{Downloads as DlService, Status as DlStatus};
 
 const SCREEN: Rect = Rect { x: 0, y: 0, w: 1272, h: 1696 };
 
@@ -77,7 +77,7 @@ fn open(_server: &Server, catalog: &SavedCatalog, connects: bool, offline: bool)
         store.catalog_auth(catalog),
     );
     let t = Theme::for_dpi(300);
-    let waker = crate::platform::Waker::new(|| {});
+    let waker = verso_core::device::Waker::new(|| {});
     let page = Catalog::with_service(&t, SCREEN, store, waker, service, catalog.clone());
     std::mem::forget(dir);
     (page, radio)
@@ -764,8 +764,8 @@ fn a_cover_over_the_byte_cap_shows_the_placeholder() {
 /// ever saw it in flight — the flake this replaces.
 #[test]
 fn rows_and_the_sheet_follow_the_download_status() {
-    use crate::opds::downloads::{Device, DownloadError};
     use std::sync::{Arc, Condvar, Mutex};
+    use verso_core::opds::downloads::Device;
 
     #[derive(Default)]
     struct ReachGate {
@@ -776,7 +776,7 @@ fn rows_and_the_sheet_follow_the_download_status() {
         fn reach(
             &self,
             cancelled: &dyn Fn() -> bool,
-        ) -> Result<Option<crate::platform::wifi::Hold>, crate::update::CheckError> {
+        ) -> Result<Option<verso_core::network::Hold>, verso_core::opds::downloads::NetworkError> {
             {
                 let mut entered = self.entered.lock().unwrap();
                 *entered = true;
@@ -787,7 +787,7 @@ fn rows_and_the_sheet_follow_the_download_status() {
             while !cancelled() {
                 std::thread::sleep(Duration::from_millis(1));
             }
-            Err(crate::update::CheckError::NoConnection)
+            Err(verso_core::opds::downloads::NetworkError::Unreached(verso_core::network::Unreached::Cancelled))
         }
         fn wait_entered(&self) {
             let started = Instant::now();
@@ -822,9 +822,9 @@ fn rows_and_the_sheet_follow_the_download_status() {
     let gate = Arc::new(ReachGate::default());
     let held = gate.clone();
     let device = Device { reach: Box::new(move |cancelled| held.reach(cancelled)) };
-    let downloads = Arc::new(DlService::with(store.clone(), device));
+    let downloads = Arc::new(DlService::with(store.core().clone(), device));
     store.install_catalog_downloads(downloads.clone());
-    let _worker = store.library_worker(crate::platform::Waker::new(|| {}));
+    let _worker = store.library_worker(verso_core::device::Waker::new(|| {}));
 
     let mut page = open_page(store, &catalog, downloads.clone());
     let t = Theme::for_dpi(300);
@@ -855,8 +855,8 @@ fn rows_and_the_sheet_follow_the_download_status() {
         "the row carries the preparing state"
     );
 
-    // Cancel: the gate's reach sees the flag and fails at once, so the
-    // job settles as that network failure with nothing queued.
+    // Cancel while it waits for Wi-Fi: the job settles with nothing queued
+    // and no failure, and the sheet offers the book again.
     downloads.cancel(&key);
     let started = Instant::now();
     loop {
@@ -870,15 +870,8 @@ fn rows_and_the_sheet_follow_the_download_status() {
     background(&mut page, &t);
     let status = downloads.status();
     assert_eq!(status.queued, Vec::<Key>::new(), "the queued job was removed");
-    assert_eq!(
-        status.failed,
-        vec![(key.clone(), DownloadError::Network(crate::update::CheckError::NoConnection))],
-        "the cancelled job settled as the reach failure"
-    );
-    assert_eq!(
-        page.sheet.as_ref().unwrap().state,
-        BookState::Failed(DownloadError::Network(crate::update::CheckError::NoConnection), false)
-    );
+    assert_eq!(status.failed, vec![], "a cancel is not a failure");
+    assert_eq!(page.sheet.as_ref().unwrap().state, BookState::Available);
 
     // A recorded book reads In library on row and sheet: drive it
     // through the service's own record path by finishing a real
@@ -906,7 +899,7 @@ fn rows_and_the_sheet_follow_the_download_status() {
 
 /// The `Book` `add_book` returned for entry `b1`'s download, read off
 /// the service's status the way the sheet does.
-fn status_book(downloads: &DlService) -> crate::library::Book {
+fn status_book(downloads: &DlService) -> verso_core::library::Book {
     downloads
         .status()
         .downloaded_book("home", "b1")
@@ -918,7 +911,7 @@ fn status_book(downloads: &DlService) -> crate::library::Book {
 /// adds through it), and a downloads service that can finish. The
 /// folder, the worker and the tempdir leak, as in `open`.
 fn open_store(catalog: &SavedCatalog) -> (Store, Arc<DlService>, std::path::PathBuf) {
-    use crate::opds::downloads::Device;
+    use verso_core::opds::downloads::Device;
     let dir = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let library = root.join("library");
@@ -928,11 +921,11 @@ fn open_store(catalog: &SavedCatalog) -> (Store, Arc<DlService>, std::path::Path
     store.update_catalogs(|catalogs| catalogs.push(catalog.clone())).unwrap();
     store.with_space_free(Arc::new(|_| Ok(1 << 40)));
     let device = Device { reach: Box::new(|_| Ok(None)) };
-    let downloads = Arc::new(DlService::with(store.clone(), device));
+    let downloads = Arc::new(DlService::with(store.core().clone(), device));
     store.install_catalog_downloads(downloads.clone());
     // The running worker intake adds through (`library_worker` registers
     // it on the store, as the app's own worker does).
-    let worker = store.library_worker(crate::platform::Waker::new(|| {}));
+    let worker = store.library_worker(verso_core::device::Waker::new(|| {}));
     std::mem::forget(worker);
     std::mem::forget(dir);
     (store, downloads, library)
@@ -953,7 +946,7 @@ fn open_page(store: Store, catalog: &SavedCatalog, downloads: Arc<DlService>) ->
         store.catalog_auth(catalog),
     );
     let t = Theme::for_dpi(300);
-    let waker = crate::platform::Waker::new(|| {});
+    let waker = verso_core::device::Waker::new(|| {});
     Catalog::with_downloads(&t, SCREEN, store, waker, service, catalog.clone(), Some(downloads))
 }
 
@@ -964,7 +957,7 @@ fn finish_download(downloads: &Arc<DlService>, catalog: &SavedCatalog) {
         entry: "b1".into(),
         title: "The Book".into(),
         authors: vec!["An Author".into()],
-        acquisition: crate::opds::feed::Acquisition {
+        acquisition: verso_core::opds::feed::Acquisition {
             href: format!("{}/book.epub", catalog.url.trim_end_matches("/feed")),
             format: Some(BookFormat::Epub),
             length: None,
@@ -972,7 +965,7 @@ fn finish_download(downloads: &Arc<DlService>, catalog: &SavedCatalog) {
             title: None,
         },
     };
-    downloads.download(job, &crate::platform::Waker::new(|| {}));
+    downloads.download(job, &verso_core::device::Waker::new(|| {}));
     let started = Instant::now();
     loop {
         let status = downloads.status();
@@ -1033,7 +1026,7 @@ fn open_right_after_a_download_returns_the_book_add_book_returned() {
 /// worker's published index — `current_nowait`, never a wait.
 #[test]
 fn open_resolves_an_earlier_sessions_record_through_the_worker_index() {
-    use crate::opds::downloads::Device;
+    use verso_core::opds::downloads::Device;
     let server = open_server();
     let mut catalog = sample("home");
     catalog.url = server.url("/feed");
@@ -1045,7 +1038,7 @@ fn open_resolves_an_earlier_sessions_record_through_the_worker_index() {
     let added = status_book(&downloads);
     // A fresh service over the same store, as a new session has: it
     // loads the records (the id) but holds no Book of this session.
-    let fresh = Arc::new(DlService::with(store.clone(), Device { reach: Box::new(|_| Ok(None)) }));
+    let fresh = Arc::new(DlService::with(store.core().clone(), Device { reach: Box::new(|_| Ok(None)) }));
     let mut page = open_page(store, &catalog, fresh.clone());
     settle(&mut page, &t);
     let status = fresh.status();
@@ -1083,7 +1076,7 @@ fn a_deleted_book_says_so_and_offers_download_again() {
     // still says In library, but the book is gone. A fresh service
     // (a new session) has the id without a session Book to fall back on.
     std::fs::remove_file(&added.path).unwrap();
-    let worker = store.library_worker(crate::platform::Waker::new(|| {}));
+    let worker = store.library_worker(verso_core::device::Waker::new(|| {}));
     worker.rescan();
     // Wait until the worker's published index marks the book gone (the
     // scan settles, leaving it an unavailable tombstone), so the sheet's
@@ -1099,8 +1092,10 @@ fn a_deleted_book_says_so_and_offers_download_again() {
         assert!(started.elapsed() < Duration::from_secs(10), "the rescan never dropped the book");
         std::thread::sleep(Duration::from_millis(5));
     }
-    let fresh =
-        Arc::new(DlService::with(store.clone(), crate::opds::downloads::Device { reach: Box::new(|_| Ok(None)) }));
+    let fresh = Arc::new(DlService::with(
+        store.core().clone(),
+        verso_core::opds::downloads::Device { reach: Box::new(|_| Ok(None)) },
+    ));
     let mut page = open_page(store, &catalog, fresh.clone());
     settle(&mut page, &t);
     let _ = library;
@@ -1141,7 +1136,7 @@ fn a_book_deleted_this_session_says_gone_forgets_and_retries() {
     // caught up (the scan leaves it an unavailable tombstone): the
     // cached session Book is now stale, and must not win.
     std::fs::remove_file(&added.path).unwrap();
-    let worker = store.library_worker(crate::platform::Waker::new(|| {}));
+    let worker = store.library_worker(verso_core::device::Waker::new(|| {}));
     worker.rescan();
     let started = Instant::now();
     loop {
@@ -1461,7 +1456,7 @@ fn a_missing_summary_never_shows_loading() {
 /// keyboard up, and with the book sheet open.
 #[test]
 fn moves_redraw_only_when_pressed_state_changes() {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let server = Server::answering(|req| {
         let base = base_of(req);
         Http::Ok(feed_xml(&base, "Root", None, None, true))
@@ -1546,7 +1541,7 @@ fn a_keyboard_down_does_not_submit_and_the_press_survives() {
     let kb = page.search_state.search_box().unwrap().keyboard.rect();
     assert!(kb.w > 0 && kb.h > 0, "keyboard placed");
     // Down on a key: still searching, nothing typed yet, no feed fetched.
-    let q = crate::geom::Point::new(kb.x + kb.w / 10, kb.y + kb.h / 8);
+    let q = verso_core::geom::Point::new(kb.x + kb.w / 10, kb.y + kb.h / 8);
     let mut toast = None;
     let mut forced = Vec::new();
     let mut redraw = false;

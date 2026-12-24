@@ -12,25 +12,26 @@
 //! screen and saves when the finger lifts, as each save is a synced write.
 //! The switch shows the chosen kind even when its value is Off, so the
 //! Overview keeps the selection with both values and derives the effective
-//! goal through the same function as `Goal::from_settings`.
+//! goal through the same function as `Settings::goal`.
 
 use std::borrow::Cow;
 use std::time::Instant;
 
 use super::{compact, days, duration, grouped, line_h, runs, short_mins, short_pages};
-use crate::clock::civil_from_days;
-use crate::geom::Rect;
+use crate::app_store::{MAX_DAILY_GOAL_MINS, MAX_DAILY_GOAL_PAGES, Settings};
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
 use crate::i18n::L10n;
 use crate::platform::RefreshMode;
 use crate::screens::format;
-use crate::stats::Day;
-use crate::stats::aggregate::{Bar, Goal, History, Measure, Period, Span, mins};
-use crate::store::{GoalKind, MAX_DAILY_GOAL_MINS, MAX_DAILY_GOAL_PAGES, Settings};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{IconButton, Segmented, SideLabel, Step, Stepper};
+use verso_core::clock::civil_from_days;
+use verso_core::geom::Rect;
+use verso_core::stats::Day;
+use verso_core::stats::aggregate::{Bar, Goal, History, Measure, Period, Span, mins};
+use verso_core::stats::goal::GoalKind;
 
 const SPANS: [Span; 4] = [Span::Week, Span::Month, Span::Year, Span::AllTime];
 const WEEKDAY_INITIAL_KEYS: [&str; 7] = [
@@ -132,7 +133,7 @@ impl Overview {
     }
 
     /// The chosen kind's value, and the effective goal through the one
-    /// derivation `Goal::from_settings` uses: a kind worth 0 is no goal, in
+    /// derivation `Settings::goal` uses: a kind worth 0 is no goal, in
     /// time, whatever the switch shows.
     pub fn goal(&self) -> Goal {
         let (measure, target) = match self.kind {
@@ -355,7 +356,7 @@ impl Overview {
     }
 
     /// Today against the goal, or that there is none, and the Goal button.
-    fn draw_goal(&self, cx: &mut DrawCx, goal: Goal, today: crate::stats::Totals) {
+    fn draw_goal(&self, cx: &mut DrawCx, goal: Goal, today: verso_core::stats::Totals) {
         let t = cx.theme;
         let l10n = cx.l10n;
         let r = self.l.goal;
@@ -687,7 +688,7 @@ impl Chart {
     /// A bar's value in the chart's measure: minutes under an hour; hours
     /// and minutes for days and weeks, whole hours for months and years —
     /// or short page counts under a page goal.
-    pub(super) fn value(&self, totals: &crate::stats::Totals, l10n: L10n) -> String {
+    pub(super) fn value(&self, totals: &verso_core::stats::Totals, l10n: L10n) -> String {
         match self.measure() {
             Measure::Pages => short_pages(totals.pages, l10n),
             Measure::Time => match mins(totals.secs) {

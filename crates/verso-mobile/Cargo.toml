@@ -1,0 +1,44 @@
+[package]
+name = "verso-mobile"
+description = "Verso's phone apps: the UniFFI bridge, phone settings and library orchestration over verso-core."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+anyhow = { workspace = true }
+fluent-bundle = "0.16.0"
+log = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = "2"
+unicode-script = { workspace = true }
+unicode-segmentation = "1.13.3"
+uniffi = "0.33.0"
+verso-core = { path = "../verso-core" }
+verso-update = { path = "../verso-update", default-features = false }
+
+[dev-dependencies]
+flate2 = { workspace = true }
+libc = { workspace = true }
+minisign = "0.11"
+tar = { workspace = true }
+tempfile = { workspace = true }
+verso-core = { path = "../verso-core", features = ["test-support"] }
+
+[features]
+uniffi-bindgen = ["uniffi/cli"]
+fixture-locale = []
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["uniffi-bindgen"]
+
+[build-dependencies]
+fluent-syntax = "0.12.0"
+unic-langid = "0.9.6"

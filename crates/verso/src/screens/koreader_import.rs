@@ -5,17 +5,17 @@
 //! work without the sheet, which setup's From KOReader page also shows.
 use std::borrow::Cow;
 
-use crate::geom::Rect;
+use crate::app_store::Store;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
-use crate::koreader::bulk::{Event, ImportPhase, Imported, Job, Preview, Scan, UNREADABLE_SHOWN};
-use crate::platform::Waker;
-use crate::store::Store;
-use crate::sync::service::Job as SyncJob;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Sheet};
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
+use verso_core::koreader::bulk::{Event, ImportPhase, Imported, Job, Preview, Scan, UNREADABLE_SHOWN};
+use verso_core::sync::service::Job as SyncJob;
 
 enum FlowError {
     Read,
@@ -47,7 +47,7 @@ pub(crate) struct Flow {
 impl Flow {
     /// Starts the scan. `open` is the book open in the reader: it's left out.
     pub(crate) fn scan(store: Store, waker: Waker, open: Option<String>) -> Self {
-        let job = Job::scan(store.clone(), open, waker.clone());
+        let job = Job::scan(store.core().clone(), open, waker.clone());
         Self { store, waker, stage: Stage::Scanning(0, 0), job: Some(job) }
     }
 
@@ -79,7 +79,7 @@ impl Flow {
         } else {
             Stage::Importing(ImportPhase::Highlights, 0, scan.preview.highlight_books + scan.preview.restyle_books)
         };
-        self.job = Some(Job::import(self.store.clone(), *scan, self.waker.clone()));
+        self.job = Some(Job::import(self.store.core().clone(), *scan, self.waker.clone()));
     }
 
     /// Stops a scan; nothing was written.
@@ -583,8 +583,8 @@ mod tests {
     /// result.
     #[test]
     fn a_bulk_import_marks_the_books_whose_highlights_changed() {
-        use crate::sync::clippings::ClippingsState;
-        use crate::sync::service::tests::setup_with;
+        use verso_core::sync::clippings::ClippingsState;
+        use verso_core::sync::service::tests::setup_with;
         let t = setup_with(None, Box::new(|_, _, _| Ok(None)));
         let store = Store::at(t.data.clone()).with_sync(t.service.clone());
         let imported = |book: &str| {

@@ -3,10 +3,10 @@
 //! quiet-zone plate around dark (`PAPER`) modules so phones scan it on a
 //! black page.
 
-use crate::geom::Rect;
 use crate::platform::RefreshMode;
 use crate::ui::theme::{INK, PAPER};
 use crate::ui::widget::DrawCx;
+use verso_core::geom::Rect;
 
 /// Draws `qr` centred in `rect`. The caller keeps the encoded text and its
 /// `QrCode` so a screen that redraws for another reason doesn't encode it

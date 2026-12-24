@@ -154,7 +154,7 @@ impl TextSheet {
         let icon_gap = t.mm(1.2);
         let chev = Rect::new(r.right() - pad_r - t.icon_small, r.y, t.icon_small, r.h);
         cx.icon(Icon::ChevronRight, chev, t.icon_small, chev_fg);
-        let font_name: Cow<'_, str> = if font_name == crate::document::PUBLISHER_FONT {
+        let font_name: Cow<'_, str> = if font_name == verso_core::document::typography::PUBLISHER_FONT {
             cx.l10n.t("font-publisher")
         } else {
             Cow::Borrowed(font_name)

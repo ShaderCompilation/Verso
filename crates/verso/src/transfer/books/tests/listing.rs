@@ -48,7 +48,7 @@ fn list_search_download_and_delete_parity_with_book_menu() {
     let mut col = Collection::load(&env.store, &ann_id).unwrap();
     col.add(Annotation {
         version: 1,
-        kind: crate::annotations::Kind::Highlight,
+        kind: verso_core::annotations::Kind::Highlight,
         style: Default::default(),
         color: Default::default(),
         id: "ann1".into(),
@@ -160,7 +160,7 @@ fn delete_parity_with_book_menu_preserves_shared_sidecar_and_annotations() {
         let mut col = Collection::load(&env.store, &book.annotation_id).unwrap();
         col.add(Annotation {
             version: 1,
-            kind: crate::annotations::Kind::Highlight,
+            kind: verso_core::annotations::Kind::Highlight,
             style: Default::default(),
             color: Default::default(),
             id: format!("note-{id}"),

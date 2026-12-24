@@ -2,10 +2,10 @@
 //! auto-clear on page turn.
 
 use super::*;
-use crate::geom::Point;
 use crate::gfx::{Canvas, IconRenderer, TextRenderer};
 use crate::screens::reader::reading_mark::{detect_line_centers, dot_center, text_scan_range};
-use crate::store::{MarginSide, ReadingMark};
+use verso_core::geom::Point;
+use verso_core::store::{MarginSide, ReadingMark};
 
 /// Paints a horizontal band of ink across the text column on a 600x800 Gray8 page.
 fn paint_band(pixels: &mut [u8], x0: usize, x1: usize, y0: usize, y1: usize, gray: u8) {
@@ -225,7 +225,7 @@ fn margin_long_press_snaps_to_nearest_line_center_and_moves_to_adjacent_line() {
 fn two_page_reading_mark_snaps_to_its_own_page() {
     let (mut r, _commands) = test_reader("reading-mark-two-pages");
     let theme = Theme::for_dpi(300);
-    r.screen = crate::geom::Rect::new(0, 0, 1200, 800);
+    r.screen = verso_core::geom::Rect::new(0, 0, 1200, 800);
     r.dpi = 300;
     r.settings.page_layout.two_pages = true;
     r.columns = 2;

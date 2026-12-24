@@ -5,18 +5,18 @@
 //! font's name and file (Inter saves `None`) and returns `Action::UiFont`;
 //! the app then rebuilds every screen in the new font and lands back here.
 
-use crate::document::FontFace;
-use crate::geom::Rect;
+use crate::app_store::{Settings, Store, UiFont};
 use crate::i18n::L10n;
 use crate::platform::KeyAction;
 use crate::screens::downloads::DownloadsScreen;
 use crate::screens::text_sheet::{FirstFont, FontEvent, FontList, INTER, MoreFonts};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
-use crate::store::{Settings, Store, UiFont};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{KeyboardLayout, TopBar, fix_keyboard_layouts};
+use verso_core::document::FontFace;
+use verso_core::geom::Rect;
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::picker::{top_bar, top_bar_gesture};
@@ -320,9 +320,9 @@ mod tests {
     fn picking_saves_the_name_and_file_and_inter_saves_none() {
         let dir = tempfile::tempdir().unwrap();
         let fonts = vec![
-            FontFace { name: "Bookerly".into(), file: Some("/fonts/Bookerly.ttf".into()) },
-            FontFace { name: "Inter".into(), file: Some("/fonts/Inter.ttf".into()) },
-            FontFace { name: "Literata".into(), file: Some("/fonts/Literata.ttf".into()) },
+            FontFace { name: "Bookerly".into(), file: Some("/fonts/Bookerly.ttf".into()), index: 0 },
+            FontFace { name: "Inter".into(), file: Some("/fonts/Inter.ttf".into()), index: 0 },
+            FontFace { name: "Literata".into(), file: Some("/fonts/Literata.ttf".into()), index: 0 },
         ];
         let store = Store::at(dir.path().join("data")).with_fonts(Arc::new(Mutex::new(Some(fonts))));
         let t = Theme::for_dpi(300);

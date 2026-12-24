@@ -273,7 +273,8 @@ impl Reader {
                 if let Some(event) = lookup.on_gesture(&g, cx) {
                     cx.redraw();
                     if let LookupEvent::Set(set) = event {
-                        if let Err(error) = self.save_choice(crate::store::position::Choice::DictionarySet(set)) {
+                        let choice = verso_core::store::position::Choice::DictionarySet(Some(set));
+                        if let Err(error) = self.save_choice(choice) {
                             log::error!("saving dictionary set: {error:#}");
                             cx.toast(cx.l10n.t("reader-save-dict-set-error"), None);
                         }
@@ -281,7 +282,9 @@ impl Reader {
                     }
                     if let LookupEvent::Edition(edition) = event {
                         let code = edition.code().to_owned();
-                        if let Err(error) = self.save_choice(crate::store::position::Choice::WikipediaLanguage(code)) {
+                        if let Err(error) =
+                            self.save_choice(verso_core::store::position::Choice::WikipediaLanguage(code))
+                        {
                             log::error!("saving the Wikipedia language: {error:#}");
                             cx.toast(cx.l10n.t("reader-save-wiki-lang-error"), None);
                         }
@@ -319,7 +322,7 @@ impl Reader {
                         return Action::None;
                     }
                     if let LookupEvent::PickStyle = event {
-                        let color = self.store.color_mode() == crate::gfx::ColorMode::Color32;
+                        let color = self.store.color_mode() == verso_core::gfx::ColorMode::Color32;
                         lookup.pick_style(cx.theme, self.store.settings().highlight, color);
                         return Action::None;
                     }
@@ -375,7 +378,7 @@ impl Reader {
                 match event {
                     Some(SelectionAction::Highlight) => self.save_highlight(None, cx),
                     Some(SelectionAction::PickStyle) => {
-                        let color = self.store.color_mode() == crate::gfx::ColorMode::Color32;
+                        let color = self.store.color_mode() == verso_core::gfx::ColorMode::Color32;
                         actions.pick_style(cx.theme, self.store.settings().highlight, color);
                     }
                     Some(SelectionAction::HighlightAs(mark)) => self.save_highlight(Some(mark), cx),
@@ -644,11 +647,7 @@ impl Reader {
                     Some(EndEvent::Close) => self.overlay = Overlay::None,
                     Some(EndEvent::Undo) => {
                         self.overlay = Overlay::None;
-                        self.page_status = None;
-                        self.finished = false;
-                        self.rereading = false;
-                        self.did_not_finish = false;
-                        self.persistence.status(Status::Unfinished(crate::update::unix_now()));
+                        self.persistence.status(self.status.undo(crate::update::unix_now()));
                     }
                     Some(EndEvent::Home) => return self.leave_book(Leave::Home, cx),
                     Some(EndEvent::Next) => {
@@ -759,7 +758,7 @@ impl Reader {
     /// The footer's hit area: the whole band below the text, full width,
     /// when it holds the bottom bar or the progress line (the bar alone is
     /// too thin to hold). A progress line at the top is not the footer.
-    pub(super) fn on_footer(&self, p: crate::geom::Point, t: &Theme) -> bool {
+    pub(super) fn on_footer(&self, p: verso_core::geom::Point, t: &Theme) -> bool {
         if self.shown.is_none() {
             return false;
         }

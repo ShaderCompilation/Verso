@@ -2,11 +2,11 @@
 
 use std::borrow::Cow;
 
-use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK3, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
+use verso_core::geom::Rect;
 
 pub struct Toggle {
     pub on: bool,
@@ -108,7 +108,7 @@ impl ToggleCell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geom::Point;
+    use verso_core::geom::Point;
 
     #[test]
     fn tap_flips() {

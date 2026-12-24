@@ -74,10 +74,10 @@ fn enforces_destinations_inside_library_folders_and_supports_new_folder() {
 fn uploads_go_to_the_library_folder_with_the_most_books_by_default() {
     let env = Env::new();
     let roots = [env.outside_dir.join("missing"), env.outside_dir.clone(), env.library_dir.clone()];
-    let default = || destination_folders(&env.worker.current(), &roots[1..]).0;
+    let default = || destination_folders(&env.worker.current(), &roots[1..], None).0;
     assert_eq!(default(), Some(env.outside_dir.clone()), "the first one in an empty library");
     assert_eq!(
-        destination_folders(&env.worker.current(), &[roots[0].clone(), roots[2].clone()]).0,
+        destination_folders(&env.worker.current(), &[roots[0].clone(), roots[2].clone()], None).0,
         Some(env.library_dir.clone())
     );
     // Books in subfolders count.

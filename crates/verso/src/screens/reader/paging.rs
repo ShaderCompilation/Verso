@@ -1,21 +1,10 @@
 //! Moving through the book. Turns: `step`, `go`, `go_to`, `go_to_part`,
-//! `commit_turn`. The end: `at_end`, `turned_forward_onto`, `mark_finished`,
-//! `open_end`, `send_page_status`, `leave_book`. Jumps and the way back: `jump_position`,
-//! `here`, `jump_away`, `back_visible`, `back_label`, `go_back`. Links and
-//! pictures on the page: `follow_link`, `link_arrived`, `hold_image`,
-//! `image_arrived`.
+//! `commit_turn`. The end: `at_end`, `open_end`, `send_page_status` (the
+//! rules are `verso_core::reader::status`), `leave_book`. Jumps and the
+//! way back: `jump_position`, `here`, `jump_away`, `back_visible`,
+//! `back_label`, `go_back`. Links and pictures on the page: `follow_link`,
+//! `link_arrived`, `hold_image`, `image_arrived`.
 use super::*;
-
-/// A status change that waits for its page or sheet to reach the screen,
-/// like the page's position: a sleep or close before then must not save
-/// "finished" over a place the reader never saw.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum PageStatus {
-    /// The shown page came by a forward turn (`turned_forward_onto`).
-    TurnedForward,
-    /// The end sheet opened (`mark_finished`).
-    End,
-}
 
 impl Reader {
     /// A page turn: one part or page back, or forward, or past the last
@@ -49,52 +38,18 @@ impl Reader {
                 .as_ref()
                 .is_some_and(|p| p.generation == self.cache.generation && self.is_target(p) && p.part + 1 >= p.parts)
     }
-    /// A forward page turn showed `page`. Onto the last part of the last
-    /// main page, or a hidden page after it, it marks the book finished; the
-    /// session's first one elsewhere in a finished book starts a re-read, and
-    /// in a did-not-finish book resumes it. Jumps never come here.
-    pub(super) fn turned_forward_onto(&mut self, page: &Page) {
-        let first = !std::mem::replace(&mut self.turned_forward, true);
-        let last = self.bars.hidden.last_main_page(self.pages);
-        if page.number > last || page.number == last && page.part + 1 >= page.parts {
-            self.mark_finished();
-        } else if first && self.finished && !self.rereading {
-            self.rereading = true;
-            self.persistence.status(Status::Rereading);
-        } else if first && self.did_not_finish {
-            self.did_not_finish = false;
-            self.persistence.status(Status::Resumed(crate::update::unix_now()));
-        }
-    }
-    /// Marks the book finished through the position writer, unless it
-    /// already is (and isn't being re-read).
-    fn mark_finished(&mut self) {
-        // The user guide is never finished (`crate::guide`).
-        if self.finished && !self.rereading || crate::guide::is(&self.id) {
-            return;
-        }
-        self.finished = true;
-        self.rereading = false;
-        self.did_not_finish = false;
-        self.persistence.status(Status::Finished(crate::update::unix_now()));
-    }
-    /// Sends the status the presented page or sheet set; called from
-    /// `after_present` after its position.
+    /// Sends the status the presented page or sheet set, through the
+    /// position writer; called from `after_present` after its position.
     pub(super) fn send_page_status(&mut self) {
-        match self.page_status.take() {
-            Some(PageStatus::TurnedForward) => {
-                if let Some(page) = self.shown.clone() {
-                    self.turned_forward_onto(&page);
-                }
-            }
-            Some(PageStatus::End) => self.mark_finished(),
-            None => {}
+        let last = self.bars.hidden.last_main_page(self.pages);
+        if let Some(status) = self.status.presented(self.shown.as_deref(), last, &self.id, crate::update::unix_now()) {
+            self.persistence.status(status);
         }
     }
     fn open_end(&mut self, cx: &mut EventCx) {
         self.clear_reading_mark();
-        self.page_status = Some(PageStatus::End);
-        let next_title = self.next_book.as_ref().map(book_title);
+        self.status.end_opened();
+        let next_title = self.next_book.as_ref().map(|book| book.title());
         let title = if self.metadata.title.is_empty() {
             self.book_path.as_deref().map(file_title).unwrap_or_default()
         } else {
@@ -231,7 +186,7 @@ impl Reader {
     /// Asks the book thread where the link under `p` leads: the nearest link
     /// text within `slop` pixels on the displayed page. False when there is
     /// none, so the tap turns the page as usual.
-    pub(super) fn follow_link(&mut self, p: crate::geom::Point, slop: i32) -> bool {
+    pub(super) fn follow_link(&mut self, p: verso_core::geom::Point, slop: i32) -> bool {
         if self.layout.busy() {
             return false;
         }
@@ -244,14 +199,17 @@ impl Reader {
             dx * dx + dy * dy
         };
         let slop = i64::from(slop);
-        let Some(&(link, rect)) =
-            page.links.iter().filter(|(_, r)| distance(r) <= slop * slop).min_by_key(|(_, r)| distance(r))
+        let Some(&link) = page
+            .links
+            .iter()
+            .filter(|link| !link.external && distance(&link.rect) <= slop * slop)
+            .min_by_key(|link| distance(&link.rect))
         else {
             return false;
         };
         self.next_link += 1;
-        let request = LinkRequest { generation: page.generation, page: page.number, link, id: self.next_link };
-        self.link_pending = Some((request, rect));
+        let request = LinkRequest { generation: page.generation, page: page.number, link: link.id, id: self.next_link };
+        self.link_pending = Some((request, link.rect));
         self.worker.send(Command::Link(request));
         true
     }
@@ -271,7 +229,9 @@ impl Reader {
             return;
         }
         match result {
-            Ok(Some(Link { target, note: Some(note) })) => {
+            // The Kindle has no browser: a web link goes nowhere, as before.
+            Ok(Some(Link { external: Some(_), .. })) => {}
+            Ok(Some(Link { target, note: Some(note), .. })) => {
                 let font = self.note_font();
                 self.overlay = Overlay::Footnote(Box::new(Footnote::new(
                     &note,
@@ -301,7 +261,7 @@ impl Reader {
     /// page. Only pictures at least 8 mm across or down count: smaller ones
     /// are inline icons and letters, which a hold selects like text. False
     /// when there is none.
-    pub(super) fn hold_image(&mut self, p: crate::geom::Point, t: &Theme) -> bool {
+    pub(super) fn hold_image(&mut self, p: verso_core::geom::Point, t: &Theme) -> bool {
         if self.layout.busy() {
             return false;
         }
@@ -328,7 +288,7 @@ impl Reader {
     /// UI thread, where the part geometry that maps the point back is).
     /// False when there is nothing to do: not a comic, a layout under
     /// way, or the press is off the drawn page.
-    pub(super) fn panel_long_press(&mut self, p: crate::geom::Point) -> bool {
+    pub(super) fn panel_long_press(&mut self, p: verso_core::geom::Point) -> bool {
         if self.layout.busy() || self.kind() != BookKind::Comic {
             return false;
         }
@@ -411,7 +371,7 @@ impl Reader {
     pub(super) fn image_arrived(
         &mut self,
         request: ImageRequest,
-        result: Result<crate::document::ViewerImage, String>,
+        result: Result<verso_core::document::ViewerImage, String>,
         cx: &mut EventCx,
     ) {
         if self.image_pending.take_if(|pending| *pending == request).is_none() {
@@ -457,7 +417,7 @@ impl Reader {
         let mut label = l10n.fmt("reader-back-page", &[("page", page.into())]);
         if let Some(title) = reader::chapter_title(&self.toc, origin.page) {
             label.push_str(" · ");
-            label.push_str(&crate::gfx::isolate_bidi(&title));
+            label.push_str(&verso_core::gfx::isolate_bidi(&title));
         }
         label
     }

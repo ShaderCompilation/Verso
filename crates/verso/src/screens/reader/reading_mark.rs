@@ -3,10 +3,10 @@
 //! line from the rendered page pixels, optionally dragged while holding,
 //! toggled off by long-pressing the same line, and auto-cleared on page turn.
 use super::*;
-use crate::geom::Point;
-use crate::gfx::ColorMode;
-use crate::page_layout::{PageGeometry, PageLayout};
-use crate::store::{MarginSide, ReadingMark};
+use verso_core::geom::Point;
+use verso_core::gfx::ColorMode;
+use verso_core::page_layout::{PageGeometry, PageLayout};
+use verso_core::store::{MarginSide, ReadingMark};
 
 /// Dot radius in millimetres (~2.2 mm diameter at 300 DPI).
 const DOT_RADIUS_MM: f32 = 1.1;

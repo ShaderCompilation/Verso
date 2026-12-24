@@ -10,16 +10,10 @@ pub(super) use layout::set_display_name;
 use layout::{wants_russian_forms, word_forms_details};
 
 use crate::{
-    dictionary::{
-        Dictionary, Source, WordFormsSource, WordFormsStatus,
-        languages::all_languages,
-        sets::{DEFAULT, Edit, Preferences, Set},
-        worker::{FLUSH_WAIT, Flushed, Worker},
-    },
-    geom::Rect,
+    app_store::Store,
     gfx::{HAlign, Weight},
     i18n::L10n,
-    platform::{TextInput, Waker},
+    platform::TextInput,
     screens::{
         Action, EventCx, Screen,
         books::{ConfirmDelete, Details},
@@ -30,7 +24,6 @@ use crate::{
         get_dictionaries::{GetDictionaries, credits},
         update::UpdateScreen,
     },
-    store::Store,
     ui::{
         gesture::Gesture,
         theme::{INK2, Theme},
@@ -38,6 +31,12 @@ use crate::{
         widgets::{Button, ButtonKind, Keyboard, KeyboardLayout, List, ListEvent, Pager, Row, Step, TextField, TopBar},
     },
 };
+use verso_core::dictionary::{
+    Dictionary, Source, WordFormsSource, WordFormsStatus,
+    sets::{DEFAULT, Edit, Preferences, Set},
+    worker::{FLUSH_WAIT, Flushed, Worker},
+};
+use verso_core::{device::Waker, dictionary::languages::all_languages, geom::Rect};
 use verso_update::check::Module;
 
 /// The module with Russian word forms.
@@ -122,7 +121,7 @@ pub struct Dictionaries {
     dictionaries: Vec<Item>,
     unprepared: Vec<String>,
     sources: Vec<Source>,
-    warnings: Vec<crate::dictionary::worker::Warning>,
+    warnings: Vec<verso_core::dictionary::worker::Warning>,
     /// Word-form languages, shown in `View::WordForms`.
     word_forms: Vec<WordFormsStatus>,
     /// The Russian word-forms pack, when it isn't installed, a set covers

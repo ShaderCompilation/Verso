@@ -6,8 +6,8 @@ use crate::screens::books::navigation::relayout_stack_from;
 
 #[test]
 fn prelayout_respects_power_and_mode_changes() -> anyhow::Result<()> {
-    use crate::platform::Battery;
-    use crate::store::PrelayoutMode::{Automatic, ChargingOnly, Off};
+    use crate::app_store::PrelayoutMode::{Automatic, ChargingOnly, Off};
+    use verso_core::device::Battery;
 
     let dir = tempfile::tempdir()?;
     let store = Store::at(dir.path().join("data"));
@@ -98,7 +98,7 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     store.save_book(
         &id,
         &BookState {
-            position: crate::document::Position("chapter-3".into()),
+            position: verso_core::document::Position("chapter-3".into()),
             progress: 2500,
             raw_progress: Some(2000),
             ..Default::default()
@@ -136,7 +136,7 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
         }
         _ => None,
     });
-    assert_eq!(open, Some((2, 1696, crate::document::Position("chapter-3".into()), 2000)));
+    assert_eq!(open, Some((2, 1696, verso_core::document::Position("chapter-3".into()), 2000)));
     with_cx(&t, landscape, |cx| books.returned(cx));
     assert!(books.is_in_library());
     assert_eq!(books.navigation.folder.as_ref(), Some(&nested));
@@ -202,7 +202,7 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     assert_eq!(after.settings.last(), Some(&SettingsScreen::Page(PageId::InterfaceFont)));
     assert!(!commands.try_iter().any(|c| matches!(c, Command::Open { .. } | Command::Layout { .. })));
     let reader = stack[0].take_reader().expect("the kept reader").reader;
-    assert_eq!(reader.kept_text(), (crate::i18n::locale("ru"), Some("Все".to_owned())));
+    assert_eq!(reader.kept_text().as_deref(), Some("Все"));
     drop(stack);
     std::fs::remove_dir_all(root)?;
     Ok(())
@@ -265,7 +265,7 @@ fn home_reader_uses_authoritative_position_and_returns_to_home() -> anyhow::Resu
     store.save_library(&index)?;
     let book = index.books[0].clone();
     let state = BookState {
-        position: crate::document::Position("authoritative-anchor".into()),
+        position: verso_core::document::Position("authoritative-anchor".into()),
         last_opened: 7,
         progress: 1000,
         ..Default::default()
@@ -317,7 +317,7 @@ fn failed_open_from_home_returns_home_and_leaves_history_unchanged() -> anyhow::
         store.save_book(
             &b.id,
             &BookState {
-                position: crate::document::Position("exact".into()),
+                position: verso_core::document::Position("exact".into()),
                 last_opened: i as u64 + 1,
                 ..Default::default()
             },
@@ -339,7 +339,15 @@ fn failed_open_from_home_returns_home_and_leaves_history_unchanged() -> anyhow::
         // Open the oldest recent book, then fail before any page is shown.
         books.open("0".into(), cx);
         let reader = books.reader.as_mut().unwrap();
-        reader.receive(Reply::Error { generation: books.generation, message: "fixture open failure".into() }, cx);
+        reader.receive(
+            Reply::Error {
+                generation: books.generation,
+                message: "fixture open failure".into(),
+                refused: None,
+                jump: None,
+            },
+            cx,
+        );
         assert!(reader.open_error().is_some());
         books.returned(cx);
         assert!(books.is_home() && books.reader.is_none());
@@ -576,13 +584,14 @@ fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() ->
     index.books[0].metadata = library::epub::read(&path)?;
     books.index = Arc::new(index);
     let id = books.index.books[0].id.clone();
-    covers::prepare_sleep(
+    sleep::prepare_cover(
         &books.index.books[0].clone(),
-        &store,
+        &store.sleep_cache_dir(),
+        store.color_mode(),
         600,
         800,
         false,
-        crate::store::SleepBackground::Black,
+        crate::app_store::SleepBackground::Black,
     )?;
     let mut index = (*books.index).clone();
     index.books[0].path = root.join("source-book-removed.epub");
@@ -600,26 +609,27 @@ fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() ->
     let mut index = (*books.index).clone();
     index.books[0].path = path.clone();
     books.index = Arc::new(index);
-    covers::prepare_sleep(
+    sleep::prepare_cover(
         &books.index.books[0].clone(),
-        &store,
+        &store.sleep_cache_dir(),
+        store.color_mode(),
         600,
         800,
         false,
-        crate::store::SleepBackground::White,
+        crate::app_store::SleepBackground::White,
     )?;
     let mut index = (*books.index).clone();
     index.books[0].path = root.join("source-book-removed.epub");
     books.index = Arc::new(index);
-    let white_path = covers::sleep_path(
-        &store,
+    let white_path = sleep::cover_path(
+        &store.sleep_cache_dir(),
         &covers::key(&books.index.books[0], store.color_mode(), false),
         600,
         800,
         false,
-        crate::store::SleepBackground::White,
+        crate::app_store::SleepBackground::White,
     );
-    store.update_settings(|s| s.sleep_cover_background = crate::store::SleepBackground::White)?;
+    store.update_settings(|s| s.sleep_cover_background = crate::app_store::SleepBackground::White)?;
     assert!(cover(&mut books), "the white cover shows");
     let Some(SleepArt::Cover(covers::CoverImage::Gray(white))) = books.sleep_art(600, 800) else {
         panic!("the white sleep cover should be gray")
@@ -627,7 +637,7 @@ fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() ->
     assert_eq!(white.get_pixel(0, 0)[0], 255, "the named cover's bars are white");
     std::fs::remove_file(&white_path)?;
     assert!(cover(&mut books), "the black cover covers until the white one is prepared");
-    assert!(covers::load_sleep(&white_path, 600, 800, store.color_mode()).is_err());
+    assert!(sleep::load_cover(&white_path, 600, 800, store.color_mode()).is_err());
     // Without a cover that decodes, the title and authors.
     let mut index = (*books.index).clone();
     let b = &mut index.books[0];
@@ -649,8 +659,8 @@ fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() ->
 
 #[test]
 fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Result<()> {
-    use crate::library::sleep::{Pictures, Ready};
-    use crate::store::{SleepOrder, SleepShow};
+    use crate::app_store::{SleepOrder, SleepShow};
+    use verso_core::library::app_work::{Pictures, Ready};
     let (store, root) = collection_fixture("sleep-pictures")?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
@@ -661,7 +671,15 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
     index.books[0].metadata = library::epub::read(&path)?;
     books.index = Arc::new(index);
     let book = books.index.books[0].clone();
-    covers::prepare_sleep(&book, &store, 600, 800, false, crate::store::SleepBackground::Black)?;
+    sleep::prepare_cover(
+        &book,
+        &store.sleep_cache_dir(),
+        store.color_mode(),
+        600,
+        800,
+        false,
+        crate::app_store::SleepBackground::Black,
+    )?;
     books.set_book_state(book.id.clone(), BookState { last_opened: 10, ..Default::default() });
     books.home_view.continue_id = None;
     // Prepared pictures: uniform grays, one that doesn't decode.
@@ -690,7 +708,7 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
     };
     let show = |books: &mut Books, show, list: &[Ready]| {
         store.update_settings(|s| (s.sleep_show, s.sleep_order) = (show, SleepOrder::InOrder)).unwrap();
-        books.library.set_sleep_pictures(Pictures { ready: list.to_vec(), skipped: 0, subfolders: 0 });
+        books.library.set_app_results(Pictures { ready: list.to_vec(), skipped: 0, subfolders: 0 });
         let _ = std::fs::remove_file(cache.join(sleep::LAST));
     };
     let show_selected = |books: &mut Books, show, list: &[Ready]| {
@@ -699,7 +717,7 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
                 (s.sleep_show, s.sleep_order, s.sleep_picture) = (show, SleepOrder::Selected, Some("b.png".into()));
             })
             .unwrap();
-        books.library.set_sleep_pictures(Pictures { ready: list.to_vec(), skipped: 0, subfolders: 0 });
+        books.library.set_app_results(Pictures { ready: list.to_vec(), skipped: 0, subfolders: 0 });
         let _ = std::fs::remove_file(cache.join(sleep::LAST));
     };
     // (Show, reading, without reader, with reader).
@@ -768,7 +786,7 @@ fn back_from_the_koreader_import_every_state_and_home_are_reloaded() -> anyhow::
     let index = store.library();
     store.save_book(
         "3",
-        &BookState { position: crate::document::Position("/v".into()), last_opened: 50, ..Default::default() },
+        &BookState { position: verso_core::document::Position("/v".into()), last_opened: 50, ..Default::default() },
     )?;
     store.rebuild_home_summary(&index)?;
     let t = Theme::for_dpi(300);
@@ -780,7 +798,7 @@ fn back_from_the_koreader_import_every_state_and_home_are_reloaded() -> anyhow::
     assert_eq!(books.home.resume().unwrap().book.id, "3");
     // The import in Settings: book 7 read last in KOReader, 3 finished there.
     let imported = BookState {
-        position: crate::document::Position("/k".into()),
+        position: verso_core::document::Position("/k".into()),
         progress: 4000,
         last_opened: 90,
         ..Default::default()
@@ -875,7 +893,7 @@ fn manual_refresh_triggers_rescan_and_toasts_on_completion() -> anyhow::Result<(
     let asked = books.manual_rescan.expect("a rescan was asked");
     assert!(books.scanning);
     std::thread::sleep(std::time::Duration::from_millis(50));
-    books.library.post_status(crate::library::worker::Status {
+    books.library.post_status(verso_core::library::worker::Status {
         scanning: false,
         working: false,
         errors: Vec::new(),
@@ -943,7 +961,7 @@ fn a_missing_library_folder_offers_choose_folders_until_it_returns() -> anyhow::
     for errors in [Vec::new(), books.errors.clone()] {
         let scanning = errors.is_empty();
         let missing = books.missing_roots.clone();
-        books.library.post_status(crate::library::worker::Status {
+        books.library.post_status(verso_core::library::worker::Status {
             scanning,
             working: scanning,
             errors,
@@ -1007,8 +1025,7 @@ fn a_store_books_change_asks_the_worker() -> anyhow::Result<()> {
     std::fs::create_dir_all(&library)?;
     let kepub = root.join(".kobo/kepub");
     std::fs::create_dir_all(&kepub)?;
-    let _kobo = crate::platform::storage::override_store_books(&kepub);
-    let store = Store::at(root.join("data"));
+    let store = Store::at(root.join("data")).with_store_books(&kepub);
     store.save_library_folders(vec![library])?;
     let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
     let mut books = Books::with_store(&t, screen, Rc::new(Worker::stub()), store.clone());
@@ -1099,14 +1116,14 @@ fn finding_notices_animate_dots_after_five_seconds_and_stop_when_done() -> anyho
 
 #[test]
 fn reopening_untagged_rtl_book_uses_saved_language_for_full_shaping() -> anyhow::Result<()> {
-    use crate::document::TextShaping;
-    use crate::library::language::{DETECTOR_VERSION, DetectedLanguage};
+    use verso_core::document::typography::TextShaping;
+    use verso_core::library::language::{DETECTOR_VERSION, DetectedLanguage};
     let (store, root) = collection_fixture("reopen-untagged-rtl")?;
     let mut b = book(1);
     b.metadata.language.clear();
     b.metadata.title = "Untitled".into();
     let (recording, commands) = Worker::recording_stub();
-    let writer = crate::store::position::Writer::new(store.clone(), b.id.clone(), recording.waker());
+    let writer = verso_core::store::position::Writer::new(store.core().clone(), b.id.clone(), recording.waker());
     writer.save_language(DetectedLanguage { code: "ar".into(), reliable: true, version: DETECTOR_VERSION });
     writer.flush()?;
     let t = Theme::for_dpi(300);
@@ -1213,7 +1230,7 @@ fn the_guide_reopens_by_path_and_stays_off_home_and_the_sleep_cover() -> anyhow:
     let mut books = Books::with_library(&t, screen, worker.clone(), store.clone(), Some(LibraryWorker::stub()));
     books.open_guide(&t).unwrap();
     assert_eq!(books.open_book_id(), Some(crate::guide::ID));
-    assert_eq!(books.library.sleep_cover_book(), None, "the guide never becomes the sleep cover");
+    assert_eq!(books.library.app_job_book(), None, "the guide never becomes the sleep cover");
     assert!(still_staged(), "the guide isn't staged for Home");
     // A passcode wake saves the screens in the marker; the next start and a
     // relayout both reopen the guide, which isn't in the library, by its path.
@@ -1228,7 +1245,7 @@ fn the_guide_reopens_by_path_and_stays_off_home_and_the_sleep_cover() -> anyhow:
     let mut books = Books::with_library(&t, screen, worker, store.clone(), Some(LibraryWorker::stub()));
     books.reopen_after_relayout(&state, &t, None);
     assert_eq!(books.open_book_id(), Some(crate::guide::ID));
-    assert_eq!(books.library.sleep_cover_book(), None);
+    assert_eq!(books.library.app_job_book(), None);
     // Closing it leaves the opened order alone.
     with_cx(&t, screen, |cx| books.returned(cx));
     assert!(books.reader.is_none() && !books.opened_touched);

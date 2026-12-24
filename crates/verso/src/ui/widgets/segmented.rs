@@ -1,10 +1,10 @@
 //! A row of choices in a pill outline; the selected one is an inset dark pill.
 
-use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
+use verso_core::geom::Rect;
 
 /// Space each side of a segment's label.
 const LABEL_PAD_MM: f32 = 1.0;
@@ -99,7 +99,7 @@ impl Segmented {
         })
     }
 
-    fn segment_at(&self, p: crate::geom::Point) -> Option<usize> {
+    fn segment_at(&self, p: verso_core::geom::Point) -> Option<usize> {
         self.segments().position(|r| r.contains(p)).filter(|i| !self.disabled.contains(i))
     }
 
@@ -258,7 +258,7 @@ impl Segmented {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geom::Point;
+    use verso_core::geom::Point;
 
     fn control() -> Segmented {
         let mut s = Segmented::texts(&["Recent", "Title", "Author"], 0);
@@ -352,7 +352,7 @@ mod tests {
     fn proportional_segments_fit_auto_rotate_on_oasis1() {
         let t = Theme::for_dpi(300);
         let mut text = crate::gfx::TextRenderer::new();
-        let labels = crate::store::AutoRotate::ALL
+        let labels = crate::app_store::AutoRotate::ALL
             .map(|m| crate::screens::format::auto_rotate_label(m, crate::i18n::L10n::default()));
         for (x, w) in [(59, 606), (300, 647)] {
             let mut s = Segmented::texts(&labels.each_ref().map(|l| l.as_ref()), 0).proportional();

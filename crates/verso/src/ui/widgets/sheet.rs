@@ -5,12 +5,12 @@
 //! keeps only the shell (border, corners, tap-outside closing) for screens
 //! that draw their own header, like Lookup.
 
-use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::button::IconButton;
+use verso_core::geom::{Point, Rect};
 
 pub struct Sheet {
     pub title: String,

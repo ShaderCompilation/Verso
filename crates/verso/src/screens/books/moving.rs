@@ -125,7 +125,7 @@ impl Books {
         self.home_active = false;
         self.prepare_browsing();
         // A paste goes into a folder: from Search over a view of groups, Folders.
-        self.navigation.browse = crate::library::groups::Browse::Folders;
+        self.navigation.browse = verso_core::library::groups::Browse::Folders;
         self.navigation.folder = self.collections.restore_for(self.navigation.folder.as_deref(), &self.roots);
         self.pager.page = self.navigation.page();
         self.refresh(cx.theme);
@@ -277,7 +277,7 @@ pub(super) fn fit_samples(
 mod tests {
     use super::super::tests::{tap, with_cx};
     use super::*;
-    use crate::library::selection_tests::book;
+    use verso_core::library::selection_tests::book;
 
     fn fixture(label: &str) -> anyhow::Result<(Books, Store, PathBuf, Theme, Rect)> {
         let root = std::env::temp_dir().join(format!(
@@ -303,7 +303,7 @@ mod tests {
             // The real stamp keeps the library worker's startup scan from
             // reading the copies as changed books and giving them new IDs,
             // which would orphan book 0's saved position.
-            b.stamp = crate::library::worker::stamp(&std::fs::metadata(&b.path)?)?;
+            b.stamp = verso_core::library::worker::stamp(&std::fs::metadata(&b.path)?)?;
             entries.push(b);
         }
         std::fs::create_dir(library.join("Source/A.sdr"))?;
@@ -316,7 +316,7 @@ mod tests {
         store.save_book(
             "0",
             &BookState {
-                position: crate::document::Position("exact-anchor".into()),
+                position: verso_core::document::Position("exact-anchor".into()),
                 progress: 3700,
                 last_opened: 1,
                 ..Default::default()

@@ -21,27 +21,43 @@ use std::time::Instant;
 
 use verso_update::Pack;
 
-use crate::dictionary::downloads::{Downloads, InstallError, Status, Step};
-use crate::dictionary::languages::{language_name, native_name, normalize_language};
-use crate::geom::Rect;
+use crate::app_store::Store;
 use crate::gfx::{HAlign, Weight};
 use crate::i18n::L10n;
-use crate::library::search::fold;
-use crate::platform::{TextInput, Waker};
+use crate::platform::TextInput;
 use crate::screens::format::{file_size, install_error_plain};
 use crate::screens::format::{language_label, language_name as localized_name};
 use crate::screens::update::{release_date, sheet};
 use crate::screens::{Action, EventCx, SEARCH_DEBOUNCE, Screen};
-use crate::store::Store;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{
     Button, ButtonKind, Keyboard, List, ListEvent, Pager, PagerEvent, Row, Sheet, TextField, TopBar,
 };
+use verso_core::device::Waker;
+use verso_core::dictionary::downloads::{Downloads, InstallError, Status, Step};
+use verso_core::dictionary::languages::{language_name, native_name, normalize_language};
+use verso_core::geom::Rect;
+use verso_core::library::search::fold;
 
 /// Downloads of this many bytes or more warn first.
 pub const LARGE: u64 = 100_000_000;
+
+/// The catalog source the app configures: the public one, or development
+/// overrides (`VERSO_DICTIONARY_URL`, `VERSO_DICTIONARY_KEY` on the desktop).
+fn catalog_source() -> verso_core::dictionary::downloads::Source {
+    let mut source = verso_core::dictionary::downloads::Source::public();
+    if let Some(url) = std::env::var("VERSO_DICTIONARY_URL").ok().filter(|url| !url.trim().is_empty()) {
+        source.url = url;
+    }
+    let test_key = cfg!(feature = "desktop")
+        .then(|| std::env::var_os("VERSO_DICTIONARY_KEY"))
+        .flatten()
+        .and_then(|path| std::fs::read_to_string(path).ok());
+    source.keys.extend(test_key);
+    source
+}
 const BOOKS_HEADING: &str = "get-dicts-heading-books";
 const OTHERS_HEADING: &str = "get-dicts-heading-others";
 
@@ -200,7 +216,8 @@ fn book_languages(store: &Store) -> Vec<String> {
     let saved = store.saved_book_ids();
     for book in store.library().books.iter().filter(|b| b.available) {
         let detected = saved.book(store, &book.id).language;
-        let code = normalize_language(&crate::library::language::resolve(&book.metadata.language, detected.as_ref()));
+        let code =
+            normalize_language(&verso_core::library::language::resolve(&book.metadata.language, detected.as_ref()));
         if !code.is_empty() {
             *counts.entry(code).or_default() += 1;
         }
@@ -255,7 +272,7 @@ pub struct GetDictionaries {
 impl GetDictionaries {
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
         let l10n = store.l10n();
-        let downloads = store.dictionary_downloads();
+        let downloads = store.dictionary_downloads(crate::update::app_version(), catalog_source());
         downloads.fetch_catalog(&waker);
         let mut top = TopBar::new(l10n.t("lookup-get-dictionaries"), true);
         top.place(screen, t);

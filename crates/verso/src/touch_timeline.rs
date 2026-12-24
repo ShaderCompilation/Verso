@@ -13,8 +13,8 @@
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
-use crate::geom::Point;
 use crate::ui::gesture::Gesture;
+use verso_core::geom::Point;
 
 /// Gestures kept per wake; later ones are only counted.
 const KEEP: usize = 40;

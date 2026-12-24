@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/verso", "crates/verso-mdns", "crates/verso-titlebar", "crates/verso-update", "crates/verso-dict", "crates/verso-wordforms", "crates/fbink-sys", "crates/crengine-sys", "crates/mupdf-sys", "crates/hunspell-sys"]
+members = ["crates/verso", "crates/verso-core", "crates/verso-mobile", "crates/verso-mdns", "crates/verso-titlebar", "crates/verso-update", "crates/verso-dict", "crates/verso-wordforms", "crates/fbink-sys", "crates/crengine-sys", "crates/mupdf-sys", "crates/hunspell-sys"]
 
 [workspace.package]
 version = "0.6.8"
@@ -13,6 +13,7 @@ anyhow = "1.0.104"
 flate2 = "1.1"
 log = "0.4.35"
 sha2 = "0.10"
+md-5 = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tar = { version = "0.4.46", default-features = false }
@@ -20,9 +21,16 @@ zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2
 quick-xml = "0.41"
 tempfile = "3"
 unicode-normalization = "0.1"
+unicode-script = { version = "0.5.9", default-features = false }
+# Book language detection from its text.
+whatlang = "0.18.0"
 caseless = "0.2.2"
 libc = "0.2.191"
+tiny-skia = "0.12.0"
+ureq = { version = "3.5.2", default-features = false, features = ["rustls", "gzip"] }
 cc = "1.11.1"
+# Property tests.
+tear-pbt = { git = "https://github.com/anomalyco/tear" }
 
 [profile.release]
 opt-level = 3
@@ -93,3 +101,16 @@ incremental = true
 inherits = "release"
 [profile.kobo-dev]
 inherits = "kindle-dev"
+
+# Android/iOS apps: UniFFI converts panics across the bridge into errors.
+[profile.mobile]
+inherits = "release"
+panic = "unwind"
+# Fast Android builds, for debug builds and scripts/android-deploy.sh: parallel
+# codegen, incremental compilation and no LTO. Releases and
+# `android-dev.sh build --optimized` use [profile.mobile].
+[profile.mobile-dev]
+inherits = "mobile"
+lto = "off"
+codegen-units = 16
+incremental = true

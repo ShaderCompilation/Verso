@@ -276,7 +276,7 @@ impl Lookup {
                 self.catalog
                     .iter()
                     .filter(|d| !d.disabled)
-                    .filter_map(|d| d.error.clone().map(crate::dictionary::worker::Warning::Plain)),
+                    .filter_map(|d| d.error.clone().map(verso_core::dictionary::worker::Warning::Plain)),
             );
             self.active_set = reply.active_set;
             self.set_known = true;
@@ -325,7 +325,7 @@ impl Lookup {
             cx.redraw();
         }
         if let Some(error) = self.pending_save_error.take() {
-            log::warn!("dictionary preferences: {}", error.text(crate::i18n::L10n::english()));
+            log::warn!("dictionary preferences: {error:?}");
             cx.toast(cx.l10n.t("lookup-save-prefs-error"), None);
         }
     }
@@ -522,7 +522,7 @@ impl Lookup {
                         .iter()
                         .find(|d| d.id == m.dictionary)
                         .map_or_else(|| m.dictionary.clone(), |d| self.title(d));
-                    let headwords = crate::gfx::isolate_bidi(&m.headwords().join(", ")).into_owned();
+                    let headwords = verso_core::gfx::isolate_bidi(&m.headwords().join(", ")).into_owned();
                     let label = match m.hits.forms {
                         Some(_) if m.hits.parts => {
                             l10n.fmt("lookup-match-parts", &[("headwords", headwords.as_str().into())])

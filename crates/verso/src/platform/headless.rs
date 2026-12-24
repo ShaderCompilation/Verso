@@ -13,9 +13,10 @@ use anyhow::Result;
 
 use super::desktop::sim_battery;
 use super::sim_device::SimDevice;
-use super::{DeviceInfo, Event, Frontlight, Orientation, Platform, ScriptStep, Touch, TouchPhase, Update, Waker};
-use crate::geom::Point;
+use super::{DeviceInfo, Event, Frontlight, Orientation, Platform, ScriptStep, Touch, TouchPhase, Update};
 use crate::gfx::{Canvas, save_gray_png, save_rgba_png};
+use verso_core::device::Waker;
+use verso_core::geom::Point;
 
 pub struct Headless {
     info: DeviceInfo,
@@ -158,7 +159,7 @@ impl Headless {
 }
 
 impl Platform for Headless {
-    fn battery(&mut self) -> Option<super::Battery> {
+    fn battery(&mut self) -> Option<verso_core::device::Battery> {
         sim_battery()
     }
     fn tracks_busy(&self) -> bool {

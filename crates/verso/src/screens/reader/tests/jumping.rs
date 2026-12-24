@@ -5,9 +5,9 @@ use super::*;
 
 #[test]
 fn jumps_offer_one_tap_back_until_closed_or_the_next_page_turn() {
-    use crate::document::TocEntry;
-    use crate::geom::Point;
     use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+    use verso_core::document::TocEntry;
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("jump-back");
     r.pages = 20;
@@ -40,7 +40,7 @@ fn jumps_offer_one_tap_back_until_closed_or_the_next_page_turn() {
             .expect("a jump was sent");
         test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(1, page) }, cx));
     };
-    let tap = |r: &mut Reader, p: crate::geom::Point| {
+    let tap = |r: &mut Reader, p: verso_core::geom::Point| {
         test_cx(&theme, |cx| {
             r.on_gesture(Gesture::Down(p), cx);
             r.on_gesture(Gesture::Tap(p), cx);
@@ -54,12 +54,12 @@ fn jumps_offer_one_tap_back_until_closed_or_the_next_page_turn() {
     arrive(&mut r, 9);
     assert_eq!(r.back_label(), "Back to p. 4 · One");
     // In Book pages mode, the pill uses the book label, or falls back before the first marker.
-    r.page_map = PageMap { entries: vec![crate::document::PageMapEntry { label: "12".into(), page: 3 }] };
-    r.settings.page_numbers = Some(crate::page_layout::PageNumbers::Book);
+    r.page_map = PageMap { entries: vec![verso_core::document::PageMapEntry { label: "12".into(), page: 3 }] };
+    r.settings.page_numbers = Some(verso_core::page_layout::PageNumbers::Book);
     assert_eq!(r.back_label(), "Back to p. 12 · One");
     r.page_map.entries[0].page = 5;
     assert_eq!(r.back_label(), "Back to where you were");
-    r.settings.page_numbers = Some(crate::page_layout::PageNumbers::Screen);
+    r.settings.page_numbers = Some(verso_core::page_layout::PageNumbers::Screen);
     r.page_map = PageMap::default();
     let pill = draw(&mut r);
     assert!(!pill.is_empty() && pill.bottom() <= 800);
@@ -109,21 +109,25 @@ fn jumps_offer_one_tap_back_until_closed_or_the_next_page_turn() {
 
 #[test]
 fn a_footnote_marker_opens_its_note_and_other_links_jump() {
-    use crate::document::{Link, Note};
-    use crate::geom::Point;
     use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+    use verso_core::document::{Link, Note};
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("footnotes");
-    r.fonts = ["Literata", "Charis"].map(|name| FontFace { name: name.into(), file: None }).into();
+    r.fonts = ["Literata", "Charis"].map(|name| FontFace { name: name.into(), file: None, index: 0 }).into();
     r.settings.typography.font = "Charis".into();
     r.pages = 20;
     r.layout = LayoutState::Idle { trying: false };
     let mut page = (*test_page(1, 3)).clone();
-    page.links = vec![(4, Rect::new(200, 300, 10, 12)), (7, Rect::new(100, 500, 200, 20))];
+    page.links = vec![
+        verso_core::document::PageLink { id: 4, rect: Rect::new(200, 300, 10, 12), external: false },
+        verso_core::document::PageLink { id: 7, rect: Rect::new(100, 500, 200, 20), external: false },
+        verso_core::document::PageLink { id: 9, rect: Rect::new(800, 300, 180, 20), external: true },
+    ];
     let linked = Arc::new(page);
     r.shown = Some(linked.clone());
     r.target = 3;
-    let tap = |r: &mut Reader, p: crate::geom::Point| {
+    let tap = |r: &mut Reader, p: verso_core::geom::Point| {
         test_cx(&theme, |cx| {
             r.on_gesture(Gesture::Down(p), cx);
             r.on_gesture(Gesture::Tap(p), cx);
@@ -135,6 +139,16 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
             _ => None,
         })
     };
+
+    // Tapping an external link on Kindle is not swallowed: it turns the page
+    // as a normal right-zone tap and sends no Command::Link.
+    let before_ext = r.target;
+    tap(&mut r, Point::new(890, 310));
+    assert!(link_sent().is_none(), "Kindle must not swallow external links");
+    assert_eq!(r.target, before_ext + 1, "tapping an external link turns the page");
+    r.target = 3;
+    r.shown = Some(linked.clone());
+    let _ = commands.try_iter().count();
 
     // Away from links a tap turns the page as before.
     r.cache.insert(test_page(1, 4), (3, 0));
@@ -153,7 +167,7 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     test_cx(&theme, |cx| r.receive(Reply::Link { request: stale, result: Ok(None) }, cx));
     assert!(r.link_pending.is_some(), "another request's reply is ignored");
     let note = Note { label: "12".into(), html: "<div>The note.</div>".into() };
-    let link = Link { target: Position("note-12".into()), note: Some(note) };
+    let link = Link { target: Position("note-12".into()), note: Some(note), external: None };
     test_cx(&theme, |cx| r.receive(Reply::Link { request, result: Ok(Some(link)) }, cx));
     assert!(matches!(&r.overlay, Overlay::Footnote(note) if note.font() == Some("Charis")), "the book's font");
     assert_eq!(r.target, 3, "the reading position stays");
@@ -184,7 +198,7 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     tap(&mut r, Point::new(150, 510));
     let request = link_sent().expect("the link is followed");
     assert_eq!(request.link, 7);
-    let link = Link { target: Position("chapter-2".into()), note: None };
+    let link = Link { target: Position("chapter-2".into()), note: None, external: None };
     test_cx(&theme, |cx| r.receive(Reply::Link { request, result: Ok(Some(link)) }, cx));
     assert!(matches!(r.overlay, Overlay::None));
     assert!(
@@ -197,9 +211,9 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
 
 #[test]
 fn holding_a_picture_opens_the_viewer_before_text_selection() {
-    use crate::document::{ViewerImage, ViewerPixels};
-    use crate::geom::Point;
     use crate::platform::Update;
+    use verso_core::document::{ViewerImage, ViewerPixels};
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150); // 8 mm is 47 px
     let (mut r, commands) = test_reader("image-viewer");
     r.pages = 20;
@@ -209,7 +223,7 @@ fn holding_a_picture_opens_the_viewer_before_text_selection() {
     let (picture, icon, strip) =
         (Rect::new(100, 100, 300, 200), Rect::new(100, 500, 30, 30), Rect::new(50, 600, 500, 20));
     page.image_rects = vec![picture, icon, strip];
-    page.links = vec![(2, picture)];
+    page.links = vec![verso_core::document::PageLink { id: 2, rect: picture, external: false }];
     r.shown = Some(Arc::new(page));
     let mut forced = vec![];
     let mut play = |r: &mut Reader, gestures: &[Gesture]| {
@@ -360,7 +374,7 @@ fn failed_page_requests_retry_without_releasing_other_inflight_pages() {
         // An engine error stays until the shown page draws again (after a
         // polarity change, say), and ends a resolution it dropped.
         r.annotations.resolving = true;
-        r.receive(Reply::Error { generation: 1, message: "engine".into() }, cx);
+        r.receive(Reply::Error { generation: 1, message: "engine".into(), refused: None, jump: None }, cx);
         assert!(r.error.is_some() && !r.annotations.resolving);
         r.receive(Reply::Page(test_page(1, 6)), cx);
         assert!(r.error.is_none());
@@ -530,7 +544,7 @@ fn contents_opened_before_repagination_uses_positions_after_it_finishes() {
         L10n::default(),
     )));
     r.layout = LayoutState::Idle { trying: false }; // The new layout has finished since opening Contents.
-    let p = crate::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);
+    let p = verso_core::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);
     test_cx(&theme, |cx| {
         r.on_gesture(Gesture::Down(p), cx);
         r.on_gesture(Gesture::Tap(p), cx);
@@ -557,7 +571,7 @@ fn contents_opened_while_book_is_opening_populates_when_contents_arrive() {
         starts: starts.into_iter().map(|(p, o)| (p.into(), o)).collect(),
         ..Default::default()
     }));
-    r.hidden_sections(vec![crate::store::HiddenSection { position: "appendix".into(), level: 1 }]);
+    r.hidden_sections(vec![verso_core::store::HiddenSection { position: "appendix".into(), level: 1 }]);
     r.open_contents(&theme);
     let Overlay::Contents(contents) = &r.overlay else { panic!("Contents closed") };
     assert!(contents.shows_loading());
@@ -565,7 +579,7 @@ fn contents_opened_while_book_is_opening_populates_when_contents_arrive() {
         TocEntry { title: "Chapter 1".into(), level: 1, page: 2, position: Position("ch1".into()), y: None },
         TocEntry { title: "Appendix".into(), level: 1, page: 8, position: Position("appendix".into()), y: None },
     ];
-    let p = crate::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);
+    let p = verso_core::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);
     test_cx(&theme, |cx| {
         r.receive(
             Reply::Opened {
@@ -662,7 +676,7 @@ fn showing_or_failing_the_target_page_ends_a_pending_repaint() {
     let generation = r.cache.generation;
     for failed in [
         Reply::PageFailed { generation, number: 6, part: 0, message: "boom".into() },
-        Reply::Error { generation, message: "boom".into() },
+        Reply::Error { generation, message: "boom".into(), refused: None, jump: None },
     ] {
         r.annotations.paint_pending = true;
         test_cx(&Theme::for_dpi(150), |cx| r.receive(failed, cx));
@@ -673,14 +687,14 @@ fn showing_or_failing_the_target_page_ends_a_pending_repaint() {
 
 #[test]
 fn a_link_reply_leaves_a_hold_that_started_meanwhile_its_touch() {
-    use crate::document::{Link, Note};
-    use crate::geom::Point;
+    use verso_core::document::{Link, Note};
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("late-link");
     r.pages = 20;
     r.layout = LayoutState::Idle { trying: false };
     let mut page = (*test_page(1, 3)).clone();
-    page.links = vec![(4, Rect::new(200, 300, 10, 12))];
+    page.links = vec![verso_core::document::PageLink { id: 4, rect: Rect::new(200, 300, 10, 12), external: false }];
     r.shown = Some(Arc::new(page));
     r.target = 3;
     let marker = Point::new(205, 306);
@@ -700,7 +714,7 @@ fn a_link_reply_leaves_a_hold_that_started_meanwhile_its_touch() {
     });
     assert!(r.selection.busy());
     let note = Note { label: "12".into(), html: "<div>The note.</div>".into() };
-    let link = Link { target: Position("note-12".into()), note: Some(note) };
+    let link = Link { target: Position("note-12".into()), note: Some(note), external: None };
     test_cx(&theme, |cx| r.receive(Reply::Link { request, result: Ok(Some(link)) }, cx));
     assert!(matches!(r.overlay, Overlay::None), "no note opens under the held finger");
 }

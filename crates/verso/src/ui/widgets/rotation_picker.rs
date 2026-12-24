@@ -5,13 +5,13 @@
 
 use std::borrow::Cow;
 
-use crate::geom::{Point, Rect};
 use crate::gfx::Icon;
 use crate::i18n::L10n;
 use crate::platform::{Edge, Orientation, RefreshMode};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
+use verso_core::geom::{Point, Rect};
 
 /// The note beside the picker.
 pub fn hint(l10n: L10n) -> Cow<'static, str> {

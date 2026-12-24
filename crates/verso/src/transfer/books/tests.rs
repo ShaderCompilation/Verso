@@ -3,11 +3,6 @@
 //! `tests/`.
 
 use super::*;
-use crate::annotations::{Annotation, Collection};
-use crate::document::{Position, TextRange};
-use crate::library::epub::tests::fixture;
-use crate::library::intake::FREE_SPACE_RESERVE;
-use crate::platform::Waker;
 use crate::transfer::api::{Api, Context};
 use crate::transfer::auth::Auth;
 use crate::transfer::server::{Server, Timeouts};
@@ -15,6 +10,11 @@ use std::net::TcpStream;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+use verso_core::annotations::{Annotation, Collection};
+use verso_core::device::Waker;
+use verso_core::document::{Position, TextRange};
+use verso_core::library::epub::tests::fixture;
+use verso_core::library::intake::FREE_SPACE_RESERVE;
 
 mod destinations;
 mod highlight_exports;
@@ -63,12 +63,17 @@ struct Env {
 
 impl Env {
     fn new() -> Self {
+        Self::on_store(|store| store)
+    }
+
+    /// An environment on the store `device` makes of a plain one.
+    fn on_store(device: impl FnOnce(Store) -> Store) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let library_dir = dir.path().join("library");
         let outside_dir = dir.path().join("outside");
         std::fs::create_dir_all(&library_dir).unwrap();
         std::fs::create_dir_all(&outside_dir).unwrap();
-        let store = Store::at(dir.path().join("data"));
+        let store = device(Store::at(dir.path().join("data")));
         store.save_library_folders(vec![library_dir.clone()]).unwrap();
         let worker = store.library_worker(Waker::new(|| {}));
         // Wait for the initial empty startup scan to finish so later tests

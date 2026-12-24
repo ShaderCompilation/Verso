@@ -1,12 +1,12 @@
 //! Buttons with a label (and optional icon), and icon-only buttons.
 //! Pressed means inverted, refreshed with `Fast`; it acts when the finger lifts.
 
-use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, TextRenderer, TextStyle};
 use crate::platform::RefreshMode;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
+use verso_core::geom::Rect;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
@@ -218,7 +218,7 @@ impl IconButton {
     }
 
     /// Places a target-sized button centred on `center`.
-    pub fn place_at(&mut self, center: crate::geom::Point, theme: &Theme) {
+    pub fn place_at(&mut self, center: verso_core::geom::Point, theme: &Theme) {
         self.rect = Rect::centered(center, theme.target, theme.target);
     }
 
@@ -253,7 +253,7 @@ impl IconButton {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geom::Point;
+    use verso_core::geom::Point;
 
     #[test]
     fn button_clicks_on_lift_not_on_touch() {

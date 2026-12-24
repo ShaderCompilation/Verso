@@ -15,15 +15,15 @@ use std::borrow::Cow;
 
 use super::overview::{Sizes, period_label};
 use super::{compact, days, duration, line_h, long_date, pages, session_h, short_duration, short_pages};
-use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, TextStyle, Weight};
 use crate::i18n::L10n;
-use crate::stats::Day;
-use crate::stats::aggregate::{Goal, History, Measure, Period, shade};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{IconButton, Pager, PagerEvent, Sheet, Toggle};
+use verso_core::geom::{Point, Rect};
+use verso_core::stats::Day;
+use verso_core::stats::aggregate::{Goal, History, Measure, Period, shade};
 
 const WEEKDAY_SHORT_KEYS: [&str; 7] = [
     "weekday-short-1",
@@ -421,7 +421,7 @@ impl Calendar {
     }
 }
 
-fn day_rows(detail: &crate::stats::aggregate::DayDetail, group_by_book: bool) -> usize {
+fn day_rows(detail: &verso_core::stats::aggregate::DayDetail, group_by_book: bool) -> usize {
     if group_by_book { detail.by_book().len() } else { detail.sessions.len() }
 }
 
@@ -439,7 +439,7 @@ fn day_title(day: Day, l10n: L10n) -> String {
 }
 
 /// `2 h 38 min · 105 pages · 5 sessions`.
-fn day_summary(detail: &crate::stats::aggregate::DayDetail, l10n: L10n) -> String {
+fn day_summary(detail: &verso_core::stats::aggregate::DayDetail, l10n: L10n) -> String {
     let sessions = l10n.count("stats-sessions-count", detail.sessions.len());
     l10n.fmt(
         "stats-day-summary",
@@ -455,7 +455,7 @@ fn day_summary(detail: &crate::stats::aggregate::DayDetail, l10n: L10n) -> Strin
 fn draw_day(
     cx: &mut DrawCx,
     list: Rect,
-    detail: &crate::stats::aggregate::DayDetail,
+    detail: &verso_core::stats::aggregate::DayDetail,
     group_by_book: bool,
     page: usize,
     per_page: usize,
@@ -538,7 +538,7 @@ fn draw_cell(cx: &mut DrawCx, r: Rect, day: Day, s: CellState, picked: bool, z: 
             cx.canvas.stroke_rounded_rect(r.inset(width as i32), z.radius, t.border as f32, PAPER);
         }
     }
-    let number = crate::clock::civil_from_days(day.0).2.to_string();
+    let number = verso_core::clock::civil_from_days(day.0).2.to_string();
     let style = match (s.shade, picked, s.future) {
         (0, _, true) => z.day.weight(Weight::Regular).gray(INK3),
         (0, false, _) => z.day.weight(Weight::Regular).gray(INK2),
@@ -573,7 +573,7 @@ pub(super) fn cell_value(s: &CellState, l10n: L10n) -> String {
 
 /// `35m`, `1h05`, `2h`, `<1m`.
 fn cell_time(secs: u64, l10n: L10n) -> String {
-    let mins = crate::stats::aggregate::mins(secs);
+    let mins = verso_core::stats::aggregate::mins(secs);
     match (mins / 60, mins % 60) {
         (0, 0) => l10n.t("stats-under-min-short").into_owned(),
         (0, m) => l10n.fmt("stats-compact-min", &[("minutes", m.into())]),
@@ -707,13 +707,13 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui:
     let mut text = crate::gfx::TextRenderer::new();
     let mut s = super::tests::sample(t, screen, l10n);
     // November 2026 starts on a Sunday: six rows.
-    let november = s.history.around(crate::stats::aggregate::Span::Month, Day::parse("2026-11-01").unwrap());
+    let november = s.history.around(verso_core::stats::aggregate::Span::Month, Day::parse("2026-11-01").unwrap());
     s.calendar.show(november, None);
     let c = &s.calendar;
     let panel = Rect::new(screen.x + t.margin, t.top_bar, screen.w - 2 * t.margin, screen.h - t.top_bar);
     let cells = c.cells(t, 6);
     let september = Period {
-        span: crate::stats::aggregate::Span::Month,
+        span: verso_core::stats::aggregate::Span::Month,
         first: Day::parse("2026-09-01").unwrap(),
         last: Day::parse("2026-09-30").unwrap(),
     };

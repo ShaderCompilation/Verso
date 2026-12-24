@@ -4,11 +4,13 @@
 //! whole strip or as long as the book (Settings → Library → Progress bars).
 //! Both views lay their bars out here. A bar stays inside the cover cell or
 //! row that is already drawn, so it needs no refresh hint of its own.
-use crate::geom::Rect;
-use crate::library::home::Status;
-use crate::store::{BookState, ProgressStyle, Settings};
+use crate::app_store::{ProgressStyle, Settings};
 use crate::ui::theme::{INK, INK3, PAPER, Theme};
 use crate::ui::widget::DrawCx;
+use verso_core::geom::Rect;
+use verso_core::library::groups::ReadingStatus;
+use verso_core::library::home::Status;
+use verso_core::store::BookState;
 
 /// The bar's height, and a read dot's side.
 const BAR_MM: f32 = 0.8;
@@ -59,7 +61,7 @@ impl Fill {
     /// Home's recents, from the summary's status. An unopened book draws no
     /// track even by length: Start reading lists only those.
     pub(super) fn on_home(status: &Status) -> Option<Self> {
-        if status.finished && !status.rereading {
+        if ReadingStatus::of_home(status) == ReadingStatus::Finished {
             Some(Self::Done)
         } else {
             status.has_position.then_some(Self::Read(status.progress.min(10000)))
@@ -190,7 +192,7 @@ mod tests {
     #[test]
     fn unopened_books_show_a_track_only_by_length() {
         let reading =
-            BookState { position: crate::document::Position("p".into()), progress: 12345, ..Default::default() };
+            BookState { position: verso_core::document::Position("p".into()), progress: 12345, ..Default::default() };
         assert_eq!(Fill::of(None, SOLID), None);
         assert_eq!(Fill::of(Some(&BookState::default()), SOLID), None);
         let by_length = Look { by_length: true, ..SOLID };

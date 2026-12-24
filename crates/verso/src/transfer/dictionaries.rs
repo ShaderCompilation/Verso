@@ -4,23 +4,23 @@
 //! batches, unpack `.syn.dz`, validate with `Info::read` and `companion`, and
 //! delete native dictionaries through the dictionary worker.
 
-use crate::lock::MutexExt;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use verso_core::lock::MutexExt;
 
 use serde_json::{Value, json};
 
 use super::Activity;
 use super::http::{BUFFER, Body, Request, Response, Stop};
 use super::upload::{ActivitySink, UploadGuard, err, intake_error, read_error, receive, write_error};
-use crate::dictionary::worker::{DeleteError, Service};
-use crate::dictionary::{self, COMPANION_EXTS, Info, basename, companion, discover_catalog, is_gzip, sibling};
-use crate::library::intake::{self, Reservation};
-use crate::store::Store;
+use crate::app_store::Store;
+use verso_core::dictionary::worker::{DeleteError, Service};
+use verso_core::dictionary::{self, COMPANION_EXTS, Info, basename, companion, discover_catalog, is_gzip, sibling};
+use verso_core::library::intake::{self, Reservation};
 
 /// Maximum total unpacked bytes across one archive or staging batch (2 GiB).
 pub const MAX_UNPACKED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -198,7 +198,7 @@ impl Dictionaries {
     pub fn list(&self) -> Response {
         let folders = self.store.dictionary_folders();
         let catalog = match discover_catalog(&self.store.dictionary_dir(), &folders.folders, &[], &|| true) {
-            Ok(catalog) => catalog,
+            Ok(catalog) => catalog.with_koreader(self.store.paths().koreader_dictionaries().as_deref()),
             Err(e) => {
                 log::warn!("web app: discovering dictionaries: {e:#}");
                 return err(500, "Couldn't read installed dictionaries.");
@@ -669,7 +669,7 @@ struct UnpackTracker<'a> {
     limits: Limits,
     /// Unpacking gives up when the server stops.
     stop: Stop,
-    space: &'a crate::library::intake::Space,
+    space: &'a verso_core::library::intake::Space,
     probe_dir: &'a Path,
     /// A streamed archive's upload, released as it unpacks.
     reserved: Option<Reservation>,
@@ -681,7 +681,7 @@ struct UnpackTracker<'a> {
 }
 
 impl<'a> UnpackTracker<'a> {
-    fn new(limits: Limits, space: &'a crate::library::intake::Space, probe_dir: &'a Path, stop: Stop) -> Self {
+    fn new(limits: Limits, space: &'a verso_core::library::intake::Space, probe_dir: &'a Path, stop: Stop) -> Self {
         Self {
             limits,
             stop,

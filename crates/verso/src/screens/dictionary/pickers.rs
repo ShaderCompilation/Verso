@@ -1,7 +1,6 @@
 //! What the lookup card's online tabs choose with: a drop-down button, and
 //! the list of choices that takes the card's place until one is picked.
 use crate::{
-    geom::Rect,
     gfx::{HAlign, Icon},
     i18n::L10n,
     platform::RefreshMode,
@@ -12,6 +11,7 @@ use crate::{
         widgets::{Button, ButtonKind, List, ListEvent, Pager, Row, button::fit_label},
     },
 };
+use verso_core::geom::Rect;
 
 /// An outlined button with a label, a quiet note and a chevron.
 #[derive(Default)]
@@ -153,7 +153,7 @@ impl Chooser {
     }
 
     /// The middle of the visible row `i`.
-    pub fn row_point(&self, i: usize) -> crate::geom::Point {
+    pub fn row_point(&self, i: usize) -> verso_core::geom::Point {
         self.list.row_rect(i).center()
     }
 

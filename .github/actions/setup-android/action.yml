@@ -1,0 +1,72 @@
+name: Setup Android build environment
+description: Configures the pinned JDK, Gradle download caches, and optionally the pinned Android NDK, Rust Android targets, and cargo-ndk.
+
+inputs:
+  with-ndk:
+    description: Whether to install Android Rust targets, cargo-ndk, and the pinned NDK
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Load pinned Android toolchain versions
+      id: toolchain
+      shell: bash
+      run: |
+        set -euo pipefail
+        source mobile/toolchain.env
+        {
+          echo "jdk=${ANDROID_JDK_VERSION}"
+          echo "ndk=${ANDROID_NDK_VERSION}"
+          echo "cargo_ndk=${CARGO_NDK_VERSION}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Setup JDK
+      uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: ${{ steps.toolchain.outputs.jdk }}
+
+    # Cache only downloaded Gradle wrapper distributions and Maven artifacts,
+    # never Gradle build caches or project build/generated outputs.
+    - name: Cache Gradle downloads
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.gradle/wrapper
+          ~/.gradle/caches/modules-2
+        key: gradle-downloads-${{ runner.os }}-${{ hashFiles('mobile/gradle/wrapper/gradle-wrapper.properties', 'mobile/gradle/libs.versions.toml') }}
+        restore-keys: |
+          gradle-downloads-${{ runner.os }}-
+
+    - name: Add Android Rust targets
+      if: inputs.with-ndk == 'true'
+      shell: bash
+      run: rustup target add aarch64-linux-android x86_64-linux-android
+
+    - name: Install cargo-ndk
+      if: inputs.with-ndk == 'true'
+      uses: taiki-e/install-action@v2
+      with:
+        tool: cargo-ndk@${{ steps.toolchain.outputs.cargo_ndk }}
+
+    - name: Install pinned Android NDK
+      if: inputs.with-ndk == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+        NDK_DIR="${SDK}/ndk/${{ steps.toolchain.outputs.ndk }}"
+        if [ ! -d "${NDK_DIR}" ]; then
+          SDKMANAGER="${SDK}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "${SDKMANAGER}" ]; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          fi
+          yes | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
+          "${SDKMANAGER}" --install "ndk;${{ steps.toolchain.outputs.ndk }}"
+        fi
+        {
+          echo "ANDROID_HOME=${SDK}"
+          echo "ANDROID_NDK_HOME=${NDK_DIR}"
+        } >> "$GITHUB_ENV"

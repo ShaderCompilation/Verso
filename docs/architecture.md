@@ -11,6 +11,8 @@ Kindle hardware and firmware specifics live in [kindle-notes.md](kindle-notes.md
 | Crate | Role |
 | --- | --- |
 | `crates/verso` | Main e-reader binary (`desktop`, `kindle` or `kobo` feature; compile error unless exactly one is enabled). |
+| `crates/verso-core` | What every Verso app shares: engine and book thread, library, `Store`, annotations, dictionary, sync, lookup, stats and the reader's rules. It never names an app, platform or screen (`scripts/check-core-edges.sh`), so an app hands it folders (`CorePaths`), settings (`CoreConfig`) and services (`Host`, `Network`). |
+| `crates/verso-mobile` | The phone's Rust side: UniFFI objects, flat records and enums, phone settings and secrets, and library and reader orchestration over the core (§7). |
 | `crates/verso-mdns` | Minimal RFC 6762 IPv4 mDNS responder (`verso-mdns` binary + helper lib, `libc`-only). Separate binary because BusyBox `pidof`/`killall` match by executable name and would confuse a second `verso` process with the main app. Keeps its own crate version so app releases don't churn `tools`. |
 | `crates/verso-titlebar` | `std`-only X11 client the launcher runs below firmware 5.12.4 to shrink the framework's title bar to 1 px and back (kindle-notes.md §4). Own binary and crate version like `verso-mdns`. |
 | `crates/verso-update` | Release manifests (`latest.json`), Ed25519 minisign verification (`keys/main.pub`, `keys/backup.pub`), component SHA-256 hashing, `installed.json`, staging plans, launcher exit codes/rollback types and the `verso-release` packaging CLI. |
@@ -21,40 +23,26 @@ Kindle hardware and firmware specifics live in [kindle-notes.md](kindle-notes.md
 | `crates/mupdf-sys` | Builds MuPDF (`third_party/mupdf`) with `cc` at `-Os` behind `shim/verso_mupdf.c` for PDFs and CBZ/CBT comics (with `libwebp`'s decoder for WebP pages, a custom `fz_image` in the shim). `MUPDF_FIXES` in `build.rs` patches copies of a few MuPDF files in `OUT_DIR` (like `CRENGINE_FIXES`), each asserting it still applies; never edit `third_party/`. |
 | `crates/hunspell-sys` | Builds `third_party/hunspell` via `cc` behind an exception-catching C++ shim for user-installed `.aff`/`.dic` stemming. |
 
-The release profile optimizes cold dependencies for size (`opt-level = "z"`)
-while keeping `verso`, `crengine-sys`, `tiny-skia`, `image`, codec crates and
-`cosmic-text`/`swash` at `opt-level = 3`.
-
 ---
 
 ## 2. Layers and main event loop
 
-```
-┌────────────────────────────────────────────────────────────────────┐
-│ Screens: Books (Home + Library + Reader) · Settings · Transfer     │
-├────────────────────────────────────────────────────────────────────┤
-│ App: screen stack, overlays, frame diffing, sleep/wake, rotation   │
-├────────────────────────────────────────────────────────────────────┤
-│ UI toolkit: Theme (mm/pt), layout, GestureDetector, FrameDiff,     │
-│             widgets (no scrolling — everything is paged)           │
-├──────────────────────────────┬─────────────────────────────────────┤
-│ Graphics (gfx/): Canvas      │ Domain workers: Document (crengine) │
-│ (Gray8/Color32), cosmic-text │ Library · Dictionary · Annotations  │
-│ + swash, resvg SVG icons     │ Store · Transfer · Updates · Online │
-├──────────────────────────────┴─────────────────────────────────────┤
-│ Platform trait: display · input · power · frontlight · battery     │
-├──────────────────────────────┬─────────────────────────────────────┤
-│ Kindle backend               │ Desktop & Headless simulators       │
-│ FBInk, evdev, lipc, sysfs    │ winit + softbuffer / scripted PNG   │
-└──────────────────────────────┴─────────────────────────────────────┘
-```
+In `crates/verso`, screens (`screens/`) sit on the app (`app.rs`), then the UI
+toolkit (`ui/`: theme, gestures, widgets, `FrameDiff`), then graphics (`gfx/`)
+and the workers of §3, then the `Platform` trait with its Kindle, Kobo, desktop
+and headless backends. Everything is paged: nothing scrolls. The phone is §7.
 
 Only `platform/` knows which device it runs on. Everything above uses physical
 units (`mm`/`pt` converted via `Theme::for_dpi`) and `Platform`. Device folders
-come from `platform::storage::paths()` and the device's name in text from
-`platform::device_name()` ("Kindle", "Kobo" or "Tolino", set when the platform
-opens; the Wi-Fi page writes `{{DEVICE}}`); don't hardcode `/mnt/us`, "Kindle"
-or add `cfg(feature = "kindle")` above `platform/`.
+come from `platform::storage::paths()`; modules in `verso-core` get a
+`CorePaths` (folders, storage sync, free space) instead, through `Store::paths()`,
+read settings only as `Store::config()` (a `CoreConfig`, pushed on every
+settings load and save), and reach Wi-Fi through
+`verso_core::network::Network` (`wifi::Keeper` implements it; no holds in
+manual mode). The device's name in
+text comes from `platform::device_name()` ("Kindle", "Kobo" or "Tolino", set
+when the platform opens; the Wi-Fi page writes `{{DEVICE}}`); don't hardcode
+`/mnt/us`, "Kindle" or add `cfg(feature = "kindle")` above `platform/`.
 
 Settings pages are data (`screens/settings/`): sections of rows built from the
 stored settings and the page's state, which search also indexes, so a new
@@ -64,40 +52,25 @@ key, a worker's news, a tick), not on every draw.
 
 ### Event loop (`crates/verso/src/main.rs`)
 
-1. If invoked with `--prelayout`, immediately enter `document::prelayout::run_child()`
-   before touching UI or logging.
-2. Otherwise open `Platform`, load `Store`, apply saved `Orientation`, build
-   `Theme`, spawn `document::thread::Worker`, create the start `Screen` (`Books`)
-   and `App`.
-3. Loop:
-   - Apply any pending frontlight change via `platform.set_frontlight()`.
-   - Render via `app.frame()`. If dirty rectangles are returned, call
-     `platform.present(canvas, &updates)` and then `app.after_present()`.
-   - On the first presented frame, trigger deferred startup: `worker.start()`
-     (book font registration), SSH mDNS advertisement, delayed started-marker
-     creation (5 s, for update trials), stray crash cleanups (update keep-awake,
-     transfer firewall), rollback recording and the update check if one is due.
-   - Handle quit (`app.on_quit()`, which may refuse exit if a durable save fails),
-     live orientation changes (`prepare_orientation` → drop old stack → rebuild
-     via `RelayoutState`; a changed `ui_font` or language takes the same path with `Full`, and
-     `Screen::take_reader` carries the open book through without laying it out
-     again), and two-step pending work (runs after a "please wait"
-     frame reaches the screen).
-   - Drain up to `MAX_BATCH = 64` ready events (`begin_batch` → `next_event` →
-     `finish_batch`) so drags and burst touches coalesce into one redraw, then
-     run `gestures.on_tick` and `app.on_tick`.
+1. `--prelayout` enters `document::prelayout::run_child()` before any UI or logging.
+2. Each turn applies pending light changes, draws with `app.frame()` and, when
+   it returns rectangles, calls `platform.present` and then `app.after_present()`.
+3. Work that can wait goes after the first presented frame: `worker.start()`
+   (book fonts), crash cleanups, the started marker of an update trial (5 s
+   later), the update check.
+4. `app.on_quit()` may refuse to exit when a durable save fails.
+5. A new orientation, `ui_font` or language drops the old screen stack and
+   rebuilds it from `RelayoutState`; `Screen::take_reader` carries the open book
+   through a font or language change without laying it out again.
+6. Up to `MAX_BATCH` ready events are handled before the next frame, so drags
+   coalesce into one redraw.
 
 Background threads wake the blocking event wait through a cloneable
-`platform::Waker` (`eventfd` polled alongside evdev on Kindle; `EventLoopProxy`
+`verso_core::device::Waker` (`eventfd` polled alongside evdev on Kindle; `EventLoopProxy`
 on desktop; condvar in headless mode).
 
-### Overlay stack (`crates/verso/src/app.rs`, Top Drawer in `app/drawer.rs`)
-
-`App` owns `stack: Vec<Box<dyn Screen>>` and draws app-wide layers in fixed
-z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
-`Notice` (`RollbackSheet`, `WhatsNewSheet`, `UntestedSheet`) → `UsbPrompt` → `ExitPrompt` →
-`Toast`. Screens return `screens::Action` (`Push`, `Pop`, `Exit`,
-`ExitWith(i32)`, `Orientation`, `OpenTopDrawer`) instead of mutating `App`.
+Screens return a `screens::Action` instead of changing `App`. `App` draws the
+app-wide overlays above them; their order is in `app.rs`.
 
 ---
 
@@ -106,9 +79,9 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 | Worker | Owner | Responsibility |
 | --- | --- | --- |
 | **Main UI thread** | Process | Owns `Platform`, `App`, `Canvas`, `FrameDiff`, `Screen` stack and `GestureDetector`. Never blocks on engine, disk scan or network I/O. |
-| `verso-book` | `document::thread::Worker` (`Rc`) | **Sole owner of `CreEngine` / `CreDocument` and the open `PdfDocument` (whose MuPDF context and capped resource store live and die with it).** Registers fonts on `Command::Start`, opens books, lays out typography, renders pages + neighbor prefetch into a bounded `PixelPool` (≤4 buffers / 32 MiB), resolves TOC, links, selection, incremental search (60 ms slices) and annotations (a relayout keeps checked ones painted and only re-locates them), and calls `malloc_trim(0)` on book close. |
+| `verso-book` | `document::thread::Worker` (`Rc`) | **Sole owner of `CreEngine` / `CreDocument` and the open `PdfDocument` (whose MuPDF context and capped resource store live and die with it).** Registers fonts on `Command::Start`, opens books, lays out typography, renders pages + neighbor prefetch into a bounded `PixelPool` (≤4 buffers within the device's page budget), resolves TOC, links, selection, incremental search (60 ms slices) and annotations (a relayout keeps checked ones painted and only re-locates them), and calls `malloc_trim(0)` on book close. |
 | `verso --prelayout` | `document::prelayout::Runner` (child process) | Runs at idle (`nice 19`, `IOPRIO_CLASS_IDLE`, `PR_SET_PDEATHSIG(SIGKILL)`) to pre-populate crengine's `.cr3` cache for up to 8 likely-next books (skipping slow books and keeping MRU index 0 pinned). Killed before any interactive book open, followed by `verso_cre_cache_reload()`. Never writes Verso JSON data. `verso-book` starts it only after reading `home.json`, the library index and `books/` to check that some book needs layout. |
-| `verso-library` | Shared via `Weak` in `Store` | Incremental EPUB, FB2, TXT, PDF, comic and Markdown scanning (a `.txt` is a book only by the text-file rule in `library/format.rs`, applied here, in discovery, folder counts and `apply_home`; a change to it rescans; the scan and folder counts skip discovery's app folders at the storage root; Kobo builds also scan the store's `.kobo/kepub` folder as extensionless EPUBs, hiding DRM-protected books and keeping store books read-only), metadata/cover extraction (FB2 and TXT stream, never calling crengine) (short-lived MuPDF contexts for PDFs/comics, dropped before returning; upload checks and language detection do the same), tile thumbnails, `library.json`/`home.json`/`opened.json` rebuilds, folder hierarchy and Browse by’s metadata groups (`library/groups.rs`, in each snapshot; the screen builds only Status, from reading states), sleep pictures and book sleep covers (prepared once each, so sleep only decodes a small cached PNG), Home/Library warm-up, recursive delete counts and folder/selection deletes (including reading-state removal). Ordinary work pauses while reading or during Wi-Fi transfer; a one-shot sleep cover still runs for an opening book. |
+| `verso-library` | Shared via `Weak` in `Store` | Incremental EPUB, FB2, TXT, PDF, comic and Markdown scanning (a `.txt` is a book only by the text-file rule in `library/format.rs`, applied here, in discovery, folder counts and `apply_home`; a change to it rescans; the scan and folder counts skip discovery's app folders at the storage root; Kobo builds also scan the store's `.kobo/kepub` folder (`CorePaths::store_books`) as extensionless EPUBs, hiding DRM-protected books and keeping store books read-only; each core `Store` registers the folder for `BookFormat`, so a process that opens store books, like the `--prelayout` child, must hold one), metadata/cover extraction (FB2 and TXT stream, never calling crengine) (short-lived MuPDF contexts for PDFs/comics, dropped before returning; upload checks and language detection do the same), tile thumbnails, `library.json`/`home.json`/`opened.json` rebuilds, folder hierarchy and Browse by’s metadata groups (`library/groups.rs`, in each snapshot; the screen builds only Status, from reading states), sleep pictures and book sleep covers (prepared once each, so sleep only decodes a small cached PNG), Home/Library warm-up, recursive delete counts and folder/selection deletes (including reading-state removal). Ordinary work pauses while reading or during Wi-Fi transfer; a one-shot sleep cover still runs for an opening book. |
 | `verso-thumb` | `screens::books::Thumbnails` | Decodes cached cover PNGs (bounded cache: 6 MiB `Gray8`, 18 MiB `Color32`) and prefetches visible/nearby library pages and Home covers. |
 | `verso-dictionary` | `Store::dictionary_service` (`OnceLock`, lazy) | **Sole owner** of StarDict indexes/definitions, `dictionaries.json` writes, `.vwf` mmaps, Hunspell handles (`malloc_trim(0)` on release), swapping/removing downloaded packs, and deleting native dictionaries. |
 | `verso-dict-download` | `dictionary::downloads` (`Store::dictionary_downloads`) | Fetches the signed `dictionaries/catalog.json`, downloads/resumes pack archives, checks SHA-256, unpacks to `.staging/<id>`, and hands off to `verso-dictionary` to swap in. |
@@ -116,9 +89,9 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 | `verso-opds-download` | `Store::catalog_downloads` (lazy) | Owns `catalog-downloads.json`. Streams one job at a time through `library::intake`. The library worker applies completed downloads even while reading. |
 | `verso-annotations` | Per open `Reader` | Checks KOReader `.sdr` mtime before hashing, computes SHA-256 book fingerprint, loads/commits immutable annotation records + manifest, KOReader highlight import and Markdown export. |
 | `verso-position` | Per open `Reader` | Single ordered FIFO writing `books/<id>.json` (`Presented`, `Status`, `Language`, `Seen`, `SyncSeen`), `reading-speed.json`, reading statistics (`stats/`) and syncing `home.json`/`opened.json`. |
-| `verso-sync` | `Store::sync()` (`OnceLock`, lazy, stripped from worker clones) | **Sole owner of `sync-state.json` and every progress-sync request** (kosync over ureq; plain HTTP only for an `http://` sync address). The UI only sends jobs (`Pull`, `Push`, `Flush`, `SyncNow`, `Check`) and takes replies; it never waits. Pushes queue in `pending`; every send GETs first and drops the push when another device read further. Network errors back off (1, 5, 15 min or `Retry-After`), and a 401 stops automatic sync until the login changes. Whether a request may go out, and whether to hold Wi-Fi for it, is the `Reach` hook's call from the trigger and the `WifiRule` setting (`service::reach`): in Automatic Wi-Fi mode open, wake and close hold Wi-Fi when the battery is at the rule's level or charging, and *Sync now* always holds; everything else needs a connection already. A login's first online *Sync now* reads `library.json` and `books/<id>.json` once (`Hooks::opened_books`) to queue every opened book; a `PUT` 404/422 (from Readest also 400) drops only that book, and a 409 (Komga holds it twice) skips it but keeps it pending. Readest's sign-in with a code and sign-out are jobs here too (`service/sign_in.rs`): they run with sync Off and with no login, poll between other jobs while holding Wi-Fi, end at sleep, and the Server page reads their step from `Shared`. Its key is kept apart from the other servers' login and never goes to them. It also sends highlights to a clippings API (CrossPoint Sync's, Readest's; upload only, `service/clippings.rs`): the reader marks a book due with `Job::Annotated` (no network), and the books go after the positions in a job, limited per job outside *Sync now*, only once the server has the book's position. Sleep's send races Wi-Fi going off, so highlights made just before sleep often wait for the wake. Rules: `sync/service.rs`. |
+| `verso-sync` | `Store::sync()` (`OnceLock`, lazy, stripped from worker clones) | **Sole owner of `sync-state.json` and every progress-sync request** (kosync over ureq; plain HTTP only for an `http://` sync address). The UI only sends jobs (`Pull`, `Push`, `Flush`, `SyncNow`, `Check`) and takes replies; it never waits. Pushes queue in `pending`; every send GETs first and drops the push when another device read further. Where `Host::newest_wins` (the phone), the position read last wins instead when the server's times can tell, `CheckBooks` asks about the books being read, and new records wait in `offers()` until `Settled` (`service/newest.rs`); there, pages read while sync is off wait in `pending`, waits count the time asleep, and `Reconnected` ends only a network error's wait. What the open book does with a record (move, card or pill) is `verso-mobile`'s `reader/sync.rs`. Network errors back off (1, 5, 15 min or `Retry-After`), and a 401 stops automatic sync until the login changes. Whether a request may go out, and whether to hold Wi-Fi for it, is the `Reach` hook's call from the trigger and the `WifiRule` setting (`service::reach`): in Automatic Wi-Fi mode open, wake and close hold Wi-Fi when the battery is at the rule's level or charging, and *Sync now* always holds; everything else needs a connection already. A login's first online *Sync now* reads `library.json` and `books/<id>.json` once (`Hooks::opened_books`) to queue every opened book; a `PUT` 404/422 (from Readest also 400) drops only that book, and a 409 (Komga holds it twice) skips it but keeps it pending. Readest's sign-in with a code and sign-out are jobs here too (`service/sign_in.rs`): they run with sync Off and with no login, poll between other jobs while holding Wi-Fi, end at sleep, and the Server page reads their step from `Shared`. Its key is kept apart from the other servers' login and never goes to them. It also sends highlights to a clippings API (CrossPoint Sync's, Readest's; upload only, `service/clippings.rs`): the reader marks a book due with `Job::Annotated` (no network), and the books go after the positions in a job, limited per job outside *Sync now*, only once the server has the book's position. Sleep's send races Wi-Fi going off, so highlights made just before sleep often wait for the wake. Rules: `sync/service.rs`. |
 | `verso-navigation` | `Books` | Coalescing async writer for `library-navigation.json` and the library sort choice (`library_sort` in `settings.json`, serialized with other settings writers through `Store::update_settings`), queued after the frame presents, so FUSE fsyncs never stall UI turns. |
-| `verso-wifi` / `verso-wifi-bt` | `wifi::Keeper` (one, in `Store`) | **Sole owner of Wi-Fi switches.** Features take a `Hold` (workers may block in `wait_connected`); screens only read `Status`. `-bt` brings Bluetooth back after an off. In Automatic mode it also notes the launch state for `verso.sh` to restore. Rules: `platform/wifi/keeper.rs`. |
+| `verso-wifi` / `verso-wifi-bt` | `wifi::Keeper` (one, in the app's `Store`) | **Sole owner of Wi-Fi switches.** Features take a `Hold` (workers may block in `wait_connected`); screens only read `Status`. `-bt` brings Bluetooth back after an off. In Automatic mode it also notes the launch state for `verso.sh` to restore. Rules: `platform/wifi/keeper.rs`. |
 | `verso-net` | `App` (`DrawerWorker`, `Arc`, lazy; shared by the Top Drawer and Settings → Wi-Fi & transfer) | Reads Wi-Fi, Bluetooth and SSH state and runs SSH start/stop off the UI thread. Each Bluetooth switch gets a one-shot `verso-bluetooth` thread, as it can take tens of seconds. |
 | `transfer` / `web-*` | `transfer::Session` | Active only while Wi-Fi transfer is open: HTTP server (≤12 connection threads, ≤6 per client address), firewall port 80, `verso-mdns`, 10-minute idle stop, 60 s sleep-timeout refresh. |
 | `verso-calibre` | `calibre::Connection` (the Calibre screen) | **Sole owner of `calibre.json` and the calibre socket** while the screen is open: UDP discovery (inbound UDP 8134 opened only for the search, marker `/tmp/verso-calibre-firewall`), then one TCP connection answering calibre's Smart Device App requests (`calibre/session.rs`). Books arrive through `library::intake` and deletes through `files::delete_book`, like Wi-Fi transfer's. Holds Wi-Fi while connected and keeps the device awake on calibre's requests and book bytes, not its keep-alive `NOOP`s; the UI only reads `Status`. |
@@ -133,10 +106,10 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 
 ### Live text preview (`screens/reader/replies.rs`, `document/thread.rs`)
 
-- While the Text sheet or Font list is open, each change sends `Command::Layout { preview: true }`. On a multi-section book crengine lays out only the section at the pinned anchor (`verso_cre_partial_*`, about 20 ms of CPU on the PW6) and the reply is `Reply::Preview`. Single-section and small books, or one fragment over 80% of the book, decline and take the normal full layout.
-- A preview never moves `Reader::anchor`, saves a position, prefetches neighbours or updates the page count (the bars hide the pagination items while `pages_stale`). It refreshes with `Ui`, not `Full`.
-- Closing the sheet, or sleeping with it open, sends `preview: false` at once; `verso-book` ends partial mode with one full layout (as slow as before, seconds on a long book), and the reader keeps the preview on screen until it lands. A page turn in that time waits in `LayoutState::Finalizing`.
-- crengine never saves a partial layout to `.cr3`, and any other book command first gets the full layout. `getToc()` is off limits in partial mode: it marks the cache stale.
+- While the Text sheet or Font list is open, each change sends `Command::Layout { preview: true }`, and crengine lays out only the section at the anchor where the book allows it (`Reply::Preview`).
+- A preview never moves `Reader::anchor`, saves a position, prefetches neighbours or updates the page count. It refreshes with `Ui`, not `Full`.
+- Closing the sheet, or sleeping with it open, sends `preview: false` at once for one full layout; the preview stays on screen until it lands, and a page turn waits for it.
+- crengine must never save a partial layout to `.cr3`: `getToc()` is off limits in partial mode, because it marks the cache stale.
 
 ---
 
@@ -149,19 +122,14 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
   per draw call rather than per pixel. Monochrome Kindles keep 1 byte/px
   buffers, 8-bit crengine rendering and grayscale cover caches.
 - **Pictures are dithered** on `Gray8` to the panel's 16 grays (ordered 8×8,
-  `gfx/dither.rs`; panel grays stay exact): crengine's `setDitherImages`,
+  `crates/verso-core/src/gfx/dither.rs`; panel grays stay exact): crengine's `setDitherImages`,
   gray PDF parts of pages with images, and the canvas `*_picture` blits.
   Draw new picture paths through those; something drawn every frame (library
   covers) is dithered once into its cache and copied with
   `blit_dithered_gray_picture`.
 - Kindle panels cannot rotate in hardware (`canRotate = 0`), so Verso turns
-  frames as it copies them, in any of four orientations (`Orientation`, which
-  also maps rects and touches both ways). The landscape ones draw on a
-  `height × width` canvas and transpose it in 4×4 blocks with ARM `PLD`
-  prefetch; upside down reverses each row. Sleep covers stay portrait, upright
-  as the device is held (turned 90° onto a landscape canvas).
-- The simulator's `colorsoft` preset can preview Kaleido 3 color (`C` key,
-  `platform/kaleido.rs`): 300-dpi luma with 2×2 averaged 150-dpi muted chroma.
+  frames as it copies them (`Orientation`, which also maps rects and touches).
+  Sleep covers stay portrait, upright as the device is held.
 - **Dark mode:** screens draw light-polarity pixels; `Writer` flips them on the
   copy into `/dev/fb0` (and simulators), while covers, behind-cover strips,
   sleep covers, viewer images and crengine book images/colored text pre-flip so pictures stay
@@ -185,38 +153,15 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 Screens redraw the full logical scene into `Canvas`; `FrameDiff` compares it
 against the previous frame in **16×16 tiles**:
 
-- **Full-screen bypass:** when `forced` already covers the whole screen at
-  `>= Ui` (page turn, wake, first frame) with no stronger local rect, tile
-  diffing is skipped and `mark_canvas_as_baseline()` defers copying `Canvas`
-  into `prev` until a partial frame actually needs to diff (`sync_baseline`).
-- **Skip rects (`FrameDiff::present`'s `skip`):** pixels in forced rects at `Ui` or stronger (List and
-  grid paging) go straight into `prev` undiffed and unbinarized (a `Fast` hint crossing the edge still
-  emits its update and debt); other bands check 16-row strips in 64-byte chunks before per-tile tests.
 - **Hints & ordering:** changed tiles take the strongest overlapping widget
   hint (default `Ui`), merge into rectangles, drop rects subsumed by stronger
   forced updates, and sort **non-flashing before `Clean` and `Full`** so
   non-blocking flashes never stall same-frame chrome updates.
-- **Frame check (`frame_watch.rs`):** after the launch and wake frames the log
-  says whether the framebuffer still holds Verso's frame (2 s later on the
-  Kindle, and at the first touch). For 10 s after the launch frame it also
-  looks every 0.1 s and draws the whole screen again (`Ui`) if Amazon's UI
-  drew over it.
-- **Image viewer (`screens/reader/image_viewer.rs`):** `Page.image_rects`
-  indexes rendered `<img>`/`<svg>` boxes; long-pressing an eligible image
-  (`≥ 8 mm` on either side) requests `Command::Image`, which decodes once onto
-  white paper within a 4M-pixel cap (LunaSVG at up to `2×` screen size for
-  SVGs) so `ImageViewer` can crop-then-scale on the UI thread (`Clean` on
-  open/zoom/rotate/trim/close, `Ui` on pan-on-lift and bar toggle).
-- **`Fast` is binarized:** in changed tiles that resolve to `Fast`, the pixels
-  that differ from `prev` are set to black or white (luma < 128 is black)
-  before presenting and committing (`FrameDiff::binarize_fast`). On i.MX, `DU`
-  leaves a pixel heading for a gray as it was while the EPDC records the gray,
-  so a later `Ui` pass saw no change. Now the next normal frame differs wherever
-  grays belong. Gray-only marks (a `LINE` slider track) vanish under `Fast`, so
-  widgets draw them black while pressed.
-- **Solid dark fills use `INK_FILL`, never `INK`:** i.MX partial refreshes skip
-  pixels whose value is unchanged, so text under a pure-black fill ghosts
-  through it on open and looks eroded on close. Text, icons and outlines stay `INK`.
+- **`Fast` is binarized** where it changed (`FrameDiff::binarize_fast`; why is in
+  `ui/damage.rs`). A gray-only mark (a `LINE` slider track) vanishes under
+  `Fast`, so widgets draw it black while pressed.
+- **Solid dark fills use `INK_FILL`, never `INK`**, or text ghosts through them on
+  i.MX. Text, icons and outlines stay `INK`.
 - **`fast_debt`:** every `Fast` rect is remembered and given a `Ui` pass once
   the finger lifts; the lift also forces that redraw.
 
@@ -236,20 +181,15 @@ light columns). A dark `Clean` is partial by default (`Changed`), flashing with
 `WFM_GLKW16` flash. `FlashFence` gates on `Clean` and `Full`. Only `Full` is the whole-screen clean: `refresh_all(Full)`
 drops queued refreshes and fast debt.
 
-- **Non-blocking flashes (`platform/flash.rs`):** `Display::present` records
-  FBInk's refresh marker in `FlashFence` instead of blocking ~300 ms, and
-  awaits it lazily right before the next framebuffer write or exit.
 - **Periodic cadence (`reader/mod.rs`):** flashes every `page_flash` turns
   (default `0` = never). Pages with images request `Clean` and TOC chapter
   starts `Full`; both reset the counter. In dark mode
   (`EventCx::dark`) `dark_page_flash` replaces `page_flash` when set, chapter
   starts flash only with `dark_chapter_flash`. Rapid turns (`< 400 ms` apart)
   defer periodic flashes up to `2 × page_flash` turns.
-- **Screen cadence (`App::pace_screen_flash`):** outside the reader
-  (`Screen::paces_flashes`), every `screen_flash`th push, pop or unflashed
-  list page (`Screen::take_page_change`) becomes a whole-screen `Full`; a
-  forced `Clean`/`Full` over half the screen restarts the count. Library
-  List pages are otherwise `Ui`, in either mode.
+- **Screen cadence (`App::pace_screen_flash`):** outside the reader, every
+  `screen_flash`th screen change or unflashed list page becomes a `Full`. A
+  screen with pages must report them through `Screen::take_page_change`.
 
 ---
 
@@ -275,12 +215,12 @@ support are checked once per run).
                                hide_notes inherits Settings when unset. hidden_sections stores {position, level}. progress counts main text only. raw_progress records whole-book progress for reopening when it differs.
   sync-clippings.json          Highlights sent to the server (written by `verso-sync` only, scoped to the account without the password key): books `due`, per book the ids and digests `sent`, ids `removed` (never reused), `backfilled`, `unsupported`. Losing it resends every highlight, which the server takes twice harmlessly
   calibre.json                 Written by `verso-calibre` only: calibre's device info and, by calibre `lpath`, each book's file (with its size and modified time) and calibre metadata (no thumbnail); pruned of missing or replaced files, and seeded once per change from calibre's USB/MTP `metadata.calibre`
-  sync-state.json              Progress sync (rebuildable, written by `verso-sync` only): this device's id, cached book keys by library stamp and matching (kosync partial MD5, or a file name MD5 that holds while its file exists), pending positions with the book details (title, authors, language, file name) captured at queue time; scoped to `login`, matching included (cleared on change): pushed timestamps (kept for the last 3 other logins), the position last `sent` to Readest (its records don't say who wrote them), and, whatever the login, `last_sent` to any server (a Readest record at or just behind it is our own, saved again), `refused` (records that stopped a send), `backfilled`. A book's `pushed`/`refused` also clear when its key changes; a `sync_seen` covers only records read under its matching and key
+  sync-state.json              Progress sync (rebuildable, written by `verso-sync` only): this device's id, cached book keys by library stamp and matching (kosync partial MD5, or a file name MD5 that holds while its file exists), pending positions with the book details (title, authors, language, file name) captured at queue time; scoped to `login`, matching included (cleared on change): pushed timestamps (kept for the last 3 other logins), the position last `sent` to Readest (its records don't say who wrote them) and, whatever the login, `last_sent` to any server (a Readest record at or just behind it is our own, saved again), `refused` (records that stopped a send; on the phone every unanswered one, also for opening offline), `clock` (the server's minus ours, phone only), `backfilled`. A book's `pushed`/`refused` also clear when its key changes; a `sync_seen` covers only records read under its matching and key
   stats/YYYY.json              Reading sessions of one local year: the source of truth
   stats/books.json, stats/summary.json  Finished-book names/dates (kept after deletion); derived today/week time, so Home never parses a year
                                (stats files newer than the build are ignored and never rewritten)
   covers/<k2>/<key>[-s|-WxH].png, home-covers/  Cover thumbnails sharded by the key's first 2 hex digits (FAT32 limit; sizes in covers/sizes.json); the Continue cover, at most two sizes
-  annotations/book-<id>.json, annotations/<rec-id>.json  Atomic per-book manifest (v1, record ids + import tombstones) and immutable highlight/bookmark records (never edited in place); exports/ holds exported Markdown highlights
+  annotations/book-<id>.json, annotations/<rec-id>.json  Atomic per-book manifest (v1, record ids + import tombstones + the book's name, kept after deletion) and immutable highlight/bookmark records (never edited in place); exports/ holds exported Markdown highlights
   dictionaries/                Native StarDict folders
   hunspell/                    User-installed Hunspell .aff/.dic pairs
   dictionary-cache/, dictionaries.json  Rebuildable StarDict search indexes; sets, ordering, enabled/disabled flags
@@ -321,10 +261,8 @@ pictures are in `sleep/`; prepared copies and the last shown are in
   third-party texts.
 - **Installing a module** online needs a device up to date with the newest
   manifest, the only release whose archives exist (`check::installable_module`).
-  Downloads' rows come from the installed release's kept manifest unless a
-  newer release is known, else from `state.json`. Hints elsewhere (font list,
-  Dictionaries, lookup) read only `state.json` and offer only what
-  `Updates::offers` returns: Install in Downloads, under a launcher that installs.
+  Hints elsewhere (font list, Dictionaries, lookup) read only `state.json` and
+  offer only what `Updates::offers` returns.
 - **Module changes go through the launcher** like updates (a staged plan, trial
   start, rollback), because fonts register at engine start and word-form packs
   are memory-mapped. The release version stays: a plan whose `from` equals its
@@ -334,13 +272,9 @@ pictures are in `sleep/`; prepared copies and the last shown are in
   the hash is part of the pre-layout key, so idle pre-layout redoes them.
 - **Updating from files:** release zips embed the signed manifest and
   `.minisig` under `files::RELEASE_DIR` (`verso-release embed-signature`;
-  `verify` requires it). The `update-files` worker scans `Paths::drops`,
-  reading only a bounded zip directory before `verify_manifest`; its offers
-  live in memory (`Status::file`) and its jobs never use Wi-Fi. Every staging
-  keeps the verified manifest in `release/<version>/` (Downloads' kept rows).
-  `from-files.json` names the files used; they are deleted only once
-  `installed.json` carries the staged hashes, while idle (`start` refuses
-  while settling). Nothing from a file is written to `state.json`.
+  `verify` requires it). Offers from files live in memory only: nothing from a
+  file is written to `state.json`, and its jobs never use Wi-Fi. The files used
+  are deleted only once `installed.json` carries their hashes (`update/files.rs`).
 
 ### Dictionary catalog and installer (`verso-update`, `dictionary/downloads.rs`, `verso-dict`)
 
@@ -349,45 +283,27 @@ pictures are in `sleep/`; prepared copies and the last shown are in
   `verso-dictionaries <date>`). Release keys never verify the catalog and
   `catalog.pub` never verifies app releases, so a leaked catalog key can't ship
   code.
-- **Installer:** `verso-dict-download` checks battery (≥20% or charging), free
-  space and SHA-256, holds keep-awake/Wi-Fi, resumes in `.download/` and unpacks
-  to `.staging/<id>`. `verso-dictionary`
-  then closes any old version, swaps the folder in, calls `verso_dict::adopt`
-  to stamp the shipped `.vindex` with the local fingerprint and rename it into
-  `dictionary-cache/` (so the first lookup builds no index), and rescans.
+- **Installer:** `verso-dict-download` downloads, checks and unpacks to
+  `.staging/<id>`; only `verso-dictionary` swaps the folder in and adopts its
+  index (`dictionary/downloads.rs`).
 
-### Lookup: context window, longest match and compounds (`dictionary/worker.rs`, `document`, reader)
+### Lookup: context window, longest match and compounds (`dictionary/worker.rs`)
 
-- A long-press word tap carries a context window from crengine: one grapheme
-  cluster selected for unspaced scripts (up to 7 clusters back, 7 forward),
-  the tapped word for spaced ones (2 words back, 3 forward, 96-byte cap);
-  `<rt>` furigana is never selected or collected. In an all-Han window each
-  dictionary first splits the window by bidirectional maximum matching on
-  its headwords (gate on the spans covering the tap, local comparison
-  around it) and tries that word; the context spans follow from the same
-  memo: covering spans (unspaced scripts, and Vietnamese when it leads the
-  form languages or is the book's language) or forward phrases (other
-  spaced languages); longest wins, ties prefer the tap. No hit falls back to the
-  tapped word: exact, then base forms. Each match records its unit range and
-  query, and Reader refits the highlight (`SelectionQuery::Geometry`: `Fast`
-  selection, then `Ui` fit) whenever the displayed dictionary changes it.
-  Dragged selections pass no context.
-- Compound parts are a second pass after every dictionary has missed the
-  exact word and its base forms, only for de, nl, sv, da, no, nb, nn, is, fi
-  and af, capped per word (`forms/compound.rs`, `MAX_PROBES`).
+- A long-press on a word sends the text around it too (`verso_cre.h` has the
+  limits); a dragged selection sends none. Each dictionary tries, in order, an
+  all-Han window's split word, the longest phrase over or after the tap, then
+  the tapped word: exact, then base forms.
+- Each match records its range and query, and the reader refits the highlight
+  (`SelectionQuery::Geometry`) whenever the dictionary shown changes it.
+- Compound parts are a second pass, after every dictionary has missed the word
+  and its base forms, and only for the languages in `forms/compound.rs`.
 
-### Release notes (`verso-update`, `update/whats_new.rs`)
+### Release notes
 
-The manifest's `details` holds the full notes (`MAX_DETAILS` 16 000 bytes, the
-format of `dist/release-notes/<VERSION>.txt`: `## ` headings, `- ` bullets,
-paragraphs); `Offer.notes` carries it, or `notes` from older manifests. `notes`
-stays for builds up to beta.10, which reject over `MAX_NOTES` (2000 bytes):
-`verso-release pack` derives it from the same text (`legacy_notes`: no
-headings, about 8 lines / 600 bytes, then a pointer to What’s new). At start
-`Updates::whats_new()` compares this version with `update/seen-version` (else
-the launcher’s previous version): a fresh, dev or older install remembers
-quietly; a newer one shows up to five versions’ notes until OK. `build.rs`
-embeds every `dist/release-notes/*.txt`, so What’s new works offline.
+The manifest's `details` holds the full notes (`dist/release-notes/<VERSION>.txt`).
+Its short `notes` stay for builds up to beta.10, which refuse a manifest with
+longer ones, so `verso-release pack` derives them (`legacy_notes`). When What's
+new shows: `update/whats_new.rs`.
 
 ### Position-writer ordering rule (`store/position.rs`)
 
@@ -410,9 +326,10 @@ embeds every `dist/release-notes/*.txt`, so What’s new works offline.
    failed save and acknowledges only after durable disk commit.
 5. **External cache coherence:** `StoreBackend` tags its cached `BookState` with
    `Store::book_saves` so routine page turns skip FUSE re-reads yet pick up
-   external writes (`set_finished`, bulk import, etc.). Every writer of a book
-   record holds `Store::lock_books` and bumps the counter before releasing it,
-   so a page-turn write can't overwrite an external save.
+   external writes (`edit_books_since`, `set_finished`, bulk import, etc.). Every
+   writer of a book record holds `Store::lock_books` and bumps the counter before
+   releasing it, so a page-turn write can't overwrite an external save. A menu
+   edit reads the record under that lock too, so it can't undo a page turn.
 
 ### Freezing writes for live-data restart
 
@@ -444,8 +361,8 @@ and Verso exits with `EXIT_RESTART` (87) for the launcher to relaunch cleanly.
   change (`Action::Language`) is applied only in `App::prepare_rebuild`,
   which rebuilds every screen, as for the interface font. Decimals reach
   Fluent as text from `format::decimal` (Fluent prints a dot).
-- **No `Store` self-cycles:** worker clones strip handles to their own services,
-  including `catalog_downloads` in `Store::catalog_context`.
+- **Two stores, no self-cycles:** `app_store::Store` (settings, device) derefs to
+  the core `store::Store`; core modules name only that, workers its `worker_clone`.
 - **Sort keys are built once** per index or sort change (`library::sort::Keys`;
   Recently read also when the opened order changes), so comparisons never fold
   text or parse numbers.
@@ -454,7 +371,10 @@ and Verso exits with `EXIT_RESTART` (87) for the launcher to relaunch cleanly.
   existing record file in place. A commit re-serializes every loaded record and
   compares it with its file byte for byte, so a new record field must be left
   out at its default (like `kind`, `style`, `color`), and a build that
-  doesn't know a field can't save in a book whose records carry it.
+  doesn't know a field can't save in a book whose records carry it. A
+  reader's `verso-annotations` holds its book (`annotations::owners`) and is
+  its only writer; other edits (phone Notes) run inside `Owners::edit`, which
+  refuses a held book, or go to the open reader.
 - **Launcher owns Kindle UI processes:** Rust never signals `awesome`,
   `JunoStatusBarDriver`, `pillow` or `volumd` directly, and Amazon's UI stays
   paused through sleep: Verso always draws its own sleep screen.
@@ -466,3 +386,43 @@ and Verso exits with `EXIT_RESTART` (87) for the launcher to relaunch cleanly.
   Optional DeepL API keys are sent only in `Authorization: DeepL-Auth-Key`,
   never echoed by Wi-Fi transfer GETs, and redacted from problem reports.
 - **Never edit `third_party/`:** patch library code at build time instead.
+
+---
+
+## 7. The phone app
+
+| Where | What it owns |
+| --- | --- |
+| `crates/verso-core` | The rule itself and its durable write, once for every app. |
+| `crates/verso-mobile` | What the phone does with it: UniFFI objects with flat records, requests and `drain()` events, phone settings. Core types never cross the bridge. |
+| `mobile/shared` `commonMain` | UI, view models and the interfaces they call (`core/`). It never sees a generated type. |
+| `mobile/shared` `androidMain` | Those interfaces over the generated bindings, and Android's services (files, Keystore, network). |
+| `mobile/androidApp` | The application, activity and manifest. `VersoApplication` holds the one `AndroidVersoCore`, never an activity. |
+
+The phone shares facts and durable transitions with the e-ink apps, not a
+reader session: `verso` and `verso-mobile` each have their own, because
+presentation, sleep, scrolling and gestures differ.
+
+- **One bridge thread.** Feature objects are used only on `BridgeDispatcher`'s
+  thread, except to hand over a linked folder's listing (`LinkReplies`). Rust
+  threads only call `Waker::wake`, which queues one drain there. Never block it:
+  it also turns pages. Its queue has no bound, because it carries deletions,
+  cancellations and close.
+- **A snapshot** is a `StateFlow` with the latest state.
+- **A replaceable query** goes through `Slots`: the newest per key wins and the
+  older caller gets null, as does one that was refused.
+- **An accepted operation** goes through `Operations` (or `LinkReplies`): one
+  outcome per request, null only when it was refused and changed nothing. Once
+  sent, a caller that leaves cancels nothing. The outcome must not travel only by
+  a flow that a late collector can miss.
+- **A core worker's mailbox keeps only its latest reply**, so requests that each
+  need an outcome wait their turn in `verso-mobile` (`send_next` in
+  `dictionary.rs`).
+- **Loss.** A panic or a dead worker (`WorkerGone`) ends most objects. `BridgeObject`
+  then runs the adapter's `onLost`, which must settle every waiting caller, and
+  makes another on a later use; its request ids start from 1 again, except the
+  dictionary's, which go on. The library
+  object stays and restarts its threads instead. A lost operation may still have
+  been saved. Closing settles waiters too. Kindle and Kobo builds abort on a panic.
+- **Settings** are the phone's own `settings.json`. Secrets are kept out of it, as
+  it is backed up (`credentials.rs`).

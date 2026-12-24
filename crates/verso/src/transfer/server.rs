@@ -12,7 +12,6 @@
 //! browser reached the Kindle at all is the first question a report about
 //! Wi-Fi transfer asks.
 
-use crate::lock::MutexExt;
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -21,6 +20,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use verso_core::lock::MutexExt;
 
 use super::http::{Body, Conn, HeadError, MIN_RATE, Request, Response, SOCKET_TIMEOUT, STALL};
 
@@ -387,9 +387,9 @@ fn progress(done: u64, total: u64, took: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::intake::PartFile;
     use std::io::{Read, Write};
     use std::path::PathBuf;
+    use verso_core::library::intake::PartFile;
 
     /// Answers "ok" to GET, 16 MB of zeros to GET /big; PUT /upload streams the body into a part file
     /// in the folder and keeps it as "upload" when complete.

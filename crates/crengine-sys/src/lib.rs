@@ -10,6 +10,7 @@ pub const VERSO_CRE_SELECTION_END: c_int = 1;
 pub const VERSO_CRE_SELECTION_TEXT: c_int = 2;
 pub const VERSO_CRE_SELECTION_ENDPOINTS: c_int = 3;
 pub const VERSO_CRE_SELECTION_PAGE: c_int = 4;
+pub const VERSO_CRE_SELECTION_END_PAGE: c_int = 5;
 
 // `verso_cre_link_text` fields.
 pub const VERSO_CRE_LINK_TARGET: c_int = 0;
@@ -118,6 +119,13 @@ unsafe extern "C" {
         y: c_int,
         start: *const c_char,
         end: *const c_char,
+    ) -> c_int;
+    pub fn verso_cre_page_words(
+        doc: *mut VersoCreDoc,
+        page: c_int,
+        max_words: c_int,
+        buf: *mut c_char,
+        len: c_int,
     ) -> c_int;
     pub fn verso_cre_annotation_clear(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_annotation_check(doc: *mut VersoCreDoc, start: *const c_char, end: *const c_char) -> c_int;
@@ -228,8 +236,21 @@ unsafe extern "C" {
     pub fn verso_cre_set_line_spacing(doc: *mut VersoCreDoc, percent: c_int);
     pub fn verso_cre_set_size(doc: *mut VersoCreDoc, width: c_int, height: c_int);
     pub fn verso_cre_set_hanging_punctuation(doc: *mut VersoCreDoc, on: c_int);
+    pub fn verso_cre_set_colors(
+        doc: *mut VersoCreDoc,
+        text: u32,
+        background: u32,
+        override_book: c_int,
+        link: u32,
+    ) -> c_int;
 
     pub fn verso_cre_load(doc: *mut VersoCreDoc, path: *const c_char, fallback_lang: *const c_char) -> c_int;
+    pub fn verso_cre_load_fd(
+        doc: *mut VersoCreDoc,
+        fd: c_int,
+        file_name: *const c_char,
+        fallback_lang: *const c_char,
+    ) -> c_int;
     pub fn verso_cre_load_html(
         doc: *mut VersoCreDoc,
         html: *const c_char,
@@ -310,6 +331,7 @@ unsafe extern "C" {
     pub fn verso_cre_font_count() -> c_int;
     pub fn verso_cre_font_file(index: c_int, buf: *mut c_char, len: c_int) -> c_int;
     pub fn verso_cre_font_name(index: c_int, buf: *mut c_char, len: c_int) -> c_int;
+    pub fn verso_cre_font_index(index: c_int) -> c_int;
     pub fn verso_cre_fonts_clear();
 }
 

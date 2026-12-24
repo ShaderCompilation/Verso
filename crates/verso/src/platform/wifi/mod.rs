@@ -14,12 +14,13 @@ mod keeper;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use keeper::{CONNECT_WAIT, Hold, Keeper, Radio, State, Wait};
+pub use keeper::{Hold, Keeper, Radio, State};
 
-use crate::lock::MutexExt;
 use anyhow::Result;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use verso_core::lock::MutexExt;
+use verso_core::network::Link;
 
 /// The simulator's switch, for its pretend SSH address.
 #[cfg(not(feature = "kindle"))]
@@ -84,18 +85,6 @@ pub fn auto_available(protocol: u32) -> bool {
 /// The launcher restores Wi-Fi from this marker, in the device's marker
 /// folder (/tmp on the Kindle); dist/kindle/verso/verso.sh has the same name.
 pub const RESTORE_MARKER: &str = "verso-wifi-restore";
-
-/// Whether Wi-Fi can be used right now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Link {
-    Off,
-    /// Enabled, but it has no address yet (still joining a network, or
-    /// none in range).
-    Connecting,
-    /// Joined a network. It may still have no internet access (a travel
-    /// router, a hotspot without data).
-    Connected,
-}
 
 /// The Wi-Fi link, for the log: the network and access point as short hashes
 /// (an access point's hardware address can be looked up on a map), the band
@@ -348,7 +337,6 @@ mod imp {
 
 #[cfg(feature = "kobo")]
 mod imp {
-    use super::Link;
     use crate::platform::kobo_wifi::{self, Setup};
     use anyhow::{Context, Result, bail};
     use std::os::unix::process::CommandExt;
@@ -356,6 +344,7 @@ mod imp {
     use std::process::{Command, Stdio};
     use std::sync::{LazyLock, Mutex};
     use std::time::{Duration, Instant};
+    use verso_core::network::Link;
 
     /// Bringing Wi-Fi up waits for the chip and the module (a few seconds);
     /// a script still running after this is stuck.

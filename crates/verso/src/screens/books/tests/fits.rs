@@ -58,7 +58,7 @@ fn number_badges_follow_the_setting_and_multiselect_and_search_header_expands() 
         b.metadata.series_index = format!("{}", k + 1);
         b.cover = Cover::Ready(b.id.clone());
         image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([0xcc]))
-            .save(crate::library::covers::in_shard(store.cover_path(&b.id)))?;
+            .save(verso_core::library::covers::in_shard(store.cover_path(&b.id)))?;
     }
     store.save_library(&index)?;
     let t = Theme::for_dpi(300);
@@ -214,7 +214,7 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
         store.save_book(
             &b.id,
             &BookState {
-                position: if i == 0 { crate::document::Position("p1".into()) } else { Default::default() },
+                position: if i == 0 { verso_core::document::Position("p1".into()) } else { Default::default() },
                 progress: 4500,
                 last_opened: 50 - i as u64,
                 ..Default::default()
@@ -225,7 +225,7 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
     // One catalogue saved, so the Catalogs icon is in the tray throughout
     // the sweep below.
     store.update_catalogs(|catalogs| {
-        catalogs.push(crate::store::Catalog {
+        catalogs.push(verso_core::store::Catalog {
             id: "fit".into(),
             name: "Fit catalogue".into(),
             url: "http://127.0.0.1/opds".into(),
@@ -490,11 +490,11 @@ fn library_book_tiles_dimensions_outlines_and_progress_bars() -> anyhow::Result<
     for b in index.books.iter_mut().filter(|b| b.path.starts_with("/books/Fiction/Nested")) {
         b.cover = Cover::Ready(b.id.clone());
         image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([0xcc]))
-            .save(crate::library::covers::in_shard(store.cover_path(&b.id)))?;
+            .save(verso_core::library::covers::in_shard(store.cover_path(&b.id)))?;
     }
     store.save_library(&index)?;
     let resumable =
-        BookState { position: crate::document::Position("exact".into()), last_opened: 5, ..Default::default() };
+        BookState { position: verso_core::document::Position("exact".into()), last_opened: 5, ..Default::default() };
     store.save_book(&index.books[0].id, &resumable)?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
@@ -510,18 +510,18 @@ fn library_book_tiles_dimensions_outlines_and_progress_bars() -> anyhow::Result<
     let id2 = books.shown_book(2).unwrap().id.clone();
     books.set_book_state(
         id0,
-        BookState { position: crate::document::Position("p".into()), progress: 5000, ..Default::default() },
+        BookState { position: verso_core::document::Position("p".into()), progress: 5000, ..Default::default() },
     );
     books.set_book_state(
         id1,
-        BookState { position: crate::document::Position("done".into()), finished: true, ..Default::default() },
+        BookState { position: verso_core::document::Position("done".into()), finished: true, ..Default::default() },
     );
     books.remove_book_state(&id2);
     let id3 = books.shown_book(3).unwrap().id.clone();
     books.set_book_state(
         id3,
         BookState {
-            position: crate::document::Position("again".into()),
+            position: verso_core::document::Position("again".into()),
             progress: 5000,
             finished: true,
             rereading: true,

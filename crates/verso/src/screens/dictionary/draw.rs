@@ -10,7 +10,7 @@ impl Lookup {
     pub(super) fn title(&self, d: &Dictionary) -> String {
         if self.catalog.iter().filter(|o| o.name == d.name).count() > 1 {
             let source = self.sources.get(d.source).map_or_else(String::new, Source::label);
-            format!("{} · {}", crate::gfx::isolate_bidi(&d.name), crate::gfx::isolate_bidi(&source))
+            format!("{} · {}", verso_core::gfx::isolate_bidi(&d.name), verso_core::gfx::isolate_bidi(&source))
         } else {
             d.name.clone()
         }
@@ -210,7 +210,7 @@ impl Lookup {
     /// whose lines fit the body (a short one while typing).
     pub(super) fn prose(&self, t: &Theme) -> Theme {
         let fits = |pt: &i32| t.with_dictionary_size(*pt).dictionary_headword.line_height() <= self.body_full.h as f32;
-        let smallest = crate::store::Settings::DICTIONARY_SIZE.min;
+        let smallest = crate::app_store::Settings::DICTIONARY_SIZE.min;
         t.with_dictionary_size((smallest..=self.text_size.pt()).rev().find(fits).unwrap_or(smallest))
     }
     /// Lays out the first page. A definition that fits one page uses the

@@ -2,9 +2,9 @@
 //! rows they set.
 use std::borrow::Cow;
 
+use crate::app_store::{DarkPictures, Settings, Store};
 use crate::i18n::L10n;
 use crate::screens::{Action, EventCx};
-use crate::store::{DarkPictures, Settings, Store};
 
 use super::PageId;
 use super::model::{Page, Row, RowEvent, RowId, Section};
@@ -217,8 +217,8 @@ mod tests {
     use super::super::screen::SettingsPage;
     use super::super::screen::tests::{draw, tap};
     use super::*;
-    use crate::geom::Rect;
     use crate::ui::theme::Theme;
+    use verso_core::geom::Rect;
 
     /// The preset the page shows (None: Custom) and its note.
     fn preset(page: &DarkModePage) -> (Option<usize>, String) {

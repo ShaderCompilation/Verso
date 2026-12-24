@@ -1,8 +1,6 @@
 //! The centre-tap menu. Controls use the shared toolkit; the bottom action row
 //! groups navigation (`[ Contents | Notes ]`) and appearance (`[ Aa ⌃ | Layout ]`)
 //! into two Outlined (Round) joined pills.
-use crate::document::PageNumbering;
-use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, TextRenderer, TextStyle, Weight};
 #[cfg(test)]
 use crate::i18n::L10n;
@@ -12,6 +10,8 @@ use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{IconButton, Slider, SliderEvent, TopBar};
 use std::time::{Duration, Instant};
+use verso_core::document::PageNumbering;
+use verso_core::geom::Rect;
 
 /// How long after a swipe opens the menu new touches on it don't count.
 const SWIPE_SETTLE: Duration = Duration::from_millis(250);
@@ -542,7 +542,7 @@ fn progress_label(
         return String::new();
     }
     match (numbering.position_label(page, offset, pages), percent) {
-        (Some(pos), Some(percent)) => format!("{} · {percent}%", crate::gfx::isolate_bidi(&pos)),
+        (Some(pos), Some(percent)) => format!("{} · {percent}%", verso_core::gfx::isolate_bidi(&pos)),
         (Some(pos), None) => pos,
         (None, Some(percent)) => format!("{percent}%"),
         (None, None) => String::new(),
@@ -555,7 +555,7 @@ fn progress_label(
 /// page, page 0 at offset 0 and the last page at the book's length). On a
 /// known point, and on the shown page, it is exact.
 pub(super) fn slider_offset(
-    toc: &[crate::document::TocEntry],
+    toc: &[verso_core::document::TocEntry],
     text: Option<&crate::reader::TextMap>,
     shown_page: Option<usize>,
     shown_offset: Option<u64>,
@@ -659,8 +659,8 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer, l10n
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::GeneratedPages;
-    use crate::geom::Point;
+    use verso_core::document::GeneratedPages;
+    use verso_core::geom::Point;
 
     fn tap(menu: &mut ReaderMenu, p: Point) -> Option<MenuEvent> {
         menu.on_gesture(&Gesture::Down(p), true);
@@ -797,8 +797,8 @@ mod tests {
 
     #[test]
     fn progress_label_shows_page_count_and_the_book_percent_once_known() {
-        use crate::document::{PageMap, PageMapEntry};
-        use crate::page_layout::PageNumbers;
+        use verso_core::document::{PageMap, PageMapEntry};
+        use verso_core::page_layout::PageNumbers;
         let empty = PageMap::default();
         let screen = PageNumbering {
             stable: GeneratedPages::Screen,

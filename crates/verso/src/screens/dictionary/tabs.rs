@@ -4,11 +4,9 @@
 //! shows, it holds Wi-Fi (Automatic mode).
 use super::{content::plain, translate::Translate, wikipedia::Wikipedia};
 use crate::{
-    geom::Rect,
     gfx::StyledBlock,
     i18n::L10n,
-    online::{Error, QUERY_LIMIT, Service, Worker, translate::Provider, wikipedia::Edition},
-    platform::{Waker, wifi::Hold},
+    platform::wifi::Keeper,
     ui::{
         gesture::Gesture,
         theme::{INK2, Theme},
@@ -17,6 +15,8 @@ use crate::{
     },
 };
 use std::sync::Arc;
+use verso_core::online::{Error, QUERY_LIMIT, Service, Worker, translate::Provider, wikipedia::Edition};
+use verso_core::{device::Waker, geom::Rect, network::Hold};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -112,6 +112,8 @@ pub struct Tabs {
     bar: Segmented,
     languages: Languages,
     service: Arc<Service>,
+    /// Says whether Wi-Fi is connecting (`with_wifi`).
+    wifi: Option<Arc<Keeper>>,
     wikipedia: Worker,
     translate: Worker,
     replies: Replies,
@@ -135,6 +137,7 @@ impl Tabs {
             bar: Self::make_bar(current, l10n),
             languages,
             service: service.clone(),
+            wifi: None,
             wikipedia: Worker::new(service.clone(), waker.clone()),
             translate: Worker::new(service.clone(), waker),
             replies: Replies::default(),
@@ -145,12 +148,19 @@ impl Tabs {
         tabs
     }
 
+    /// Shows "Connecting to Wi-Fi…" from what `wifi`, the keeper `service`
+    /// takes its holds from, says.
+    pub fn with_wifi(mut self, wifi: Arc<Keeper>) -> Self {
+        self.wifi = Some(wifi);
+        self
+    }
+
     /// Holds Wi-Fi while an online tab shows, so it's on for the request and
     /// stays on while the answer is read.
     fn hold_wifi(&mut self) {
         let online = self.current != Tab::Dictionary;
         if online && self.hold.is_none() {
-            self.hold = self.service.hold_wifi("the lookup card");
+            self.hold = self.service.hold_network("the lookup card");
         } else if !online {
             self.hold = None;
         }
@@ -158,13 +168,13 @@ impl Tabs {
 
     /// The tab shown waits for Wi-Fi to connect.
     fn wifi_connecting(&self) -> bool {
-        self.waiting() && self.service.wifi_connecting()
+        self.waiting() && self.wifi.as_ref().is_some_and(|w| w.connecting())
     }
 
     /// "Connecting to Wi-Fi…" shows while Wi-Fi joins a network, which can
     /// take until the timeout.
     pub fn joining(&self) -> bool {
-        self.connecting && self.waiting() && self.service.wifi_joining()
+        self.connecting && self.waiting() && self.wifi.as_ref().is_some_and(|w| w.joining())
     }
 
     pub fn current(&self) -> Tab {
@@ -367,7 +377,7 @@ impl Tabs {
 impl Languages {
     /// The English Wikipedia, in a book written in `book`.
     pub fn for_test(book: Option<&str>, target: Option<&'static str>) -> Self {
-        let written = book.and_then(crate::online::translate::language);
+        let written = book.and_then(verso_core::online::translate::language);
         Self {
             wikipedia: Edition::ENGLISH,
             book: book.and_then(Edition::for_language),
@@ -393,7 +403,7 @@ impl Tabs {
 
     /// Tabs with Wi-Fi off, in `l10n`.
     pub fn offline_in(current: Tab, l10n: L10n) -> Self {
-        use crate::platform::wifi::Link;
+        use verso_core::network::Link;
         let service =
             Service::for_test("http://127.0.0.1:9", std::time::Duration::from_secs(1), Box::new(|| Ok(Link::Off)));
         Self::new(current, &service, Waker::new(|| {}), Languages::for_test(None, None), l10n)

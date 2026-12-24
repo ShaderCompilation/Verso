@@ -29,7 +29,7 @@ impl Updates {
             let slice = deadline.saturating_duration_since(Instant::now()).min(WIFI_POLL);
             match hold.wait_connected(slice) {
                 Ok(()) => return Ok(Some(hold)),
-                Err(wifi::Wait::TimedOut) if Instant::now() < deadline && !cancelled() => {}
+                Err(Wait::TimedOut) if Instant::now() < deadline && !cancelled() => {}
                 Err(e) => {
                     log::info!("{reason}: no Wi-Fi ({e:?})");
                     return Err(CheckError::NoConnection);
@@ -50,15 +50,5 @@ impl Updates {
                 Ok(())
             }
         }
-    }
-
-    /// Gets on the network for a download other than an update's: in
-    /// Automatic Wi-Fi mode, Wi-Fi stays on until the hold is dropped.
-    pub(crate) fn reach_network(
-        &self,
-        reason: &'static str,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Result<Option<Hold>, CheckError> {
-        self.reach(Reach::TurnOn, reason, cancelled)
     }
 }

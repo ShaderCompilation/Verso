@@ -723,8 +723,9 @@ read. Verso can leave them out.
   works whether the switch is on or off. PDFs and comics don't have it.
 - **What changes:** the percentage, the progress line, the time left, and the
   page numbers and totals count only the rest of the book. The book is marked
-  **Finished** when you reach the last page that counts. A page that also has
-  some counted text still counts.
+  **Finished** when you reach the last page that counts. Turning pages in
+  left-out notes after it doesn't mark the book. A page that also has some
+  counted text still counts.
 - **What stays the same:** page numbers on highlights and in exports still count
   every page. So do publisher's page numbers, generated pages and the
   *Book page* bar item: generated pages count all of the book's text,
@@ -782,10 +783,10 @@ books reopen instantly.
     between paragraphs for *Spaced* and *Both*, from 20 to 200% of the text
     size. The default is 60%. It is grayed out for the other Paragraphs
     choices.
-  - **Book margins** (on the Format tab, on by default): many books add page
-    margins of their own on top of Verso's. Turn this off to remove them, so
-    that only the margins you set in **Layout** apply. Margins the book puts on
-    individual parts, such as quotations, stay.
+  - **Book margins** (on the Format tab, off by default): many books add page
+    margins of their own on top of Verso's. While this is off, only the margins
+    you set in **Layout** apply. Turn it on to add the book's margins. Margins
+    the book puts on individual parts, such as quotations, stay either way.
   - **Book line spacing** (on the Format tab, on by default): many books set a
     line spacing of their own, and your **Line spacing** is applied on top of
     it. The same percentage can then look different from book to book. Turn this
@@ -831,7 +832,7 @@ books reopen instantly.
   also hold the bottom bar to open it. When the bottom bar is off, holding the
   progress line at the bottom works too.
   - **Top bar** (off by default) and **Bottom bar** (on by default, showing the
-    chapter title, page / total and percent) each have three slots: left,
+    chapter title, book page and percent) each have three slots: left,
     centre and right. Tap any slot to choose what goes there (such as chapter
     or book title, pages or time left, percent, clock or battery) or *Nothing*.
     The chapter title is the title of the deepest Contents entry you're in.
@@ -880,7 +881,7 @@ books reopen instantly.
     rotate the Kindle or switch this off, so it may sit beside other text.
 - **Page numbers** (**Settings → Reading → Pages**) chooses whether
   Contents, the Reader Menu, the Notes list, Search results and the Back pill
-  show *Screen pages* (default) or *Book pages*. *Book pages* uses the
+  show *Screen pages* or *Book pages* (default). *Book pages* uses the
   publisher's page numbers when the book has them. A book without them gets
   generated pages instead: one generated page per **Characters per page**
   characters of the book's text, so the numbers stay the same when you
@@ -1546,6 +1547,8 @@ day, and not below 20% battery unless the Kindle is charging.
   plain text on the screen says *Verso couldn't finish switching versions* for
   8 seconds, and a problem report is saved. Free some space or restart the
   Kindle and try again, or install Verso again from its zip or KPM package.
+- **Your settings:** when an update changes a default, people who already used
+  Verso keep their earlier values. Only a new install gets the new ones.
 - **Release notes:** an update offer shows the release notes, split into pages
   when they're long (swipe, or use ‹ and ›). The first time Verso opens after
   an update, **What’s new** shows the notes for up to five versions since the

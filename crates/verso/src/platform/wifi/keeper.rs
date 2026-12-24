@@ -30,17 +30,18 @@
 //! connected yet, the link is read every `LINK_POLL`, and every `WAIT_POLL`
 //! while a thread waits for it (`Hold::wait_connected`).
 
-use crate::lock::MutexExt;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use verso_core::lock::MutexExt;
 
 use anyhow::Result;
 
-use super::Link;
-use crate::platform::{NetError, Waker};
+use crate::platform::NetError;
+use verso_core::device::Waker;
+use verso_core::network::{self, Link, Network, Wait};
 
 /// How long Wi-Fi stays on after the last hold is dropped, so a second
 /// lookup doesn't wait for a reconnect.
@@ -59,9 +60,6 @@ const READ_RETRY: Duration = Duration::from_secs(5);
 /// which waits for it to go down first (about a second after the off). Once
 /// asked, it comes back without Verso.
 const RESTORE_ON_EXIT: Duration = Duration::from_secs(12);
-/// How long a feature waits for Wi-Fi to join a network (`Hold::wait_connected`).
-/// Joining took 5–9 s on the PW6.
-pub const CONNECT_WAIT: Duration = Duration::from_secs(45);
 /// How long after joining `wait_connected` waits for the default route to
 /// follow the address: a request sent between the two fails with "network
 /// unreachable". On the PW6 after a wake the route came more than 3 s after
@@ -128,14 +126,6 @@ impl Status {
     pub fn enabled(&self) -> Option<bool> {
         self.state.map(|s| matches!(s, State::Connecting | State::On))
     }
-}
-
-/// Why a wait for Wi-Fi ended without it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wait {
-    /// Turning Wi-Fi on failed.
-    Failed,
-    TimedOut,
 }
 
 /// A reading: whether Wi-Fi is on, and its link.
@@ -555,6 +545,18 @@ impl Keeper {
         self.shared.lock().auto
     }
 
+    /// Automatic mode is turning Wi-Fi on or waiting for a network.
+    pub fn connecting(&self) -> bool {
+        let status = self.status();
+        status.auto && status.state == Some(State::Connecting)
+    }
+
+    /// Automatic mode: Wi-Fi is on and joining a network, with no switch to come.
+    pub fn joining(&self) -> bool {
+        let status = self.status();
+        status.auto && status.state == Some(State::Connecting) && status.pending.is_none() && !status.reading
+    }
+
     /// Reads Wi-Fi again in the background.
     pub fn refresh(&self) {
         self.change(|core, _| core.refresh = true);
@@ -696,6 +698,24 @@ impl Keeper {
 impl Drop for Keeper {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+/// What the core sees: holds in Automatic mode only. In manual mode the
+/// switch is the reader's, so nothing in the core turns Wi-Fi on.
+impl Network for Keeper {
+    fn link(&self) -> Result<Link> {
+        self.shared.radio.link()
+    }
+
+    fn auto_hold(&self, reason: &'static str) -> Option<network::Hold> {
+        self.auto().then(|| network::Hold::new(self.hold(reason)))
+    }
+}
+
+impl network::Connection for Hold {
+    fn wait_connected(&self, timeout: Duration) -> Result<(), Wait> {
+        Hold::wait_connected(self, timeout)
     }
 }
 

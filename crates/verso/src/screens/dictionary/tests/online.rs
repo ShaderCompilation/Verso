@@ -8,7 +8,7 @@ fn tabs_ask_when_first_shown_and_once_per_word() {
     let (root, store) = fixture();
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
     let server = online();
     let service = Service::for_test(&server.base, Duration::from_secs(5), Box::new(|| Ok(Link::Connected)));
     let tabs = |tab, translate| {
@@ -139,7 +139,7 @@ fn wikipedia_opens_a_clear_match_and_switches_matches_and_languages() {
     capture(&mut lookup, &t, screen, "wikipedia-article");
     // The article's words can't be looked up.
     let body = lookup.body;
-    tap(&mut lookup, crate::geom::Point::new(body.x + t.mm(3.0), body.y + t.mm(2.0)), &t, screen);
+    tap(&mut lookup, verso_core::geom::Point::new(body.x + t.mm(3.0), body.y + t.mm(2.0)), &t, screen);
     draw_hints(&mut lookup, &t, screen, &mut text);
     assert_eq!((lookup.depth(), hits()), (0, 2));
     // Another match opens on its first page; one seen before isn't asked for again.
@@ -317,4 +317,44 @@ fn a_folded_wikipedia_grows_for_a_long_error_without_expanding_the_card() {
     answered(&mut lookup, &t, screen);
     draw_hints(&mut lookup, &t, screen, &mut TextRenderer::new());
     assert!(lookup.grew && !lookup.folded && !lookup.expanded);
+}
+
+#[test]
+fn an_open_online_tab_holds_wifi_and_shows_connecting_while_it_joins() {
+    use crate::platform::wifi::Keeper;
+    use crate::platform::wifi::tests::FakeRadio;
+    let server = online();
+    let radio = FakeRadio::new(false);
+    let keeper = Arc::new(Keeper::new(radio.clone(), true));
+    let service = Service::for_test_auto(&server.base, Duration::from_secs(5), keeper.clone(), Duration::from_secs(5));
+    let tabs = |tab| {
+        Tabs::new(tab, &service, Waker::new(|| {}), Languages::for_test(None, None), L10n::default())
+            .with_wifi(keeper.clone())
+    };
+    let mut card = tabs(Tab::Wikipedia);
+    card.ask("hare");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !card.joining() {
+        card.receive();
+        assert!(Instant::now() < deadline, "the card never showed the connection wait");
+        std::thread::yield_now();
+    }
+    assert_eq!(radio.calls(), ["wifi true"]);
+    drop(card);
+    radio.connects.store(true, std::sync::atomic::Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while service.threads() > 0 {
+        assert!(Instant::now() < deadline, "the card's request never ended");
+        std::thread::yield_now();
+    }
+    assert!(!keeper.held(), "the dropped card's request lets go once answered");
+    // An online tab holds Wi-Fi while it shows; the dictionaries don't.
+    let mut card = tabs(Tab::Dictionary);
+    assert!(!keeper.held());
+    card.show(Tab::Translate);
+    assert!(keeper.held());
+    card.show(Tab::Dictionary);
+    assert!(!keeper.held());
+    drop((card, tabs(Tab::Wikipedia)));
+    assert!(!keeper.held(), "closing the card lets go");
 }

@@ -303,7 +303,7 @@ stops its background upstart jobs, but leaves `cvm` and `KPPMainApp` running:
   `verso_mdns::iptables` falls back for both.
 - **`/mnt/us` is FUSE (`fsp`) over the ext4 `/mnt/base-us`:** other apps
   (KOReader's `home_dir`) may name a folder through either; respell with
-  `platform::storage::on_storage` before comparing paths.
+  `CorePaths::on_storage` (or `platform::storage::on_storage`) before comparing paths.
 - **Never rename a file over a running binary in `/mnt/us`:** the process crashes
   on its next page-in (Dropbear re-execs its file per connection, so SSH dies).
   Move the old file aside first (`deploy.sh` does).

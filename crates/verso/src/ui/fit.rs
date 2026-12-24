@@ -3,9 +3,9 @@
 //! `#[cfg(test)] fn fit_samples` and describes each one as `Parts`; the sweep
 //! runs `check` on every sample at every size in `SCREENS`.
 
-use crate::geom::Rect;
 use crate::gfx::{TextRenderer, TextStyle};
 use crate::ui::theme::Theme;
+use verso_core::geom::Rect;
 
 /// Both orientations of the Paperwhite (300 dpi) and of a 6" 167 dpi Kindle,
 /// as (width, height, dpi).

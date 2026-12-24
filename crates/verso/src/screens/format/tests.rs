@@ -2,9 +2,9 @@
 //! its grammar differs: plurals, dates and the decimal comma.
 
 use super::*;
-use crate::clock::LocalTime;
 use crate::i18n::locale;
-use crate::library::language::DETECTOR_VERSION;
+use verso_core::clock::LocalTime;
+use verso_core::library::language::DETECTOR_VERSION;
 
 fn en() -> L10n {
     L10n::english()
@@ -91,7 +91,7 @@ fn durations_read_naturally() {
 #[test]
 fn an_update_from_a_file_says_so_instead_of_its_size() {
     let dir = tempfile::tempdir().unwrap();
-    let mut status = crate::store::Store::at(dir.path().join("data")).updates().status();
+    let mut status = crate::app_store::Store::at(dir.path().join("data")).updates().status();
     status.file = Some(crate::screens::update::sample_file(&[], &[], &[]));
     let device = crate::platform::device_name();
     assert_eq!(
@@ -313,7 +313,7 @@ fn book_details_show_the_detected_and_tagged_language() {
 #[test]
 fn language_names_read_inside_a_sentence_and_labels_start_with_a_capital() {
     // en.ftl names every language as the table does, so English is unchanged.
-    for (code, name) in crate::dictionary::languages::all_languages() {
+    for (code, name) in verso_core::dictionary::languages::all_languages() {
         assert_eq!(language_name(code, en()), name, "{code}");
     }
     assert_eq!((language_name("de", ru()), language_label("de", ru())), ("немецкий".into(), "Немецкий".into()));
@@ -329,6 +329,10 @@ fn series_label_isolates_rtl_series() {
     };
     for (meta, expected) in [
         (m("Mistborn", "3"), Some("Mistborn · Book 3")),
+        (m("Mistborn", "3.0"), Some("Mistborn · Book 3")),
+        (m("The Bound and the Broken", "1.5"), Some("The Bound and the Broken · Book 1.5")),
+        (m("Harbour Lights", "3"), Some("Harbour Lights · Book 3")),
+        (m("Dune", ""), Some("Dune")),
         (m("الثلاثية", ""), Some("الثلاثية")),
         (m("الثلاثية", "1"), Some("\u{2068}الثلاثية\u{2069} · Book 1")),
         (m("", "1"), None),
@@ -367,4 +371,340 @@ fn a_failed_switch_names_the_switch() {
     ] {
         assert_eq!(net_error(error, en()), text);
     }
+}
+
+#[test]
+fn every_changed_error_type_words_every_variant_as_before() {
+    use std::path::PathBuf;
+    use verso_core::dictionary::downloads::{InstallError, NetworkError as DictNetwork};
+    use verso_core::dictionary::sets::EditError;
+    use verso_core::dictionary::worker::{ChangeError, DeleteError, FlushError, PrefsError, Warning};
+    use verso_core::library::format::BookFormat;
+    use verso_core::library::intake;
+    use verso_core::net::FetchError as F;
+    use verso_core::opds::downloads::{DownloadError as CatalogError, NetworkError as CatalogNetwork};
+
+    let en = en();
+    let folders = PathBuf::from("/mnt/us/ext");
+    for (warning, expected) in [
+        (
+            Warning::FolderSettings("bad settings".into()),
+            "Dictionary folder settings couldn't be read, so only Verso's folder is searched. bad settings",
+        ),
+        (Warning::FolderAbsent(folders.clone()), "/mnt/us/ext is not available."),
+        (Warning::FolderLimit(folders), "/mnt/us/ext has too many files; some dictionaries may be missing."),
+        (
+            Warning::SetsNotAdded(PrefsError::TooBig),
+            "New dictionaries couldn't be added to sets. Dictionary preferences exceed the 1 MiB limit. Remove unused sets or forget missing dictionaries first.",
+        ),
+        (
+            Warning::SetsNotAdded(PrefsError::Other("detail".into())),
+            "New dictionaries couldn't be added to sets. detail",
+        ),
+        (
+            Warning::PrefsUnreadable("bad prefs".into()),
+            "Dictionary preferences couldn't be read, so every dictionary is on, in the order found. Changing a dictionary replaces the saved preferences. bad prefs",
+        ),
+        (Warning::Plain("plain detail".into()), "plain detail"),
+    ] {
+        assert_eq!(dictionary_warning_text(&warning, en), expected, "{warning:?}");
+    }
+    for (error, expected) in [
+        (
+            PrefsError::TooBig,
+            "Dictionary preferences exceed the 1 MiB limit. Remove unused sets or forget missing dictionaries first.",
+        ),
+        (PrefsError::Other("detail".into()), "detail"),
+    ] {
+        assert_eq!(dictionary_prefs_error_text(&error, en), expected, "{error:?}");
+    }
+    for (error, expected) in [
+        (DeleteError::NotFound, "This dictionary is no longer installed."),
+        (DeleteError::NotNative, "Only a dictionary in Verso's folder can be deleted here."),
+        (DeleteError::Unreadable, "Couldn't delete the dictionary. The installed dictionaries couldn't be read."),
+        (DeleteError::Stopped, "The dictionary service stopped. Try again."),
+        (DeleteError::Failed("tech detail".into()), "Couldn't delete the dictionary. tech detail"),
+    ] {
+        assert_eq!(dictionary_delete_error_text(&error, en), expected, "{error:?}");
+    }
+    for (error, expected) in [
+        (EditError::InvalidLanguageTag, "Invalid language tag"),
+        (EditError::SetIdTakenOrEmpty, "Set ID already exists or is empty"),
+        (EditError::EmptySetName, "Set name is empty"),
+        (EditError::DeleteDefault, "Default cannot be deleted"),
+        (EditError::UnknownSet, "Unknown dictionary set"),
+        (EditError::DefaultHasLanguages, "Default has no languages"),
+        (EditError::UnknownDictionary, "Unknown dictionary"),
+    ] {
+        assert_eq!(dictionary_edit_error_text(error), expected, "{error:?}");
+    }
+    for (error, expected) in [
+        (ChangeError::ForgetPresent, "Only a missing dictionary can be forgotten. Rescan first."),
+        (
+            ChangeError::Reread,
+            "Dictionary preferences could be read again, so nothing was changed. Make the change again.",
+        ),
+        (
+            ChangeError::Save(PrefsError::TooBig),
+            "Dictionary preferences exceed the 1 MiB limit. Remove unused sets or forget missing dictionaries first.",
+        ),
+        (ChangeError::Save(PrefsError::Other("detail".into())), "detail"),
+        (ChangeError::Edit(EditError::UnknownDictionary), "Unknown dictionary"),
+        (ChangeError::Delete(DeleteError::NotFound), "This dictionary is no longer installed."),
+    ] {
+        assert_eq!(dictionary_change_error_text(&error, en), expected, "{error:?}");
+    }
+    for (error, expected) in [
+        (
+            FlushError::Reread,
+            "Couldn't save dictionary preferences: Dictionary preferences could be read again, so nothing was changed. Make the change again.",
+        ),
+        (
+            FlushError::Save(PrefsError::TooBig),
+            "Couldn't save dictionary preferences: Dictionary preferences exceed the 1 MiB limit. Remove unused sets or forget missing dictionaries first.",
+        ),
+        (FlushError::Save(PrefsError::Other("detail".into())), "Couldn't save dictionary preferences: detail"),
+        (FlushError::Stopped, "dictionary worker stopped before saving"),
+    ] {
+        assert_eq!(dictionary_flush_error(&error, en), expected, "{error:?}");
+    }
+    let v = |s: &str| s.parse::<verso_update::Version>().unwrap();
+    for (error, expected) in [
+        (
+            InstallError::Network(DictNetwork::Unreached(verso_core::network::Unreached::Off)),
+            "Wi-Fi is off. Turn it on to check.",
+        ),
+        (
+            InstallError::Network(DictNetwork::Unreached(verso_core::network::Unreached::Connecting)),
+            "Wi-Fi hasn’t connected to a network yet.",
+        ),
+        (
+            InstallError::Network(DictNetwork::Unreached(verso_core::network::Unreached::NoConnection)),
+            "Couldn’t connect to Wi-Fi. Check that a saved network is in range.",
+        ),
+        (
+            InstallError::Network(DictNetwork::Unreached(verso_core::network::Unreached::Cancelled)),
+            "Couldn’t connect to Wi-Fi. Check that a saved network is in range.",
+        ),
+        (
+            InstallError::Network(DictNetwork::Fetch(F::Timeout)),
+            "Couldn’t reach the dictionary server. Is the network online?",
+        ),
+        (
+            InstallError::Network(DictNetwork::Fetch(F::Unreachable("x".into()))),
+            "Couldn’t reach the dictionary server. Is the network online?",
+        ),
+        (InstallError::Network(DictNetwork::Fetch(F::Status(404))), "The dictionary list wasn’t found on the server."),
+        (InstallError::Network(DictNetwork::Fetch(F::Status(503))), "The dictionary server had a problem (error 503)."),
+        (
+            InstallError::Network(DictNetwork::Fetch(F::TooLarge(1))),
+            "The update server sent an unexpectedly large file.",
+        ),
+        (
+            InstallError::Network(DictNetwork::Fetch(F::Insecure("http://x".into()))),
+            "The update address isn’t secure (HTTPS).",
+        ),
+        (InstallError::Network(DictNetwork::Fetch(F::Other("x".into()))), "Couldn’t download the release information."),
+        (
+            InstallError::Network(DictNetwork::Release(verso_update::Error::UnsupportedFormat(99))),
+            "The dictionary list needs a newer Verso.",
+        ),
+        (
+            InstallError::Network(DictNetwork::Release(verso_update::Error::Catalog("x".into()))),
+            "The dictionary list is damaged.",
+        ),
+        (
+            InstallError::Network(DictNetwork::Release(verso_update::Error::BadSignature)),
+            "The dictionary list isn’t signed by Verso, so it was ignored.",
+        ),
+        (
+            InstallError::Stale("2026-12-01".into(), "2026-12-02".into()),
+            "The server sent an older dictionary list, so it was ignored.",
+        ),
+        (InstallError::NotOffered, "This dictionary is no longer offered."),
+        (InstallError::UpdateVerso(v("1.2.3")), "This dictionary needs Verso 1.2.3 or newer."),
+        (InstallError::LowBattery(19), "The battery is at 19%. Charge to 20% or connect a charger."),
+        (
+            InstallError::NotEnoughSpace { needed: 600_000_000, free: 200_000_000 },
+            "This needs 600.0 MB free, and 200.0 MB is free. Remove some books or dictionaries first.",
+        ),
+        (InstallError::DiskFull, "The storage filled up. Free some space and try again."),
+        (InstallError::Download(F::Timeout), "The download stopped. Try again to continue where it left off."),
+        (InstallError::Damaged("why".into()), "The download was damaged, so nothing was installed. Try again."),
+        (InstallError::Storage("why".into()), "Couldn’t save the dictionary: why"),
+        (InstallError::NotInstalled, "This dictionary isn’t installed."),
+        (InstallError::Cancelled, "Cancelled."),
+    ] {
+        assert_eq!(install_error_plain(&error, en), expected, "{error:?}");
+    }
+    let device = crate::platform::device_name();
+    assert_eq!(
+        install_error_plain(&InstallError::Network(DictNetwork::Fetch(F::Tls("expired".into()))), en),
+        format!("Couldn’t connect securely. Check the {device}’s date and time.")
+    );
+    for (error, expected) in [
+        (
+            CatalogError::Network(CatalogNetwork::Unreached(verso_core::network::Unreached::Off)),
+            "Turn Wi-Fi on to download this book",
+        ),
+        (
+            CatalogError::Network(CatalogNetwork::Unreached(verso_core::network::Unreached::Connecting)),
+            "Connecting to Wi-Fi…",
+        ),
+        (
+            CatalogError::Network(CatalogNetwork::Unreached(verso_core::network::Unreached::NoConnection)),
+            "Couldn't connect to Wi-Fi",
+        ),
+        (
+            CatalogError::Network(CatalogNetwork::Unreached(verso_core::network::Unreached::Cancelled)),
+            "Couldn't connect to Wi-Fi",
+        ),
+        (CatalogError::Network(CatalogNetwork::Fetch(F::Timeout)), "The catalogue took too long to answer"),
+        (CatalogError::Network(CatalogNetwork::Fetch(F::Unreachable("x".into()))), "Couldn't reach the catalogue"),
+        (CatalogError::Network(CatalogNetwork::Fetch(F::Tls("x".into()))), "Couldn't reach the catalogue"),
+        (CatalogError::Network(CatalogNetwork::Fetch(F::Status(429))), "The catalogue is busy. Try again later"),
+        (CatalogError::Network(CatalogNetwork::Fetch(F::Status(503))), "The server answered 503"),
+        (CatalogError::Network(CatalogNetwork::Fetch(F::TooLarge(1))), "This book is too large to download"),
+        (CatalogError::Network(CatalogNetwork::Fetch(F::Insecure("http://x".into()))), "Couldn't reach the catalogue"),
+        (CatalogError::Network(CatalogNetwork::Fetch(F::Other("x".into()))), "Couldn't reach the catalogue"),
+        (CatalogError::Login, "Wrong username or password"),
+        (CatalogError::Forbidden, "The server refused this download"),
+        (CatalogError::NotFound, "This book is no longer at the catalogue"),
+        (CatalogError::Status(418), "The server answered 418"),
+        (CatalogError::TooLarge, "This book is too large to download"),
+        (CatalogError::Invalid(intake::Refusal::Name(intake::NameProblem::Invalid)), "Invalid file name."),
+        (
+            CatalogError::Invalid(intake::Refusal::Invalid(intake::InvalidFormat::Epub)),
+            "This file isn't a valid EPUB. Use the Files tab for other files.",
+        ),
+        (
+            CatalogError::Invalid(intake::Refusal::Metadata {
+                format: BookFormat::Markdown,
+                detail: "inner bad".into(),
+            }),
+            "Not a valid Markdown file: inner bad",
+        ),
+        (CatalogError::Io("disk".into()), "Couldn't save the book"),
+        (CatalogError::LiveDataEdited, "Live data changed. Try downloading again"),
+        (
+            CatalogError::HiddenText(intake::HiddenText::Off),
+            "Text files are hidden. Change this in Settings → Library → Text files.",
+        ),
+        (
+            CatalogError::HiddenText(intake::HiddenText::Name),
+            "Text files named README, LICENSE and similar are always hidden.",
+        ),
+        (
+            CatalogError::HiddenText(intake::HiddenText::UnderMinimum { min_kb: 50 }),
+            "Text files under 50 KB are hidden. Change this in Settings → Library → Text files.",
+        ),
+        (CatalogError::UnsupportedFormat, "Verso can't read this format"),
+        (CatalogError::UnknownCatalog, "This catalogue is no longer saved"),
+        (CatalogError::Cancelled, "Cancel"),
+    ] {
+        assert_eq!(catalog_download_error_line(&error, en), expected, "{error:?}");
+    }
+    assert_eq!(catalog_download_error_line(&CatalogError::SpaceFull, en), format!("Not enough space on the {device}"));
+    for (error, expected) in [
+        (intake::Error::DestinationMissing, "no destination folder"),
+        (intake::Error::DestinationOutside, "destination outside the library"),
+        (intake::Error::DestinationHidden, "destination hidden or a sidecar folder"),
+        (intake::Error::DestinationNotFolder, "destination is not a folder"),
+        (intake::Error::DestinationNotFound, "destination folder does not exist"),
+        (intake::Error::DestinationUnreadable, "destination folder could not be opened"),
+        (intake::Error::DestinationAlias, "destination not spelled as listed"),
+        (intake::Error::Name(intake::NameProblem::Invalid), "Invalid file name."),
+        (
+            intake::Error::Name(intake::NameProblem::UnsupportedFormat),
+            "Only EPUB, PDF, FB2, comic (CBZ, CBT), Markdown and text (TXT) books can be added here. Use the Files tab for other files.",
+        ),
+        (intake::Error::Name(intake::NameProblem::TooLong), "That file name is too long."),
+        (intake::Error::SpaceFull, "not enough free space"),
+        (intake::Error::SpaceUnreadable(std::io::Error::other("disk oops")), "could not check free space: disk oops"),
+        (
+            intake::Error::Invalid(intake::InvalidFormat::Epub),
+            "This file isn't a valid EPUB. Use the Files tab for other files.",
+        ),
+        (
+            intake::Error::Invalid(intake::InvalidFormat::Pdf),
+            "This file isn't a valid PDF. Use the Files tab for other files.",
+        ),
+        (
+            intake::Error::Invalid(intake::InvalidFormat::Comic),
+            "This file isn't a valid comic. Use the Files tab for other files.",
+        ),
+        (
+            intake::Error::Invalid(intake::InvalidFormat::Fb2),
+            "This file isn't a valid FB2 book. Use the Files tab for other files.",
+        ),
+        (
+            intake::Error::Invalid(intake::InvalidFormat::NotText),
+            "This file isn't a text file. Use the Files tab for other files.",
+        ),
+        (
+            intake::Error::Invalid(intake::InvalidFormat::NotMarkdown),
+            "This file isn't valid UTF-8 Markdown. Use the Files tab for other files.",
+        ),
+        (
+            intake::Error::Metadata { format: BookFormat::Epub, detail: "inner bad".into() },
+            "Not a valid EPUB: inner bad",
+        ),
+        (intake::Error::Metadata { format: BookFormat::Pdf, detail: "inner bad".into() }, "Not a valid PDF: inner bad"),
+        (
+            intake::Error::Metadata { format: BookFormat::Comic, detail: "inner bad".into() },
+            "Not a valid comic: inner bad",
+        ),
+        (
+            intake::Error::Metadata { format: BookFormat::Fb2, detail: "inner bad".into() },
+            "Not a valid FB2 book: inner bad",
+        ),
+        (
+            intake::Error::Metadata { format: BookFormat::Text, detail: "inner bad".into() },
+            "Not a valid text file: inner bad",
+        ),
+        (
+            intake::Error::Metadata { format: BookFormat::Markdown, detail: "inner bad".into() },
+            "Not a valid Markdown file: inner bad",
+        ),
+        (intake::Error::TooLarge(intake::SizeLimit::Markdown), "Markdown files can be at most 16 MB."),
+        (intake::Error::TooLarge(intake::SizeLimit::Fb2OrText), "FB2 and text files can be at most 256 MB."),
+        (
+            intake::Error::HiddenText(intake::HiddenText::Off),
+            "Text files are hidden. Change this in Settings → Library → Text files.",
+        ),
+        (
+            intake::Error::HiddenText(intake::HiddenText::Name),
+            "Text files named README, LICENSE and similar are always hidden.",
+        ),
+        (
+            intake::Error::HiddenText(intake::HiddenText::UnderMinimum { min_kb: 50 }),
+            "Text files under 50 KB are hidden. Change this in Settings → Library → Text files.",
+        ),
+        (
+            intake::Error::Io { context: intake::IoContext::SavedBook, error: std::io::Error::other("io oops") },
+            "Couldn't read the saved book.: io oops",
+        ),
+        (intake::Error::WorkerStopped, "the library worker stopped"),
+    ] {
+        assert_eq!(intake_error_plain(&error), expected, "{error:?}");
+    }
+}
+
+#[test]
+fn dictionary_warnings_follow_the_interface_language() {
+    let warning = verso_core::dictionary::worker::Warning::FolderAbsent("/mnt/us/ext".into());
+    let english = dictionary_warning_text(&warning, en());
+    let russian = dictionary_warning_text(&warning, ru());
+    assert!(russian.contains("/mnt/us/ext"));
+    assert_ne!(russian, english);
+}
+
+#[test]
+fn formats_the_twelve_hour_clock() {
+    let at = |hour, minute| LocalTime { hour, minute };
+    assert_eq!(clock_h12(at(14, 41), en()), "2:41 PM");
+    assert_eq!(clock_h12(at(0, 5), en()), "12:05 AM");
+    assert_eq!(clock_h12(at(12, 0), en()), "12:00 PM");
+    assert_eq!(clock_h12(at(11, 59), en()), "11:59 AM");
+    assert_eq!(clock_h12(at(23, 9), en()), "11:09 PM");
 }

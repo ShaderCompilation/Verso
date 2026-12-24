@@ -1,6 +1,7 @@
 //! Builds crengine (KOReader's fork) and the C libraries it needs, straight
 //! from the submodules in third_party/, with the `cc` crate. No CMake, Meson or
-//! system libraries: the same sources build for the desktop and the Kindle.
+//! system libraries: the same sources build for the desktop, the Kindle and
+//! Android.
 //!
 //! Which optional crengine features are on is decided in config/crsetup.h;
 //! every library enabled there must be compiled here. LunaSVG is the one
@@ -114,9 +115,21 @@ fn emit_link_directives(out: &Path, arm: bool) {
     for lib in LINK_ORDER {
         println!("cargo:rustc-link-lib=static={lib}");
     }
-    // C++ runtime: Zig's libc++ (linked statically) on the Kindle, the system
-    // libstdc++ on the desktop.
-    println!("cargo:rustc-link-lib={}", if arm { "c++" } else { "stdc++" });
+    link_cxx_runtime(arm);
+}
+
+/// Links the C++ runtime: Zig's libc++ (linked statically) on the Kindle, the
+/// NDK's static libc++ on Android, the system libstdc++ on the desktop.
+fn link_cxx_runtime(arm: bool) {
+    let android = env::var("CARGO_CFG_TARGET_OS").unwrap() == "android";
+    let libs: &[&str] = match (android, arm) {
+        (true, _) => &["c++_static", "c++abi"],
+        (false, true) => &["c++"],
+        (false, false) => &["stdc++"],
+    };
+    for lib in libs {
+        println!("cargo:rustc-link-lib={lib}");
+    }
 }
 
 /// Content-addressed cache directory under `VERSO_NATIVE_CACHE` so CI can reuse
@@ -645,6 +658,46 @@ fn copy_dir(from: &Path, to: &Path) {
 
 /// Small fixes to crengine: (file, text to find, replacement).
 const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
+    // Every open reads the whole book for a CRC32, which takes long on a large
+    // one. zlib uses the processor's CRC32 instructions only when the whole
+    // build requires them, which arm64 Android doesn't, so there use them when
+    // the phone has them. The values must stay zlib's, or every cached .cr3 is
+    // lost (tests/crc32.rs). zlib still answers for no data or no buffer.
+    // Other systems compile what they did.
+    (
+        "crengine/src/lvstring.cpp",
+        "/// calculates CRC32 for buffer contents\nlUInt32 lStr_crc32( lUInt32 prevValue, const void * buf, int size )\n{\n",
+        r#"#if defined(__aarch64__) && defined(__ANDROID__)
+#include <arm_acle.h>
+#include <asm/hwcap.h>
+#include <sys/auxv.h>
+
+/// Verso: zlib's crc32() with the ARMv8 CRC32 instructions
+__attribute__((target("crc")))
+static lUInt32 crc32_armv8( lUInt32 crc, const lUInt8 * p, size_t size )
+{
+    crc = ~crc;
+    for ( ; size >= 8; p += 8, size -= 8 ) {
+        lUInt64 word;
+        memcpy( &word, p, 8 );
+        crc = __crc32d( crc, word );
+    }
+    for ( ; size > 0; p++, size-- )
+        crc = __crc32b( crc, *p );
+    return ~crc;
+}
+#endif
+
+/// calculates CRC32 for buffer contents
+lUInt32 lStr_crc32( lUInt32 prevValue, const void * buf, int size )
+{
+#if defined(__aarch64__) && defined(__ANDROID__)
+    static const bool has_crc32 = (getauxval( AT_HWCAP ) & HWCAP_CRC32) != 0;
+    if ( has_crc32 && buf && size > 0 )
+        return crc32_armv8( prevValue, (const lUInt8 *)buf, size );
+#endif
+"#,
+    ),
     // HarfBuzz light shaping caches each character's width by (previous,
     // character, next). crengine's hash for that key folds into the same
     // low bits for every previous character, so lookups walk long chains on
@@ -984,7 +1037,7 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
         "        callback->OnEndDecode(this, false);\n        free(storage);\n    }\n    png_destroy_read_struct(&png_ptr, &info_ptr, NULL);",
         "        free(verso_buf);\n        verso_buf = NULL;\n        callback->OnEndDecode(this, false);\n        }\n    }\n    png_infop ip = info_ptr;\n    png_destroy_read_struct(&png_ptr, ip ? &ip : NULL, NULL);",
     ),
-    // Verso dithers pictures with v * 64 / 17 (gfx/dither.rs), which leaves
+    // Verso dithers pictures with v * 64 / 17 (crates/verso-core/src/gfx/dither.rs), which leaves
     // the panel's 16 grays exact. crengine's v * 961 / 255 lifts one pixel in
     // 64 of a flat panel gray a step, dotting e.g. the 0xEE background of an
     // EPUB image with white.

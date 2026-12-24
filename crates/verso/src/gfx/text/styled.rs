@@ -13,7 +13,7 @@ use anyhow::{Result, ensure};
 use cosmic_text::{BidiParagraphs, LayoutGlyph, LayoutRun};
 
 use super::*;
-use crate::geom::Point;
+use verso_core::geom::Point;
 
 mod hit;
 pub use hit::StyledWordHit;

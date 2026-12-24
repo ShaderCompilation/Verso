@@ -60,7 +60,9 @@ typedef struct VersoCrePageInfo {
 
 /* Resolve a word (0; a grapheme cluster in scripts written without spaces),
  * extend geometry (1; to the word or cluster at the point), extract a full
- * range and clipped geometry (2), or geometry only (3).
+ * range and clipped geometry (2), geometry only (3), extend one word forward
+ * (4), shorten one word from the end (5), expand to sentence boundaries (6),
+ * or select the x-th word on the page (7).
  * Explicitly visits page, even after speculative rendering. Stores a snapshot
  * until the next call. Returns 1 for a selection, 0 for no text, -1 on error. */
 int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
@@ -71,11 +73,17 @@ enum {
     VERSO_CRE_SELECTION_TEXT = 2,
     VERSO_CRE_SELECTION_ENDPOINTS = 3,
     VERSO_CRE_SELECTION_PAGE = 4,
+    VERSO_CRE_SELECTION_END_PAGE = 5,
 };
 /* Snapshot fields: 0=start, 1=exclusive end, 2=plain text,
  * 3=endpoint bits (start visible=1, end visible=2, start character laid out
- * right to left=4, end's last character right to left=8), 4=start page. */
+ * right to left=4, end's last character right to left=8), 4=start page,
+ * 5=inclusive end page. */
 int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len);
+/* Copies up to max_words selectable words on page as newline-separated UTF-8,
+ * matching verso_cre_select mode 7 indices. Returns needed byte count (without
+ * NUL), or -1 on error. */
+int verso_cre_page_words(VersoCreDoc *doc, int page, int max_words, char *buf, int len);
 /* The last selection's start text offset, or -1 until the text offsets are
  * collected (a select never collects them itself). */
 long long verso_cre_selection_offset(VersoCreDoc *doc);
@@ -104,11 +112,12 @@ int verso_cre_selection_rects(VersoCreDoc *doc, VersoCreRect *rects, int capacit
 typedef struct VersoCreLine { int baseline, x_height, underline; } VersoCreLine;
 int verso_cre_selection_lines(VersoCreDoc *doc, VersoCreLine *lines, int capacity);
 
-/* Links. List the internal links on page (0-based) for hit-testing taps:
- * the rectangles of each link's text in window coordinates, and each
- * rectangle's link number in links. Call with rects NULL first: it lists
- * the page and returns the rectangle count; then call with buffers to copy
- * at most capacity. Links out of the book are left out. -1 on error. */
+/* Links. List the internal and external links on page (0-based) for hit-testing
+ * taps: the rectangles of each link's text in window coordinates, and each
+ * rectangle's link number in links (non-negative for internal links; negative
+ * `-(id + 1)` for external links, where `id` is passed to `verso_cre_link`).
+ * Call with rects NULL first: it lists the page and returns the rectangle
+ * count; then call with buffers to copy at most capacity. -1 on error. */
 int verso_cre_page_links(VersoCreDoc *doc, int page, VersoCreRect *rects, int *links, int capacity);
 /* Resolves link number link of page: 1 a footnote (show it in place),
  * 2 another place in the book (jump there), 0 no target, -1 on error.
@@ -237,10 +246,25 @@ void verso_cre_set_line_spacing(VersoCreDoc *doc, int percent);
 void verso_cre_set_size(VersoCreDoc *doc, int width, int height);
 /* Punctuation hangs into the margin. Doesn't move page breaks. */
 void verso_cre_set_hanging_punctuation(VersoCreDoc *doc, int on);
+/* Sets crengine's default text and background colours (0xRRGGBB, opaque).
+ * When `override_book` is non-zero, also appends `!important` user-agent CSS
+ * rules forcing text to `text`, element backgrounds to `transparent`, and
+ * `<a href>` links (and their descendants) to `link`, so dark book text,
+ * light element backgrounds, and navy links stay readable on dark themes.
+ * When `override_book` is 0, `link` is ignored and book CSS colours stand.
+ * Apply before loading; on an open document, `verso_cre_typography` must
+ * follow a colour-override change so the updated stylesheet takes effect.
+ * Returns 0, or -1 on error. */
+int verso_cre_set_colors(VersoCreDoc *doc, uint32_t text, uint32_t background,
+                         int override_book, uint32_t link);
 
 /* Opens a book and picks the hyphenation language from its metadata, else
  * `fallback_lang` (may be NULL or empty), else "en". Returns 0 on success. */
 int verso_cre_load(VersoCreDoc *doc, const char *path, const char *fallback_lang);
+/* verso_cre_load for a regular file given by descriptor, for books Verso has
+ * no path to. Always takes ownership of `fd`; its offset is neither used nor
+ * moved. `file_name` is the book's own name, as the cache knows it. */
+int verso_cre_load_fd(VersoCreDoc *doc, int fd, const char *file_name, const char *fallback_lang);
 /* Opens an in-memory UTF-8 HTML document (such as converted Markdown),
  * using `base_dir` to resolve relative resources, `file_name` for document
  * cache identity, and `lang` (falling back to "en") for hyphenation.
@@ -365,6 +389,8 @@ int verso_cre_embedded_fonts(VersoCreDoc *doc);
 int verso_cre_font_count(void);
 int verso_cre_font_name(int index, char *buf, int len);
 int verso_cre_font_file(int index, char *buf, int len);
+/* Index of the face in its file (a .ttc collection; 0 for a single face), or -1. */
+int verso_cre_font_index(int index);
 void verso_cre_fonts_clear(void);
 
 

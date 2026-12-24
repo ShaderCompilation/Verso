@@ -3,8 +3,8 @@
 //! Home edits a [`HomeCard`]; Home and its settings preview draw it. The
 //! names are language-neutral: screens word them (see
 //! `screens::format::home_item_label`).
-use crate::page_layout::BarItem;
 use serde::{Deserialize, Serialize};
+use verso_core::page_layout::BarItem;
 
 /// One slot's content. An item this build doesn't know (one a newer build
 /// added, read after a rollback) empties its slot alone: a bad name must
@@ -108,7 +108,7 @@ fn item(value: &serde_json::Value) -> Option<HomeItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::Settings;
+    use crate::app_store::Settings;
 
     #[test]
     fn the_default_card_keeps_its_rows() {

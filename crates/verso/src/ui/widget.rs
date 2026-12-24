@@ -6,11 +6,11 @@
 //! Every widget gets every gesture, but only reacts to a touch that started
 //! on it, so hit areas of different widgets must not overlap.
 
-use crate::geom::Rect;
 use crate::gfx::{Canvas, HAlign, Icon, IconRenderer, TextRenderer, TextStyle};
 use crate::platform::{RefreshMode, Update};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
+use verso_core::geom::Rect;
 
 /// Everything needed to draw a frame.
 pub struct DrawCx<'a> {
@@ -19,7 +19,7 @@ pub struct DrawCx<'a> {
     pub icons: &'a mut IconRenderer,
     pub theme: &'a Theme,
     pub l10n: crate::i18n::L10n,
-    pub battery: Option<crate::platform::Battery>,
+    pub battery: Option<verso_core::device::Battery>,
     hints: &'a mut Vec<Update>,
 }
 
@@ -110,7 +110,7 @@ impl<'a> DrawCx<'a> {
     }
 
     /// A battery outline filled to its level, or with a bolt while charging.
-    pub fn battery_icon(&mut self, square: Rect, battery: crate::platform::Battery, gray: u8) {
+    pub fn battery_icon(&mut self, square: Rect, battery: verso_core::device::Battery, gray: u8) {
         if square.is_empty() {
             return;
         }
@@ -151,7 +151,7 @@ impl<'a> DrawCx<'a> {
         Some(rect.x)
     }
 
-    fn battery_with_label(&mut self, rect: Rect, battery: crate::platform::Battery, label: &str, icon: i32) {
+    fn battery_with_label(&mut self, rect: Rect, battery: verso_core::device::Battery, label: &str, icon: i32) {
         if rect.is_empty() {
             return;
         }
@@ -187,7 +187,7 @@ pub fn battery_slot_icon(text: &mut TextRenderer, t: &Theme, w: i32) -> Option<i
         .find(|&icon| icon + t.mm(BATTERY_GAP_MM) + widest <= w)
 }
 
-fn battery_label(battery: crate::platform::Battery) -> String {
+fn battery_label(battery: verso_core::device::Battery) -> String {
     format!("{}%", battery.percent.min(100))
 }
 
@@ -243,7 +243,7 @@ impl Press {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geom::Point;
+    use verso_core::geom::Point;
 
     const AREA: Rect = Rect::new(0, 0, 100, 100);
     const IN: Point = Point::new(50, 50);
@@ -293,8 +293,8 @@ mod tests {
 
     #[test]
     fn battery_indicator_fills_by_level_shows_bolt_and_stays_in_bounds() {
-        use crate::platform::Battery;
         use crate::ui::theme::PAPER;
+        use verso_core::device::Battery;
         let t = Theme::for_dpi(300);
         let slot = Rect::new(460, 0, 170, t.top_bar);
         let render = |battery: Option<Battery>, rect: Rect| {

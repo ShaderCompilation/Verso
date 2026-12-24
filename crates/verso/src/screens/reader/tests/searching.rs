@@ -5,8 +5,8 @@ use crate::screens::reader::search::{BarEvent, SearchEvent};
 
 #[test]
 fn search_hits_highlight_navigate_and_return_to_where_search_began() {
-    use crate::document::{SearchBatch, SearchHit, SearchStatus, Selection, TextRange, thread::SearchRequest};
-    use crate::geom::Point;
+    use verso_core::document::{SearchBatch, SearchHit, SearchStatus, Selection, TextRange, thread::SearchRequest};
+    use verso_core::geom::Point;
     let (worker, commands) = Worker::recording_stub();
     let screen = Rect::new(0, 0, 600, 800);
     let theme = Theme::for_dpi(150);
@@ -27,7 +27,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
             number,
             part: 0,
             parts: 1,
-            color: crate::gfx::ColorMode::Gray8,
+            color: verso_core::gfx::ColorMode::Gray8,
             pixels: vec![255; 600 * 800].into(),
             position: Position(format!("page-{number}")),
             progress: 0,
@@ -107,6 +107,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     let rects = vec![Rect::new(10, 780, 50, 15)];
     let found = Selection {
         start_page: 0,
+        end_page: 0,
         start_visible: true,
         end_visible: true,
         start_rtl: false,
@@ -133,7 +134,11 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     let bar = r.search_bar.as_ref().unwrap().rect();
     let on_bar = Point::new(bar.center().x - 60, bar.center().y);
     let mut linked = (**r.shown.as_ref().unwrap()).clone();
-    linked.links = vec![(0, Rect::new(on_bar.x - 20, on_bar.y - 10, 40, 20))];
+    linked.links = vec![verso_core::document::PageLink {
+        id: 0,
+        rect: Rect::new(on_bar.x - 20, on_bar.y - 10, 40, 20),
+        external: false,
+    }];
     r.shown = Some(Arc::new(linked));
     r.on_gesture(Gesture::Down(on_bar), &mut cx);
     r.on_gesture(Gesture::Tap(on_bar), &mut cx);
@@ -260,7 +265,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
 
 #[test]
 fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
-    use crate::document::{SearchHit, Selection, TextRange};
+    use verso_core::document::{SearchHit, Selection, TextRange};
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("pdf-hit");
     let mut cx = EventCx {
@@ -323,6 +328,7 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
         text: String::new(),
         rects: rects.clone(),
         start_page: 2,
+        end_page: 2,
         start_visible: true,
         end_visible: true,
         start_rtl: false,
@@ -347,6 +353,7 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
         text: String::new(),
         rects: rects.clone(),
         start_page: 2,
+        end_page: 2,
         start_visible: true,
         end_visible: true,
         start_rtl: false,

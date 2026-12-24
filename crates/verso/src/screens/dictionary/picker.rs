@@ -3,7 +3,6 @@
 //! and Manage dictionaries. The card builds the rows; this lays them out
 //! and says what was tapped.
 use crate::{
-    geom::Rect,
     gfx::HAlign,
     i18n::L10n,
     ui::{
@@ -13,6 +12,7 @@ use crate::{
         widgets::{Button, ButtonKind, List, ListEvent, Pager, Row},
     },
 };
+use verso_core::geom::Rect;
 
 /// What a gesture on the picker asks the card to do.
 pub enum PickerEvent {
@@ -70,7 +70,7 @@ impl DictionaryPicker {
         self.set.label = if self.sets {
             l10n.t("lookup-picker-choose-set").into_owned()
         } else {
-            l10n.fmt("lookup-picker-set-change", &[("set", crate::gfx::isolate_bidi(set_name).into())])
+            l10n.fmt("lookup-picker-set-change", &[("set", verso_core::gfx::isolate_bidi(set_name).into())])
         };
         self.list.rows = rows;
         self.pager.set(self.list.page, self.list.paging().pages());

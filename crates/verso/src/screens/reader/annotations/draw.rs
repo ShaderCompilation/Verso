@@ -80,7 +80,7 @@ impl View {
                             .into_iter()
                             .flatten()
                             .filter(|s| !s.is_empty())
-                            .map(|s| crate::gfx::isolate_bidi(s).into_owned())
+                            .map(|s| verso_core::gfx::isolate_bidi(s).into_owned())
                             .collect();
                         let mut header = place.join(" · ");
                         if !header.is_empty() {
@@ -93,14 +93,14 @@ impl View {
                             .unwrap_or_default();
                         let text = format!(
                             "{header}{}\n\n{}{note_section}",
-                            crate::annotations::created_local(&a.created),
+                            verso_core::annotations::created_local(&a.created),
                             match a.kind {
                                 Kind::Highlight => a.quotation.clone(),
                                 Kind::Bookmark => {
                                     let bm_lbl = cx.l10n.t("notes-bookmark-label");
                                     format!(
                                         "{bm_lbl} · {}",
-                                        crate::gfx::isolate_bidi(&bookmark_label(&a.quotation, cx.l10n))
+                                        verso_core::gfx::isolate_bidi(&bookmark_label(&a.quotation, cx.l10n))
                                     )
                                 }
                             },
@@ -156,7 +156,7 @@ impl View {
                 let status = if state.importing {
                     cx.l10n.t("notes-import-validating").into_owned()
                 } else if let Some(e) = &state.import_error {
-                    cx.l10n.fmt("notes-import-error", &[("error", e.as_str().into())])
+                    import_error(e, cx.l10n)
                 } else if state.preview.is_some() && stale {
                     cx.l10n.t("notes-import-path-changed").into_owned()
                 } else if state.preview.is_some() {

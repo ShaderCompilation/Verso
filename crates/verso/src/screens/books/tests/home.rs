@@ -4,6 +4,29 @@
 use super::*;
 
 #[test]
+fn a_synopsis_saved_for_an_older_file_or_another_book_is_not_shown() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("home-synopsis-stale")?;
+    let index = store.library();
+    let (book, other) = (&index.books[0], &index.books[1]);
+    let state =
+        BookState { position: verso_core::document::Position("exact".into()), last_opened: 1, ..Default::default() };
+    store.save_book(&book.id, &state)?;
+    store.rebuild_home_summary(&index)?;
+    let t = Theme::for_dpi(300);
+    let older = verso_core::library::Stamp { modified_secs: book.stamp.modified_secs + 1, ..book.stamp.clone() };
+    for (id, stamp, shown) in
+        [(&book.id, &older, None), (&other.id, &book.stamp, None), (&book.id, &book.stamp, Some("An excerpt."))]
+    {
+        store.save_home_synopsis(id, stamp, "An excerpt.")?;
+        let books = Books::with_store(&t, Rect::new(0, 0, 1272, 1696), Rc::new(Worker::stub()), store.clone());
+        assert_eq!(books.home_view.continue_id.as_ref(), Some(&book.id));
+        assert_eq!(books.resume_synopsis(), shown, "{id} {stamp:?}");
+    }
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn home_is_summary_only_and_defers_updates_under_touch_and_details() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("home-lazy")?;
     let index = store.library();
@@ -11,7 +34,7 @@ fn home_is_summary_only_and_defers_updates_under_touch_and_details() -> anyhow::
         store.save_book(
             &b.id,
             &BookState {
-                position: crate::document::Position("exact".into()),
+                position: verso_core::document::Position("exact".into()),
                 last_opened: i as u64 + 1,
                 progress: 4321,
                 ..Default::default()
@@ -74,7 +97,7 @@ fn home_portrait_layout_matches_mockup_dimensions_and_cover_outlines() -> anyhow
         store.save_book(
             &b.id,
             &BookState {
-                position: if i < 2 { crate::document::Position("p1".into()) } else { Default::default() },
+                position: if i < 2 { verso_core::document::Position("p1".into()) } else { Default::default() },
                 progress: if i < 2 { 3400 } else { 0 },
                 last_opened: 100 - i as u64,
                 ..Default::default()
@@ -238,7 +261,7 @@ fn home_bottom_cards_fit_their_text_and_reading_stats_opens() -> anyhow::Result<
 
 #[test]
 fn the_stats_card_rolls_over_to_the_week_and_reads_again_on_waking() -> anyhow::Result<()> {
-    use crate::stats::{Day, store::StatsSummary};
+    use verso_core::stats::{Day, store::StatsSummary};
     let summary = StatsSummary {
         version: 1,
         date: "2026-12-01".into(),
@@ -257,7 +280,7 @@ fn the_stats_card_rolls_over_to_the_week_and_reads_again_on_waking() -> anyhow::
     assert_eq!(stats_subtitle(Some(&glance), Day::parse("2026-12-01"), l10n), "< 1 min today", "as in Overview");
     assert_eq!(stats_subtitle(None, Day::parse("2026-12-01"), l10n), "No reading yet");
     // With a goal: today against it, met, or this week in its measure.
-    use crate::stats::aggregate::{Goal, Measure};
+    use verso_core::stats::aggregate::{Goal, Measure};
     let time_goal = Goal { measure: Measure::Time, target: 30 };
     let pages_goal = Goal { measure: Measure::Pages, target: 50 };
     let goal_text = |s: &StatsSummary, date: &str, goal: Goal| stats_subtitles(Some(s), Day::parse(date), goal, l10n);
@@ -302,8 +325,8 @@ fn the_stats_card_rolls_over_to_the_week_and_reads_again_on_waking() -> anyhow::
         week_secs: 45 * 60,
         ..summary
     };
-    std::fs::create_dir_all(crate::stats::store::dir(&root))?;
-    crate::store::atomic(&crate::stats::store::dir(&root).join("summary.json"), &written)?;
+    std::fs::create_dir_all(verso_core::stats::store::dir(&root))?;
+    verso_core::store::atomic(&verso_core::stats::store::dir(&root).join("summary.json"), &written)?;
     books.on_wake(std::time::Instant::now());
     assert_eq!(books.home_view.stats_subtitle, "45 min today");
     drop(books);
@@ -313,10 +336,10 @@ fn the_stats_card_rolls_over_to_the_week_and_reads_again_on_waking() -> anyhow::
 
 #[test]
 fn the_stats_card_follows_a_goal_changed_in_settings_on_return() -> anyhow::Result<()> {
-    use crate::stats::Day;
+    use verso_core::stats::Day;
     let (store, root) = collection_fixture("stats-card-goal")?;
     let today = Day::today().unwrap();
-    let written = crate::stats::store::StatsSummary {
+    let written = verso_core::stats::store::StatsSummary {
         version: 1,
         date: today.to_string(),
         today_secs: 20 * 60,
@@ -325,8 +348,8 @@ fn the_stats_card_follows_a_goal_changed_in_settings_on_return() -> anyhow::Resu
         week_secs: 20 * 60,
         week_pages: Some(20),
     };
-    std::fs::create_dir_all(crate::stats::store::dir(&root))?;
-    crate::store::atomic(&crate::stats::store::dir(&root).join("summary.json"), &written)?;
+    std::fs::create_dir_all(verso_core::stats::store::dir(&root))?;
+    verso_core::store::atomic(&verso_core::stats::store::dir(&root).join("summary.json"), &written)?;
     store.update_settings(|s| {
         s.daily_reading_goal_mins = 30;
         s.daily_reading_goal_pages = 50;
@@ -338,7 +361,7 @@ fn the_stats_card_follows_a_goal_changed_in_settings_on_return() -> anyhow::Resu
     assert_eq!(books.home_view.stats_subtitle, "20m / 30m today", "with the minutes goal");
     // The goal kind is switched under Home (Reading Stats was open over it):
     // coming back rebuilds the subtitle from the settings as they now stand.
-    store.update_settings(|s| s.daily_goal_kind = crate::store::GoalKind::Pages)?;
+    store.update_settings(|s| s.daily_goal_kind = verso_core::stats::goal::GoalKind::Pages)?;
     with_cx(&t, screen, |cx| books.on_return(cx));
     assert_eq!(books.home_view.stats_subtitle, "20 / 50 pages today", "with the page goal");
     assert_eq!(books.home_view.stats_subtitle_short, "20/50 pages");
@@ -426,7 +449,7 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
     for (opened, continues, shown) in [(0, false, 8), (1, true, 4), (2, true, 1)] {
         if opened > 0 {
             let state = BookState {
-                position: crate::document::Position("p".into()),
+                position: verso_core::document::Position("p".into()),
                 last_opened: opened,
                 ..Default::default()
             };
@@ -475,7 +498,7 @@ fn home_settings_hide_recent_books_and_reading_stats() -> anyhow::Result<()> {
         store.save_book(
             &b.id,
             &BookState {
-                position: if i == 0 { crate::document::Position("p1".into()) } else { Default::default() },
+                position: if i == 0 { verso_core::document::Position("p1".into()) } else { Default::default() },
                 progress: 4500,
                 last_opened: 50 - i as u64,
                 ..Default::default()
@@ -540,8 +563,8 @@ fn home_settings_hide_recent_books_and_reading_stats() -> anyhow::Result<()> {
     assert_eq!(books.home_message(), Some(HomeMessage::OpenLibrary));
 
     // Turning the switches back on in Settings refreshes Home and reloads stats.
-    let today = crate::stats::Day::today().unwrap();
-    let written = crate::stats::store::StatsSummary {
+    let today = verso_core::stats::Day::today().unwrap();
+    let written = verso_core::stats::store::StatsSummary {
         version: 1,
         date: today.to_string(),
         today_secs: 15 * 60,
@@ -550,8 +573,8 @@ fn home_settings_hide_recent_books_and_reading_stats() -> anyhow::Result<()> {
         week_secs: 15 * 60,
         week_pages: Some(15),
     };
-    std::fs::create_dir_all(crate::stats::store::dir(&root))?;
-    crate::store::atomic(&crate::stats::store::dir(&root).join("summary.json"), &written)?;
+    std::fs::create_dir_all(verso_core::stats::store::dir(&root))?;
+    verso_core::store::atomic(&verso_core::stats::store::dir(&root).join("summary.json"), &written)?;
     assert!(books.home_view.stats_subtitle.is_empty(), "stats file not read while hidden");
     store.update_settings(|s| (s.home_recent_books, s.home_reading_stats) = (true, true))?;
     with_cx(&t, screen, |cx| books.on_background(cx));
@@ -576,7 +599,7 @@ fn home_hero_cover_falls_back_then_upgrades_when_ready() -> anyhow::Result<()> {
     store.save_book(
         &key,
         &BookState {
-            position: crate::document::Position("p1".into()),
+            position: verso_core::document::Position("p1".into()),
             progress: 2500,
             last_opened: 10,
             ..Default::default()
@@ -584,7 +607,7 @@ fn home_hero_cover_falls_back_then_upgrades_when_ready() -> anyhow::Result<()> {
     )?;
     store.rebuild_home_summary(&index)?;
     image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([102]))
-        .save(crate::library::covers::in_shard(store.cover_path(&key)))?;
+        .save(verso_core::library::covers::in_shard(store.cover_path(&key)))?;
 
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
@@ -689,14 +712,22 @@ fn changing_library_folders_shows_scanning_on_home_library_card_until_new_scan_f
 
     // An earlier pass finishing for the old roots does not clear "Scanning…".
     books.library.post_scanned(old_roots.clone());
-    books.library.post_status(crate::library::worker::Status { scanning: false, working: false, ..Default::default() });
+    books.library.post_status(verso_core::library::worker::Status {
+        scanning: false,
+        working: false,
+        ..Default::default()
+    });
     with_cx(&t, screen, |cx| books.on_background(cx));
     assert_eq!(books.library_card_subtitle(), "Scanning…");
     assert_eq!(books.library_card_fallback(), "Scanning…");
 
     // Once the new folder's pass finishes, Home shows its result.
     books.library.post_scanned(vec![other.clone()]);
-    books.library.post_status(crate::library::worker::Status { scanning: false, working: false, ..Default::default() });
+    books.library.post_status(verso_core::library::worker::Status {
+        scanning: false,
+        working: false,
+        ..Default::default()
+    });
     with_cx(&t, screen, |cx| books.on_background(cx));
     assert_eq!(books.library_card_subtitle(), "Empty");
     assert_eq!(books.library_card_fallback(), "Empty");
@@ -721,7 +752,11 @@ fn changing_library_folders_shows_scanning_on_home_library_card_until_new_scan_f
     updated.set_library_counts((2, 2, 9));
     books.library.post_home(updated, 0);
     books.library.post_scanned(added);
-    books.library.post_status(crate::library::worker::Status { scanning: false, working: false, ..Default::default() });
+    books.library.post_status(verso_core::library::worker::Status {
+        scanning: false,
+        working: false,
+        ..Default::default()
+    });
     with_cx(&t, screen, |cx| books.on_background(cx));
     assert_eq!(books.library_card_subtitle(), "2 folders · 9 books");
     assert_eq!(books.library_card_fallback(), "9 books");
@@ -765,7 +800,8 @@ fn home_book_opens_from_its_summary_without_library_json() -> anyhow::Result<()>
     (b.metadata.language, b.metadata.series, b.metadata.series_index) = ("ru".into(), "Mistborn".into(), "1".into());
     b.fingerprint = "f".repeat(64);
     store.save_library(&index)?;
-    let state = BookState { position: crate::document::Position("exact".into()), last_opened: 9, ..Default::default() };
+    let state =
+        BookState { position: verso_core::document::Position("exact".into()), last_opened: 9, ..Default::default() };
     store.save_book(&id, &state)?;
     store.rebuild_home_summary(&index)?;
     let t = Theme::for_dpi(300);
@@ -793,7 +829,7 @@ fn home_book_opens_from_its_summary_without_library_json() -> anyhow::Result<()>
     store.save_library(&index)?;
     let mut books =
         Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
-    with_cx(&t, screen, |cx| books.book_menu_chosen(id.clone(), BookAction::Details, cx));
+    with_cx(&t, screen, |cx| books.book_menu_chosen(id.clone(), BookAction::Details, store.book_saves(), cx));
     assert!(!books.browsing_ready);
     assert!(books.details().unwrap().content.contains("Mistborn"));
     drop(books);

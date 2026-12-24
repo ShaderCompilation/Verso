@@ -5,7 +5,6 @@
 //! event when the "1 of 6" counter is tapped, and the counter is outlined as a
 //! pill so it reads as a button.
 
-use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, TextStyle};
 use crate::i18n::L10n;
 use crate::platform::{KeyAction, RefreshMode};
@@ -13,6 +12,7 @@ use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK, INK_FILL, INK2, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::button::IconButton;
+use verso_core::geom::{Point, Rect};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PagerEvent {

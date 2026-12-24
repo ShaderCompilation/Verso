@@ -1,7 +1,6 @@
 //! A list of rows split into pages (no scrolling on e-ink). Rows span the
 //! full width of the list; their text is inset by the screen margin.
 
-use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::platform::RefreshMode;
 use crate::ui::gesture::Gesture;
@@ -9,6 +8,7 @@ use crate::ui::layout::Paging;
 use crate::ui::theme::{INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::toggle::{Toggle, draw_pill};
+use verso_core::geom::{Point, Rect};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Accessory {

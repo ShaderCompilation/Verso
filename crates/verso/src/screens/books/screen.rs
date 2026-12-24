@@ -31,9 +31,9 @@ impl Books {
     /// The next sleep picture, or none (no ready pictures, or the one chosen
     /// doesn't load). In order, its name is saved once it's on the panel,
     /// also when it doesn't load, so the next sleep moves past it.
-    fn sleep_picture(&mut self, width: u32, height: u32, settings: &crate::store::Settings) -> Option<SleepArt> {
+    fn sleep_picture(&mut self, width: u32, height: u32, settings: &crate::app_store::Settings) -> Option<SleepArt> {
         let order = settings.sleep_order;
-        let pictures = self.library.sleep_pictures();
+        let pictures = self.library.app_results();
         let last = match order {
             SleepOrder::InOrder => std::fs::read_to_string(self.store.sleep_cache_dir().join(sleep::LAST)).ok(),
             SleepOrder::Shuffle | SleepOrder::Selected => None,
@@ -83,26 +83,26 @@ impl Books {
         };
         let color = self.store.color_mode();
         let settings = self.store.settings();
-        let fill = settings.sleep_cover_fit == crate::store::SleepFit::Fill;
+        let fill = settings.sleep_cover_fit == crate::app_store::SleepFit::Fill;
         let background = settings.sleep_cover_background;
         let key = covers::key(book, color, false);
-        let path = covers::sleep_path(&self.store, &key, width, height, fill, background);
-        match covers::load_sleep(&path, width, height, color) {
+        let path = sleep::cover_path(&self.store.sleep_cache_dir(), &key, width, height, fill, background);
+        match sleep::load_cover(&path, width, height, color) {
             Ok(image) => Some(SleepArt::Cover(image)),
             Err(e) => {
                 // The chosen background's cover isn't ready yet (say, just
                 // after switching): the other background's, same fit,
                 // beats the title until the worker re-renders.
                 let other = match background {
-                    crate::store::SleepBackground::White => crate::store::SleepBackground::Black,
-                    _ => crate::store::SleepBackground::White,
+                    crate::app_store::SleepBackground::White => crate::app_store::SleepBackground::Black,
+                    _ => crate::app_store::SleepBackground::White,
                 };
-                let other_path = covers::sleep_path(&self.store, &key, width, height, fill, other);
-                match covers::load_sleep(&other_path, width, height, color) {
+                let other_path = sleep::cover_path(&self.store.sleep_cache_dir(), &key, width, height, fill, other);
+                match sleep::load_cover(&other_path, width, height, color) {
                     Ok(image) => Some(SleepArt::Cover(image)),
                     Err(other_err) => {
                         log::debug!("prepared sleep cover unavailable: {e:#}; {other_err:#}");
-                        let title = crate::screens::reader::book_title(book);
+                        let title = book.title();
                         Some(SleepArt::Title { title, authors: book.metadata.authors.clone() })
                     }
                 }
@@ -226,14 +226,14 @@ impl Screen for Books {
                     format!(
                         "{} · {}",
                         counted(self.books.len(), CountNoun::Result, cx.l10n),
-                        crate::gfx::isolate_bidi(&folder_name(folder, cx.l10n))
+                        verso_core::gfx::isolate_bidi(&folder_name(folder, cx.l10n))
                     )
                 }
                 Scope::Group(name, _) => {
                     format!(
                         "{} · {}",
                         counted(self.books.len(), CountNoun::Result, cx.l10n),
-                        crate::gfx::isolate_bidi(name)
+                        verso_core::gfx::isolate_bidi(name)
                     )
                 }
             };
@@ -402,7 +402,7 @@ impl Screen for Books {
             cx.line(&book.metadata.title, title_style, Rect::new(cell.x, y, cell.w, title_h), HAlign::Left);
             let authors = Rect::new(cell.x, y + title_h, cell.w, t.mm(3.2));
             cx.line(&book.metadata.authors, t.caption.gray(INK2), authors, HAlign::Left);
-            if !self.is_home() && self.selection.is_some() && !crate::library::format::is_store_book(&book.path) {
+            if !self.is_home() && self.selection.is_some() && !verso_core::library::format::is_store_book(&book.path) {
                 self.draw_tick(cx, Target::Book(book.id.clone()), cell, cover);
             }
         }
@@ -665,7 +665,7 @@ impl Screen for Books {
     fn open_user_guide(&mut self, cx: &mut EventCx) -> bool {
         self.leave_for_guide(cx)
     }
-    fn open_book(&mut self, book: &crate::library::Book, cx: &mut EventCx) -> bool {
+    fn open_book(&mut self, book: &verso_core::library::Book, cx: &mut EventCx) -> bool {
         self.open_downloaded(book, cx)
     }
     fn on_top_drawer_book(&mut self, action: TopDrawerBookAction, cx: &mut EventCx) -> Action {
@@ -831,7 +831,7 @@ impl Screen for Books {
                         r.fonts = fonts;
                     }
                 }
-                Reply::Error { generation: 0, message } => {
+                Reply::Error { generation: 0, message, .. } => {
                     self.engine_error = Some(message.clone());
                     cx.toast(message, None);
                     if self.reader.is_some() {
@@ -857,7 +857,7 @@ impl Screen for Books {
     fn take_page_turn(&mut self) -> bool {
         self.reader.as_mut().is_some_and(|r| r.take_page_turn())
     }
-    fn update_prelayout(&mut self, battery: Option<crate::platform::Battery>) {
+    fn update_prelayout(&mut self, battery: Option<verso_core::device::Battery>) {
         self.prelayout_due = opening::prelayout_allowed(self.store.settings().prelayout, battery);
         if !self.prelayout_due {
             self.worker.send(Command::StopPrelayout);
@@ -929,7 +929,7 @@ impl Screen for Books {
     fn after_sleep_present(&mut self) {
         if let Some(name) = self.sleep_shown.take() {
             let path = self.store.sleep_cache_dir().join(sleep::LAST);
-            if let Err(e) = crate::store::atomic_bytes(&path, name.as_bytes()) {
+            if let Err(e) = verso_core::store::atomic_bytes(&path, name.as_bytes()) {
                 log::warn!("saving the last sleep picture: {e:#}");
             }
         }

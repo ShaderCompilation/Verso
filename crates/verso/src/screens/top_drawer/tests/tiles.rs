@@ -22,7 +22,7 @@ fn saved_tiles_show_in_their_order_and_ask_for_their_actions() {
     d.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
     // Every tile, Bluetooth and Sync found: past the cap, the last ones
     // before Settings give way.
-    d.chosen = crate::store::fix_drawer_tiles(Tile::ALL);
+    d.chosen = crate::app_store::fix_drawer_tiles(Tile::ALL);
     d.sync = true;
     d.set_net(&t, NetState { bluetooth: Some(false), ..net(Some(true), false) }, Instant::now());
     let kinds = d.tile_kinds();

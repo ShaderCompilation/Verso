@@ -4,8 +4,8 @@
 
 use super::drawer::tests::drawer_app;
 pub(super) use super::*;
-use crate::geom::Point;
 use std::{cell::Cell, rc::Rc};
+use verso_core::geom::Point;
 
 mod ambient;
 mod exit_usb;
@@ -37,7 +37,7 @@ impl Screen for BookScreen {
     }
     fn sleep_art(&mut self, width: u32, height: u32) -> Option<SleepArt> {
         self.cover.then(|| {
-            SleepArt::Cover(crate::library::covers::CoverImage::Gray(image::GrayImage::from_pixel(
+            SleepArt::Cover(verso_core::library::covers::CoverImage::Gray(image::GrayImage::from_pixel(
                 width,
                 height,
                 image::Luma([119]),
@@ -47,7 +47,7 @@ impl Screen for BookScreen {
 }
 fn book_app(cover: bool) -> App {
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     App::new(
         &info,
         Theme::for_dpi(150),
@@ -59,7 +59,7 @@ fn book_app(cover: bool) -> App {
         }),
     )
 }
-pub(super) fn tap(app: &mut App, p: crate::geom::Point) {
+pub(super) fn tap(app: &mut App, p: verso_core::geom::Point) {
     app.on_gesture(Gesture::Down(p));
     app.on_gesture(Gesture::Tap(p));
 }
@@ -96,21 +96,21 @@ impl Screen for TimedScreen {
 /// the settings tests.
 #[test]
 fn opening_the_guide_leaves_the_book_under_settings() {
-    use crate::document::Position;
-    use crate::document::thread::{Command, Page, Reply, Worker};
-    use crate::geom::Rect;
-    use crate::platform::Waker;
+    use crate::app_store::Store;
     use crate::screens::books::Books;
     use crate::screens::settings::{Env, PageId};
-    use crate::store::Store;
     use std::sync::Arc;
+    use verso_core::device::Waker;
+    use verso_core::document::Position;
+    use verso_core::document::thread::{Command, Page, Reply, Worker};
+    use verso_core::geom::Rect;
 
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().join("data"));
     let theme = Theme::for_dpi(150);
     let screen = Rect::new(0, 0, 600, 800);
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     let ops = Arc::new(crate::screens::top_drawer::tests::FakeNet::new(false, false));
     let services = || Services { store: store.clone(), waker: Waker::new(|| {}), net: ops.clone(), wifi: ops.keeper() };
     let settings_over = |app: &mut App, open_book: Option<String>| {
@@ -149,7 +149,7 @@ fn opening_the_guide_leaves_the_book_under_settings() {
                 number: 0,
                 part: 0,
                 parts: 1,
-                color: crate::gfx::ColorMode::Gray8,
+                color: verso_core::gfx::ColorMode::Gray8,
                 pixels: vec![255; 600 * 800].into(),
                 position: Position("page-7".into()),
                 progress: 700,

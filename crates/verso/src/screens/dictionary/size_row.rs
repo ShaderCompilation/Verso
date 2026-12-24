@@ -2,9 +2,8 @@
 //! Automatic controls. The card shows them in the action strip's place after
 //! a tap on Aa; Dictionaries → Lookup card has them too.
 use crate::{
-    geom::Rect,
+    app_store::Settings,
     i18n::L10n,
-    store::Settings,
     ui::{
         gesture::Gesture,
         theme::Theme,
@@ -13,6 +12,7 @@ use crate::{
     },
 };
 use std::time::Instant;
+use verso_core::geom::Rect;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextSize {

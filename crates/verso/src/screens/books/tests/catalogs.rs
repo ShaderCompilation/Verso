@@ -4,8 +4,8 @@
 
 use super::*;
 
-fn catalogue(id: &str, name: &str) -> crate::store::Catalog {
-    crate::store::Catalog {
+fn catalogue(id: &str, name: &str) -> verso_core::store::Catalog {
+    verso_core::store::Catalog {
         id: id.into(),
         name: name.into(),
         url: format!("http://127.0.0.1/opds/{id}"),

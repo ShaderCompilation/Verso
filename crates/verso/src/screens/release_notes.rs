@@ -4,12 +4,12 @@
 //! wrapped lines hang under its text), and a blank line separates
 //! paragraphs. Other lines continue the paragraph or bullet above them.
 use crate::{
-    geom::Rect,
     gfx::{StyledBlock, StyledParagraph, Weight},
     i18n::L10n,
     screens::paged_text::PagedText,
     ui::theme::{INK2, Theme},
 };
+use verso_core::geom::Rect;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {

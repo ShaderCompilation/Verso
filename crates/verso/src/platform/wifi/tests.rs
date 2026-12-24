@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use super::keeper::{Core, GRACE, LINK_POLL, ROUTE_WAIT, WAIT_POLL};
 use super::*;
+use verso_core::network::Wait;
 
 /// A switch `target` asks for at `now`, run as if it worked.
 fn step(core: &mut Core, now: Instant) -> Option<bool> {

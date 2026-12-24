@@ -7,13 +7,13 @@ use crate::screens::reader::draw::bar_data;
 /// Times `r`'s reading in UTC from the noon returned, so a test run near
 /// midnight doesn't split its sitting over two days.
 fn time_from_noon(r: &mut Reader) -> u64 {
-    r.stats = crate::stats::tracker::ReadingTracker::with_zone(|_| Some(0));
+    r.stats = verso_core::stats::tracker::ReadingTracker::with_zone(|_| Some(0));
     1_795_435_200 // 2026-11-23 12:00
 }
 
 #[test]
 fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> anyhow::Result<()> {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let (mut r, _commands) = test_reader("reading-speed");
     let store = r.store.clone();
@@ -51,7 +51,7 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
         );
         (d.speed, d.speed_estimated)
     };
-    assert_eq!(shown(&r), (Some(crate::reader::speed::TYPICAL_CHARS_PER_SEC), true), "a typical speed meanwhile");
+    assert_eq!(shown(&r), (Some(verso_core::reader::speed::TYPICAL_CHARS_PER_SEC), true), "a typical speed meanwhile");
     tap(&mut r, 550, 30);
     assert_eq!(r.bars.speed.value(), Some(20.0));
     assert_eq!(shown(&r), (Some(20.0), false));
@@ -97,7 +97,7 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
     let (mut other, _) = test_reader("reading-speed");
     other.reading_speed(store.book("other").reading_speed, store.reading_speed());
     assert_eq!(other.bars.speed.value(), Some(20.0));
-    assert_eq!(other.bars.speed.samples, crate::reader::speed::ESTABLISHED);
+    assert_eq!(other.bars.speed.samples, verso_core::reader::speed::ESTABLISHED);
     other.pages = 40;
     other.layout = LayoutState::Idle { trying: false };
     at(clock, &theme, |cx| other.receive(Reply::Page(text_page(0)), cx));
@@ -115,7 +115,7 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
 
 #[test]
 fn only_the_bare_page_is_timed_and_closing_writes_the_sitting() -> anyhow::Result<()> {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let (mut r, _commands) = test_reader("reading-stats");
     let store = r.store.clone();
@@ -159,7 +159,7 @@ fn only_the_bare_page_is_timed_and_closing_writes_the_sitting() -> anyhow::Resul
 fn a_two_page_screen_counts_as_two_pages_read() -> anyhow::Result<()> {
     let (mut r, _commands) = test_reader("two-page-stats");
     let store = r.store.clone();
-    r.screen = crate::geom::Rect::new(0, 0, 1200, 800);
+    r.screen = verso_core::geom::Rect::new(0, 0, 1200, 800);
     r.settings.page_layout.two_pages = true;
     r.columns = 2;
     r.pages = 40;
@@ -223,7 +223,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
         dark: false,
         l10n: L10n::default(),
     };
-    r.receive(Reply::Error { generation: 1, message: "failed open".into() }, &mut cx);
+    r.receive(Reply::Error { generation: 1, message: "failed open".into(), refused: None, jump: None }, &mut cx);
     assert!(cx.toast.is_none(), "without a page, the error is shown once, by the screen itself");
     r.after_present();
     assert!(r.open_error().is_some());
@@ -235,7 +235,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
             number,
             part: 0,
             parts: 1,
-            color: crate::gfx::ColorMode::Gray8,
+            color: verso_core::gfx::ColorMode::Gray8,
             pixels: vec![255; 400].into(),
             position: Position(format!("page-{number}")),
             progress: 2500,
@@ -358,9 +358,7 @@ fn end_reader(name: &str, pages: usize, at: usize, saved: BookState) -> (Reader,
     remove_store(name);
     let (mut r, commands) = test_reader(name);
     r.store.save_book("book", &saved).unwrap();
-    r.finished = saved.finished;
-    r.rereading = saved.finished && saved.rereading;
-    r.did_not_finish = saved.did_not_finish && !saved.finished;
+    r.status = ReadStatus::opened(&saved);
     r.pages = pages;
     r.layout = LayoutState::Idle { trying: false };
     r.target = at;
@@ -377,7 +375,7 @@ fn tap_side(r: &mut Reader, theme: &Theme, forward: bool, next: usize) -> Action
 /// `tap_side` without the frame reaching the screen.
 fn tap_unpresented(r: &mut Reader, theme: &Theme, forward: bool, next: usize) -> Action {
     r.cache.insert(test_page(1, next), (r.target, 0));
-    let p = crate::geom::Point::new(if forward { 550 } else { 50 }, 400);
+    let p = verso_core::geom::Point::new(if forward { 550 } else { 50 }, 400);
     let mut action = Action::None;
     test_cx(theme, |cx| {
         r.on_gesture(Gesture::Down(p), cx);
@@ -398,7 +396,7 @@ fn jumps_never_mark_the_book_and_a_forward_turn_onto_the_last_page_does() {
     let (mut r, commands) = end_reader(name, 5, 3, BookState::default());
     let not_marked = |r: &mut Reader, how: &str| {
         assert_eq!(r.shown.as_ref().unwrap().number, 4, "{how}: on the last page");
-        assert!(!r.finished && !saved_state(r).finished, "{how} doesn't mark");
+        assert!(!r.status.finished() && !saved_state(r).finished, "{how} doesn't mark");
         place(r, 3);
     };
     // The progress slider, even by one page.
@@ -461,7 +459,7 @@ fn jumps_never_mark_the_book_and_a_forward_turn_onto_the_last_page_does() {
     assert!(matches!(r.overlay, Overlay::End(_)));
     r.on_sleep();
     r.after_present();
-    assert!(!r.finished && !saved_state(&mut r).finished, "an unseen end sheet doesn't mark");
+    assert!(!r.status.finished() && !saved_state(&mut r).finished, "an unseen end sheet doesn't mark");
     place(&mut r, 3);
     r.save_pending = true;
     // Like its position, the mark waits for the page to reach the screen:
@@ -484,7 +482,7 @@ fn jumps_never_mark_the_book_and_a_forward_turn_onto_the_last_page_does() {
 
 #[test]
 fn a_tap_past_the_last_page_opens_the_sheet_with_undo_next_and_home() {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let name = "end-sheet";
     let (mut r, _commands) = end_reader(name, 5, 4, BookState::default());
@@ -494,16 +492,16 @@ fn a_tap_past_the_last_page_opens_the_sheet_with_undo_next_and_home() {
         .iter()
         .enumerate()
         .map(|(i, title)| {
-            let mut book = crate::library::selection_tests::book(i);
+            let mut book = verso_core::library::selection_tests::book(i);
             book.path = folder.join(format!("{title}.epub"));
             book.metadata.title = format!("The {title}");
             book
         })
         .collect();
-    let mut elsewhere = crate::library::selection_tests::book(7);
+    let mut elsewhere = verso_core::library::selection_tests::book(7);
     elsewhere.path = "/books/Book 3.epub".into();
-    let index = crate::library::LibraryIndex {
-        version: crate::library::LibraryIndex::VERSION,
+    let index = verso_core::library::LibraryIndex {
+        version: verso_core::library::LibraryIndex::VERSION,
         books: [books.clone(), vec![elsewhere]].concat(),
         empty_folders: vec![],
     };
@@ -593,7 +591,7 @@ fn a_tap_past_the_last_page_opens_the_sheet_with_undo_next_and_home() {
     let (mut r, _commands) = end_reader(name, 1, 0, BookState::default());
     r.id = crate::guide::ID.into();
     tap_side(&mut r, &theme, true, 0);
-    assert!(matches!(r.overlay, Overlay::None) && !r.finished);
+    assert!(matches!(r.overlay, Overlay::None) && !r.status.finished());
     drop(r);
     remove_store(name);
 }
@@ -618,7 +616,7 @@ fn the_finished_sheet_counts_saved_and_unwritten_reading() {
         remove_store(name);
         line
     };
-    let earlier = crate::stats::BookStats {
+    let earlier = verso_core::stats::BookStats {
         read_secs: 3600,
         days_read: 2,
         last_read_day: "2020-01-02".into(),
@@ -630,18 +628,6 @@ fn the_finished_sheet_counts_saved_and_unwritten_reading() {
     assert_eq!(read_line(saved, 120).as_deref(), Some("Read in 1 h 2 min across 3 days"));
     assert_eq!(read_line(BookState::default(), 120).as_deref(), Some("Read in 2 min"), "read in one sitting");
     assert_eq!(read_line(BookState::default(), 30), None, "under a minute");
-}
-
-#[test]
-fn a_pdf_is_finished_only_by_turning_onto_the_last_part_of_the_last_page() {
-    let (mut r, _commands) = end_reader("end-pdf-parts", 5, 3, BookState::default());
-    let part = |part| Page { part, parts: 2, ..(*test_page(1, 4)).clone() };
-    r.turned_forward_onto(&part(0));
-    assert!(!r.finished);
-    r.turned_forward_onto(&part(1));
-    assert!(r.finished);
-    drop(r);
-    remove_store("end-pdf-parts");
 }
 
 #[test]

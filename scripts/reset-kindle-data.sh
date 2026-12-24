@@ -15,7 +15,7 @@ set -eu
 if pgrep -f '$V/verso( |\$)' >/dev/null; then echo 'Verso is running; quit it first' >&2; exit 1; fi
 cd $D
 rm -rf annotations books covers exports
-rm -f settings.json library.json home.json opened.json library-navigation.json reading-speed.json
+rm -f settings.json settings.json.bad library.json home.json opened.json library-navigation.json reading-speed.json
 rm -rf $V/cache/*
 echo 'kept in data:'; ls
 "

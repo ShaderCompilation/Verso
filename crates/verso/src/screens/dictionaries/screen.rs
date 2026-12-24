@@ -179,10 +179,16 @@ impl Screen for Dictionaries {
                 .then(|| self.store.updates().offer(RUSSIAN_FORMS))
                 .flatten();
             if let Some(error) = reply.change_error {
-                cx.toast(error, None);
+                cx.toast(format::dictionary_change_error_text(&error, cx.l10n), None);
             }
             if let Some(error) = reply.save_error {
-                cx.toast(cx.l10n.fmt("dicts-save-prefs-error", &[("error", error.text(cx.l10n).into())]), None);
+                cx.toast(
+                    cx.l10n.fmt(
+                        "dicts-save-prefs-error",
+                        &[("error", format::dictionary_prefs_error_text(&error, cx.l10n).into())],
+                    ),
+                    None,
+                );
             }
             if deleted && let View::Dictionary(set, _) = &self.view {
                 self.view = View::Set(set.clone());
@@ -200,9 +206,10 @@ impl Screen for Dictionaries {
     fn on_quit(&mut self) -> anyhow::Result<()> {
         // The app exits next and the worker with it, so an edit still queued
         // behind a pack install or scan keeps the app open until it's saved.
-        match self.worker.flush_within(FLUSH_WAIT)? {
-            Flushed::Saved => Ok(()),
-            Flushed::StillSaving => Err(anyhow::anyhow!(self.store.l10n().t("exit-dictionary-busy"))),
+        match self.worker.flush_within(FLUSH_WAIT) {
+            Ok(Flushed::Saved) => Ok(()),
+            Ok(Flushed::StillSaving) => Err(anyhow::anyhow!(self.store.l10n().t("exit-dictionary-busy"))),
+            Err(e) => Err(anyhow::anyhow!("{}", format::dictionary_flush_error(&e, self.store.l10n()))),
         }
     }
 }
@@ -317,7 +324,11 @@ impl Dictionaries {
                 cx.theme,
                 self.screen,
                 &cx.l10n.t("dicts-problems-title"),
-                self.warnings.iter().map(|w| w.text(cx.l10n)).collect::<Vec<_>>().join("\n\n"),
+                self.warnings
+                    .iter()
+                    .map(|w| format::dictionary_warning_text(w, cx.l10n))
+                    .collect::<Vec<_>>()
+                    .join("\n\n"),
             ));
             return Action::None;
         }

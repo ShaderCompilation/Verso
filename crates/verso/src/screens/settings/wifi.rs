@@ -4,13 +4,13 @@
 //! the UI thread and both screens stay in step.
 use std::time::Instant;
 
+use crate::app_store::{Settings, Store};
 use crate::i18n::L10n;
 use crate::platform::ssh;
 use crate::screens::format;
 use crate::screens::top_drawer::{NetState, SshRecheck};
 use crate::screens::transfer::TransferScreen;
 use crate::screens::{Action, EventCx};
-use crate::store::{Settings, Store};
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, join, save};
@@ -287,9 +287,9 @@ mod tests {
     use super::super::screen::SettingsPage;
     use super::super::screen::tests::{draw, env, tap};
     use super::*;
-    use crate::geom::Rect;
     use crate::screens::Screen;
     use crate::ui::theme::Theme;
+    use verso_core::geom::Rect;
 
     /// Automatic Wi-Fi saves the mode and tells the keeper; a switch
     /// in progress holds a turn of the screen.
@@ -333,10 +333,10 @@ mod tests {
     #[test]
     fn ssh_switch_runs_through_the_shared_worker() {
         use super::super::screen::tests::settle;
-        use crate::platform::Waker;
         use crate::screens::top_drawer::DrawerWorker;
         use crate::screens::top_drawer::tests::FakeNet;
         use std::sync::Arc;
+        use verso_core::device::Waker;
 
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));

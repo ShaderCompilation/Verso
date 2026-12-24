@@ -48,6 +48,8 @@ time (see `crates/crengine-sys/build.rs` and `crates/mupdf-sys/build.rs`).
 | Font | Where | License |
 | --- | --- | --- |
 | Inter (the interface) | `assets/fonts/Inter-*`, `Inter-LICENSE.txt` | SIL Open Font License 1.1 |
+| DM Sans and Lora (Android interface and books) | `mobile/androidApp/src/main/assets/licenses/`, dm-sans-LICENSE and lora-LICENSE | SIL Open Font License 1.1 |
+| Lucide (Android icons) | `mobile/androidApp/src/main/assets/licenses/icons-LICENSE` | ISC and MIT |
 | Literata (books) | `assets/fonts/Literata-*`, `Literata-LICENSE.txt` | SIL Open Font License 1.1 |
 | URW base 14 fonts (built into MuPDF for PDFs that don't embed theirs) | `third_party/mupdf/resources/fonts/urw/` (`OFL.txt`) | SIL Open Font License 1.1 |
 | Noto Sans (a subset, for phonetic letters and marks) | `assets/fonts/NotoSans-IPA.ttf`, `NotoSans-LICENSE.txt` | SIL Open Font License 1.1 |
@@ -64,6 +66,18 @@ time (see `crates/crengine-sys/build.rs` and `crates/mupdf-sys/build.rs`).
 
 The icons in `assets/icons/` come from [Lucide](https://lucide.dev), lightly
 adapted, under the ISC License. See `assets/icons/LICENSE.txt`.
+
+## Color palettes
+
+The Android app uses the color palettes below, under the MIT License. License
+texts are in `mobile/androidApp/src/main/assets/licenses/`.
+
+| Palette | Source | License |
+| --- | --- | --- |
+| Nord | https://github.com/nordtheme/nord | MIT |
+| Dracula | https://github.com/dracula/dracula-theme | MIT |
+| GitHub | https://github.com/primer/github-vscode-theme (colors from `@primer/primitives`) | MIT |
+| Tokyo Night | https://github.com/tokyo-night/tokyo-night-vscode-theme | MIT |
 
 ## Data
 

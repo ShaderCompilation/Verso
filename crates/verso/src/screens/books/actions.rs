@@ -2,9 +2,15 @@
 //! deleting books and folders.
 use super::selection::selection_delete_message;
 use super::*;
+use verso_core::stats::Title;
+use verso_core::store::{BookEdit, BookEditRequest};
+
+/// The most books pinned to Home's Recent books row.
+const MAX_PINNED: usize = 4;
 
 impl Books {
     pub(super) fn open_menu(&mut self, id: String, anchor: Point, t: &Theme) {
+        let since = self.store.book_saves();
         let state = match self.states.get(&id) {
             Some(state) => state.clone(),
             None if self.states_loaded => BookState::default(),
@@ -49,7 +55,7 @@ impl Books {
             push(BookAction::RemoveFromHome, Icon::Close, "library-action-remove-home");
         }
         // Store books are read-only: no Select, Move or Delete.
-        let store_book = self.book(&id).is_some_and(|b| crate::library::format::is_store_book(&b.path));
+        let store_book = self.book(&id).is_some_and(|b| verso_core::library::format::is_store_book(&b.path));
         if !self.is_home() && !store_book {
             push(BookAction::Select, Icon::SquareCheck, "library-action-select");
         }
@@ -63,11 +69,11 @@ impl Books {
         // Keep the top bar readable; on a short screen the menu opens beside the book.
         let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
         let menu = PopupMenu::open(items, anchor, area, t);
-        self.overlay = Some(Overlay::Menu(MenuTarget::Book(id, actions), menu));
+        self.overlay = Some(Overlay::Menu(MenuTarget::Book(id, since, actions), menu));
         self.home_view.continue_press = Press::default();
         self.grid.on_gesture(&Gesture::Cancel(anchor));
     }
-    pub(super) fn book_menu_chosen(&mut self, id: String, action: BookAction, cx: &mut EventCx) {
+    pub(super) fn book_menu_chosen(&mut self, id: String, action: BookAction, since: u64, cx: &mut EventCx) {
         match action {
             BookAction::Open => self.open(id, cx),
             BookAction::Details => {
@@ -84,18 +90,18 @@ impl Books {
                 }
             }
             BookAction::Synopsis => self.show_synopsis(&id, cx),
-            BookAction::MarkFinished => self.mark_book(&id, true, cx),
-            BookAction::MarkUnfinished => self.mark_book(&id, false, cx),
-            BookAction::MarkDidNotFinish => self.mark_did_not_finish(&id, cx),
-            BookAction::PinToHome => self.set_pinned(&id, true, cx),
-            BookAction::UnpinFromHome => self.set_pinned(&id, false, cx),
-            BookAction::RemoveFromHome => self.hide_from_continue(&id, cx),
+            BookAction::MarkFinished => self.mark_book(&id, true, since, cx),
+            BookAction::MarkUnfinished => self.mark_book(&id, false, since, cx),
+            BookAction::MarkDidNotFinish => self.mark_did_not_finish(&id, since, cx),
+            BookAction::PinToHome => self.set_pinned(&id, true, since, cx),
+            BookAction::UnpinFromHome => self.set_pinned(&id, false, since, cx),
+            BookAction::RemoveFromHome => self.hide_from_continue(&id, since, cx),
             BookAction::Select => self.start_selection(Target::Book(id), cx),
             BookAction::Move => self.start_move(vec![Target::Book(id)], cx),
             BookAction::Delete => {
                 if let Some(book) = self.book(&id) {
                     let title: String = book.metadata.title.chars().take(160).collect();
-                    let bidi = crate::gfx::isolate_bidi(&title);
+                    let bidi = verso_core::gfx::isolate_bidi(&title);
                     let message = cx.l10n.fmt("library-delete-book-body", &[("title", bidi.as_ref().into())]);
                     self.overlay = Some(Overlay::Confirm(ConfirmDelete::new(
                         cx.theme,
@@ -215,36 +221,40 @@ impl Books {
         menu.items[i] = item;
         true
     }
-    pub(super) fn mark_book(&mut self, id: &str, finished: bool, cx: &mut EventCx) {
-        if let Some(book) = self.book(id) {
-            self.store.select_home_book(book);
+    /// Applies one menu edit to the book's saved record, whose state may be
+    /// newer than the one cached here. Returns the state it has now, whether or
+    /// not the edit changed it; None, already toasted, when saving failed or the
+    /// book was deleted after `since` (`Store::book_saves` when its menu opened).
+    fn edit_book(&mut self, id: &str, edit: BookEdit, since: u64, cx: &mut EventCx) -> Option<BookState> {
+        let book = self.book(id);
+        let request = BookEditRequest { id, edit, book };
+        let (outcomes, error) = self.store.edit_books_since(&[request], since, &|_| book.map(Title::of));
+        if let Some(e) = error {
+            toast_save_status_error(cx, &format!("{e:#}"));
+            return None;
         }
-        let old = match self.store.book_to_edit(id) {
-            Ok(old) => old,
-            Err(e) => {
-                toast_save_status_error(cx, &format!("{e:#}"));
-                return;
-            }
-        };
-        let mut state = old.clone();
-        state.mark_finished(finished, crate::update::unix_now());
-        match self.store.save_book(id, &state) {
-            Ok(()) => {
-                if let Some(finish) = crate::stats::store::Finish::between(id, &old, &state, crate::clock::utc_offset) {
-                    self.store.record_finished(&[(finish, self.book(id).map(crate::stats::Title::of))]);
-                }
-                self.set_book_state(id.to_owned(), state);
-                self.state_changed(cx);
-                let key = if finished { "library-marked-finished" } else { "library-marked-unfinished" };
-                cx.toast(cx.l10n.t(key), None);
-            }
-            Err(e) => toast_save_status_error(cx, &e.to_string()),
+        if self.store.book_removed_since(id, since) {
+            self.remove_book_state(id);
+            cx.toast(cx.l10n.t("catalog-book-gone"), None);
+            return None;
+        }
+        let state = outcomes.into_iter().next().map_or_else(|| self.store.book(id), |outcome| outcome.state);
+        self.set_book_state(id.to_owned(), state.clone());
+        self.state_changed(cx);
+        Some(state)
+    }
+    pub(super) fn mark_book(&mut self, id: &str, finished: bool, since: u64, cx: &mut EventCx) {
+        let edit = BookEdit::Finished { finished, at: crate::update::unix_now() };
+        if self.edit_book(id, edit, since, cx).is_some() {
+            let key = if finished { "library-marked-finished" } else { "library-marked-unfinished" };
+            cx.toast(cx.l10n.t(key), None);
         }
     }
     /// From a book's Details: asks before resetting its reading stats.
     pub(super) fn ask_reset_stats(&mut self, id: String, cx: &mut EventCx) {
         let name = self.book(&id).map(|b| b.metadata.title.clone()).unwrap_or_default();
-        let message = cx.l10n.fmt("stats-reset-book-message", &[("title", crate::gfx::isolate_bidi(&name).into())]);
+        let message =
+            cx.l10n.fmt("stats-reset-book-message", &[("title", verso_core::gfx::isolate_bidi(&name).into())]);
         self.overlay = Some(Overlay::Confirm(ConfirmDelete::with_action(
             cx.theme,
             self.screen,
@@ -268,25 +278,12 @@ impl Books {
         self.state_changed(cx);
         cx.redraw();
     }
-    pub(super) fn mark_did_not_finish(&mut self, id: &str, cx: &mut EventCx) {
-        if let Some(book) = self.book(id) {
-            self.store.select_home_book(book);
-        }
-        let mut state = match self.store.book_to_edit(id) {
-            Ok(state) => state,
-            Err(e) => {
-                toast_save_status_error(cx, &format!("{e:#}"));
-                return;
-            }
-        };
-        state.mark_did_not_finish(true, crate::update::unix_now());
-        match self.store.save_book(id, &state) {
-            Ok(()) => {
-                self.set_book_state(id.to_owned(), state);
-                self.state_changed(cx);
-                cx.toast(cx.l10n.t("library-marked-dnf"), None);
-            }
-            Err(e) => toast_save_status_error(cx, &e.to_string()),
+    pub(super) fn mark_did_not_finish(&mut self, id: &str, since: u64, cx: &mut EventCx) {
+        let edit = BookEdit::DidNotFinish { did_not_finish: true, at: crate::update::unix_now() };
+        if let Some(state) = self.edit_book(id, edit, since, cx) {
+            // A book finished since the menu opened stays finished.
+            let key = if state.did_not_finish { "library-marked-dnf" } else { "library-marked-finished" };
+            cx.toast(cx.l10n.t(key), None);
         }
     }
     /// Both counts can fall short (a partial Home before its first rebuild,
@@ -300,62 +297,31 @@ impl Books {
             .count();
         known.max(self.home.pinned_count())
     }
-    pub(super) fn set_pinned(&mut self, id: &str, pinned: bool, cx: &mut EventCx) {
-        if let Some(book) = self.book(id) {
-            self.store.select_home_book(book);
-        }
-        let mut state = match self.store.book_to_edit(id) {
-            Ok(state) => state,
-            Err(e) => {
-                toast_save_status_error(cx, &format!("{e:#}"));
+    pub(super) fn set_pinned(&mut self, id: &str, pinned: bool, since: u64, cx: &mut EventCx) {
+        if pinned && self.pinned_count() >= MAX_PINNED {
+            // Already pinned or did not finish: the edit below changes nothing
+            // and says so.
+            let state = self.store.book(id);
+            if !state.pinned() && !state.did_not_finish {
+                cx.toast(cx.l10n.fmt("library-pin-limit", &[("max", MAX_PINNED.into())]), None);
                 return;
             }
-        };
-        if pinned && state.did_not_finish {
-            return;
         }
-        if pinned && !state.pinned() && self.pinned_count() >= library::home::MAX_PINNED {
-            let msg = cx.l10n.fmt("library-pin-limit", &[("max", library::home::MAX_PINNED.into())]);
-            cx.toast(msg, None);
-            return;
-        }
-        if pinned {
-            let max_pinned = self.home.books.iter().map(|e| e.status.pinned_at).max().unwrap_or(0);
-            state.pinned_at = crate::update::unix_now().max(max_pinned + 1);
-            state.hidden_from_continue = false;
-        } else {
-            state.pinned_at = 0;
-        }
-        match self.store.save_book(id, &state) {
-            Ok(()) => {
-                self.set_book_state(id.to_owned(), state);
-                self.state_changed(cx);
-                let key = if pinned { "library-pinned" } else { "library-unpinned" };
-                cx.toast(cx.l10n.t(key), None);
-            }
-            Err(e) => toast_save_status_error(cx, &e.to_string()),
+        let max_pinned = self.home.books.iter().map(|e| e.status.pinned_at).max().unwrap_or(0);
+        let at = crate::update::unix_now().max(max_pinned + 1);
+        if let Some(state) = self.edit_book(id, BookEdit::Pinned { pinned, at }, since, cx) {
+            let key = match (pinned, state.pinned()) {
+                (false, _) => "library-unpinned",
+                (true, true) => "library-pinned",
+                // The one status that can't be pinned.
+                (true, false) => "library-marked-dnf",
+            };
+            cx.toast(cx.l10n.t(key), None);
         }
     }
-    pub(super) fn hide_from_continue(&mut self, id: &str, cx: &mut EventCx) {
-        if let Some(book) = self.book(id) {
-            self.store.select_home_book(book);
-        }
-        let mut state = match self.store.book_to_edit(id) {
-            Ok(state) => state,
-            Err(e) => {
-                toast_save_status_error(cx, &format!("{e:#}"));
-                return;
-            }
-        };
-        state.hidden_from_continue = true;
-        state.pinned_at = 0;
-        match self.store.save_book(id, &state) {
-            Ok(()) => {
-                self.set_book_state(id.to_owned(), state);
-                self.state_changed(cx);
-                cx.toast(cx.l10n.t("library-removed-from-home"), None);
-            }
-            Err(e) => toast_save_status_error(cx, &e.to_string()),
+    pub(super) fn hide_from_continue(&mut self, id: &str, since: u64, cx: &mut EventCx) {
+        if self.edit_book(id, BookEdit::Hidden(true), since, cx).is_some() {
+            cx.toast(cx.l10n.t("library-removed-from-home"), None);
         }
     }
     /// After the KOReader import wrote many states (and rebuilt Home and the
@@ -469,7 +435,7 @@ impl Books {
         // them from the index for the reading statistics.
         let titles = {
             let lookup = self.batch_books(ids.len(), &self.index.books);
-            ids.iter().filter_map(|id| lookup(id).map(|book| (id.clone(), crate::stats::Title::of(book)))).collect()
+            ids.iter().filter_map(|id| lookup(id).map(|book| (id.clone(), Title::of(book)))).collect()
         };
         self.mark_seq = self.mark_seq.wrapping_add(1);
         self.pending_marks.push_back(self.mark_seq);
@@ -478,6 +444,7 @@ impl Books {
             name: name.to_owned(),
             ids: ids.to_vec(),
             finished,
+            since: self.store.book_saves(),
             titles,
         });
     }
@@ -893,7 +860,7 @@ impl Books {
         let changes = self.library.change_paths(deletion.changes);
         self.forget_deleted(&book.id);
         self.apply_changes(changes, cx);
-        let title = crate::gfx::isolate_bidi(&book.metadata.title);
+        let title = verso_core::gfx::isolate_bidi(&book.metadata.title);
         let key = match deletion.sidecar_error {
             None => "library-deleted-name",
             Some(_) => "library-deleted-book-keep-sidecar",

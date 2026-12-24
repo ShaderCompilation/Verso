@@ -24,8 +24,8 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use crate::geom::Point;
 use crate::platform::{Event, Orientation, Touch, TouchPhase};
+use verso_core::geom::Point;
 
 // Event types and codes from <linux/input-event-codes.h>.
 const EV_SYN: u16 = 0x00;
@@ -111,7 +111,7 @@ impl Mapping {
     /// (`Canvas::copy_gray_oriented`).
     fn rotate(&self, p: Point) -> Point {
         let (cw, ch) = self.orientation.screen_size(self.width, self.height);
-        let r = self.orientation.panel_to_canvas(crate::geom::Rect::new(p.x, p.y, 1, 1), cw as i32, ch as i32);
+        let r = self.orientation.panel_to_canvas(verso_core::geom::Rect::new(p.x, p.y, 1, 1), cw as i32, ch as i32);
         Point::new(r.x, r.y)
     }
 }
@@ -645,8 +645,8 @@ mod tests {
 
     #[test]
     fn a_touch_lands_on_the_canvas_pixel_drawn_under_it_in_every_orientation() {
-        use crate::geom::Rect;
         use crate::gfx::{Canvas, RotateScratch};
+        use verso_core::geom::Rect;
         // A 6x4 panel whose touch axes are its pixels.
         let (w, h) = (6u32, 4u32);
         for orientation in Orientation::ALL {

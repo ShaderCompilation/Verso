@@ -1,0 +1,62 @@
+[package]
+name = "verso-core"
+description = "Verso's shared core: the engine, library, store, sync and reader rules every Verso app builds on."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+base64 = "0.23"
+caseless = { workspace = true }
+chardetng = "1.0.0"
+crengine-sys = { path = "../crengine-sys" }
+encoding_rs = "0.8"
+flate2 = { workspace = true }
+fluent-bundle = "0.16.0"
+fluent-syntax = "0.12.0"
+hunspell-sys = { path = "../hunspell-sys" }
+# Covers decode and resize photos and rasterise SVG.
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+libc = { workspace = true }
+log = { workspace = true }
+md-5 = { workspace = true }
+mupdf-sys = { path = "../mupdf-sys" }
+# Percent-encoding for OPDS hrefs and search queries.
+percent-encoding = "2"
+# Deterministic Markdown parsing and rendering to XHTML.
+pulldown-cmark = { version = "0.13", default-features = false }
+quick-xml = { workspace = true, features = ["escape-html", "encoding"] }
+# SVG covers.
+resvg = { version = "0.49.0", default-features = false }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tar = { workspace = true }
+tempfile = { workspace = true, optional = true }
+tiny-skia = { workspace = true }
+unicode-normalization = { workspace = true }
+unic-langid = "0.9.6"
+unicode-script = { workspace = true }
+ureq = { workspace = true }
+verso-dict = { path = "../verso-dict", default-features = false }
+verso-update = { path = "../verso-update", default-features = false }
+verso-wordforms = { path = "../verso-wordforms", default-features = false }
+whatlang = { workspace = true }
+zip = { workspace = true }
+
+[features]
+# Test helpers an app's tests use from the core (never in a normal app build).
+test-support = ["dep:tempfile", "verso-wordforms/build"]
+
+[dev-dependencies]
+cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash"] }
+tempfile = { workspace = true }
+tear-pbt = { workspace = true }
+# Tests build dictionary packs with the builder.
+verso-dict = { path = "../verso-dict", features = ["build"] }
+# Tests sign release zips with a key made for the run.
+verso-update = { path = "../verso-update", features = ["release"] }
+# Tests build word-form packs with the builder.
+verso-wordforms = { path = "../verso-wordforms", features = ["build"] }

@@ -3,11 +3,12 @@
 //! 0.3.0: a required `app` and an optional `fonts` that needs app 0.3.0).
 use super::*;
 use crate::i18n::L10n;
-use crate::net::tests::{Reply, Server};
 use crate::platform::wifi::Radio;
 use crate::platform::wifi::tests::FakeRadio;
 use crate::screens::format;
 use std::sync::atomic::{AtomicU8, AtomicU64};
+use std::time::{SystemTime, UNIX_EPOCH};
+use verso_core::net::test_server::{Reply, Server};
 use verso_update::InstalledComponent;
 use verso_update::stage::{STAGED_DIR, STAGED_FILE, Staged};
 

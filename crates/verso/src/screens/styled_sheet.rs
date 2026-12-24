@@ -3,7 +3,6 @@
 //! fits on one page gets a bottom sheet just its height.
 use crate::i18n::L10n;
 use crate::{
-    geom::Rect,
     gfx::{Family, StyledBlock, TextRenderer},
     screens::{dictionary::styled_blocks, paged_text::PagedText},
     ui::{
@@ -13,6 +12,7 @@ use crate::{
         widgets::{Button, Sheet},
     },
 };
+use verso_core::geom::Rect;
 
 pub enum StyledSheetEvent {
     Close,
@@ -44,14 +44,14 @@ impl StyledSheet {
         t: &Theme,
         l10n: L10n,
     ) -> Self {
-        let mut blocks: Vec<_> = styled_blocks(&crate::dictionary::html_blocks(html), t, l10n).collect();
+        let mut blocks: Vec<_> = styled_blocks(&verso_core::dictionary::html_blocks(html), t, l10n).collect();
         for block in &mut blocks {
             if let StyledBlock::Paragraph(p) = block {
                 p.base.family = family;
             }
         }
         if blocks.iter().all(|b| !matches!(b, StyledBlock::Paragraph(p) if !p.text.trim().is_empty())) {
-            blocks = styled_blocks(&[crate::dictionary::Block::plain(empty)], t, l10n).collect();
+            blocks = styled_blocks(&[verso_core::dictionary::Block::plain(empty)], t, l10n).collect();
         }
         let mut result = Self { sheet, screen, side: false, text: PagedText::new(blocks, what), button: None };
         result.place(t, None);

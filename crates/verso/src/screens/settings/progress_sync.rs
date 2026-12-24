@@ -10,18 +10,18 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::time::Instant;
 
-use crate::clock::LocalDateTime;
-use crate::geom::Rect;
+use crate::app_store::Settings;
 use crate::i18n::L10n;
 use crate::screens::format;
 use crate::screens::{Action, EventCx};
-use crate::store::Settings;
-use crate::sync::service::{Ask, Asker, Status};
-use crate::sync::{Config, Direction, Preset};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind};
+use verso_core::clock::LocalDateTime;
+use verso_core::geom::Rect;
+use verso_core::sync::config::{Config, Direction, Preset};
+use verso_core::sync::service::{Ask, Asker, Status};
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, relabel_due, save};
@@ -101,7 +101,7 @@ fn status_note(status: Option<&Status>, sync: &Config, now: u64, l10n: L10n) -> 
     }
     match status.and_then(|s| s.last_for(sync)) {
         Some((at, Ok(()))) => l10n.fmt("sync-note-synced", &[("when", ago(*at, now, l10n).into())]),
-        Some((at, Err(crate::sync::SyncError::Network(_)))) => {
+        Some((at, Err(verso_core::sync::SyncError::Network(_)))) => {
             l10n.fmt("sync-note-unreachable", &[("when", ago(*at, now, l10n).into())])
         }
         Some((at, Err(e))) => l10n.fmt(
@@ -141,7 +141,7 @@ impl Asking {
     }
 
     /// The answer, once, when it has come.
-    fn answer(&mut self, env: &Env) -> Option<Result<(), crate::sync::SyncError>> {
+    fn answer(&mut self, env: &Env) -> Option<Result<(), verso_core::sync::SyncError>> {
         let result = env.store.sync().answer(self.id?)?;
         self.id = None;
         Some(result)

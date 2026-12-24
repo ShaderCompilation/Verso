@@ -49,7 +49,7 @@ impl View {
         top.place(screen, t);
         let mut close = IconButton::new(Icon::Close);
         close.place_at(
-            crate::geom::Point::new(screen.right() - t.margin - t.target / 2 + t.mm(2.0), top.rect().center().y),
+            verso_core::geom::Point::new(screen.right() - t.margin - t.target / 2 + t.mm(2.0), top.rect().center().y),
             t,
         );
         let mut pager = Pager::new(1);
@@ -94,7 +94,7 @@ impl View {
         let styles_y = note_y - t.target - gap;
         styles.place(left(styles_y));
         adjust.place(right(styles_y), t);
-        let swatches = || Color::ALL.iter().map(|c| Segment::Swatch(c.tint())).collect();
+        let swatches = || Color::ALL.iter().map(|&c| Segment::Swatch(crate::gfx::Tint::of(c))).collect();
         let colors = color.then(|| {
             let mut colors = Segmented::new(swatches(), 0);
             colors.place(row(styles.rect().y - t.target - gap));
@@ -293,53 +293,53 @@ impl View {
                 offsets[e.index] = e.offset;
             }
         }
-        self.list.rows = self
-            .ids
-            .iter()
-            .filter_map(|i| {
-                state.collection.records.get(*i).map(|a| {
-                    // A fresh resolution batch clears earlier results; until it
-                    // finishes, no row is known to be unresolved.
-                    let status = if state.resolving {
-                        self.l10n.t("notes-locating").into_owned()
-                    } else if let Some(page) = pages.get(*i).copied().flatten() {
-                        let offset = offsets.get(*i).copied().flatten();
-                        format_page_status(page, offset, numbering, self.l10n)
-                    } else {
-                        self.l10n.t("notes-unresolved").into_owned()
-                    };
-                    let one_line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-                    let mut chapter = a.chapter.trim().to_string();
-                    if a.note.is_some() && chapter.chars().count() > 24 {
-                        // Keep a long chapter title from hiding the note.
-                        chapter = format!("{}…", chapter.chars().take(24).collect::<String>().trim_end());
-                    }
-                    let mut sub: Vec<String> = [chapter, status]
-                        .into_iter()
-                        .filter(|s| !s.is_empty())
-                        .map(|s| crate::gfx::isolate_bidi(&s).into_owned())
-                        .collect();
-                    if let Some(note) = a.note.as_deref() {
-                        sub.push(
-                            self.l10n
-                                .fmt("notes-row-note", &[("note", crate::gfx::isolate_bidi(&one_line(note)).into())]),
-                        );
-                    }
-                    let (icon, label) = match a.kind {
-                        Kind::Highlight => (style_icon(a.style), one_line(&a.quotation)),
-                        Kind::Bookmark => (Icon::BookmarkFilled, bookmark_label(&a.quotation, self.l10n)),
-                    };
-                    let mut row = Row::new(label).icon(icon);
-                    if !sub.is_empty() {
-                        row = row.sub(sub.join(" · "));
-                    }
-                    if a.kind == Kind::Highlight && self.colors.is_some() {
-                        row.swatch = Some(a.color.tint());
-                    }
-                    row
+        self.list.rows =
+            self.ids
+                .iter()
+                .filter_map(|i| {
+                    state.collection.records.get(*i).map(|a| {
+                        // A fresh resolution batch clears earlier results; until it
+                        // finishes, no row is known to be unresolved.
+                        let status = if state.resolving {
+                            self.l10n.t("notes-locating").into_owned()
+                        } else if let Some(page) = pages.get(*i).copied().flatten() {
+                            let offset = offsets.get(*i).copied().flatten();
+                            format_page_status(page, offset, numbering, self.l10n)
+                        } else {
+                            self.l10n.t("notes-unresolved").into_owned()
+                        };
+                        let one_line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+                        let mut chapter = a.chapter.trim().to_string();
+                        if a.note.is_some() && chapter.chars().count() > 24 {
+                            // Keep a long chapter title from hiding the note.
+                            chapter = format!("{}…", chapter.chars().take(24).collect::<String>().trim_end());
+                        }
+                        let mut sub: Vec<String> = [chapter, status]
+                            .into_iter()
+                            .filter(|s| !s.is_empty())
+                            .map(|s| verso_core::gfx::isolate_bidi(&s).into_owned())
+                            .collect();
+                        if let Some(note) = a.note.as_deref() {
+                            sub.push(self.l10n.fmt(
+                                "notes-row-note",
+                                &[("note", verso_core::gfx::isolate_bidi(&one_line(note)).into())],
+                            ));
+                        }
+                        let (icon, label) = match a.kind {
+                            Kind::Highlight => (style_icon(a.style), one_line(&a.quotation)),
+                            Kind::Bookmark => (Icon::BookmarkFilled, bookmark_label(&a.quotation, self.l10n)),
+                        };
+                        let mut row = Row::new(label).icon(icon);
+                        if !sub.is_empty() {
+                            row = row.sub(sub.join(" · "));
+                        }
+                        if a.kind == Kind::Highlight && self.colors.is_some() {
+                            row.swatch = Some(crate::gfx::Tint::of(a.color));
+                        }
+                        row
+                    })
                 })
-            })
-            .collect();
+                .collect();
         self.list.place(self.list_rect, self.row_h, 0);
         if matches!(self.mode, Mode::List) {
             self.pager.set(self.pager.page, self.list.paging().pages());

@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use super::Waker;
+use verso_core::device::Waker;
 
 #[cfg(feature = "desktop")]
 pub mod follower;

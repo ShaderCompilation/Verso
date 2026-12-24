@@ -27,40 +27,21 @@ compile_error!("Enable exactly one backend: `desktop` (default), `kindle` or `ko
 #[cfg(not(any(feature = "desktop", feature = "kindle", feature = "kobo")))]
 compile_error!("Enable a backend: `desktop` (default), `kindle` or `kobo`.");
 
-mod annotations;
 mod app;
+mod app_store;
 mod calibre;
-mod clock;
-mod dictionary;
 mod document;
 mod frame_watch;
-mod geom;
 mod gfx;
 mod guide;
 mod home_card;
 mod i18n;
-// Used by the check on open and the bulk import.
-#[cfg_attr(not(test), allow(dead_code))]
-mod koreader;
 mod library;
-mod lock;
 mod logging;
-mod markdown;
-mod net;
-mod online;
-// Only the resolvers and search templates so far; later phases use them.
-#[cfg_attr(not(test), allow(dead_code))]
-mod opds;
-mod page_layout;
-mod perf;
 mod platform;
 mod reader;
 mod report;
 mod screens;
-mod stats;
-mod store;
-#[allow(dead_code)] // the offer card and the Settings page (Sync now, Test connection) are still to come
-mod sync;
 mod touch_timeline;
 mod transfer;
 mod ui;
@@ -71,13 +52,16 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 
 use app::App;
-use geom::Point;
 use platform::{Event, RefreshMode, ScriptStep, TextInput};
 use screens::Screen;
 use ui::gesture::{GestureConfig, GestureDetector};
+use verso_core::geom::Point;
 
 /// Events handled at most before drawing a frame.
 const MAX_BATCH: usize = 64;
+/// Pixel bytes kept for book pages and the book thread's page buffer pool
+/// (32 MiB: 4 Gray8 PW6 buffers or 3 Color32 Colorsoft pages).
+pub(crate) const PAGE_BUDGET: usize = 32 * 1024 * 1024;
 /// Longer than this between two looks at input, the UI thread logs that it
 /// was busy: it never blocks, so a stall is a bug (or a slow device).
 /// Startup, the sleep screen and `run_pending_work` are allowed to take longer.
@@ -247,9 +231,9 @@ fn parse_args() -> Result<Options> {
 fn start_screens(
     name: Option<&str>,
     theme: &ui::theme::Theme,
-    rect: geom::Rect,
-    worker: std::rc::Rc<document::thread::Worker>,
-    store: store::Store,
+    rect: verso_core::geom::Rect,
+    worker: std::rc::Rc<verso_core::document::thread::Worker>,
+    store: app_store::Store,
     net: std::sync::Arc<screens::top_drawer::DrawerWorker>,
 ) -> Result<Vec<Box<dyn Screen>>> {
     let name = name.unwrap_or("home");
@@ -291,9 +275,9 @@ fn start_screens(
 fn relayout_screens(
     name: Option<&str>,
     theme: &ui::theme::Theme,
-    rect: geom::Rect,
-    worker: std::rc::Rc<document::thread::Worker>,
-    store: store::Store,
+    rect: verso_core::geom::Rect,
+    worker: std::rc::Rc<verso_core::document::thread::Worker>,
+    store: app_store::Store,
     net: std::sync::Arc<screens::top_drawer::DrawerWorker>,
     state: &screens::RelayoutState,
     kept: Option<screens::books::KeptReader>,
@@ -323,25 +307,28 @@ fn unsupported(e: anyhow::Error) -> Result<i32> {
 /// Runs Verso; the exit code for the launcher (0, or one a screen asked for).
 fn run() -> Result<i32> {
     if std::env::var("VERSO_SEARCH_BENCH").as_deref() == Ok("1") {
-        let store = store::Store::new();
+        let store = platform::storage::open_store();
         let ranks = store.opened().unwrap_or_default().ranks();
-        println!("{}", library::search::benchmark(&store.library(), &ranks));
+        println!("{}", verso_core::library::search::benchmark(&store.library(), &ranks));
         return Ok(0);
     }
     if std::env::var("VERSO_GROUPS_BENCH").as_deref() == Ok("1") {
-        println!("{}", library::groups::benchmark(5000));
+        println!("{}", verso_core::library::groups::benchmark(5000));
         return Ok(0);
     }
     if std::env::var("VERSO_PREVIEW_BENCH").as_deref() == Ok("1") {
-        let store = store::Store::new();
-        println!("{}", library::previews::benchmark(&store, &store.library(), &store.library_folders()));
+        let store = platform::storage::open_store();
+        println!("{}", verso_core::library::previews::benchmark(&store, &store.library(), &store.library_folders()));
         return Ok(0);
     }
     if std::env::var("VERSO_FONT_BENCH").as_deref() == Ok("1") {
         // Starts the book engine the way the book thread does: with the font
         // list from the last start, or writing it when there is none.
         let started = Instant::now();
-        let engine = document::CreEngine::new(document::Paths::for_device(), 300)?;
+        let engine = verso_core::document::CreEngine::new(
+            verso_core::document::Paths::for_device(&platform::storage::core_paths()),
+            300,
+        )?;
         println!(
             "fonts: {} faces, engine ready in {:?}, font hash {:08x}",
             engine.fonts().len(),
@@ -351,12 +338,12 @@ fn run() -> Result<i32> {
         return Ok(0);
     }
     if std::env::var("VERSO_LANGUAGE_BENCH").as_deref() == Ok("1") {
-        println!("{}", library::language::benchmark(&store::Store::new().library()));
+        println!("{}", verso_core::library::language::benchmark(&platform::storage::open_store().library()));
         return Ok(0);
     }
     if std::env::var("VERSO_COVER_BENCH").as_deref() == Ok("1") {
-        let store = store::Store::new();
-        println!("{}", library::covers::benchmark(&store, &store.library()));
+        let store = platform::storage::open_store();
+        println!("{}", verso_core::library::covers::benchmark(&store, &store.library()));
         return Ok(0);
     }
     let started = Instant::now();
@@ -371,14 +358,14 @@ fn run() -> Result<i32> {
     };
     let platform_us = started.elapsed().as_micros();
     // One Store for every screen, so they share preferences and the dictionary service.
-    let store = store::Store::new();
-    store.replace_old_fonts(|| document::Paths::for_device().font_dirs);
+    let store = platform::storage::open_store();
+    store.replace_old_fonts(|| verso_core::document::Paths::for_device(&platform::storage::core_paths()).font_dirs);
     let settings = store.settings();
     platform.set_dark_refresh(settings.dark_refresh());
     let model = platform.model();
     // Auto-rotate starts the way the device is held, else as saved, on the
     // side its mode keeps (`AutoRotate::pick`).
-    let auto_rotate = if model.accelerometer { settings.auto_rotate } else { store::AutoRotate::Off };
+    let auto_rotate = if model.accelerometer { settings.auto_rotate } else { app_store::AutoRotate::Off };
     let held = if auto_rotate.is_on() { platform.held_orientation() } else { None };
     let orientation = auto_rotate.pick(held, settings.orientation);
     if orientation != platform::Orientation::Portrait {
@@ -424,8 +411,15 @@ fn run() -> Result<i32> {
     log::info!("{session}");
 
     let theme = ui::theme::Theme::for_dpi(info.dpi);
-    let bounds = geom::Rect::new(0, 0, info.width as i32, info.height as i32);
-    let worker = std::rc::Rc::new(document::thread::Worker::new(info.dpi, info.color, platform.waker()));
+    let bounds = verso_core::geom::Rect::new(0, 0, info.width as i32, info.height as i32);
+    let setup = document::prelayout::book_thread_setup;
+    let worker = std::rc::Rc::new(verso_core::document::thread::Worker::new(
+        setup,
+        info.dpi,
+        info.color,
+        PAGE_BUDGET,
+        platform.waker(),
+    ));
     let store = store.with_fonts(worker.shared_fonts());
     worker.set_dark(settings.dark_mode);
     let t_screen = Instant::now();
@@ -545,7 +539,7 @@ fn run() -> Result<i32> {
     app.refresh_all(RefreshMode::Full);
     let mut first_frame = true;
     let mut quit = false;
-    let mut perf = perf::SessionPerf::default();
+    let mut perf = verso_core::perf::SessionPerf::default();
     // When the last finger lifted: a page turn is timed from there.
     let mut last_release: Option<Instant> = None;
     let mut watch = frame_watch::FrameWatch::new(platform::SHARED_SCREEN);
@@ -882,7 +876,10 @@ fn run() -> Result<i32> {
                 store.updates().check_on_connect(&platform.waker());
             }
             if settings.progress_sync.on {
-                store.sync().send(sync::service::Job::Flush { trigger: sync::service::Trigger::Joined, battery: None });
+                store.sync().send(verso_core::sync::service::Job::Flush {
+                    trigger: verso_core::sync::service::Trigger::Joined,
+                    battery: None,
+                });
             }
         }
     }
@@ -895,7 +892,7 @@ fn run() -> Result<i32> {
         // Closed cleanly before the started delay ran out: it works.
         update::mark_started();
     }
-    log::info!("{}", perf.summary(perf::peak_rss_kib(), platform.failed_refreshes()));
+    log::info!("{}", perf.summary(verso_core::perf::peak_rss_kib(), platform.failed_refreshes()));
     let code = app.exit_code();
     // Screens let go of Wi-Fi as they close; a switch that starts still finishes.
     drop(app);

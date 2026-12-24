@@ -13,10 +13,9 @@ mupdf-sys = { path = "../mupdf-sys" }
 # Base forms from user-installed Hunspell dictionaries.
 hunspell-sys = { path = "../hunspell-sys" }
 cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash"] }
-# The script type in cosmic-text's font fallback trait, which it doesn't re-export.
-unicode-script = { version = "0.5.9", default-features = false }
 env_logger = { version = "0.11.11", default-features = false, features = ["humantime"] }
 fbink-sys = { path = "../fbink-sys", optional = true }
+verso-core = { path = "../verso-core" }
 verso-mdns = { path = "../verso-mdns" }
 verso-wordforms = { path = "../verso-wordforms", default-features = false }
 # The dictionary index, shared with the pack builder.
@@ -27,7 +26,7 @@ resvg = { version = "0.49.0", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true }
 softbuffer = { version = "0.4.8", optional = true }
-tiny-skia = "0.12.0"
+tiny-skia = { workspace = true }
 winit = { version = "0.30.13", optional = true }
 zip = { workspace = true }
 tar = { workspace = true }
@@ -41,17 +40,18 @@ flate2 = { workspace = true }
 qrcode = { version = "0.14", default-features = false }
 sha2 = { workspace = true }
 # KOReader's partial MD5 names a book for progress sync.
-md-5 = "0.10"
+md-5 = { workspace = true }
 # Calibre's wireless connection hashes its password with SHA-1.
 sha1 = "0.10"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 unicode-segmentation = "1.13.3"
-# Book language detection from its text.
-whatlang = "0.18.0"
+whatlang = { workspace = true }
 pulldown-cmark = { version = "0.13", default-features = false }
 unicode-normalization = { workspace = true }
 caseless = { workspace = true }
-ureq = { version = "3.5.2", default-features = false, features = ["rustls", "gzip"] }
+# The script type in cosmic-text's font fallback trait, which it doesn't re-export.
+unicode-script = { workspace = true }
+ureq = { workspace = true }
 # Percent-encoding for OPDS hrefs and search queries (already brought in by ureq;
 # named here so the OPDS resolver doesn't need the `url` crate's IDNA tables).
 percent-encoding = "2"
@@ -80,6 +80,7 @@ fluent-syntax = "0.12.0"
 unic-langid = "0.9.6"
 
 [dev-dependencies]
+verso-core = { path = "../verso-core", features = ["test-support"] }
 tempfile = { workspace = true }
 # Tests sign release zips with a key made for the run.
 minisign = "0.11"
@@ -91,4 +92,4 @@ verso-dict = { path = "../verso-dict", features = ["build"] }
 verso-update = { path = "../verso-update", features = ["release"] }
 # Tests compress .tar.bz2 dictionary archives; the app only decodes them.
 bzip2 = "0.6.1"
-tear-pbt = { git = "https://github.com/anomalyco/tear" }
+tear-pbt = { workspace = true }

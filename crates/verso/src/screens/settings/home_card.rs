@@ -5,21 +5,21 @@
 //! opens its picker and a choice saves at once.
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId};
-use crate::geom::{Point, Rect};
+use crate::app_store::Store;
 use crate::gfx::{HAlign, TextRenderer};
 use crate::home_card::{HomeCard, HomeItem};
 use crate::i18n::L10n;
-use crate::library::Book;
 use crate::reader::reading_info::ReadingInfo;
 use crate::screens::books::continue_card::{self, CardData, CardStyle, PreviewCover};
 use crate::screens::format;
 use crate::screens::{Action, EventCx};
-use crate::store::Store;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widget::{Press, PressEvent};
 use crate::ui::widgets::{MenuEvent, PopupMenu};
+use verso_core::geom::{Point, Rect};
+use verso_core::library::Book;
 
 /// One of the card's five slots, as the page addresses them.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -179,13 +179,13 @@ impl PreviewBook {
             fingerprint: Default::default(),
             fingerprint_attempted: false,
             stamp: Default::default(),
-            metadata: crate::library::Metadata {
+            metadata: verso_core::library::Metadata {
                 title: self.title.clone(),
                 authors: self.author.clone(),
                 ..Default::default()
             },
             error: None,
-            cover: crate::library::Cover::Pending,
+            cover: verso_core::library::Cover::Pending,
             available: false,
             metadata_pending: false,
             drm_protected: false,
@@ -348,8 +348,8 @@ impl Page for HomeCardPage {
 mod tests {
     use super::super::screen::tests::{env, with_cx};
     use super::*;
+    use crate::app_store::Store;
     use crate::gfx::{Canvas, IconRenderer};
-    use crate::store::Store;
 
     /// Draws the sketch once, as the page's own draw does, so its slots are
     /// placed for touches.

@@ -1,0 +1,192 @@
+{
+  "typography": {
+    "font": "Bitter",
+    "size_pt": 11.5,
+    "weight": 450,
+    "contrast": 4,
+    "line_spacing": 135,
+    "word_spacing": 110,
+    "paragraphs": "spaced",
+    "spaced_indent": true,
+    "paragraph_spacing": 80,
+    "alignment": "justify",
+    "hyphenate": false,
+    "book_styles": false,
+    "book_margins": false,
+    "book_line_spacing": false
+  },
+  "page_layout": {
+    "top": {
+      "on": true,
+      "slots": [
+        "author",
+        "clock_12h",
+        null
+      ]
+    },
+    "bottom": {
+      "on": false,
+      "slots": [
+        "time_left_book",
+        null,
+        "battery"
+      ]
+    },
+    "progress": "top",
+    "chapter_marks": false,
+    "two_pages": true,
+    "text_to_footer": true,
+    "margins": {
+      "sides": 8,
+      "top": 5,
+      "bottom": 6
+    },
+    "standalone_line": true
+  },
+  "page_numbers": "screen",
+  "page_chars": 2000,
+  "library_folders": [
+    "/mnt/us/documents",
+    "/mnt/us/My books"
+  ],
+  "page_flash": 6,
+  "screen_flash": 10,
+  "tap_zones": "mirrored",
+  "bookmark_corner": false,
+  "reading_mark": false,
+  "rtl_page_turns": false,
+  "swap_page_buttons": true,
+  "double_tap_turn": true,
+  "orientation": "landscape",
+  "auto_rotate": "portrait",
+  "page_animation": true,
+  "developer": true,
+  "hostname": "kitchen-reader",
+  "text_shaping": "freetype",
+  "font_hinting": "fonts_own",
+  "hanging_punctuation": false,
+  "check_updates": false,
+  "folder_preview": "latest",
+  "library_sort": "recently_read",
+  "series_badges": false,
+  "format_tags": false,
+  "stretch_covers": true,
+  "library_view": "list",
+  "library_progress_style": "dotted",
+  "library_progress_by_length": true,
+  "home_recent_books": false,
+  "home_card": {
+    "under_author": "synopsis",
+    "rows": [
+      [
+        "series",
+        "chapter_pages_left"
+      ],
+      [
+        "book_page",
+        null
+      ]
+    ]
+  },
+  "text_files": false,
+  "text_files_min_kb": 200,
+  "show_store_books": false,
+  "home_reading_stats": false,
+  "untested_seen": [
+    "some-model"
+  ],
+  "koreader_progress": false,
+  "hide_notes": true,
+  "skip_hidden": true,
+  "dictionary_expanded": false,
+  "dictionary_at_bottom": false,
+  "dictionary_size_pt": 14,
+  "translate_language": "de",
+  "auto_brightness": true,
+  "translate_provider": "deepl",
+  "progress_sync": {
+    "on": true,
+    "check": "manual",
+    "send": "manual",
+    "check_on_open": false,
+    "check_on_wake": false,
+    "send_every": 15,
+    "wifi": "battery_30",
+    "preset": "readest",
+    "address": "https://sync.example.org",
+    "username": "reader",
+    "key": "0f0f0f0f",
+    "matching": "filename",
+    "send_details": {
+      "crosspoint": false,
+      "readest": false,
+      "other": true
+    },
+    "send_highlights": {
+      "crosspoint": true,
+      "readest": true,
+      "other": true
+    },
+    "readest": {
+      "username": "reader@example.org",
+      "key": "1e1e1e1e",
+      "key_id": "2d2d2d2d"
+    }
+  },
+  "calibre": {
+    "address": "192.168.1.5:9090",
+    "password": "secret",
+    "folder": "/mnt/us/documents/Calibre"
+  },
+  "setup_done": true,
+  "dark_mode": true,
+  "dark_page_flash": 12,
+  "dark_chapter_flash": true,
+  "dark_pictures": "full",
+  "dark_full_updates": true,
+  "wifi_auto": false,
+  "transfer_code": false,
+  "sleep_show": "pictures",
+  "sleep_order": "selected",
+  "sleep_fit": "fit",
+  "sleep_cover_fit": "fill",
+  "sleep_background": "white",
+  "sleep_cover_background": "white",
+  "drawer_tiles": [
+    "dark_mode",
+    "calibre",
+    "wifi",
+    "settings"
+  ],
+  "daily_reading_goal_mins": 45,
+  "daily_goal_kind": "pages",
+  "daily_reading_goal_pages": 30,
+  "stats_group_by_book": true,
+  "prelayout": "charging_only",
+  "confirm_exit": true,
+  "stop_kindle_store": false,
+  "keyboard_layouts": [
+    "en",
+    "ru"
+  ],
+  "highlight": {
+    "style": "underline",
+    "color": "blue"
+  },
+  "ui_font": {
+    "name": "Literata",
+    "file": "/mnt/us/verso/fonts/Literata.ttf"
+  },
+  "language": "ru",
+  "library_folder": "/mnt/us/old",
+  "catalog_folder": "/mnt/us/documents/Catalogue",
+  "light": {
+    "brightness": 12,
+    "warmth": 5
+  },
+  "light_on": {
+    "brightness": 9
+  },
+  "deepl_api_key": "0123-4567:fx",
+  "sleep_picture": "cat.png"
+}

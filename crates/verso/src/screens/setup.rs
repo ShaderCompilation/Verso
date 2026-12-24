@@ -26,12 +26,10 @@
 use std::borrow::Cow;
 use std::path::PathBuf;
 
-use crate::document::TocEntry;
-use crate::geom::{Point, Rect};
+use crate::app_store::{Settings, Store, TapZones};
 use crate::gfx::{HAlign, Icon, TextRenderer};
 use crate::i18n::{self, L10n};
-use crate::library::worker::Worker as LibraryWorker;
-use crate::platform::{DeviceModel, Waker};
+use crate::platform::DeviceModel;
 use crate::reader::{BOOKMARK_CORNER_MM, Zone, tap_zone};
 use crate::screens::folder_choice::FolderChoice;
 use crate::screens::folders::FolderPicker;
@@ -40,11 +38,14 @@ use crate::screens::reader::layout::{LayoutView, sample_data, sample_toc};
 use crate::screens::settings::{draw_zones, switch_row};
 use crate::screens::transfer::TransferScreen;
 use crate::screens::{Action, EventCx, RelayoutState, Screen, untested};
-use crate::store::{Settings, Store, TapZones};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind, MenuEvent, PopupMenu, Segment, Segmented, Toggle, TopBar};
+use verso_core::device::Waker;
+use verso_core::document::TocEntry;
+use verso_core::geom::{Point, Rect};
+use verso_core::library::worker::Worker as LibraryWorker;
 use verso_update::check::CHECK_EVERY;
 
 /// True until setup was finished or skipped once.
@@ -217,7 +218,7 @@ pub struct SetupScreen {
 
 impl SetupScreen {
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker, untested: bool) -> Self {
-        let koreader = crate::koreader::bulk::koreader_dir().is_some_and(|k| k.is_dir());
+        let koreader = verso_core::koreader::bulk::koreader_dir(store.paths()).is_some_and(|k| k.is_dir());
         let l10n = store.l10n();
         Self::build(t, screen, store, waker, untested, koreader, l10n)
     }
@@ -771,7 +772,7 @@ impl SetupScreen {
             bool,
             Option<(usize, usize)>,
             bool,
-            crate::page_layout::PageLayout,
+            verso_core::page_layout::PageLayout,
             Vec<Option<crate::ui::widgets::Step>>,
         ),
         bool,
@@ -924,9 +925,9 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer, l10n
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geom::Point;
     use std::path::Path;
     use std::time::Instant;
+    use verso_core::geom::Point;
 
     const SCREEN: Rect = Rect { x: 0, y: 0, w: 1272, h: 1696 };
 
@@ -1029,7 +1030,7 @@ mod tests {
 
     #[test]
     fn your_page_saves_each_change_and_its_picker_takes_every_tap() -> anyhow::Result<()> {
-        use crate::page_layout::BarItem;
+        use verso_core::page_layout::BarItem;
         let dir = tempfile::tempdir()?;
         let store = Store::at(dir.path().to_path_buf());
         let (mut s, t) = setup(&store);
@@ -1064,7 +1065,7 @@ mod tests {
             std::fs::create_dir_all(folder)?;
             std::fs::copy(fixtures.join(name), folder.join(name))?;
         }
-        let sidecar = crate::koreader::metadata_path(&second.join("library3.epub")).unwrap();
+        let sidecar = verso_core::koreader::metadata_path(&second.join("library3.epub")).unwrap();
         std::fs::create_dir_all(sidecar.parent().unwrap())?;
         std::fs::write(&sidecar, "return { last_xpointer = '/k', percent_finished = 0.5 }")?;
         store.save_library_folders(vec![first.clone()])?;

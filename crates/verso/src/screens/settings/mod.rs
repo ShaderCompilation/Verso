@@ -47,13 +47,13 @@ mod wifi;
 
 use std::borrow::Cow;
 
-use crate::geom::Rect;
+use crate::app_store::{Settings, Store};
 use crate::gfx::Icon;
 use crate::i18n::L10n;
-use crate::platform::Waker;
 use crate::screens::{EventCx, Screen};
-use crate::store::{Settings, Store};
 use crate::ui::theme::Theme;
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
 
 pub(super) use layout::{draw_zones, switch_row};
 use model::{Page, RowId, Section};
@@ -612,7 +612,7 @@ pub struct Env {
     /// `library.json` or waits on the library worker. `None` where no
     /// Books is under Settings (the simulator's settings stack, tests):
     /// the choice page then offers the library folders alone.
-    pub library: Option<std::sync::Arc<crate::library::LibraryIndex>>,
+    pub library: Option<std::sync::Arc<verso_core::library::LibraryIndex>>,
 }
 
 /// One settings screen on the app stack, as `RelayoutState` remembers it.

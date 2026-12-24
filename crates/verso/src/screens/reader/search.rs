@@ -1,15 +1,9 @@
-//! Search in book: the session (query, hits, where the search began), the
-//! full-screen results list and the bar shown while visiting results.
-//! Hits arrive in bounded batches from the book thread; only the reply for the
-//! current request ID and layout generation is accepted. The reader's side:
+//! Search in book: the session (`verso_core::reader::search`'s `Search`,
+//! the opened hit, where the search began), the full-screen results list and
+//! the bar shown while visiting results. The reader's side:
 //! `open_search`, `open_hit`, `show_hit`, `hit_shown`, `return_to_origin`,
 //! `on_bar`, `on_search`.
 use super::*;
-use crate::document::{
-    Position, SearchBatch, SearchHit, SearchStatus, TocEntry,
-    thread::{Command, SearchRequest, Worker},
-};
-use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::i18n::L10n;
 use crate::platform::{RefreshMode, TextInput};
@@ -19,6 +13,9 @@ use crate::ui::theme::{INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind, IconButton, Keyboard, KeyboardLayout, Pager, TextField, TopBar};
 use unicode_segmentation::UnicodeSegmentation;
+use verso_core::document::{Position, SearchHit, SearchStatus, TocEntry, thread::Worker};
+use verso_core::geom::{Point, Rect};
+use verso_core::reader::search::Search;
 
 /// Must match `SNIPPET_BEFORE` in the crengine shim: a context this long was cut.
 const SNIPPET_BEFORE: usize = 80;
@@ -35,104 +32,37 @@ pub(super) struct Origin {
     pub offset: Option<u64>,
 }
 
+/// The reader's search: the shared `Search` and the reader's place in its
+/// results, which a re-run after a relayout or sleep keeps.
 #[derive(Default)]
 pub(super) struct Session {
-    pub query: String,
-    request: Option<SearchRequest>,
-    next_id: u64,
-    pub hits: Vec<SearchHit>,
-    /// None before the first search.
-    pub status: Option<SearchStatus>,
-    pub searched_pages: usize,
-    pub pages: usize,
-    pub error: Option<String>,
-    /// Cancelled before finishing (sleep); resumed when search is used again.
-    interrupted: bool,
+    search: Search,
     /// The last opened hit.
     pub current: Option<usize>,
     pub origin: Option<Origin>,
     pub list_page: usize,
 }
 
+impl std::ops::Deref for Session {
+    type Target = Search;
+    fn deref(&self) -> &Search {
+        &self.search
+    }
+}
+
+impl std::ops::DerefMut for Session {
+    fn deref_mut(&mut self) -> &mut Search {
+        &mut self.search
+    }
+}
+
 impl Session {
-    /// Starts a new query from the beginning of the book.
+    /// Starts a new query from the beginning of the book, from the top of
+    /// the list.
     pub fn start(&mut self, query: &str, generation: u64, worker: &Worker) {
-        self.query = query.split_whitespace().collect::<Vec<_>>().join(" ");
-        self.hits.clear();
-        self.error = None;
         self.current = None;
         self.list_page = 0;
-        self.searched_pages = 0;
-        self.interrupted = false;
-        if self.query.is_empty() {
-            self.request = None;
-            self.status = None;
-            worker.send(Command::CancelSearch);
-            return;
-        }
-        self.next_id += 1;
-        let request = SearchRequest { generation, id: self.next_id };
-        self.request = Some(request);
-        self.status = Some(SearchStatus::Searching);
-        worker.send(Command::Search { request, query: self.query.clone() });
-    }
-
-    /// Re-runs the query after a relayout or interruption. Results come back in
-    /// the same order, so the opened hit, list page and origin stay meaningful.
-    pub fn refresh(&mut self, generation: u64, worker: &Worker) {
-        if self.request.is_none() || !self.interrupted && !self.stale(generation) {
-            return;
-        }
-        self.refresh_after_layout(generation, worker);
-    }
-
-    /// A search queued during layout debounce can be dropped by the worker
-    /// before it receives `Layout`. Reissue after that command is queued.
-    pub fn refresh_after_layout(&mut self, generation: u64, worker: &Worker) {
-        if self.request.is_none() {
-            return;
-        }
-        let (current, list_page) = (self.current, self.list_page);
-        let query = self.query.clone();
-        self.start(&query, generation, worker);
-        self.current = current;
-        self.list_page = list_page;
-    }
-
-    pub fn stale(&self, generation: u64) -> bool {
-        self.request.is_some_and(|r| r.generation != generation)
-    }
-
-    pub fn running(&self) -> bool {
-        self.status == Some(SearchStatus::Searching) && !self.interrupted
-    }
-
-    pub fn cancel(&mut self, worker: &Worker) {
-        if self.running() {
-            worker.send(Command::CancelSearch);
-            self.interrupted = true;
-        }
-    }
-
-    /// True when the reply belongs to the current request.
-    pub fn receive(&mut self, request: SearchRequest, result: Result<SearchBatch, String>) -> bool {
-        if self.request != Some(request) || self.interrupted {
-            return false;
-        }
-        match result {
-            Ok(batch) => {
-                self.hits.extend(batch.hits);
-                self.searched_pages = batch.searched_pages;
-                self.pages = batch.pages;
-                self.status = Some(batch.status);
-            }
-            Err(message) => {
-                log::warn!("search: {message}");
-                self.error = Some(message);
-                self.status = Some(SearchStatus::Finished);
-            }
-        }
-        true
+        self.search.start(query, generation, worker);
     }
 
     fn summary(&self, l10n: L10n) -> String {
@@ -418,7 +348,10 @@ fn result_context(
     l10n: L10n,
 ) -> String {
     if !stale && let Some(label) = numbering.point_label(page, offset) {
-        l10n.fmt("search-result-page", &[("chapter", crate::gfx::isolate_bidi(chapter).into()), ("page", label.into())])
+        l10n.fmt(
+            "search-result-page",
+            &[("chapter", verso_core::gfx::isolate_bidi(chapter).into()), ("page", label.into())],
+        )
     } else {
         chapter.to_owned()
     }
@@ -546,7 +479,7 @@ enum TokenDir {
 
 fn token_dir(text: &str) -> TokenDir {
     for c in text.chars() {
-        if crate::gfx::is_rtl_char(c) {
+        if verso_core::gfx::is_rtl_char(c) {
             return TokenDir::Rtl;
         }
         if c.is_alphabetic() {
@@ -1098,7 +1031,7 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::{GeneratedPages, TextRange};
+    use verso_core::document::{GeneratedPages, TextRange};
 
     fn hit(before: &str, matched: &str, after: &str) -> SearchHit {
         SearchHit {
@@ -1141,13 +1074,10 @@ mod tests {
         use crate::gfx::{Canvas, IconRenderer, TextRenderer};
         let t = Theme::for_dpi(150);
         let screen = Rect::new(0, 0, 600, 800);
-        let session = Session {
-            query: "a long query that cannot fit before the counter".into(),
-            hits: vec![hit("a ", "Ada", " b"); 200],
-            current: Some(9),
-            ..Session::default()
-        };
-        let band = crate::page_layout::PageLayout::default().geometry(600, 800, t.dpi).bottom_bar.unwrap();
+        let mut session = Session { current: Some(9), ..Session::default() };
+        session.query = "a long query that cannot fit before the counter".into();
+        session.hits = vec![hit("a ", "Ada", " b"); 200];
+        let band = verso_core::page_layout::PageLayout::default().geometry(600, 800, t.dpi).bottom_bar.unwrap();
         let edge = Rect::new(0, 800 - t.mm(1.0), 600, t.mm(1.0));
         for (bottom_bar, inside) in [(Some(band), band), (None, edge)] {
             let mut canvas = Canvas::new(600, 800);
@@ -1233,67 +1163,24 @@ mod tests {
     }
 
     #[test]
-    fn session_accepts_only_current_replies_and_refreshes_stale_layouts() {
-        let (worker, commands) = Worker::recording_stub();
-        let mut session = Session::default();
-        session.start("  Ada   Lovelace ", 4, &worker);
-        assert_eq!(session.query, "Ada Lovelace");
-        let first = match commands.try_recv().unwrap() {
-            Command::Search { request, query } => {
-                assert_eq!(query, "Ada Lovelace");
-                request
-            }
-            _ => panic!("expected a search"),
-        };
-        let batch = |n: usize, status| SearchBatch {
-            hits: (0..n).map(|_| hit("", "Ada", "")).collect(),
-            searched_pages: 5,
-            pages: 10,
-            status,
-        };
-        assert!(session.receive(first, Ok(batch(2, SearchStatus::Searching))));
+    fn the_summary_reads_the_search_state() {
         let l10n = L10n::default();
-        assert_eq!(session.summary(l10n), "2 matches so far · 50%");
-        session.current = Some(1);
-        session.start("other", 4, &worker);
-        assert!(!session.receive(first, Ok(batch(3, SearchStatus::Finished))), "obsolete request");
-        assert!(session.hits.is_empty() && session.current.is_none());
-        let second = match commands.try_recv().unwrap() {
-            Command::Search { request, .. } => request,
-            _ => panic!("expected a search"),
-        };
-        assert!(second.id > first.id);
-        session.cancel(&worker);
-        assert!(matches!(commands.try_recv(), Ok(Command::CancelSearch)));
-        assert!(!session.receive(second, Ok(batch(1, SearchStatus::Finished))), "cancelled before sleep");
-        // Using search again resumes an interrupted or relaid-out session,
-        // keeping the opened hit.
-        session.current = Some(0);
-        session.refresh(4, &worker);
-        let third = match commands.try_recv().unwrap() {
-            Command::Search { request, .. } => request,
-            _ => panic!("expected a resumed search"),
-        };
-        assert_eq!(session.current, Some(0));
-        assert!(session.receive(third, Ok(batch(1, SearchStatus::Finished))));
-        assert_eq!(session.summary(l10n), "1 match");
-        session.refresh(4, &worker);
-        assert!(commands.try_recv().is_err(), "fresh results are kept");
-        session.refresh(5, &worker);
-        assert!(matches!(
-            commands.try_recv(),
-            Ok(Command::Search { request: SearchRequest { generation: 5, .. }, .. })
-        ));
-        assert!(session.stale(4) && !session.stale(5));
-        session.start("   ", 5, &worker);
-        assert!(matches!(commands.try_recv(), Ok(Command::CancelSearch)));
+        let mut session = Session::default();
         assert_eq!(session.summary(l10n), "Type a word or phrase");
+        session.query = "Ada".into();
+        session.status = Some(SearchStatus::Searching);
+        (session.searched_pages, session.pages) = (5, 10);
+        session.hits = vec![hit("", "Ada", ""); 2];
+        assert_eq!(session.summary(l10n), "2 matches so far · 50%");
+        session.status = Some(SearchStatus::Finished);
+        session.hits.truncate(1);
+        assert_eq!(session.summary(l10n), "1 match");
     }
 
     #[test]
     fn search_labels_use_book_pages_and_hide_stale_results() {
-        use crate::document::{PageMap, PageMapEntry};
-        use crate::page_layout::PageNumbers;
+        use verso_core::document::{PageMap, PageMapEntry};
+        use verso_core::page_layout::PageNumbers;
         let map = PageMap {
             entries: vec![PageMapEntry { label: "12".into(), page: 3 }, PageMapEntry { label: "13".into(), page: 3 }],
         };
@@ -1320,7 +1207,7 @@ mod tests {
         // hit without one shows no label.
         let empty = PageMap { entries: Vec::new() };
         let generated = PageNumbering {
-            stable: GeneratedPages::Generated(crate::document::StablePages { length: 10_000, chars: 1_800 }),
+            stable: GeneratedPages::Generated(verso_core::document::StablePages { length: 10_000, chars: 1_800 }),
             map: &empty,
             mode: PageNumbers::Book,
             hidden: crate::reader::hidden::Hidden::none(),

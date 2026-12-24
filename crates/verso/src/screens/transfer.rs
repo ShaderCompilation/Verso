@@ -7,18 +7,18 @@ use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::geom::Rect;
+use crate::app_store::Store;
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
 use crate::i18n::L10n;
-use crate::library::worker::{CoverPause, Worker as LibraryWorker};
-use crate::platform::Waker;
 use crate::screens::{Action, EventCx, Screen};
-use crate::store::Store;
 use crate::transfer::{Activity, Device, Failure, Phase, Session, SettingChange, Snapshot, Stop};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2, LINE, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Sheet, TopBar};
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
+use verso_core::library::worker::{CoverPause, Worker as LibraryWorker};
 use verso_update::launcher::{self, EXIT_RESTART};
 
 /// The ready block's height in portrait: the address lines (3 + 8 + 12 + 10 mm)
@@ -318,10 +318,10 @@ impl TransferScreen {
             log::info!("Wi-Fi transfer: library files changed, rescanning");
             self.library.rescan();
         } else {
-            self.library.prepare_sleep_pictures();
+            self.library.request_app_pass();
         }
         if self.session.dictionaries_changed()
-            && let Some(service) = self.store.dictionary_service.get()
+            && let Some(service) = self.store.dictionary_service_started()
         {
             service.rescan();
         }
@@ -776,12 +776,12 @@ pub(super) fn fit_samples(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geom::Point;
     use crate::transfer::fake::{Net, device as fake_device, free_port};
     use std::io::{Read, Write};
     use std::net::{Ipv4Addr, SocketAddr, TcpStream};
     use std::sync::Mutex;
     use std::time::Duration;
+    use verso_core::geom::Point;
 
     fn tap(screen: &mut TransferScreen, point: Point, cx: &mut EventCx) -> Action {
         screen.on_gesture(Gesture::Down(point), cx);
@@ -912,7 +912,7 @@ mod tests {
     fn done_prepares_sleep_pictures_without_a_library_change() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data")).with_panel((30, 40));
-        store.update_settings(|s| s.sleep_show = crate::store::SleepShow::Pictures).unwrap();
+        store.update_settings(|s| s.sleep_show = crate::app_store::SleepShow::Pictures).unwrap();
         let net = Arc::new(Mutex::new(Net { wifi: true, address: Some(Ipv4Addr::LOCALHOST), ..Net::default() }));
         let mut device = fake_device(&net, dir.path().join("markers"));
         device.forced = Some(Phase::Stopped(Stop::Idle));
@@ -924,7 +924,7 @@ mod tests {
         let mut screen = TransferScreen::with_device(&theme, bounds, store.clone(), device, Waker::new(|| {}));
         let ready = |screen: &TransferScreen, count| {
             let started = Instant::now();
-            while screen.library.sleep_pictures().ready.len() != count {
+            while screen.library.app_results().ready.len() != count {
                 assert!(started.elapsed() < Duration::from_secs(10), "{count} pictures never ready");
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -985,7 +985,7 @@ mod tests {
         std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
         std::fs::write(&settings, "{\"developer\":true}").unwrap();
         store.save_settings(&store.settings()).unwrap();
-        store.save_book("abc", &crate::store::BookState::default()).unwrap();
+        store.save_book("abc", &verso_core::store::BookState::default()).unwrap();
         assert_eq!(std::fs::read_to_string(&settings).unwrap(), "{\"developer\":true}", "the edit stays");
         assert!(!dir.path().join("data/books/abc.json").exists());
         screen.on_quit().unwrap();

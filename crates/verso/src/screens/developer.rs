@@ -4,7 +4,6 @@
 //! "Keep awake" shows the device's own setting (`platform::awake`, which
 //! `scripts/kindle-awake.sh` sets too), so nothing is saved: it outlives
 //! Verso and ends with a restart, or when developer mode goes off.
-use crate::geom::Rect;
 use crate::i18n::L10n;
 use crate::platform::awake;
 use crate::screens::settings::switch_row;
@@ -13,6 +12,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Toggle, TopBar};
+use verso_core::geom::Rect;
 
 pub struct DeveloperScreen {
     top: TopBar,

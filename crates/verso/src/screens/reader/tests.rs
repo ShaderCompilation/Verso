@@ -2,9 +2,9 @@
 //! `text_page`, `at`, `with_bars`, `draw_reader`, `tap_at`, `refreshes`.
 //! The tests are in `tests/`.
 use super::*;
-use crate::document::thread::ImageRequest;
-use crate::stats::tracker::PageMark;
-use crate::store::BookState;
+use verso_core::document::thread::ImageRequest;
+use verso_core::stats::tracker::PageMark;
+use verso_core::store::BookState;
 
 mod ending;
 mod hidden;
@@ -27,7 +27,7 @@ fn with_bars(top: bool, bottom: bool) -> Settings {
     settings.page_layout.bottom.on = bottom;
     if !bottom {
         // The default line would stay on its own.
-        settings.page_layout.progress = crate::page_layout::ProgressLine::Off;
+        settings.page_layout.progress = verso_core::page_layout::ProgressLine::Off;
     }
     settings
 }
@@ -54,7 +54,7 @@ fn test_page(generation: u64, number: usize) -> Arc<Page> {
         number,
         part: 0,
         parts: 1,
-        color: crate::gfx::ColorMode::Gray8,
+        color: verso_core::gfx::ColorMode::Gray8,
         pixels: vec![255; 600 * 800].into(),
         position: Position(format!("page-{number}")),
         progress: 0,
@@ -118,7 +118,7 @@ fn draw_reader(r: &mut Reader, theme: &Theme) {
     r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, theme, &mut hints));
 }
 
-fn tap_at(r: &mut Reader, theme: &Theme, p: crate::geom::Point) {
+fn tap_at(r: &mut Reader, theme: &Theme, p: verso_core::geom::Point) {
     test_cx(theme, |cx| {
         r.on_gesture(Gesture::Down(p), cx);
         r.on_gesture(Gesture::Tap(p), cx);

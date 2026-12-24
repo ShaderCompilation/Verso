@@ -5,7 +5,7 @@ use super::*;
 
 #[test]
 fn the_detected_language_is_saved_and_used_for_lookups() {
-    use crate::library::language::{DETECTOR_VERSION, DetectedLanguage};
+    use verso_core::library::language::{DETECTOR_VERSION, DetectedLanguage};
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("language-detection");
     let dir = tempfile::tempdir().unwrap();
@@ -19,10 +19,10 @@ fn the_detected_language_is_saved_and_used_for_lookups() {
     };
     // A German book tagged English.
     let path = dir.path().join("german.epub");
-    crate::library::epub::tests::fixture(
+    verso_core::library::epub::tests::fixture(
         &path,
         r#"<package><metadata/><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>"#,
-        &[("OPS/a.xhtml", format!("<html><body><p>{}</p></body></html>", crate::library::language::tests::GERMAN.repeat(3)).as_bytes())],
+        &[("OPS/a.xhtml", format!("<html><body><p>{}</p></body></html>", verso_core::library::language::tests::GERMAN.repeat(3)).as_bytes())],
     )
     .unwrap();
     r.language.tag = "en".into();
@@ -82,8 +82,8 @@ fn online_lookups_use_the_saved_languages() {
     r.store = Store::at(std::env::temp_dir().join(format!("verso-online-languages-{}", std::process::id())));
     assert_eq!(languages(&r), ("fr", Some("de")));
     // The card's language list saves it: the book's own comes first.
-    let offline = || Ok(crate::platform::wifi::Link::Off);
-    let service = crate::online::Service::for_test("http://127.0.0.1:9", Duration::ZERO, Box::new(offline));
+    let offline = || Ok(verso_core::network::Link::Off);
+    let service = verso_core::online::Service::for_test("http://127.0.0.1:9", Duration::ZERO, Box::new(offline));
     r.store = r.store.clone().with_online(service);
     let theme = Theme::for_dpi(150);
     test_cx(&theme, |cx| r.lookup("word", Tab::Wikipedia, cx));
@@ -115,12 +115,12 @@ fn online_lookups_use_the_saved_languages() {
 
 #[test]
 fn detected_rtl_language_relayouts_in_full_and_defers_while_trying_text() {
-    use crate::document::TextShaping;
+    use verso_core::document::typography::TextShaping;
     let theme = Theme::for_dpi(150);
     let dir = tempfile::tempdir().unwrap();
     let arabic = "في قديم الزمان كانت هناك مدينة كبيرة يزورها المسافرون من كل مكان لقراءة الكتب والمخطوطات القديمة. ";
     let epub_path = dir.path().join("arabic.epub");
-    crate::library::epub::tests::fixture(
+    verso_core::library::epub::tests::fixture(
         &epub_path,
         r#"<package><metadata/><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>"#,
         &[("OPS/a.xhtml", format!("<html><body><p>{}</p></body></html>", arabic.repeat(4)).as_bytes())],
@@ -226,10 +226,10 @@ fn detected_rtl_language_relayouts_in_full_and_defers_while_trying_text() {
 
 #[test]
 fn an_untagged_books_shaping_follows_its_library_title() {
-    use crate::document::TextShaping;
+    use verso_core::document::typography::TextShaping;
     let theme = Theme::for_dpi(150);
     let (mut r, _commands) = test_reader("shaping-title");
-    let mut book = crate::library::selection_tests::book(1);
+    let mut book = verso_core::library::selection_tests::book(1);
     book.metadata.language.clear();
     book.metadata.title = "رحلة ابن بطوطة".into();
     r.annotations(book, &BookState::default());
@@ -258,7 +258,7 @@ fn an_untagged_books_shaping_follows_its_library_title() {
 
 #[test]
 fn rtl_direction_precedence_and_live_updates() {
-    use crate::library::PageProgression;
+    use verso_core::library::PageProgression;
     let theme = Theme::for_dpi(150);
     let (mut r, _) = test_reader("rtl-precedence");
 
@@ -295,7 +295,7 @@ fn rtl_direction_precedence_and_live_updates() {
     let dir = tempfile::tempdir().unwrap();
     let arabic = "في قديم الزمان كانت هناك مدينة كبيرة يزورها المسافرون من كل مكان لقراءة الكتب والمخطوطات القديمة. ";
     let epub_path = dir.path().join("arabic-live.epub");
-    crate::library::epub::tests::fixture(
+    verso_core::library::epub::tests::fixture(
         &epub_path,
         r#"<package><metadata/><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>"#,
         &[("OPS/a.xhtml", format!("<html><body><p>{}</p></body></html>", arabic.repeat(4)).as_bytes())],
@@ -323,10 +323,10 @@ fn rtl_direction_precedence_and_live_updates() {
 
 #[test]
 fn rtl_swipes_end_sheet_and_wipe_direction() {
-    use crate::geom::Point;
-    use crate::library::PageProgression;
     use crate::platform::TurnDirection;
     use crate::ui::gesture::{Direction, Gesture};
+    use verso_core::geom::Point;
+    use verso_core::library::PageProgression;
 
     let theme = Theme::for_dpi(150);
     let (mut r, _) = test_reader("rtl-swipes");

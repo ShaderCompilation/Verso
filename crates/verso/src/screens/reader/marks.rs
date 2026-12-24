@@ -25,7 +25,7 @@ impl Reader {
             ids,
             here,
             &self.store.settings().keyboard_layouts,
-            self.store.color_mode() == crate::gfx::ColorMode::Color32,
+            self.store.color_mode() == verso_core::gfx::ColorMode::Color32,
             cx.l10n,
         )));
         cx.redraw();
@@ -161,8 +161,8 @@ impl Reader {
                 self.end_adjustment(true);
                 true
             }
-            Err(message) => {
-                cx.toast(message, None);
+            Err(e) => {
+                cx.toast(annotations::edit_error(e, cx.l10n), None);
                 false
             }
         }
@@ -181,32 +181,17 @@ impl Reader {
         }
     }
     /// A new record for the current selection (not yet added or saved).
-    pub(super) fn draft(&self, mark: crate::annotations::Mark) -> Option<crate::annotations::Annotation> {
-        let s = self.selection.selected.clone()?;
-        let service = self.annotations.service.as_ref()?;
-        let created = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos().to_string();
-        let id = crate::annotations::digest(
-            format!("{}:{}:{}", service.book.annotation_id, created, s.range.start.0).as_bytes(),
-        );
-        Some(crate::annotations::Annotation {
-            version: 1,
-            kind: crate::annotations::Kind::Highlight,
-            style: mark.style,
-            color: mark.color,
-            id,
-            book: service.book.annotation_id.clone(),
-            fingerprint: service.book.fingerprint.clone(),
-            range: s.range,
-            quotation: s.text,
-            created: crate::annotations::created_now(),
-            chapter: reader::chapter_title(&self.toc, s.start_page).unwrap_or_default().into_owned(),
-            note: None,
-            provenance: None,
-        })
+    pub(super) fn draft(
+        &self,
+        mark: verso_core::annotations::mark::Mark,
+    ) -> Option<verso_core::annotations::Annotation> {
+        let s = self.selection.selected.as_ref()?;
+        let chapter = reader::chapter_title(&self.toc, s.start_page).unwrap_or_default().into_owned();
+        self.annotations.draft(s, mark, chapter)
     }
     /// Saves the selection as a highlight with the remembered style and
     /// colour, or with `picked` in the style picker, which is remembered.
-    pub(super) fn save_highlight(&mut self, picked: Option<crate::annotations::Mark>, cx: &mut EventCx) {
+    pub(super) fn save_highlight(&mut self, picked: Option<verso_core::annotations::mark::Mark>, cx: &mut EventCx) {
         if !self.annotations.can_save() || self.selection.busy() {
             cx.toast(annotations::not_ready(cx.l10n), None);
             return;
@@ -214,8 +199,8 @@ impl Reader {
         let Some(a) = self.draft(picked.unwrap_or(self.store.settings().highlight)) else { return };
         let new_offset = self.selection.selected.as_ref().and_then(|s| s.offset);
         let new_start = a.range.start.0.clone();
-        if let Err(message) = self.annotations.add(a) {
-            cx.toast(message, None);
+        if let Err(e) = self.annotations.add(a) {
+            cx.toast(annotations::edit_error(e, cx.l10n), None);
             return;
         }
         // Keep the selection's offset as a fallback while the text map is pending.
@@ -300,7 +285,7 @@ impl Reader {
             }
             Event::Retry => self.annotations.save(),
             Event::SaveNote(target, text) => {
-                let note = crate::annotations::clean_note(&text);
+                let note = verso_core::annotations::clean_note(&text);
                 // A note that can't be saved yet stays in the open editor.
                 let result = match target {
                     annotations::NoteTarget::New(mut a) => {
@@ -319,8 +304,8 @@ impl Reader {
                         }
                     }),
                 };
-                if let Err(message) = result {
-                    cx.toast(message, None);
+                if let Err(e) = result {
+                    cx.toast(annotations::edit_error(e, cx.l10n), None);
                 }
             }
             Event::DeleteNote(i) => match self.annotations.set_note(i, None) {
@@ -332,7 +317,7 @@ impl Reader {
                         view.detail(i);
                     }
                 }
-                Err(message) => cx.toast(message, None),
+                Err(e) => cx.toast(annotations::edit_error(e, cx.l10n), None),
             },
             Event::Style(i, style, color) => {
                 let before = self.annotations.collection.records.get(i).map(|a| (a.style, a.color));
@@ -360,7 +345,7 @@ impl Reader {
                             view.refresh_keep(&self.annotations, numbering);
                         }
                     }
-                    Err(message) => cx.toast(message, None),
+                    Err(e) => cx.toast(annotations::edit_error(e, cx.l10n), None),
                 }
             }
             Event::Export => {
@@ -397,7 +382,7 @@ impl Reader {
             return;
         };
         match self.annotations.toggle_bookmark(self.cache.generation, page, confirmed, &self.worker) {
-            Err(message) => cx.toast(message, None),
+            Err(e) => cx.toast(annotations::edit_error(e, cx.l10n), None),
             // Added when the page's opening words arrive (`Reply::Opening`).
             Ok(annotations::Toggle::Requested | annotations::Toggle::Removed) => {}
             Ok(annotations::Toggle::Confirm) => {
@@ -420,7 +405,7 @@ impl Reader {
     }
     /// Page geometry for the open book: fixed-page geometry for PDFs and
     /// comics (ignoring reflowable text margins), reflowable geometry otherwise.
-    pub(super) fn page_geometry(&self, dpi: f32) -> crate::page_layout::PageGeometry {
+    pub(super) fn page_geometry(&self, dpi: f32) -> verso_core::page_layout::PageGeometry {
         if self.pdf.is_some() {
             self.settings.page_layout.fixed_geometry(self.screen.w, self.screen.h, dpi)
         } else {
@@ -433,7 +418,7 @@ impl Reader {
         self.mark_in(t, &self.page_geometry(t.dpi))
     }
     /// Where the bookmark mark hangs in `geometry`.
-    pub(super) fn mark_in(&self, t: &Theme, geometry: &crate::page_layout::PageGeometry) -> Rect {
+    pub(super) fn mark_in(&self, t: &Theme, geometry: &verso_core::page_layout::PageGeometry) -> Rect {
         reader::bookmark_mark(self.screen, geometry.side, |mm| t.mm(mm))
     }
     /// The bookmark corner's side in pixels, when the corner tap is on.

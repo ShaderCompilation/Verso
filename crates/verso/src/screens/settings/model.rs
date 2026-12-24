@@ -7,7 +7,6 @@
 use std::borrow::Cow;
 use std::time::Instant;
 
-use crate::geom::Rect;
 use crate::gfx::{TextRenderer, Tint};
 use crate::i18n::L10n;
 use crate::platform::TextInput;
@@ -16,6 +15,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::ButtonKind;
+use verso_core::geom::Rect;
 
 use super::{PageId, SettingsScreen};
 

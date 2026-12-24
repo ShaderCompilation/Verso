@@ -11,9 +11,9 @@ impl Reader {
     /// characters per page. Screen pages with a publisher page list, a PDF,
     /// a book with no text, or a picture book averaging under 100 characters
     /// per screen page when the text map arrived; waiting while outstanding.
-    pub(super) fn stable_pages(&self) -> crate::document::GeneratedPages {
+    pub(super) fn stable_pages(&self) -> verso_core::document::GeneratedPages {
         if !self.page_map.is_empty() {
-            return crate::document::GeneratedPages::Screen;
+            return verso_core::document::GeneratedPages::Screen;
         }
         stable_pages(&self.bars, self.settings.page_chars(), self.pdf.is_some())
     }
@@ -100,8 +100,8 @@ impl Reader {
     /// A book of text, a PDF or a comic (a PDF opened from a comic file).
     pub(super) fn kind(&self) -> BookKind {
         let comic = || {
-            self.book_path.as_deref().and_then(crate::library::format::BookFormat::from_path)
-                == Some(crate::library::format::BookFormat::Comic)
+            self.book_path.as_deref().and_then(verso_core::library::format::BookFormat::from_path)
+                == Some(verso_core::library::format::BookFormat::Comic)
         };
         match &self.pdf {
             None => BookKind::Text,
@@ -128,8 +128,8 @@ impl Reader {
     pub(super) fn page_view(&mut self, t: &Theme) {
         let view = self.pdf.clone().unwrap_or_default();
         let comic = self.kind() == BookKind::Comic;
-        let comic_rtl =
-            comic && matches!(view.direction.or(self.comic_progression), Some(crate::library::PageProgression::Rtl));
+        let comic_rtl = comic
+            && matches!(view.direction.or(self.comic_progression), Some(verso_core::library::PageProgression::Rtl));
         self.overlay =
             Overlay::PageView(Box::new(PageViewSheet::new(t, self.screen, &view, comic, comic_rtl, self.store.l10n())));
     }
@@ -250,7 +250,7 @@ impl Reader {
         }
     }
     /// The hinting pages are drawn in: a PDF has none to choose.
-    pub(super) fn hinting(&self) -> crate::document::FontHinting {
+    pub(super) fn hinting(&self) -> verso_core::document::typography::FontHinting {
         if self.pdf.is_some() { Default::default() } else { self.settings.font_hinting }
     }
     /// The contrast pages are drawn with: the PDF view's, or the text settings'.
@@ -282,7 +282,7 @@ impl Reader {
         self.panel_pending = None;
         self.image_pending = None;
         // A short debounce makes several quick taps one layout.
-        self.annotations.invalidate_import(&self.store.l10n().t("notes-import-text-changed"));
+        self.annotations.invalidate_import(verso_core::reader::annotations::ImportError::TextChanged);
         self.cache.reset(self.cache.generation + 1);
         self.layout.debounce(Instant::now() + Duration::from_millis(180));
     }
@@ -440,8 +440,8 @@ impl Reader {
 /// decision is latched (`stable_screen`): generated pages unless the book
 /// has no text or averages under 100 characters per screen page, waiting
 /// while the map or its decision is outstanding, and screen pages for a PDF.
-pub(super) fn stable_pages(bars: &BarState, chars: u32, pdf: bool) -> crate::document::GeneratedPages {
-    use crate::document::{GeneratedPages, StablePages};
+pub(super) fn stable_pages(bars: &BarState, chars: u32, pdf: bool) -> verso_core::document::GeneratedPages {
+    use verso_core::document::{GeneratedPages, StablePages};
     if pdf {
         return GeneratedPages::Screen;
     }
@@ -457,15 +457,15 @@ pub(super) fn stable_pages(bars: &BarState, chars: u32, pdf: bool) -> crate::doc
 pub(super) fn page_numbering<'a>(
     map: &'a PageMap,
     hidden: &'a Hidden,
-    mode: crate::page_layout::PageNumbers,
-    stable: crate::document::GeneratedPages,
+    mode: verso_core::page_layout::PageNumbers,
+    stable: verso_core::document::GeneratedPages,
 ) -> PageNumbering<'a> {
     PageNumbering { map, mode, hidden, stable }
 }
 pub(super) fn notes_numbering<'a>(
     map: &'a PageMap,
-    mode: crate::page_layout::PageNumbers,
-    stable: crate::document::GeneratedPages,
+    mode: verso_core::page_layout::PageNumbers,
+    stable: verso_core::document::GeneratedPages,
 ) -> PageNumbering<'a> {
     PageNumbering { map, mode, hidden: Hidden::none(), stable }
 }

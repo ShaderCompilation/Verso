@@ -1,0 +1,8 @@
+# Kotlin names that would collide with java.lang.Throwable/AutoCloseable
+# members or the JNA types imported by the generated wrapper.
+[bindings.kotlin.rename]
+Library = "LibraryHandle"
+"MobileError.Io.message" = "detail"
+"MobileError.InvalidInput.message" = "detail"
+"MobileError.InvalidFile.message" = "detail"
+"MobileError.Panicked.message" = "detail"

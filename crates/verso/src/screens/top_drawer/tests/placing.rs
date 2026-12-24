@@ -238,7 +238,7 @@ fn in_book_drawer_header_geometry_and_actions_in_portrait_landscape_and_small() 
         let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
         let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
         let mut cx = DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints);
-        cx.battery = Some(crate::platform::Battery { percent: 82, charging: false });
+        cx.battery = Some(verso_core::device::Battery { percent: 82, charging: false });
         d.draw(&mut cx);
     }
     // A comic has nothing to search.

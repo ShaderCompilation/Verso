@@ -3,9 +3,9 @@
 //! call needs the session cookie, and every write X-Verso-Request too.
 
 use crate::i18n::L10n;
-use crate::lock::MutexExt;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
+use verso_core::lock::MutexExt;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -450,7 +450,7 @@ mod tests {
             handler.contains("p.pattern === typed"),
             "only a preset's own pattern counts as untouched, so a typed address stands: {handler}"
         );
-        for preset in crate::opds::presets::PRESETS {
+        for preset in verso_core::opds::presets::PRESETS {
             assert!(
                 PAGE_SOURCE.contains(&format!("[\"{}\"]", preset.key))
                     || preset.key.is_empty()

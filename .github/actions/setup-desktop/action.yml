@@ -27,10 +27,12 @@ runs:
     - name: Configure desktop build environment
       shell: bash
       run: |
+        HOST_TRIPLE="$(rustc -vV | sed -n 's/^host: //p')"
+        HOST_VAR="CARGO_TARGET_$(printf '%s' "$HOST_TRIPLE" | tr '[:lower:]-' '[:upper:]_')_RUSTFLAGS"
         {
           echo "VERSO_NATIVE_CACHE=/tmp/verso-native-cache"
           echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only"
-          echo "RUSTFLAGS=-C link-arg=-fuse-ld=mold"
+          echo "${HOST_VAR}=-C link-arg=-fuse-ld=mold"
         } >> "$GITHUB_ENV"
 
     - name: Checkout submodules

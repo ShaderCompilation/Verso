@@ -6,9 +6,9 @@
 //! `FlashFence` trigger and grayscale flag decision without needing ARM
 //! hardware or FBInk bindings.
 
-use crate::geom::Rect;
 use crate::platform::{Orientation, RefreshMode, Update};
 use std::time::{Duration, Instant};
+use verso_core::geom::Rect;
 
 /// Panel capabilities reported by FBInk at startup.
 #[cfg_attr(not(any(feature = "kindle", feature = "kobo", test)), allow(dead_code))]

@@ -3,7 +3,6 @@
 //! applies each input, checks the value and saves it.
 use std::borrow::Cow;
 
-use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::platform::TextInput;
@@ -11,6 +10,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Keyboard, KeyboardLayout, TextField};
+use verso_core::geom::Rect;
 
 /// What a touch on the panel asks the page to do.
 pub(super) enum PanelEvent {

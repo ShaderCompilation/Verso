@@ -96,7 +96,7 @@ pub(super) fn draw_number_badge(cx: &mut DrawCx, cover: Rect, number: &str) {
 /// The format tag a book shows in Library and Search: every format but
 /// EPUB, which most books are, so the tag marks the odd ones out.
 pub(super) fn format_tag(book: &Book) -> Option<&'static str> {
-    use crate::library::format::BookFormat;
+    use verso_core::library::format::BookFormat;
     BookFormat::label(&book.path).filter(|_| BookFormat::from_path(&book.path) != Some(BookFormat::Epub))
 }
 

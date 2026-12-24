@@ -4,19 +4,19 @@
 //! pages.
 use std::borrow::Cow;
 
-use crate::annotations::{Color, Style};
-use crate::geom::Rect;
+use crate::app_store::{Settings, Store, TapZones};
 use crate::gfx::{HAlign, TextRenderer};
 use crate::i18n::L10n;
-use crate::page_layout::PageNumbers;
 use crate::screens::format::{color_name, style_name};
 use crate::screens::{Action, EventCx};
-use crate::store::{Settings, Store, TapZones};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{SideLabel, Step, Stepper};
 use std::time::Instant;
+use verso_core::annotations::mark::{Color, Style};
+use verso_core::geom::Rect;
+use verso_core::page_layout::PageNumbers;
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, PendingSave, draw_zones, join, save};
@@ -463,7 +463,7 @@ impl Page for TapZonesPage {
 
 /// Whether highlights show their colours: only colour screens pick one.
 pub(super) fn colour_screen(store: &Store) -> bool {
-    store.color_mode() == crate::gfx::ColorMode::Color32
+    store.color_mode() == verso_core::gfx::ColorMode::Color32
 }
 
 /// What Highlight saves with: "Underline · Blue", or the style alone where
@@ -508,7 +508,7 @@ impl Page for HighlightsPage {
                     colours,
                     Color::ALL.iter().position(|&c| c == mark.color),
                 )
-                .swatches(Color::ALL.map(Color::tint))
+                .swatches(Color::ALL.map(crate::gfx::Tint::of))
                 .keywords(l10n.keywords("highlights-kw-colour")),
             );
         }
@@ -573,8 +573,8 @@ mod tests {
         // Characters per page steps by 100 within 500..5 000 (default 1 800).
         assert_eq!(store.settings().page_chars(), 1_800);
         let chars_rect = numbers.control("page_chars");
-        let less = crate::geom::Point::new(chars_rect.x + t.mm(8.0), chars_rect.center().y);
-        let more = crate::geom::Point::new(chars_rect.right() - t.mm(8.0), chars_rect.center().y);
+        let less = verso_core::geom::Point::new(chars_rect.x + t.mm(8.0), chars_rect.center().y);
+        let more = verso_core::geom::Point::new(chars_rect.right() - t.mm(8.0), chars_rect.center().y);
         use crate::ui::gesture::Gesture;
         let gesture = |page: &mut SettingsPage<PagesPage>, g| {
             let mut redraw = false;
@@ -691,10 +691,10 @@ mod tests {
     /// colour screens.
     #[test]
     fn highlights_save_the_default_and_the_colour_row_shows_only_on_colour_screens() {
-        use crate::annotations::Mark;
+        use verso_core::annotations::mark::Mark;
         let dir = tempfile::tempdir().unwrap();
         let gray = Store::at(dir.path().join("data"));
-        let colour = gray.clone().with_color(crate::gfx::ColorMode::Color32);
+        let colour = gray.clone().with_color(verso_core::gfx::ColorMode::Color32);
         let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
         let mut page = SettingsPage::new(&t, screen, colour.clone(), HighlightsPage::new(colour.clone()));
         draw(&mut page, &t, screen);

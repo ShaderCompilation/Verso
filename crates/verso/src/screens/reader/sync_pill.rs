@@ -11,8 +11,8 @@
 //! `pill_located`, `pill_shown`, `pill_visible`, `pill_label`,
 //! `draw_pill`, `pill_gesture`.
 use super::*;
-use crate::document::thread::LocateRequest;
-use crate::sync::Remote;
+use verso_core::document::thread::LocateRequest;
+use verso_core::sync::Remote;
 
 /// A server position found in a layout, waiting to be taken or dismissed.
 #[derive(Debug)]
@@ -71,7 +71,7 @@ impl Reader {
             Some(offer::page_by_progress(percent, self.pages).0)
         });
         match page {
-            Some(page) if here.is_none_or(|here| crate::sync::elsewhere(Some(&remote), page, here)) => {
+            Some(page) if here.is_none_or(|here| verso_core::sync::elsewhere(Some(&remote), page, here)) => {
                 log::info!("server position waiting in the pill: p. {} of {}", page + 1, self.pages);
                 let jump = found.and(remote.position.clone());
                 self.sync.pill = Some(Pill { remote, page, generation: request.generation, jump, over: None });
@@ -118,7 +118,7 @@ impl Reader {
         let Some(pill) = &self.sync.pill else { return String::new() };
         let l10n = self.store.l10n();
         let dev_name = offer::device_name(&pill.remote, l10n);
-        let device = crate::gfx::isolate_bidi(&dev_name);
+        let device = verso_core::gfx::isolate_bidi(&dev_name);
         l10n.fmt("sync-pill-go-there", &[("device", device.into()), ("page", (pill.page + 1).into())])
     }
     /// Draws the pill above `bottom`, and remembers the page under it.

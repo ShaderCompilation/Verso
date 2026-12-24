@@ -16,7 +16,7 @@ fn failed_exit_keeps_the_app_and_error_visible_for_retry() {
         }
     }
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     let mut app = App::new(&info, Theme::for_dpi(150), Box::new(FailsOnce(false)));
     app.frame();
     app.exit = true;
@@ -48,7 +48,7 @@ fn refused_exit_from_pending_work_does_not_loop_without_input() {
         }
     }
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     let mut app = App::new(&info, Theme::for_dpi(150), Box::new(Leaving(true)));
     app.frame();
     assert!(app.has_pending_work());
@@ -72,11 +72,11 @@ fn ssh_exit_dialog_captures_input_and_dismissal_cancels_exit() {
     assert!(app.on_text_input(&TextInput::Insert("q".into())));
     assert!(!app.wants_exit());
     // Close button, outside tap, and Escape each cancel the exit.
-    let close = crate::geom::Point::new(
+    let close = verso_core::geom::Point::new(
         600 - app.theme.margin - app.theme.mm(2.0),
         800 - app.theme.mm(63.0) + app.theme.mm(6.5),
     );
-    for p in [close, crate::geom::Point::new(300, 100)] {
+    for p in [close, verso_core::geom::Point::new(300, 100)] {
         tap(&mut app, p);
         assert!(app.exit_prompt.is_none());
         assert!(!app.wants_exit());
@@ -89,7 +89,7 @@ fn ssh_exit_dialog_captures_input_and_dismissal_cancels_exit() {
     assert!(app.exit_prompt.is_none());
     assert!(!app.wants_exit());
     app.show_exit_prompt(true);
-    let exit = crate::geom::Point::new(300, 800 - app.theme.mm(12.0) + app.theme.button_h / 2);
+    let exit = verso_core::geom::Point::new(300, 800 - app.theme.mm(12.0) + app.theme.button_h / 2);
     tap(&mut app, exit);
     assert!(app.wants_exit());
     assert!(!app.stop_ssh_on_exit);
@@ -112,7 +112,7 @@ fn stop_ssh_exit_saves_first_and_keeps_the_dialog_on_save_failure() {
     let mut app = book_app(false);
     app.stack = vec![Box::new(SavesOnce(false))];
     app.show_exit_prompt(true);
-    let stop = crate::geom::Point::new(300, 800 - app.theme.mm(24.0) + app.theme.button_h / 2);
+    let stop = verso_core::geom::Point::new(300, 800 - app.theme.mm(24.0) + app.theme.button_h / 2);
     tap(&mut app, stop);
     assert!(app.wants_exit() && app.stop_ssh_on_exit);
     assert!(!app.frame().is_empty(), "show Stopping SSH before the save and stop");
@@ -131,7 +131,7 @@ fn usb_controls_keep_immediate_press_and_cancel_feedback() {
     app.frame();
     app.on_usb(true);
     app.frame();
-    let p = crate::geom::Point::new(300, 800 - app.theme.mm(12.0) + app.theme.button_h / 2);
+    let p = verso_core::geom::Point::new(300, 800 - app.theme.mm(12.0) + app.theme.button_h / 2);
     app.on_gesture(Gesture::Down(p));
     assert!(app.frame().iter().any(|u| u.mode == RefreshMode::Fast));
     app.on_gesture(Gesture::Cancel(p));
@@ -149,7 +149,7 @@ fn usb_is_modal_but_keeps_worker_results_and_saves_running() {
     let backgrounds = Rc::new(Cell::new(0));
     let saves = Rc::new(Cell::new(0));
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     let mut app = App::new(
         &info,
         Theme::for_dpi(150),
@@ -166,7 +166,7 @@ fn usb_is_modal_but_keeps_worker_results_and_saves_running() {
     app.after_present();
     assert_eq!(backgrounds.get(), 1);
     assert_eq!(saves.get(), 1);
-    let p = crate::geom::Point::new(300, 400);
+    let p = verso_core::geom::Point::new(300, 400);
     app.on_gesture(Gesture::Down(p));
     app.on_gesture(Gesture::Tap(p)); // outside the sheet: dismiss, no page turn
     assert_eq!(touches.get(), 0);
@@ -182,7 +182,7 @@ fn usb_is_modal_but_keeps_worker_results_and_saves_running() {
     app.on_usb(false);
     assert!(app.usb_prompt.is_none());
     app.on_usb(true);
-    let exit = crate::geom::Point::new(300, 800 - app.theme.mm(24.0) + app.theme.button_h / 2);
+    let exit = verso_core::geom::Point::new(300, 800 - app.theme.mm(24.0) + app.theme.button_h / 2);
     app.on_gesture(Gesture::Down(exit));
     app.on_gesture(Gesture::Tap(exit));
     assert!(app.wants_exit());
@@ -207,7 +207,7 @@ fn swapping_turns_the_buttons_only_double_taps_need_their_setting_and_notices_tu
     let keys = Rc::new(std::cell::RefCell::new(Vec::new()));
     d.app.push_screen(Box::new(Keys(keys.clone())));
     for on in [false, true] {
-        let settings = crate::store::Settings { swap_page_buttons: on, double_tap_turn: on, ..d.store.settings() };
+        let settings = crate::app_store::Settings { swap_page_buttons: on, double_tap_turn: on, ..d.store.settings() };
         d.store.save_settings(&settings)?;
         d.app.on_key(PageNext, KeyFrom::Button);
         d.app.on_key(PageNext, KeyFrom::Remote);
@@ -256,7 +256,7 @@ fn passcode_exit_flushes_every_screen_and_keeps_exit_code_on_save_error() {
         }
     }
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     let calls = Rc::new(Cell::new(0));
     let mut app = App::new(&info, Theme::for_dpi(150), Box::new(ScreenStub { fail: true, quit_calls: calls.clone() }));
     app.push_screen(Box::new(ScreenStub { fail: false, quit_calls: calls.clone() }));

@@ -4,15 +4,15 @@
 //! draws the state the page last saw, and the page redraws it only when
 //! `SignInStep` changes.
 
-use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, TextRenderer, TextStyle, Weight};
 use crate::i18n::L10n;
 use crate::screens::format;
-use crate::sync::service::SignInStep;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Sheet, draw_qr};
+use verso_core::geom::Rect;
+use verso_core::sync::service::SignInStep;
 
 /// What a touch on the panel asks the page to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -314,7 +314,7 @@ impl SignInPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sync::service::SignInError;
+    use verso_core::sync::service::SignInError;
 
     #[test]
     fn panel_shows_the_link_code_and_state_for_each_step() {

@@ -4,6 +4,10 @@
 //! `update`, `dictionary`) stay language-neutral; screens call these helpers
 //! with their current [`L10n`].
 
+mod text;
+
+pub use text::*;
+
 use std::borrow::Cow;
 
 use fluent_bundle::FluentValue;
@@ -11,26 +15,26 @@ use verso_update::Error as ReleaseError;
 use verso_update::check::ModuleRefusal;
 use verso_update::launcher::Reason;
 
-use crate::annotations::{Color, Style};
-use crate::clock::LocalDateTime;
-use crate::dictionary::downloads::InstallError;
-use crate::dictionary::languages::normalize_language;
+use crate::app_store::AutoRotate;
 use crate::home_card::HomeItem;
 use crate::i18n::L10n;
-use crate::library::Metadata;
-use crate::library::groups::{Browse, Group, ReadingStatus};
-use crate::library::language::DetectedLanguage;
-use crate::library::sort::Sort;
-use crate::net::FetchError;
-use crate::online::Error as OnlineError;
-use crate::online::translate::KeyError;
-use crate::page_layout::BarItem;
 use crate::platform::{NetError, ssh};
-use crate::store::AutoRotate;
-use crate::sync::service::SignInError;
-use crate::sync::{AddressError, Preset, SyncError};
 use crate::update::download::{DownloadError, MIN_BATTERY};
 use crate::update::{CheckError, CheckFailure, OfferSource, Status};
+use verso_core::annotations::mark::{Color, Style};
+use verso_core::clock::LocalDateTime;
+use verso_core::dictionary::languages::normalize_language;
+use verso_core::library::Metadata;
+use verso_core::library::groups::{Browse, Group, ReadingStatus};
+use verso_core::library::language::DetectedLanguage;
+use verso_core::library::sort::Sort;
+use verso_core::net::FetchError;
+use verso_core::online::Error as OnlineError;
+use verso_core::online::translate::KeyError;
+use verso_core::page_layout::BarItem;
+use verso_core::sync::SyncError;
+use verso_core::sync::config::{AddressError, Preset};
+use verso_core::sync::service::SignInError;
 
 const SHORT_MONTH_KEYS: [&str; 12] = [
     "month-short-1",
@@ -154,6 +158,7 @@ pub fn bar_item_label(item: BarItem, l10n: L10n) -> Cow<'static, str> {
         BarItem::PageInChapter => "bar-item-page-in-chapter",
         BarItem::TimeLeftChapter => "bar-item-time-left-chapter",
         BarItem::Percent => "bar-item-percent",
+        BarItem::Page => "bar-item-page",
         BarItem::PageTotal => "bar-item-page-total",
         BarItem::BookPage => "bar-item-book-page",
         BarItem::TimeLeftBook => "bar-item-time-left-book",
@@ -326,7 +331,7 @@ pub fn since_unix(timestamp: u64, now: Option<LocalDateTime>, l10n: L10n) -> Opt
 /// and saved data use the table's English name, never this.
 pub fn language_name(code: &str, l10n: L10n) -> Cow<'_, str> {
     l10n.get(&format!("language-name-{code}"))
-        .unwrap_or_else(|| Cow::Borrowed(crate::dictionary::languages::language_name(code)))
+        .unwrap_or_else(|| Cow::Borrowed(verso_core::dictionary::languages::language_name(code)))
 }
 
 /// A language's name standing alone, as a row or button label: with a
@@ -345,7 +350,7 @@ pub fn language_label(code: &str, l10n: L10n) -> Cow<'_, str> {
 pub fn language_describe(tag: &str, detected: Option<&DetectedLanguage>, l10n: L10n) -> String {
     let tag = tag.trim();
     let tagged = normalize_language(tag);
-    let tag_name = if crate::dictionary::languages::language_name(&tagged) == tagged {
+    let tag_name = if verso_core::dictionary::languages::language_name(&tagged) == tagged {
         tag.to_owned()
     } else {
         language_name(&tagged, l10n).into_owned()
@@ -370,11 +375,11 @@ pub fn series_label(meta: &Metadata, l10n: L10n) -> Option<String> {
     if meta.series.is_empty() {
         return None;
     }
-    let number = crate::library::series_number(&meta.series_index);
+    let number = verso_core::library::series_number(&meta.series_index);
     Some(if number.is_empty() {
         meta.series.clone()
     } else {
-        let series = crate::gfx::isolate_bidi(&meta.series);
+        let series = verso_core::gfx::isolate_bidi(&meta.series);
         l10n.fmt("book-series-number", &[("series", series.into()), ("number", number.into())])
     })
 }
@@ -592,43 +597,6 @@ pub fn online_error_plain(error: &OnlineError, l10n: L10n) -> Cow<'static, str> 
     }
 }
 
-/// Explanation for a dictionary pack download/install error.
-pub fn install_error_plain(error: &InstallError, l10n: L10n) -> String {
-    match error {
-        InstallError::Network(CheckError::Fetch(FetchError::Status(404))) => {
-            l10n.t("dict-dl-err-not-found").into_owned()
-        }
-        InstallError::Network(CheckError::Fetch(FetchError::Status(code))) => {
-            l10n.fmt("dict-dl-err-http-status", &[("code", (*code).into())])
-        }
-        InstallError::Network(CheckError::Fetch(FetchError::Timeout | FetchError::Unreachable(_))) => {
-            l10n.t("dict-dl-err-unreachable").into_owned()
-        }
-        InstallError::Network(e) => check_error_plain(e, l10n),
-        InstallError::Catalog(ReleaseError::UnsupportedFormat(_)) => l10n.t("dict-dl-err-catalog-newer").into_owned(),
-        InstallError::Catalog(ReleaseError::Catalog(_)) => l10n.t("dict-dl-err-catalog-damaged").into_owned(),
-        InstallError::Catalog(_) => l10n.t("dict-dl-err-catalog-unsigned").into_owned(),
-        InstallError::Stale(..) => l10n.t("dict-dl-err-stale").into_owned(),
-        InstallError::NotOffered => l10n.t("dict-dl-err-not-offered").into_owned(),
-        InstallError::UpdateVerso(version) => {
-            l10n.fmt("dict-dl-err-update-verso", &[("version", version.to_string().into())])
-        }
-        InstallError::LowBattery(percent) => {
-            l10n.fmt("dict-dl-err-low-battery", &[("percent", (*percent).into()), ("min", MIN_BATTERY.into())])
-        }
-        InstallError::NotEnoughSpace { needed, free } => l10n.fmt(
-            "dict-dl-err-no-space",
-            &[("needed", file_size(*needed, l10n).into()), ("free", file_size(*free, l10n).into())],
-        ),
-        InstallError::DiskFull => l10n.t("dict-dl-err-disk-full").into_owned(),
-        InstallError::Download(_) => l10n.t("dict-dl-err-download").into_owned(),
-        InstallError::Damaged(_) => l10n.t("dict-dl-err-damaged").into_owned(),
-        InstallError::Storage(e) => l10n.fmt("dict-dl-err-storage", &[("error", e.as_str().into())]),
-        InstallError::NotInstalled => l10n.t("dict-dl-err-not-installed").into_owned(),
-        InstallError::Cancelled => l10n.t("dict-dl-err-cancelled").into_owned(),
-    }
-}
-
 /// Progress sync error explanation.
 pub fn sync_error(error: &SyncError, l10n: L10n) -> String {
     match error {
@@ -680,8 +648,8 @@ pub fn sync_address_error(why: AddressError, l10n: L10n) -> Cow<'static, str> {
 }
 
 /// A translation service's name (`Google Translate`, `DeepL`).
-pub fn translate_service(provider: crate::online::translate::Provider, l10n: L10n) -> Cow<'static, str> {
-    use crate::online::translate::Provider;
+pub fn translate_service(provider: verso_core::online::translate::Provider, l10n: L10n) -> Cow<'static, str> {
+    use verso_core::online::translate::Provider;
     match provider {
         Provider::Google => l10n.t("lookup-provider-google"),
         Provider::DeepL => Cow::Borrowed("DeepL"),

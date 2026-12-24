@@ -2,14 +2,14 @@
 //! limits, clashes and delete, through the real server.
 
 use super::*;
-use crate::library::intake::FREE_SPACE_RESERVE;
-use crate::platform::Waker;
 use crate::transfer::api::{Api, Context};
 use crate::transfer::auth::Auth;
 use crate::transfer::device::FreeSpace;
 use crate::transfer::server::{Server, Timeouts};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
+use verso_core::device::Waker;
+use verso_core::library::intake::FREE_SPACE_RESERVE;
 
 #[derive(Default)]
 struct Recorded {
@@ -580,7 +580,7 @@ fn delete_closes_files_removes_cache_and_only_touches_verso_folder() {
     let (status, _) = env.batch(&dict_files("Gone", "g", Syn::Plain));
     assert_eq!(status, 201);
     // A lookup opens the dictionary in the shared service and builds its cache.
-    let worker = crate::dictionary::worker::Worker::new(env.store.clone(), Waker::new(|| {}));
+    let worker = verso_core::dictionary::worker::Worker::new(env.store.core().clone(), Waker::new(|| {}));
     worker.lookup("apple".into(), true);
     let started = Instant::now();
     loop {
@@ -597,7 +597,7 @@ fn delete_closes_files_removes_cache_and_only_touches_verso_folder() {
     assert_eq!(indexes(), 1);
     // Put the dictionary in a second set too (off there), so the delete below
     // has to forget it everywhere, not just in Default.
-    use crate::dictionary::sets::{DEFAULT, Edit};
+    use verso_core::dictionary::sets::{DEFAULT, Edit};
     let wait = |id: u64| {
         let started = Instant::now();
         loop {
@@ -704,7 +704,7 @@ fn a_batch_file_being_received_holds_its_name_and_the_batch() {
 fn unpacking_and_copying_give_up_when_the_server_stops() {
     // Stopping joins handler threads: work after the body must notice it.
     let dir = tempfile::tempdir().unwrap();
-    let space = crate::library::intake::Space::with_free(Arc::new(|_| Ok(u64::MAX)));
+    let space = verso_core::library::intake::Space::with_free(Arc::new(|_| Ok(u64::MAX)));
     let mut tracker = UnpackTracker::new(Limits::default(), &space, dir.path(), Stop::stopped());
     let response = copy_limited(&mut &[1u8; 100][..], &mut io::sink(), &mut tracker).unwrap_err();
     assert_eq!(response.status, 503);

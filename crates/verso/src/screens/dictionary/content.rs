@@ -90,7 +90,7 @@ pub(super) fn content(
     state: &State,
     pending: bool,
     long: bool,
-    warnings: &[crate::dictionary::worker::Warning],
+    warnings: &[verso_core::dictionary::worker::Warning],
     forms_hint: bool,
     t: &Theme,
     l10n: L10n,
@@ -129,7 +129,7 @@ pub(super) fn content(
             let key = if long { "lookup-msg-no-result-long" } else { "lookup-msg-no-result" };
             blocks.push(plain(l10n.t(key).into_owned(), t.body, true));
         }
-        State::Error(_) => blocks.push(plain(l10n.t("lookup-msg-read-error").into_owned(), t.body, true)),
+        State::Error => blocks.push(plain(l10n.t("lookup-msg-read-error").into_owned(), t.body, true)),
     }
     if !warnings.is_empty() && !matches!(state, State::Definition { .. }) {
         blocks.push(StyledBlock::Gap(gap));
@@ -148,7 +148,7 @@ pub enum LookupEvent {
     /// Highlight was long-pressed: open the style picker (`pick_style`).
     PickStyle,
     /// Save the highlight with what was picked.
-    HighlightAs(crate::annotations::Mark),
+    HighlightAs(verso_core::annotations::mark::Mark),
     Note,
     /// Search the book for the submitted query.
     Search(String),

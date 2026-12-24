@@ -1,6 +1,5 @@
 //! Tests for the Text sheet and the font list, and their fit samples.
 
-use super::menu::{KINDLE_FONTS, SCRIPTS_FONTS};
 use super::*;
 use crate::gfx::{Canvas, IconRenderer, TextRenderer};
 
@@ -8,7 +7,7 @@ use crate::gfx::{Canvas, IconRenderer, TextRenderer};
 pub(in crate::screens) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::Parts;
     let text = TextSheet::new(t, screen, &Typography::default(), l10n);
-    let fonts: Vec<_> = (0..40).map(|i| FontFace { name: format!("Font {i:02}"), file: None }).collect();
+    let fonts: Vec<_> = (0..40).map(|i| FontFace { name: format!("Font {i:02}"), file: None, index: 0 }).collect();
     let more = MoreFonts::new(
         &[
             module("fonts-serif", "Charis, Source Serif 4 and EB Garamond"),
@@ -130,7 +129,7 @@ fn fits_all_device_sizes_portrait_and_landscape() {
                 &Typography::default(),
             );
         }
-        let fonts: Vec<_> = (0..12).map(|i| FontFace { name: format!("Font {i:02}"), file: None }).collect();
+        let fonts: Vec<_> = (0..12).map(|i| FontFace { name: format!("Font {i:02}"), file: None, index: 0 }).collect();
         let mut list = FontList::new(&t, screen, &fonts, FirstFont::Publisher, "Font 01", "", None);
         list.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     }
@@ -318,7 +317,7 @@ fn all_controls_edit_typography_and_hold_repeats() {
 #[test]
 fn more_fonts_ends_the_last_page() {
     let t = Theme::for_dpi(300);
-    let fonts: Vec<_> = (0..12).map(|i| FontFace { name: format!("Font {i:02}"), file: None }).collect();
+    let fonts: Vec<_> = (0..12).map(|i| FontFace { name: format!("Font {i:02}"), file: None, index: 0 }).collect();
     let words = Module { install: "verso/wordforms".into(), ..module("wordforms-ru", "Lookup") };
     let l10n = L10n::default();
     assert!(MoreFonts::new(std::slice::from_ref(&words), l10n).is_none());
@@ -339,75 +338,13 @@ fn more_fonts_ends_the_last_page() {
 }
 
 #[test]
-fn kindle_reading_families_include_only_recognized_variants() {
-    let dir = Path::new("/usr/java/lib/fonts");
-    let names = [
-        "Amazon Ember",
-        "Amazon Ember Bold",
-        "Amazon Ember Light",
-        "Bookerly Display",
-        "Futura Medium",
-        "Palatino Condensed Italic",
-        "Amazon Emberish",
-        "Bookerly Display Symbols",
-    ];
-    let fonts = names.map(|name| FontFace { name: name.into(), file: Some(dir.join("f.ttf")) });
-    let listed = menu_fonts(&fonts, &[(dir, KINDLE_FONTS)], "", "");
-    assert_eq!(listed.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), &names[..6]);
-}
-
-#[test]
-fn menus_list_known_kindle_fonts_by_book_script_and_the_chosen_font() {
-    let folders =
-        [(Path::new("/usr/java/lib/fonts"), KINDLE_FONTS), (Path::new("/mnt/us/verso/fonts/scripts"), SCRIPTS_FONTS)];
-    let face = |name: &str, dir: &str| FontFace { name: name.into(), file: Some(Path::new(dir).join("f.ttf")) };
-    let kindle = |name: &str| face(name, "/usr/java/lib/fonts");
-    let fonts = [
-        kindle("Bookerly"),
-        kindle("Amazon Ember"),
-        kindle("Ankle Biter"),
-        kindle("STBShusong-Bold"),
-        kindle("Noto Naskh Arabic"),
-        kindle("STBShusong"),
-        kindle("STSongTC"),
-        kindle("TBMincho"),
-        face("Literata", "/mnt/us/verso/fonts"),
-        face("Literata", "/mnt/us/fonts"),
-        face("Charis", "/mnt/us/verso/fonts/serif"),
-        face("Noto Serif Thai", "/mnt/us/verso/fonts/scripts"),
-        face("Padauk", "/mnt/us/verso/fonts/scripts"),
-    ];
-    let names = |language: &str, current: &str| {
-        let listed = menu_fonts(&fonts, &folders, language, current);
-        listed.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(", ")
-    };
-    let common = "Amazon Ember, Bookerly, Charis, Literata";
-    for (language, current, expected) in [
-        ("", "Bookerly", common),
-        ("en-US", "Bookerly", common),
-        ("fa", "Bookerly", "Amazon Ember, Bookerly, Charis, Literata, Noto Naskh Arabic"),
-        ("zh", "Bookerly", "Amazon Ember, Bookerly, Charis, Literata, STBShusong"),
-        ("zh-TW", "Bookerly", "Amazon Ember, Bookerly, Charis, Literata, STSongTC"),
-        ("ja", "Bookerly", "Amazon Ember, Bookerly, Charis, Literata, TBMincho"),
-        ("th", "Bookerly", "Amazon Ember, Bookerly, Charis, Literata, Noto Serif Thai"),
-        ("my", "Bookerly", "Amazon Ember, Bookerly, Charis, Literata, Padauk"),
-        ("", "Ankle Biter", "Amazon Ember, Ankle Biter, Bookerly, Charis, Literata"),
-        ("hy", "Noto Serif Thai", "Amazon Ember, Bookerly, Charis, Literata, Noto Serif Thai"),
-    ] {
-        assert_eq!(names(language, current), expected, "{language} {current}");
-    }
-    // Without the folders (or a file) every font is listed.
-    assert_eq!(menu_fonts(&fonts, &[], "", "").len(), 12);
-}
-
-#[test]
 fn font_list_back_close_and_pick_routing() {
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let fonts = vec![
-        FontFace { name: "Bookerly".into(), file: None },
-        FontFace { name: "Literata".into(), file: None },
-        FontFace { name: "Source Serif 4".into(), file: None },
+        FontFace { name: "Bookerly".into(), file: None, index: 0 },
+        FontFace { name: "Literata".into(), file: None, index: 0 },
+        FontFace { name: "Source Serif 4".into(), file: None, index: 0 },
     ];
     let mut list = FontList::new(&t, screen, &fonts, FirstFont::None, "Literata", "", None);
     let tap_list = |list: &mut FontList, p: Point| {

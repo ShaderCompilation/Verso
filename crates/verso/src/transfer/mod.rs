@@ -24,17 +24,16 @@ mod server;
 mod translate;
 mod upload;
 
-use crate::lock::MutexExt;
 use std::net::Ipv4Addr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use verso_core::lock::MutexExt;
 
-use crate::library::worker::Worker as LibraryWorker;
-use crate::platform::{Battery, Waker, wifi};
-use crate::store::Store;
+use crate::app_store::Store;
+use crate::platform::wifi;
 use api::{Api, Context};
 use auth::Auth;
 use books::Books;
@@ -46,6 +45,9 @@ use screenshots::Screenshots;
 use server::{Server, Timeouts};
 use translate::Translate;
 use upload::ActivitySink;
+use verso_core::device::{Battery, Waker};
+use verso_core::library::worker::Worker as LibraryWorker;
+use verso_core::network::Wait;
 
 pub use device::Device;
 #[cfg(test)]
@@ -114,7 +116,7 @@ pub enum SettingChange {
     SyncLogin,
     DeepLKeySaved,
     DeepLKeyRemoved,
-    TranslateProvider(crate::store::TranslateProvider),
+    TranslateProvider(crate::app_store::TranslateProvider),
     Catalogs,
 }
 
@@ -653,10 +655,10 @@ fn run(device: &Device, shared: &Shared, waker: &Waker, label: &str) {
     let enabled = loop {
         match hold.wait_enabled(WIFI_POLL) {
             Ok(()) => break true,
-            Err(wifi::Wait::Failed) => break false,
-            Err(wifi::Wait::TimedOut) if stopping() => return,
-            Err(wifi::Wait::TimedOut) if started.elapsed() >= WIFI_WAIT => break false,
-            Err(wifi::Wait::TimedOut) => {}
+            Err(Wait::Failed) => break false,
+            Err(Wait::TimedOut) if stopping() => return,
+            Err(Wait::TimedOut) if started.elapsed() >= WIFI_WAIT => break false,
+            Err(Wait::TimedOut) => {}
         }
     };
     if !enabled {

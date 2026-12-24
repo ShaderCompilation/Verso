@@ -6,7 +6,7 @@ use super::*;
 #[test]
 fn bars_take_the_clock_and_battery_only_on_reader_redraws() {
     use crate::gfx::{Canvas, IconRenderer, TextRenderer};
-    use crate::platform::Battery;
+    use verso_core::device::Battery;
     let theme = Theme::for_dpi(150);
     let (mut r, _commands) = test_reader("live-bars");
     r.pages = 20;
@@ -80,7 +80,7 @@ fn full_screen_lists_skip_the_page_but_keep_save_errors_and_reset_pill_targets()
         assert_eq!(hints, error_hints);
         assert!(r.bars.ticks.is_none(), "the hidden page bars should not be drawn");
         r.save_error = None;
-        let back = crate::geom::Point::new(theme.margin + theme.target / 2, theme.top_bar / 2);
+        let back = verso_core::geom::Point::new(theme.margin + theme.target / 2, theme.top_bar / 2);
         tap_at(r, &theme, back);
         // Contents returns to the menu. Search and Notes close to the book.
         draw(r);
@@ -104,11 +104,11 @@ fn full_screen_lists_skip_the_page_but_keep_save_errors_and_reset_pill_targets()
 fn grayscale_pages_restore_after_menus_usb_and_wake_with_or_without_bars() {
     use crate::{
         app::App,
-        geom::Point,
         platform::{DeviceInfo, Update},
     };
+    use verso_core::geom::Point;
     let info =
-        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: verso_core::gfx::ColorMode::Gray8 };
     let screen = Rect::new(0, 0, 600, 800);
     let root = std::env::temp_dir().join(format!("verso-gray-reader-{}", std::process::id()));
     for (top, bottom) in [(false, false), (false, true), (true, true)] {
@@ -118,7 +118,7 @@ fn grayscale_pages_restore_after_menus_usb_and_wake_with_or_without_bars() {
                 number,
                 part: 0,
                 parts: 1,
-                color: crate::gfx::ColorMode::Gray8,
+                color: verso_core::gfx::ColorMode::Gray8,
                 pixels: (0..600 * 800).map(|i| ((i + number * 31) % 256) as u8).collect::<Vec<_>>().into(),
                 position: Position(format!("page-{number}")),
                 progress: 2500,
@@ -145,8 +145,8 @@ fn grayscale_pages_restore_after_menus_usb_and_wake_with_or_without_bars() {
             "book".into(),
             1,
             Settings {
-                page_layout: crate::page_layout::PageLayout {
-                    progress: crate::page_layout::ProgressLine::Top,
+                page_layout: verso_core::page_layout::PageLayout {
+                    progress: verso_core::page_layout::ProgressLine::Top,
                     ..with_bars(top, bottom).page_layout
                 },
                 ..Settings::default()
@@ -193,7 +193,7 @@ fn grayscale_pages_restore_after_menus_usb_and_wake_with_or_without_bars() {
 
 #[test]
 fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let (worker, _commands) = Worker::recording_stub();
@@ -226,7 +226,7 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
             number,
             part: 0,
             parts: 1,
-            color: crate::gfx::ColorMode::Gray8,
+            color: verso_core::gfx::ColorMode::Gray8,
             pixels: Vec::new().into(),
             position: Position(format!("page-{number}")),
             progress: 2500,
@@ -388,7 +388,7 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
             .collect()
     };
     let generation = r.cache.generation;
-    let resolve = |r: &mut Reader, entries: Vec<crate::document::thread::Resolved>, painted| {
+    let resolve = |r: &mut Reader, entries: Vec<verso_core::document::thread::Resolved>, painted| {
         r.annotations.revision += 1;
         r.annotations.resolving = true;
         let revision = r.annotations.revision;
@@ -399,22 +399,23 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
     assert!(!resolve(&mut r, vec![], 1));
     assert!(rendered().is_empty() && !r.annotations.paint_pending);
     // A highlight now on the next page renders just that page again.
-    r.annotations.collection.records = vec![crate::annotations::Annotation {
+    r.annotations.collection.records = vec![verso_core::annotations::Annotation {
         version: 1,
-        kind: crate::annotations::Kind::Highlight,
+        kind: verso_core::annotations::Kind::Highlight,
         style: Default::default(),
         color: Default::default(),
         id: "h".into(),
         book: "book".into(),
         fingerprint: String::new(),
-        range: crate::document::TextRange { start: Position::default(), end: Position::default() },
+        range: verso_core::document::TextRange { start: Position::default(), end: Position::default() },
         quotation: "words".into(),
         created: String::new(),
         chapter: String::new(),
         note: None,
         provenance: None,
     }];
-    let on = |page, last| vec![crate::document::thread::Resolved { index: 0, page: Some(page), last, offset: None }];
+    let on =
+        |page, last| vec![verso_core::document::thread::Resolved { index: 0, page: Some(page), last, offset: None }];
     assert!(!resolve(&mut r, on(1, 1), 2));
     assert_eq!(rendered(), vec![1]);
     assert!(!r.annotations.paint_pending, "the shown page is still right");
@@ -433,15 +434,15 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
     // A page painted under the replaced resolution is dropped, and can be asked for again.
     let mut old = (*test_page(1, 1)).clone();
     old.annotation_revision = 2;
-    let book = crate::library::selection_tests::book(1);
+    let book = verso_core::library::selection_tests::book(1);
     r.annotations.service =
-        Some(crate::annotations::worker::Worker::new(r.store.clone(), book, r.worker.waker(), None));
+        Some(verso_core::annotations::worker::Worker::new(r.store.core().clone(), book, r.worker.waker(), None));
     test_cx(&theme, |cx| r.receive(Reply::Page(Arc::new(old)), cx));
     assert!(r.cache.get(1, 0).is_none() && r.cache.request(1, 0));
     r.annotations.service = None;
     let mut page = (*test_page(1, 0)).clone();
     page.annotation_revision = 4;
-    page.painted = vec![crate::document::thread::Paint {
+    page.painted = vec![verso_core::document::thread::Paint {
         rect: Rect::new(0, 0, 10, 10),
         pixels: vec![],
         style: Default::default(),
@@ -457,21 +458,21 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
 fn hiding_a_highlight_takes_a_revision_and_evicts_highlighted_pages() {
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("reader-hide");
-    let book = crate::library::selection_tests::book(1);
+    let book = verso_core::library::selection_tests::book(1);
     r.annotations.service =
-        Some(crate::annotations::worker::Worker::new(r.store.clone(), book, r.worker.waker(), None));
+        Some(verso_core::annotations::worker::Worker::new(r.store.core().clone(), book, r.worker.waker(), None));
     r.annotations.ready = true;
     r.annotations.revision = 1;
     r.annotations.painted = 1;
-    let mark = |id: &str| crate::annotations::Annotation {
+    let mark = |id: &str| verso_core::annotations::Annotation {
         version: 1,
-        kind: crate::annotations::Kind::Highlight,
+        kind: verso_core::annotations::Kind::Highlight,
         style: Default::default(),
         color: Default::default(),
         id: id.into(),
         book: "book".into(),
         fingerprint: String::new(),
-        range: crate::document::TextRange { start: Position::default(), end: Position::default() },
+        range: verso_core::document::TextRange { start: Position::default(), end: Position::default() },
         quotation: "words".into(),
         created: String::new(),
         chapter: String::new(),
@@ -660,11 +661,12 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     r.bars.speed.add(25.0);
     let samples_before = r.bars.speed.samples;
     r.highlight = Some((SelectionRequest { generation: 1, page: 3, id: 1 }, vec![Rect::new(20, 20, 40, 20)]));
-    r.selection.selected = Some(crate::document::Selection {
+    r.selection.selected = Some(verso_core::document::Selection {
         text: "word".into(),
-        range: crate::document::TextRange { start: Position("s".into()), end: Position("e".into()) },
+        range: verso_core::document::TextRange { start: Position("s".into()), end: Position("e".into()) },
         rects: vec![Rect::new(30, 80, 50, 20)],
         start_page: 3,
+        end_page: 3,
         start_visible: true,
         end_visible: true,
         start_rtl: false,
@@ -752,7 +754,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     assert!(
         r.bars
             .sampler
-            .shown(start + Duration::from_secs(20), Some(1500), crate::reader::speed::Turn::Forward)
+            .shown(start + Duration::from_secs(20), Some(1500), verso_core::reader::speed::Turn::Forward)
             .is_some(),
         "polarity switch must keep active page timing in sampler"
     );
@@ -888,7 +890,9 @@ fn slow_book_open_animates_dots_after_five_seconds_and_stops_on_page_or_error() 
 
     // An open error also stops the dot timer.
     let (mut r_err, _) = test_reader("opening-dots-err");
-    test_cx(&theme, |cx| r_err.receive(Reply::Error { generation: 1, message: "broken".into() }, cx));
+    test_cx(&theme, |cx| {
+        r_err.receive(Reply::Error { generation: 1, message: "broken".into(), refused: None, jump: None }, cx)
+    });
     assert_eq!(r_err.deadline(), None);
 
     remove_store("opening-dots");
@@ -900,7 +904,7 @@ fn slow_book_open_animates_dots_after_five_seconds_and_stops_on_page_or_error() 
 /// redraws only when it lifts a press on one of their controls.
 #[test]
 fn overlay_moves_redraw_only_when_pressed_state_changes() {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
 
     let theme = Theme::for_dpi(150);
     // A sheet's close button: at its top-right corner, mm(62) from the bottom.

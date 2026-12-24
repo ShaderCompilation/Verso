@@ -9,8 +9,8 @@
 
 use std::time::{Duration, Instant};
 
-use crate::geom::Point;
 use crate::platform::{Touch, TouchPhase};
+use verso_core::geom::Point;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {

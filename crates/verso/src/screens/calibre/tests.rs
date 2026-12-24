@@ -1,5 +1,4 @@
 use super::*;
-use crate::geom::Point;
 use crate::platform::wifi::Keeper;
 use crate::platform::wifi::tests::FakeRadio;
 use crate::ui::theme::Theme;
@@ -8,6 +7,7 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use verso_core::geom::Point;
 
 const SCREEN: Rect = Rect { x: 0, y: 0, w: 1272, h: 1696 };
 

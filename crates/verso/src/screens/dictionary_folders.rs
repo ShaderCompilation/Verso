@@ -5,24 +5,24 @@
 //! screen always shows what is on disk.
 use std::path::{Path, PathBuf};
 
-use crate::dictionary::worker::Worker;
-use crate::dictionary::{Dictionary, Source, SourceStatus};
-use crate::geom::Rect;
+use crate::app_store::Store;
 use crate::gfx::{HAlign, Icon};
 use crate::i18n::L10n;
-use crate::library::collections::normalize;
-use crate::platform::Waker;
 use crate::screens::books::Details;
 use crate::screens::folders::{FolderPicker, FolderTarget, display_folder};
 use crate::screens::{Action, EventCx, Screen};
-use crate::store::{
-    MAX_DICTIONARY_FOLDERS, Store, find_dictionary_folder, koreader_dictionary_folder, with_dictionary_folder,
-    without_dictionary_folder,
-};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind, IconButton, Pager, PagerEvent, TopBar};
+use verso_core::device::Waker;
+use verso_core::dictionary::worker::Worker;
+use verso_core::dictionary::{Dictionary, Source, SourceStatus};
+use verso_core::geom::Rect;
+use verso_core::library::collections::normalize;
+use verso_core::store::{
+    MAX_DICTIONARY_FOLDERS, find_dictionary_folder, with_dictionary_folder, without_dictionary_folder,
+};
 
 /// The rows always shown, before the configured folders.
 const VERSO: usize = 0;
@@ -135,7 +135,8 @@ impl DictionaryFolders {
         let mut top = TopBar::new(l10n.t("dict-folders-title"), true);
         top.place(screen, t);
         let content = screen.split_top(t.top_bar).1.inset(t.margin);
-        let worker = Worker::new(store.clone(), waker);
+        let worker = Worker::new(store.core().clone(), waker);
+        let preset = store.paths().koreader_dictionaries();
         let mut this = Self {
             top,
             store,
@@ -148,7 +149,7 @@ impl DictionaryFolders {
             folders: Vec::new(),
             config_error: None,
             saves_seen: 0,
-            preset: koreader_dictionary_folder(),
+            preset,
             sources: Vec::new(),
             dictionaries: Vec::new(),
             removes: Vec::new(),
@@ -172,7 +173,7 @@ impl DictionaryFolders {
 
     /// Rereads the folder list from disk and lays out the rows.
     fn reload(&mut self, t: &Theme) {
-        self.saves_seen = Store::dictionary_folder_saves();
+        self.saves_seen = verso_core::store::Store::dictionary_folder_saves();
         let config = self.store.dictionary_folders();
         self.folders = config.folders;
         self.config_error = config.error;
@@ -363,8 +364,8 @@ impl DictionaryFolders {
             for d in found {
                 text += &format!(
                     "\n• {} ({})",
-                    crate::gfx::isolate_bidi(&d.name),
-                    crate::gfx::isolate_bidi(&d.relative.display().to_string())
+                    verso_core::gfx::isolate_bidi(&d.name),
+                    verso_core::gfx::isolate_bidi(&d.relative.display().to_string())
                 );
             }
         }
@@ -504,7 +505,7 @@ impl Screen for DictionaryFolders {
 
     /// The picker closed (it may have saved) or the catalog arrived.
     fn on_background(&mut self, cx: &mut EventCx) {
-        if Store::dictionary_folder_saves() != self.saves_seen {
+        if verso_core::store::Store::dictionary_folder_saves() != self.saves_seen {
             self.changed(cx.theme);
             cx.redraw();
         }
@@ -740,7 +741,7 @@ mod tests {
         // Cancel: the picker closes without saving.
         let mut picker = FolderPicker::at(&f.theme, f.screen, s.target(), f.root.clone(), f.root.clone(), l10n);
         let t = &f.theme;
-        let back = crate::geom::Point::new(t.margin + t.target / 2 - t.mm(2.0), t.top_bar / 2);
+        let back = verso_core::geom::Point::new(t.margin + t.target / 2 - t.mm(2.0), t.top_bar / 2);
         let (action, _) = with_cx(&f.theme, |cx| {
             picker.on_gesture(Gesture::Down(back), cx);
             picker.on_gesture(Gesture::Tap(back), cx)

@@ -7,12 +7,12 @@ use std::borrow::Cow;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::text_field;
-use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::platform::TextInput;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
+use verso_core::geom::Rect;
 
 #[derive(Default)]
 pub struct TextArea {

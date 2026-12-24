@@ -3,12 +3,12 @@
 
 use std::time::{Duration, Instant};
 
-use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, TextStyle};
 use crate::platform::RefreshMode;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK3, LINE, PAPER};
 use crate::ui::widget::DrawCx;
+use verso_core::geom::{Point, Rect};
 
 /// Time between repeats while a side is held.
 const REPEAT: Duration = Duration::from_millis(350);

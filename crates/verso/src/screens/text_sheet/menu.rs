@@ -1,5 +1,8 @@
-//! Which fonts the menus list: the tables for the Kindle's own and the
-//! Scripts download's fonts.
+//! The Kindle's font tables: its own families and the Scripts download's,
+//! for the shared listing rule in `verso-core`.
+
+use unicode_script::Script;
+use verso_core::gfx::Listed;
 
 use super::*;
 
@@ -58,80 +61,4 @@ pub(super) fn listing_folders() -> Vec<(&'static Path, &'static [(&'static str, 
         .into_iter()
         .filter_map(|(dir, table)| Some((dir?, table)))
         .collect()
-}
-
-/// crengine can register variants as separate families. Accept only complete
-/// style words after a reading family, so a shared prefix cannot admit a
-/// different font. Script entries stay exact (notably STBShusong-Bold).
-fn reading_family(name: &str, family: &str) -> bool {
-    const STYLES: &[&str] = &[
-        "Display",
-        "Text",
-        "Italic",
-        "Oblique",
-        "Thin",
-        "ExtraLight",
-        "Light",
-        "Regular",
-        "Book",
-        "Medium",
-        "SemiBold",
-        "DemiBold",
-        "Bold",
-        "ExtraBold",
-        "Black",
-        "Heavy",
-        "Narrow",
-        "Condensed",
-        "Expanded",
-        "SemiCondensed",
-        "ExtraCondensed",
-        "UltraCondensed",
-        "SemiExpanded",
-        "ExtraExpanded",
-        "UltraExpanded",
-    ];
-    name == family
-        || name
-            .strip_prefix(family)
-            .and_then(|rest| rest.strip_prefix([' ', '-']))
-            .is_some_and(|style| style.split([' ', '-']).all(|word| STYLES.contains(&word)))
-}
-
-/// The fonts a menu lists, sorted by name, one row per family: every font
-/// outside the `folders` (bundled, other font packs, the user's own), the
-/// fonts in a folder its table lists for a book in `language` (empty: no
-/// book), and `current` whatever the rules say, so a chosen font stays visible.
-pub(super) fn menu_fonts(
-    fonts: &[FontFace],
-    folders: &[(&Path, &[(&str, Listed)])],
-    language: &str,
-    current: &str,
-) -> Vec<FontFace> {
-    use crate::gfx::{is_traditional_chinese, script_for_language};
-    let script = script_for_language(language);
-    let chinese = |traditional| script == Some(Script::Han) && is_traditional_chinese(language) == traditional;
-    let listed = |table: &[(&str, Listed)], name: &str| {
-        table.iter().any(|&(family, listed)| match listed {
-            Listed::Always => reading_family(name, family),
-            _ if name != family => false,
-            Listed::Script(s) => script == Some(s),
-            Listed::Simplified => chinese(false),
-            Listed::Traditional => chinese(true),
-        })
-    };
-    let mut fonts: Vec<_> = fonts
-        .iter()
-        .filter(|f| {
-            let file = f.file.as_deref();
-            match folders.iter().find(|(dir, _)| file.is_some_and(|file| file.starts_with(dir))) {
-                Some((_, table)) => f.name == current || listed(table, &f.name),
-                None => true,
-            }
-        })
-        .cloned()
-        .collect();
-    fonts.sort_by(|a, b| a.name.cmp(&b.name));
-    fonts.dedup_by(|a, b| a.name == b.name);
-    fonts
 }

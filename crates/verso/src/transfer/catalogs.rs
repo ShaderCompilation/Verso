@@ -20,9 +20,10 @@ use serde_json::{Value, json};
 use super::http::{Body, Response};
 use super::upload::{ActivitySink, err, read_json, restart_first};
 use super::{Activity, SettingChange};
-use crate::opds::presets::{PRESETS, complete_address, new_catalog_id, preset_name};
-use crate::store::{Catalog, MAX_CATALOG_FIELD_BYTES, MAX_CATALOG_URL_BYTES, MAX_CATALOGS, Store};
-use crate::sync::{AddressError, parse_address};
+use crate::app_store::Store;
+use verso_core::opds::presets::{PRESETS, complete_address, new_catalog_id};
+use verso_core::store::{Catalog, MAX_CATALOG_FIELD_BYTES, MAX_CATALOG_URL_BYTES, MAX_CATALOGS};
+use verso_core::sync::config::{AddressError, parse_address};
 
 /// The longest body: 50 catalogues at their field limits, as escaped JSON
 /// by a client that spells every character long, still fits well inside.
@@ -242,7 +243,7 @@ impl Catalogs {
             .map(|p| {
                 json!({
                     "key": p.key,
-                    "name": preset_name(p.key, l10n),
+                    "name": crate::screens::format::catalog_preset_name(p.key, l10n),
                     "pattern": p.pattern,
                     "placeholder": p.placeholder
                 })

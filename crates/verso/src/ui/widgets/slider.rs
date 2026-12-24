@@ -4,11 +4,11 @@
 //! Refreshed with `Fast` while the finger is down, which sends only black and
 //! white: the gray track and ticks are drawn as thin black lines meanwhile.
 
-use crate::geom::{Point, Rect};
 use crate::platform::RefreshMode;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
+use verso_core::geom::{Point, Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SliderEvent {

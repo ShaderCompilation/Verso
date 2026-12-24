@@ -2,9 +2,9 @@
 //! sleep never wait on the network, and turning sync on or off in Settings
 //! reaches the open book.
 use super::*;
-use crate::sync::service::tests::{Setup, setup_with};
-use crate::sync::service::{Offline, Reach, Trigger};
-use crate::sync::{Config, Direction};
+use verso_core::sync::config::{Config, Direction};
+use verso_core::sync::service::tests::{Setup, setup_with};
+use verso_core::sync::service::{Offline, Reach, Trigger};
 
 /// A reader for the setup's book, opened with `generation`, with the
 /// service's progress sync settings, On.
@@ -79,14 +79,14 @@ fn sync_now_sends_the_page_on_screen_unless_another_device_read_further() {
     let t = setup_with(Some(Direction::Manual), Box::new(|_, _, _| Ok(None)));
     t.record("PHONE", 500);
     let mut reader = sync_reader(&t, 1);
-    let sync_now = |expected: Result<(), crate::sync::SyncError>| {
-        let id = t.service.ask(crate::sync::service::Asker::Drawer, crate::sync::service::Ask::SyncNow);
+    let sync_now = |expected: Result<(), verso_core::sync::SyncError>| {
+        let id = t.service.ask(verso_core::sync::service::Asker::Drawer, verso_core::sync::service::Ask::SyncNow);
         t.service.wait_idle();
         assert_eq!(t.service.answer(id), Some(expected.clone()));
         assert_eq!(t.service.status().last.unwrap().1, expected);
     };
     present(&mut reader, 0);
-    sync_now(Err(crate::sync::SyncError::Conflict));
+    sync_now(Err(verso_core::sync::SyncError::Conflict));
     assert_eq!(t.fake.requests(), ["GET a.epub", "GET a.epub"], "refused: read, not overwritten");
     test_cx(&Theme::for_dpi(150), |cx| reader.receive_sync(cx));
     let Some(super::offer::Source::Server(remote, _)) = reader.offer.waiting() else {
@@ -282,11 +282,11 @@ fn quitting_queues_the_page_for_the_next_launch() {
 /// is pending and holds Wi-Fi under the Wi-Fi rule.
 #[test]
 fn close_on_same_page_flushes_after_an_offline_reading_push() {
-    use crate::platform::wifi::{Radio, tests::FakeRadio};
+    use crate::platform::wifi::tests::FakeRadio;
     let (radio, keeper) = FakeRadio::auto_keeper();
-    let (wifi, link) = (keeper.clone(), radio.clone());
+    let wifi = keeper.clone();
     let reach: Box<Reach> = Box::new(move |trigger, battery, rule| {
-        crate::sync::service::reach(&wifi, &|| link.link(), Duration::from_secs(5), trigger, battery, rule)
+        verso_core::sync::service::reach(&*wifi, Duration::from_secs(5), trigger, battery, rule)
     });
     let t = setup_with(Some(Direction::Automatic), reach);
     {
@@ -330,7 +330,7 @@ fn annotated_reader(t: &Setup) -> Reader {
         vec![],
         Position::default(),
     );
-    let mut book = crate::library::selection_tests::book(1);
+    let mut book = verso_core::library::selection_tests::book(1);
     book.id = "a".into();
     book.annotation_id = "ann-a".into();
     book.path = t.book.path.clone();
@@ -344,16 +344,16 @@ fn annotated_reader(t: &Setup) -> Reader {
     reader
 }
 
-fn a_highlight() -> crate::annotations::Annotation {
-    crate::annotations::Annotation {
+fn a_highlight() -> verso_core::annotations::Annotation {
+    verso_core::annotations::Annotation {
         version: 1,
-        kind: crate::annotations::Kind::Highlight,
-        style: crate::annotations::Style::Highlight,
-        color: crate::annotations::Color::Yellow,
+        kind: verso_core::annotations::Kind::Highlight,
+        style: verso_core::annotations::mark::Style::Highlight,
+        color: verso_core::annotations::mark::Color::Yellow,
         id: "h1".into(),
         book: "ann-a".into(),
         fingerprint: String::new(),
-        range: crate::document::TextRange {
+        range: verso_core::document::TextRange {
             start: Position("/body/DocFragment[1]/p[1]/text().0".into()),
             end: Position("/body/DocFragment[1]/p[1]/text().5".into()),
         },
@@ -366,7 +366,7 @@ fn a_highlight() -> crate::annotations::Annotation {
 }
 
 fn due_books(t: &Setup) -> Vec<String> {
-    crate::sync::clippings::ClippingsState::load(&crate::sync::clippings::ClippingsState::path(&t.data))
+    verso_core::sync::clippings::ClippingsState::load(&verso_core::sync::clippings::ClippingsState::path(&t.data))
         .unwrap()
         .due
         .into_iter()

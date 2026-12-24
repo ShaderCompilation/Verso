@@ -376,7 +376,7 @@ impl TopDrawer {
     }
 
     fn read_clock(&mut self, now: Instant) {
-        self.clock = crate::clock::LocalTime::now().map(|t| t.h24());
+        self.clock = verso_core::clock::LocalTime::now().map(|t| t.h24());
         let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         self.clock_due = now + Duration::from_secs(60 - unix % 60);
     }

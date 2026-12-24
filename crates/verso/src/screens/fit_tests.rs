@@ -2,10 +2,10 @@
 //! samples each screen module builds (see `ui/fit.rs`), in Inter and in a
 //! serif interface font (Literata), which is scaled to Inter's capitals.
 
-use crate::geom::Rect;
 use crate::gfx::TextRenderer;
 use crate::ui::fit::{SCREENS, check};
 use crate::ui::theme::Theme;
+use verso_core::geom::Rect;
 
 #[test]
 fn every_sheet_fits_every_screen() {

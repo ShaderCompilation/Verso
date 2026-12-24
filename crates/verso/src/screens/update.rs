@@ -10,10 +10,8 @@ use verso_update::Version;
 use verso_update::check::Offer;
 use verso_update::launcher::{EXIT_GO_BACK, EXIT_INSTALL, Reason, Rollback};
 
-use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
-use crate::platform::Waker;
 use crate::screens::format;
 use crate::screens::paged_text::PagedText;
 use crate::screens::{Action, EventCx, Screen, release_notes};
@@ -24,6 +22,8 @@ use crate::ui::widgets::{Button, ButtonKind, Sheet, TopBar};
 use crate::update::download::{DownloadError, Step};
 use crate::update::whats_new::{self, WhatsNew};
 use crate::update::{self, DownloadState, FileOffer, Job, Status, Updates};
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
 
 /// A sheet at the bottom in portrait, or at the right in landscape, where a
 /// bottom sheet tall enough for its text would cover nearly everything.
@@ -270,7 +270,7 @@ pub struct UpdateScreen {
     l10n: L10n,
     /// The download was started (it waits while a check runs).
     started: bool,
-    battery: Option<crate::platform::Battery>,
+    battery: Option<verso_core::device::Battery>,
     cancel: Button,
     retry: Button,
     close: Button,
@@ -1047,9 +1047,9 @@ mod tests {
 
     #[test]
     fn a_refused_install_exit_offers_try_again_and_close() {
-        use crate::geom::Point;
         use crate::update::Source;
         use std::time::Instant;
+        use verso_core::geom::Point;
 
         let root = tempfile::tempdir().unwrap();
         let updates = Arc::new(Updates::new(

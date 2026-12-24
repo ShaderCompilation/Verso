@@ -1,18 +1,19 @@
 //! Settings → Dictionaries & translation → Translate: the translation provider and the DeepL
 //! API key, typed on the device (in a panel above the keyboard), pasted in
 //! Wi-Fi transfer, or removed.
-use crate::geom::Rect;
+use crate::app_store::{Settings, Store, TranslateProvider};
 use crate::gfx::TextRenderer;
 use crate::i18n::L10n;
-use crate::online::translate::{DeepLTier, deepl_tier, parse_deepl_key};
-use crate::platform::{TextInput, Waker};
+use crate::platform::TextInput;
 use crate::screens::transfer::TransferScreen;
 use crate::screens::{Action, EventCx};
-use crate::store::{Settings, Store, TranslateProvider};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{ButtonKind, TextField};
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
+use verso_core::online::translate::{DeepLTier, deepl_tier, parse_deepl_key};
 
 use super::PageId;
 use super::input_panel::{InputPanel, PanelEvent};

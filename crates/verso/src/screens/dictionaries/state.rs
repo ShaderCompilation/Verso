@@ -12,7 +12,7 @@ impl Dictionaries {
     /// `set` opens that set directly (from a lookup); Back then shows all sets.
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker, set: Option<&str>) -> Self {
         let l10n = store.l10n();
-        let worker = Worker::new(store.clone(), waker.clone());
+        let worker = Worker::new(store.core().clone(), waker.clone());
         let request = worker.catalog_in(set.unwrap_or(DEFAULT), false);
         let size_row = SizeRow::new(card_text_size(&store), t, l10n);
         let mut this = Self {
@@ -132,7 +132,7 @@ impl Dictionaries {
     pub(super) fn apply(&mut self, edit: Edit, cx: &mut EventCx) {
         let mut preferences = Preferences { sets: self.sets.clone() };
         if let Err(error) = preferences.edit(edit.clone()) {
-            cx.toast(error.to_string(), None);
+            cx.toast(crate::screens::format::dictionary_edit_error_text(error), None);
             return;
         }
         self.sets = preferences.sets;

@@ -4,15 +4,15 @@
 use std::borrow::Cow;
 use std::time::Instant;
 
-use crate::document::pdf::{PdfView, View};
-use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
-use crate::library::PageProgression;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Segmented, Sheet, SideLabel, Step, Stepper, Toggle};
+use verso_core::document::pdf::{PdfView, View};
+use verso_core::geom::Rect;
+use verso_core::library::PageProgression;
 
 pub enum PageViewEvent {
     Close,
@@ -129,7 +129,7 @@ impl PageViewSheet {
     }
     /// The centre of view segment `i`, for tests tapping it.
     #[cfg(test)]
-    pub(crate) fn segment_center(&self, i: usize) -> crate::geom::Point {
+    pub(crate) fn segment_center(&self, i: usize) -> verso_core::geom::Point {
         self.view.segments().nth(i).unwrap().center()
     }
 
@@ -197,7 +197,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geom::Point;
+    use verso_core::geom::Point;
 
     #[test]
     fn controls_change_the_view_crop_and_contrast_within_its_steps() {

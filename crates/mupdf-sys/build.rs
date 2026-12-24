@@ -158,6 +158,10 @@ fn emit_link_directives(out: &Path) {
     for lib in LIBS {
         println!("cargo:rustc-link-lib=static={lib}");
     }
+    // MuPDF's default error and warning callbacks write to Android's log.
+    if env::var("CARGO_CFG_TARGET_OS").unwrap() == "android" {
+        println!("cargo:rustc-link-lib=log");
+    }
 }
 
 /// MuPDF's configuration (include/mupdf/fitz/config.h), the same for every

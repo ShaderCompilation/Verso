@@ -5,14 +5,16 @@ use std::sync::mpsc::{Receiver as WakeRx, channel as wake_channel};
 use std::time::Duration;
 
 use super::*;
-use crate::clock::LocalTime;
-use crate::geom::Rect;
-use crate::platform::{DeviceInfo, Waker};
+use crate::app_store::Store;
+use crate::platform::DeviceInfo;
 use crate::screens::top_drawer::tests::FakeNet;
 use crate::screens::{Action, EventCx, Screen};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
+use verso_core::clock::LocalTime;
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
 
 /// Non-uniform and non-square, so swapped dimensions or a lost row show.
 const TOP: u8 = 0x55;
@@ -256,7 +258,7 @@ fn has_overlay(png: &image::DynamicImage) -> bool {
 
 /// Opens the drawer and returns the Screenshot tile's centre. The tile is
 /// opt-in, so insert it first.
-fn screenshot_tile(f: &mut Fixture) -> crate::geom::Point {
+fn screenshot_tile(f: &mut Fixture) -> verso_core::geom::Point {
     let kind = crate::screens::top_drawer::Tile::Screenshot;
     f.store.update_settings(|s| s.drawer_tiles.insert(s.drawer_tiles.len() - 1, kind)).unwrap();
     f.app.open_drawer();
@@ -265,7 +267,7 @@ fn screenshot_tile(f: &mut Fixture) -> crate::geom::Point {
     drawer.layout().tiles[i].center()
 }
 
-fn tap_at(f: &mut Fixture, p: crate::geom::Point) {
+fn tap_at(f: &mut Fixture, p: verso_core::geom::Point) {
     f.app.on_gesture(Gesture::Down(p));
     f.app.on_gesture(Gesture::Tap(p));
 }

@@ -519,7 +519,7 @@ fn collections_share_state_and_restore_folder_pages_after_reader_and_restart() -
         assert!(books.reader.is_some());
         assert!(books.thumbnails.images.is_empty());
         let saved = BookState {
-            position: crate::document::Position("same-anchor".into()),
+            position: verso_core::document::Position("same-anchor".into()),
             progress: 4321,
             ..Default::default()
         };

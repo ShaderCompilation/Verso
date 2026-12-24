@@ -3,6 +3,7 @@ use crate::calibre::tests::{Fake, OnDrop};
 use crate::calibre::wire::Op;
 use serde_json::json;
 use std::net::TcpListener;
+use verso_core::network::Link;
 
 /// Calibre's side of the fake connection.
 impl Stream for TcpStream {}
@@ -10,8 +11,8 @@ impl Stream for TcpStream {}
 struct Radio;
 
 impl wifi::Radio for Radio {
-    fn link(&self) -> anyhow::Result<wifi::Link> {
-        Ok(wifi::Link::Connected)
+    fn link(&self) -> anyhow::Result<Link> {
+        Ok(Link::Connected)
     }
     fn bluetooth_staying_on(&self) -> bool {
         false

@@ -2,13 +2,13 @@
 //! a black border and a flat gray offset. Tap an item, or tap outside to close.
 //! A menu can end with a labelled segmented choice (the sort menu's View).
 
-use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon};
 use crate::platform::RefreshMode;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::Segmented;
+use verso_core::geom::{Point, Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuEvent {

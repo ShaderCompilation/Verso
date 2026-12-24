@@ -1,0 +1,171 @@
+{
+  "typography": {
+    "font": "Literata",
+    "size_pt": 10.0,
+    "weight": 400,
+    "contrast": 0,
+    "line_spacing": 120,
+    "word_spacing": 100,
+    "paragraphs": "book",
+    "spaced_indent": false,
+    "paragraph_spacing": 60,
+    "alignment": "book",
+    "hyphenate": true,
+    "book_styles": true,
+    "book_margins": false,
+    "book_line_spacing": true
+  },
+  "page_layout": {
+    "top": {
+      "on": false,
+      "slots": [
+        "book_title",
+        null,
+        "clock_24h"
+      ]
+    },
+    "bottom": {
+      "on": true,
+      "slots": [
+        "chapter_title",
+        "book_page",
+        "percent"
+      ]
+    },
+    "progress": "bottom",
+    "chapter_marks": true,
+    "two_pages": false,
+    "text_to_footer": false,
+    "margins": {
+      "sides": 3,
+      "top": 2,
+      "bottom": 2
+    },
+    "standalone_line": true
+  },
+  "page_numbers": "book",
+  "page_chars": null,
+  "library_folders": null,
+  "page_flash": 0,
+  "screen_flash": 0,
+  "tap_zones": "standard",
+  "bookmark_corner": true,
+  "reading_mark": true,
+  "rtl_page_turns": true,
+  "swap_page_buttons": false,
+  "double_tap_turn": false,
+  "orientation": "portrait",
+  "auto_rotate": "off",
+  "page_animation": false,
+  "developer": false,
+  "hostname": "verso",
+  "text_shaping": "light",
+  "font_hinting": "automatic",
+  "hanging_punctuation": true,
+  "check_updates": true,
+  "folder_preview": "stack",
+  "library_sort": "title",
+  "series_badges": true,
+  "format_tags": true,
+  "stretch_covers": false,
+  "library_view": "tiles",
+  "library_progress_style": "solid",
+  "library_progress_by_length": false,
+  "home_recent_books": true,
+  "home_card": {
+    "under_author": null,
+    "rows": [
+      [
+        null,
+        null
+      ],
+      [
+        "chapter_title",
+        "time_left_book"
+      ]
+    ]
+  },
+  "text_files": true,
+  "text_files_min_kb": 50,
+  "show_store_books": true,
+  "home_reading_stats": true,
+  "untested_seen": [],
+  "koreader_progress": true,
+  "hide_notes": false,
+  "skip_hidden": false,
+  "dictionary_expanded": true,
+  "dictionary_at_bottom": true,
+  "dictionary_size_pt": null,
+  "translate_language": null,
+  "auto_brightness": false,
+  "translate_provider": "google",
+  "progress_sync": {
+    "on": false,
+    "check": "automatic",
+    "send": "automatic",
+    "check_on_open": true,
+    "check_on_wake": true,
+    "send_every": 5,
+    "wifi": "battery_20",
+    "preset": "book_orbit",
+    "address": "",
+    "username": "",
+    "key": "",
+    "matching": "contents",
+    "send_details": {
+      "crosspoint": true,
+      "readest": true,
+      "other": false
+    },
+    "send_highlights": {
+      "crosspoint": false,
+      "readest": false,
+      "other": false
+    },
+    "readest": {
+      "username": "",
+      "key": "",
+      "key_id": ""
+    }
+  },
+  "calibre": {},
+  "setup_done": false,
+  "dark_mode": false,
+  "dark_page_flash": null,
+  "dark_chapter_flash": false,
+  "dark_pictures": "changed",
+  "dark_full_updates": false,
+  "wifi_auto": true,
+  "transfer_code": true,
+  "sleep_show": "book_cover",
+  "sleep_order": "shuffle",
+  "sleep_fit": "fill",
+  "sleep_cover_fit": "fit",
+  "sleep_background": "transparent",
+  "sleep_cover_background": "black",
+  "drawer_tiles": [
+    "wifi",
+    "bluetooth",
+    "dark_mode",
+    "orientation",
+    "refresh",
+    "transfer",
+    "settings"
+  ],
+  "daily_reading_goal_mins": 0,
+  "daily_goal_kind": "time",
+  "daily_reading_goal_pages": 0,
+  "stats_group_by_book": false,
+  "prelayout": "automatic",
+  "confirm_exit": false,
+  "stop_kindle_store": true,
+  "keyboard_layouts": [
+    "en"
+  ],
+  "highlight": {
+    "style": "highlight",
+    "color": "yellow"
+  },
+  "ui_font": null,
+  "language": "en"
+}

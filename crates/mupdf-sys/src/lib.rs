@@ -32,6 +32,7 @@ unsafe extern "C" {
     pub fn vm_empty_store(ctx: *mut VmCtx);
 
     pub fn vm_open(ctx: *mut VmCtx, path: *const c_char, out: *mut *mut VmDoc) -> c_int;
+    pub fn vm_open_fd(ctx: *mut VmCtx, fd: c_int, name: *const c_char, out: *mut *mut VmDoc) -> c_int;
     pub fn vm_doc_drop(ctx: *mut VmCtx, doc: *mut VmDoc);
     pub fn vm_page_count(ctx: *mut VmCtx, doc: *mut VmDoc, count: *mut c_int) -> c_int;
     pub fn vm_page_size(
@@ -68,6 +69,14 @@ unsafe extern "C" {
     pub fn vm_archive_entry(
         ctx: *mut VmCtx,
         path: *const c_char,
+        name: *const c_char,
+        limit: usize,
+        data: *mut *mut u8,
+        len: *mut usize,
+    ) -> c_int;
+    pub fn vm_archive_entry_fd(
+        ctx: *mut VmCtx,
+        fd: c_int,
         name: *const c_char,
         limit: usize,
         data: *mut *mut u8,

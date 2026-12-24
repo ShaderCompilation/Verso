@@ -25,4 +25,4 @@ name = "vwf-build"
 required-features = ["build"]
 
 [dev-dependencies]
-tear-pbt = { git = "https://github.com/anomalyco/tear" }
+tear-pbt = { workspace = true }

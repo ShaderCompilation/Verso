@@ -2,11 +2,10 @@
 //! position writer only after they are on screen (`after_present`), and
 //! sleep, close and quit share one teardown (`stop_pending`, `save_all`).
 use super::{LayoutState, Overlay, Reader};
-use crate::dictionary::worker::{FLUSH_WAIT, Flushed};
-use crate::document::thread::Command;
-use crate::stats::tracker::{Moment, PageMark};
-use crate::store::position::Presented;
 use std::time::{SystemTime, UNIX_EPOCH};
+use verso_core::dictionary::worker::{FLUSH_WAIT, Flushed};
+use verso_core::document::thread::Command;
+use verso_core::stats::tracker::{Moment, PageMark};
 
 impl Reader {
     pub(super) fn save(&mut self) {
@@ -17,30 +16,35 @@ impl Reader {
         let Some(page) = &self.shown else {
             return;
         };
-        let progress = self.bars.progress(page);
-        let data = super::draw::bar_data(
-            &self.toc,
-            &self.metadata,
-            &self.page_map,
-            Some(page),
-            self.target,
-            self.pages,
-            &self.bars,
-            self.stable_pages(),
-            self.store.l10n(),
+        // Its progress can only be worked out in its own layout.
+        if page.generation != self.cache.generation {
+            return;
+        }
+        let mut position = verso_core::reader::presented(
+            page,
+            &self.bars.hidden,
+            self.bars.text.as_deref(),
+            self.sections_pruned.then(|| self.hidden_sections.clone()),
+            self.bars.speed,
+            SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
         );
-        let position = Presented {
-            // Without the Contents the chapter would read as the whole book;
-            // their arrival saves again.
-            reading_info: (!self.contents_pending).then(|| Box::new(data.reading_info())),
-            position: page.position.clone(),
-            page: page.number,
-            progress,
-            raw_progress: (page.progress != progress).then_some(page.progress),
-            hidden_sections: self.sections_pruned.then(|| self.hidden_sections.clone()),
-            speed: (self.bars.speed.samples > 0).then_some(self.bars.speed),
-            at: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
-        };
+        // Without the Contents the chapter would read as the whole book.
+        // Their arrival asks for another save, made with the next frame that
+        // changes something: with the bars off, often the next page turn.
+        if !self.contents_pending {
+            let data = super::draw::bar_data(
+                &self.toc,
+                &self.metadata,
+                &self.page_map,
+                Some(page),
+                self.target,
+                self.pages,
+                &self.bars,
+                self.stable_pages(),
+                self.store.l10n(),
+            );
+            position.reading_info = Some(Box::new(data.reading_info()));
+        }
         match self.persistence.save(position) {
             Ok(()) => {
                 self.save_pending = false;
@@ -164,7 +168,9 @@ impl Reader {
                 log::warn!("close: dictionary edits still saving behind the busy dictionary thread");
                 Ok(())
             }
-            Some(Err(e)) => Err(e),
+            Some(Err(e)) => {
+                Err(anyhow::anyhow!("{}", crate::screens::format::dictionary_flush_error(&e, self.store.l10n())))
+            }
             Some(Ok(Flushed::Saved)) | None => Ok(()),
         };
         saved.and(dictionary)
@@ -181,7 +187,7 @@ impl Reader {
         // The page buffers go before the book thread trims the heap on Close.
         self.shown = None;
         // Never presented, so never sent; a reopen derives it again.
-        self.page_status = None;
+        self.status.close();
         self.cache.reset(self.cache.generation);
         self.worker.send(Command::Close);
         Ok(())

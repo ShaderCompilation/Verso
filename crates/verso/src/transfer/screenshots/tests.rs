@@ -2,7 +2,6 @@
 //! files count, inline and download responses, delete, and the zip.
 
 use super::*;
-use crate::library::intake::FREE_SPACE_RESERVE;
 use crate::transfer::api::{Api, Context};
 use crate::transfer::auth::Auth;
 use crate::transfer::device::FreeSpace;
@@ -13,6 +12,7 @@ use std::net::TcpStream;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use verso_core::library::intake::FREE_SPACE_RESERVE;
 
 #[derive(Default)]
 struct Recorded(Mutex<Vec<Activity>>);

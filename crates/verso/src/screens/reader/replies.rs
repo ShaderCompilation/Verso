@@ -101,9 +101,8 @@ impl Reader {
             Reply::Located { request, found } => self.offer_located(request, found, cx),
             Reply::Opening { request, result } => {
                 let chapter = reader::chapter_title(&self.toc, request.page).unwrap_or_default().into_owned();
-                if let Some(message) = self.annotations.receive_opening(request, result, self.cache.generation, chapter)
-                {
-                    cx.toast(message, None);
+                if let Some(n) = self.annotations.receive_opening(request, result, self.cache.generation, chapter) {
+                    cx.toast(annotations::notice(&n, cx.l10n), None);
                 }
                 cx.redraw();
             }
@@ -231,12 +230,13 @@ impl Reader {
                 }
                 if matches!(self.overlay, Overlay::Contents(_) | Overlay::Menu(_))
                     && self.page_map.is_empty()
-                    && self.settings.page_numbers() == crate::page_layout::PageNumbers::Book
+                    && self.settings.page_numbers() == verso_core::page_layout::PageNumbers::Book
                 {
                     cx.redraw();
                 }
-                // Even with the bars off, after_present must update Home:
-                // the map supplies remaining time and generated page numbers.
+                // The map supplies Home's remaining time and generated page
+                // numbers. With the bars off this redraw changes nothing, so
+                // `after_present` saves them only with the next frame that does.
                 if self.shown.is_some() {
                     self.save_pending = true;
                     cx.redraw();
@@ -330,7 +330,7 @@ impl Reader {
             Reply::Preview(page) if page.generation == self.cache.generation && self.layout.trying() => {
                 self.show_preview(page, cx);
             }
-            Reply::Error { generation, message } if generation == 0 || generation == self.cache.generation => {
+            Reply::Error { generation, message, .. } if generation == 0 || generation == self.cache.generation => {
                 log::error!("{message}");
                 let dropped = self.offer.abandon();
                 self.offer_dropped(dropped);
@@ -431,26 +431,18 @@ impl Reader {
         // The page on screen before this one, for the refresh below.
         let shown_page = self.shown.as_ref().map(|p| p.number);
         let turn = match self.shown.as_deref() {
-            Some(p) if std::mem::take(&mut self.bars.stepping) && !layout_changed => {
-                let last = p.part + 1 >= p.parts;
-                if (page.number, page.part) == (p.number, p.part + 1)
-                    || page.number == p.number + 1 && page.part == 0 && last
-                {
-                    Turn::Forward
-                } else if page.number == p.number && page.part + 1 == p.part
-                    || page.number + 1 == p.number && page.part + 1 >= page.parts && p.part == 0
-                {
-                    Turn::Back
-                } else {
-                    Turn::Jump
-                }
-            }
+            Some(p) if std::mem::take(&mut self.bars.stepping) && !layout_changed => reader::step_between(p, &page),
             _ => Turn::Jump,
         };
         self.stats_turn = turn;
         // Sent once the page is on screen; a page displayed before then
         // replaces it.
-        self.page_status = (turn == Turn::Forward).then_some(paging::PageStatus::TurnedForward);
+        // Turns that start past the last main page read the notes: they
+        // neither finish the book nor start a re-read. One that crosses it
+        // does count, as quick turns can skip showing it.
+        let last_main = self.bars.hidden.last_main_page(self.pages);
+        let in_notes = shown_page.is_some_and(|from| from > last_main);
+        self.status.turned(turn == Turn::Forward && !in_notes);
         if let Some(sample) = self.bars.sampler.shown(cx.now, page.offset, turn) {
             self.bars.speed.add(sample);
             self.bars.global_speed.add(sample);
@@ -635,6 +627,7 @@ impl Reader {
             generation: self.cache.generation,
             typography: self.settings.typography.clone(),
             page: self.settings.page_layout.clone(),
+            colors: None,
             position: self.anchor.clone(),
             pdf: self.pdf.clone(),
             preview,
@@ -665,44 +658,40 @@ impl Reader {
         self.send_layout(false);
     }
     pub(super) fn prefetch(&mut self) {
-        // Skipping turns land beyond the next page: keep what they render.
-        self.cache.ahead = [self.neighbour(true), self.neighbour(false)];
-        self.cache.retain_neighbours((self.target, self.target_part));
-        // Forward first: it is the common direction.
-        for (number, part) in [self.neighbour(true), self.neighbour(false)].into_iter().flatten() {
-            if self.cache.request(number, part) {
-                self.worker.send(Command::Page {
-                    generation: self.cache.generation,
-                    number,
-                    part,
-                    dark: self.dark,
-                    prefetch: true,
-                });
-            }
+        let turning = reader::Turning {
+            hidden: &self.bars.hidden,
+            pages: self.pages,
+            skip_hidden: self.settings.skip_hidden,
+            parts: self.pdf.is_some(),
+        };
+        let requests = self.cache.prefetch((self.target, self.target_part), &turning);
+        for (number, part) in requests {
+            self.worker.send(Command::Page {
+                generation: self.cache.generation,
+                number,
+                part,
+                dark: self.dark,
+                prefetch: true,
+            });
         }
     }
-    /// The page and part one turn forward or back from the target: the
-    /// next part of a PDF page, else the next page (onto its last part going
-    /// back), over hidden sections with `skip_hidden`. A page whose parts
-    /// aren't known yet turns as a whole.
-    pub(super) fn neighbour(&self, forward: bool) -> Option<(usize, usize)> {
-        let (page, part) = (self.target, self.cache.resolve(self.target, self.target_part));
-        let parts = self.cache.parts(page);
-        if forward {
-            match parts {
-                Some(parts) if part + 1 < parts => Some((page, part + 1)),
-                _ => self.turn_page(true).map(|p| (p, 0)),
-            }
-        } else if part > 0 && part != LAST_PART {
-            Some((page, part - 1))
-        } else {
-            let last = if self.pdf.is_some() { LAST_PART } else { 0 };
-            self.turn_page(false).map(|p| (p, last))
+    /// How pages turn: over hidden sections with `skip_hidden`, and by
+    /// parts in a PDF.
+    fn turning(&self) -> reader::Turning<'_> {
+        reader::Turning {
+            hidden: &self.bars.hidden,
+            pages: self.pages,
+            skip_hidden: self.settings.skip_hidden,
+            parts: self.pdf.is_some(),
         }
+    }
+    /// The page and part one turn forward or back from the target.
+    pub(super) fn neighbour(&self, forward: bool) -> Option<(usize, usize)> {
+        self.cache.neighbour((self.target, self.target_part), forward, &self.turning())
     }
     /// The page a turn from the target's page lands on, if any.
     pub(super) fn turn_page(&self, forward: bool) -> Option<usize> {
-        self.bars.hidden.turn(self.target, forward, self.pages, self.settings.skip_hidden)
+        self.turning().page(self.target, forward)
     }
     /// Whether `p` is the page and part the reader wants on screen.
     pub(super) fn is_target(&self, p: &Page) -> bool {

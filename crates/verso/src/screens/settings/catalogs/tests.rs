@@ -1,10 +1,10 @@
 use super::super::screen::SettingsPage;
 use super::super::screen::tests::{back, draw, env, settle, tap};
 use super::*;
-use crate::net::tests::{Reply as Http, Server};
 use crate::platform::wifi::tests::FakeRadio;
 use crate::platform::wifi::{Keeper, Radio as _};
 use std::time::Duration;
+use verso_core::net::test_server::{Reply as Http, Server};
 
 const SCREEN: Rect = Rect { x: 0, y: 0, w: 1272, h: 1696 };
 
@@ -549,18 +549,16 @@ fn save_books_to_lists_only_library_folders() {
     std::fs::write(sub.join("a.epub"), b"").unwrap();
     // A Kobo's store folder, under the library folder, is never offered.
     let kepub = root.join(".kobo/kepub");
-    let _kobo = crate::platform::storage::override_store_books(&kepub);
-
-    let store = Store::at(dir.path().join("data"));
+    let store = Store::at(dir.path().join("data")).with_store_books(&kepub);
     store.update_settings(|s| s.library_folders = Some(vec![root.clone()])).unwrap();
-    let mut book = crate::library::selection_tests::book(0);
+    let mut book = verso_core::library::selection_tests::book(0);
     book.path = sub.join("a.epub");
-    let mut store_book = crate::library::selection_tests::book(1);
+    let mut store_book = verso_core::library::selection_tests::book(1);
     store_book.path = kepub.join("2edaaf40");
-    let snapshot = Arc::new(crate::library::LibraryIndex { books: vec![book, store_book], ..Default::default() });
+    let snapshot = Arc::new(verso_core::library::LibraryIndex { books: vec![book, store_book], ..Default::default() });
     // The saved index stays empty: under the old disk read the subfolder
     // would vanish, so offering it proves the snapshot is the source.
-    store.save_library(&crate::library::LibraryIndex::default()).unwrap();
+    store.save_library(&verso_core::library::LibraryIndex::default()).unwrap();
 
     let t = Theme::for_dpi(300);
     let mut screen = CatalogFolderScreen::new(PageId::CatalogFolder, &t, SCREEN, store.clone(), Some(snapshot));
@@ -575,9 +573,9 @@ fn save_books_to_lists_only_library_folders() {
 
     // Default first: choosing it clears the setting.
     store.update_settings(|s| s.catalog_folder = Some(sub.clone())).unwrap();
-    let snapshot = Arc::new(crate::library::LibraryIndex {
+    let snapshot = Arc::new(verso_core::library::LibraryIndex {
         books: {
-            let mut book = crate::library::selection_tests::book(0);
+            let mut book = verso_core::library::selection_tests::book(0);
             book.path = sub.join("a.epub");
             vec![book]
         },
@@ -591,9 +589,9 @@ fn save_books_to_lists_only_library_folders() {
     assert_eq!(store.settings().catalog_folder, None, "the built-in default");
 
     // A folder row saves it.
-    let snapshot = Arc::new(crate::library::LibraryIndex {
+    let snapshot = Arc::new(verso_core::library::LibraryIndex {
         books: {
-            let mut book = crate::library::selection_tests::book(0);
+            let mut book = verso_core::library::selection_tests::book(0);
             book.path = sub.join("a.epub");
             vec![book]
         },

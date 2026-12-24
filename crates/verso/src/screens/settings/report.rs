@@ -1,11 +1,11 @@
 //! The sheet that says where a problem report made from Settings was saved.
-use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Sheet};
+use verso_core::geom::Rect;
 
 /// Confirmation sheet showing where a manually created problem report was saved.
 pub(super) struct ReportSheet {

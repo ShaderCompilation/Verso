@@ -6,20 +6,27 @@
 use super::*;
 
 impl Reader {
-    pub(super) fn dictionary_service(&mut self) -> &Rc<crate::dictionary::worker::Worker> {
+    pub(super) fn dictionary_service(&mut self) -> &Rc<verso_core::dictionary::worker::Worker> {
         self.dictionary.get_or_insert_with(|| {
-            Rc::new(crate::dictionary::worker::Worker::new(self.store.clone(), self.worker.waker()))
+            Rc::new(verso_core::dictionary::worker::Worker::new(self.store.core().clone(), self.worker.waker()))
         })
     }
     /// The book's dictionary set choice and language, for lookups and the
     /// warm-up.
-    pub(super) fn dictionary_selection(&self, state: &crate::store::BookState) -> crate::dictionary::sets::Selection {
-        crate::dictionary::sets::Selection { book_set: state.dictionary_set.clone(), language: self.book_language() }
+    pub(super) fn dictionary_selection(
+        &self,
+        state: &verso_core::store::BookState,
+    ) -> verso_core::dictionary::sets::Selection {
+        verso_core::dictionary::sets::Selection {
+            book_set: state.dictionary_set.clone(),
+            second_try: false,
+            language: self.book_language(),
+        }
     }
     /// Saves something chosen in the lookup card with the book, through the
     /// position FIFO like every write about it, and waits so a failure can
     /// be shown and the next card reads it back.
-    pub(super) fn save_choice(&mut self, choice: crate::store::position::Choice) -> anyhow::Result<()> {
+    pub(super) fn save_choice(&mut self, choice: verso_core::store::position::Choice) -> anyhow::Result<()> {
         self.persistence.save_choice(choice)
     }
     /// The overlay drawn over the selection, which hides the handles of lines
@@ -37,15 +44,13 @@ impl Reader {
         self.selection.selected.as_ref().and_then(|s| s.rects.iter().copied().reduce(|a, b| a.union(&b)))
     }
     /// What the lookup card's online tabs look things up in.
-    pub(super) fn online_languages(&self, state: &crate::store::BookState, settings: &Settings) -> Languages {
-        use crate::online::{translate, wikipedia::Edition};
+    pub(super) fn online_languages(&self, state: &verso_core::store::BookState, settings: &Settings) -> Languages {
+        use verso_core::online::{translate, wikipedia::Edition};
         let chosen = state.wikipedia_language.as_deref();
         let language = self.book_language();
-        let book = Edition::for_language(&language);
-        let wikipedia = chosen.and_then(Edition::for_language).or(book);
         Languages {
-            wikipedia: wikipedia.unwrap_or(Edition::ENGLISH),
-            book,
+            wikipedia: Edition::for_book(chosen, &language),
+            book: Edition::for_language(&language),
             source: None,
             target: settings.translate_language.as_deref().and_then(translate::language),
             written: translate::language(&language),
@@ -81,7 +86,8 @@ impl Reader {
         let state = self.store.book(&self.id);
         let selection = self.dictionary_selection(&state);
         let languages = self.online_languages(&state, &settings);
-        let tabs = Tabs::new(tab, self.store.online(), self.worker.waker(), languages, cx.l10n);
+        let tabs =
+            Tabs::new(tab, self.store.online(), self.worker.waker(), languages, cx.l10n).with_wifi(self.store.wifi());
         let offer = self.store.updates().offer("wordforms-ru");
         // A long-pressed word (not a drag) comes with the units around it.
         let context = self.selection.selected.as_ref().and_then(|s| s.context.as_ref()).map(Into::into);

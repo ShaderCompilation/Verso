@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use super::ambient::Sample;
 use super::ambient::follower::{Follower, Reading, Start};
 use super::{DeviceModel, Frontlight};
-use crate::gfx::ColorMode;
+use verso_core::gfx::ColorMode;
 
 /// Which lights the device has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -8,10 +8,10 @@
 
 use std::time::{Duration, Instant};
 
-use crate::geom::Rect;
 use crate::gfx::TextStyle;
 use crate::platform::RefreshMode;
 use crate::ui::widget::DrawCx;
+use verso_core::geom::Rect;
 
 /// Wait time before the static ellipsis starts animating.
 pub const ANIMATE_AFTER: Duration = Duration::from_secs(5);

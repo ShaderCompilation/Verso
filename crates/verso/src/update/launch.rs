@@ -76,7 +76,7 @@ impl Updates {
     /// "What's new" for this version was seen (or isn't for showing).
     pub fn saw_whats_new(&self) {
         let path = self.paths.root.join(whats_new::SEEN_PATH);
-        if let Err(e) = crate::store::atomic_bytes(&path, format!("{}\n", self.app).as_bytes()) {
+        if let Err(e) = verso_core::store::atomic_bytes(&path, format!("{}\n", self.app).as_bytes()) {
             log::error!("writing {}: {e:#}", path.display());
         }
     }

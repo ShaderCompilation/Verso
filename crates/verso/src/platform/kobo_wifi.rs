@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::wifi::Link;
+use verso_core::network::Link;
 
 /// The firmware line, 4, 5 or 6, as the launcher finds it
 /// (`firmware_line` in dist/kobo/verso/verso.sh): FW 5 and 6 (Yocto) have

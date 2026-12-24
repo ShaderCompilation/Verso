@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Auto Backup on API 26-30: include only verso/ settings and data, so books/,
+     dictionaries/, fonts/, and cache/ are not backed up; exclude generated
+     engine files, caches, exports, and logs inside verso/. Secrets are in the
+     no-backup folder; the settings.json copies may hold some from before. -->
+<full-backup-content>
+    <include domain="file" path="verso/" />
+    <exclude domain="file" path="verso/cre/" />
+    <exclude domain="file" path="verso/fonts/" />
+    <exclude domain="file" path="verso/wordforms/" />
+    <exclude domain="file" path="verso/engine.version" />
+    <exclude domain="file" path="verso/verso.log" />
+    <exclude domain="file" path="verso/verso.log.old" />
+    <exclude domain="file" path="verso/covers/" />
+    <exclude domain="file" path="verso/home-covers/" />
+    <exclude domain="file" path="verso/exports/" />
+    <exclude domain="file" path="verso/settings.json.bad" />
+    <exclude domain="file" path="verso/settings.json.tmp" />
+</full-backup-content>

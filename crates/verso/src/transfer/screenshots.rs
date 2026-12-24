@@ -37,7 +37,7 @@ use super::books::scratch_file;
 use super::files::open_regular;
 use super::http::{Request, Response, Stop};
 use super::upload::{ActivitySink, err, intake_error, write_error};
-use crate::store::Store;
+use crate::app_store::Store;
 
 /// The longest file name the storage takes.
 const NAME_MAX: usize = 255;

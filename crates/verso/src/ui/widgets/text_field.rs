@@ -3,12 +3,13 @@ use std::borrow::Cow;
 
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
-use crate::geom::Rect;
-use crate::gfx::{HAlign, TextRenderer, TextStyle, starts_rtl};
+use crate::gfx::{HAlign, TextRenderer, TextStyle};
 use crate::platform::TextInput;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
+use verso_core::geom::Rect;
+use verso_core::gfx::starts_rtl;
 
 #[derive(Default)]
 pub struct TextField {

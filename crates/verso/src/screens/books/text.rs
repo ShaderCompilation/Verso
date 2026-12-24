@@ -40,7 +40,7 @@ pub(super) fn status(state: &BookState, l10n: L10n) -> String {
     let percent = state.progress.min(10000) / 100;
     if state.did_not_finish {
         let mut text = l10n.t("book-status-did-not-finish").into_owned();
-        if let Some(at) = crate::clock::LocalDateTime::at(state.status_at).filter(|_| state.status_at > 0) {
+        if let Some(at) = verso_core::clock::LocalDateTime::at(state.status_at).filter(|_| state.status_at > 0) {
             text += &format!(" · {}", format::date(at, l10n));
         }
         if !state.position.0.is_empty() {
@@ -56,7 +56,7 @@ pub(super) fn status(state: &BookState, l10n: L10n) -> String {
         };
     }
     let mut text = l10n.t("book-status-finished").into_owned();
-    if let Some(at) = crate::clock::LocalDateTime::at(state.status_at).filter(|_| state.status_at > 0) {
+    if let Some(at) = verso_core::clock::LocalDateTime::at(state.status_at).filter(|_| state.status_at > 0) {
         text += &format!(" · {}", format::date(at, l10n));
     }
     if state.rereading {
@@ -92,10 +92,10 @@ pub(super) fn reading_stats(state: &BookState, l10n: L10n) -> Option<String> {
     }
     // The day it was read on; files from before that was kept have only
     // the time, shown in the zone the Kindle is in now.
-    let first = crate::stats::Day::parse(&stats.first_read_day)
+    let first = verso_core::stats::Day::parse(&stats.first_read_day)
         .map(|day| crate::screens::stats::long_date(day, l10n))
         .or_else(|| {
-            crate::clock::LocalDateTime::at(stats.first_read)
+            verso_core::clock::LocalDateTime::at(stats.first_read)
                 .filter(|_| stats.first_read > 0)
                 .map(|t| format::date(t, l10n))
         });

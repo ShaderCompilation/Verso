@@ -34,11 +34,84 @@ jobs:
       - name: Setup desktop environment
         uses: ./.github/actions/setup-desktop
 
+      - name: Check core edges
+        run: scripts/check-core-edges.sh
+
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Test
         run: cargo test --locked
+
+  android:
+    name: Android host tests & Kotlin compile
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Setup desktop environment
+        uses: ./.github/actions/setup-desktop
+        with:
+          check-fmt: 'false'
+          save-caches: 'false'
+
+      - name: Setup Android environment
+        uses: ./.github/actions/setup-android
+
+      - name: Host tests, Kotlin compiles & app unit tests
+        run: |
+          mobile/gradlew -p mobile --no-daemon --no-build-cache \
+            :shared:testAndroidHostTest \
+            :androidApp:compileDebugKotlin \
+            :androidApp:compileReleaseKotlin \
+            :androidApp:compileDebugAndroidTestKotlin \
+            :androidApp:testDebugUnitTest
+
+  android-apk:
+    name: Android debug APK
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Check whether native APK build is needed
+        id: native
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "push" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only HEAD^1 HEAD)"
+          if printf '%s\n' "$changed" | grep -Eq '^(Cargo\.(toml|lock)|\.cargo/|crates/(verso-core|verso-mobile|verso-dict|verso-update|verso-wordforms|crengine-sys|mupdf-sys|hunspell-sys)/|third_party/|assets/(wordforms|fonts)/|scripts/(build-wordforms|check-core-android|android-dev)\.sh|mobile/(toolchain\.env|build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/|shared/build\.gradle\.kts|androidApp/build\.gradle\.kts)|\.github/(workflows/ci\.yml|actions/(setup-desktop|setup-android)/))'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup desktop environment
+        if: steps.native.outputs.run == 'true'
+        uses: ./.github/actions/setup-desktop
+        with:
+          check-fmt: 'false'
+          save-caches: 'false'
+
+      - name: Setup Android environment
+        if: steps.native.outputs.run == 'true'
+        uses: ./.github/actions/setup-android
+        with:
+          with-ndk: 'true'
+
+      - name: Build debug APK
+        if: steps.native.outputs.run == 'true'
+        run: mobile/gradlew -p mobile --no-daemon --no-build-cache :androidApp:assembleDebug
 
   launcher:
     name: Launcher tests

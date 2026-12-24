@@ -2,13 +2,13 @@
 //! and the jumps it offers.
 
 use super::*;
-use crate::document::thread::LocateRequest;
+use verso_core::document::thread::LocateRequest;
 
-fn koreader_progress(position: &str) -> crate::koreader::Progress {
-    crate::koreader::Progress {
+fn koreader_progress(position: &str) -> verso_core::koreader::Progress {
+    verso_core::koreader::Progress {
         position: Position(position.into()),
         percent: 0.6,
-        status: crate::koreader::Status::Reading,
+        status: verso_core::koreader::Status::Reading,
         modified: KOREADER_AT,
         status_day: None,
     }
@@ -59,8 +59,8 @@ fn locate_sent(commands: &std::sync::mpsc::Receiver<Command>) -> Option<(LocateR
 const KOREADER_AT: u64 = 1_763_800_000;
 
 /// The server's record from a phone, a minute newer than KOReader's.
-fn remote(position: Option<&str>, percent: f64) -> crate::sync::Remote {
-    crate::sync::Remote {
+fn remote(position: Option<&str>, percent: f64) -> verso_core::sync::Remote {
+    verso_core::sync::Remote {
         position: position.map(|p| Position(p.into())),
         percent: Some(percent),
         device: "Phone".into(),
@@ -70,12 +70,12 @@ fn remote(position: Option<&str>, percent: f64) -> crate::sync::Remote {
     }
 }
 
-fn sync_seen(r: &mut Reader) -> Option<crate::sync::Seen> {
+fn sync_seen(r: &mut Reader) -> Option<verso_core::sync::Seen> {
     r.persistence.flush().unwrap();
     r.store.book("book").sync_seen
 }
 
-fn koreader_seen(r: &mut Reader) -> Option<crate::koreader::Seen> {
+fn koreader_seen(r: &mut Reader) -> Option<verso_core::koreader::Seen> {
     r.persistence.flush().unwrap();
     r.store.book("book").koreader_seen
 }
@@ -85,7 +85,9 @@ fn koreader_card_offers_a_newer_position_and_stay_here_records_it() {
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = koreader_reader("koreader-stay", &theme);
     assert!(r.busy(), "waiting for the I/O thread");
-    test_cx(&theme, |cx| r.koreader_checked(Ok(Some((crate::koreader::OnOpen::Offer, koreader_progress("/k")))), cx));
+    test_cx(&theme, |cx| {
+        r.koreader_checked(Ok(Some((verso_core::koreader::OnOpen::Offer, koreader_progress("/k")))), cx)
+    });
     let (request, position) = locate_sent(&commands).expect("the book thread is asked for the page");
     assert_eq!((request.generation, position.0.as_str()), (1, "/k"));
     assert!(r.busy() && r.offer.card().is_none());
@@ -114,7 +116,9 @@ fn koreader_card_offers_a_newer_position_and_stay_here_records_it() {
 fn koreader_card_go_there_jumps_with_the_way_back() {
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = koreader_reader("koreader-go", &theme);
-    test_cx(&theme, |cx| r.koreader_checked(Ok(Some((crate::koreader::OnOpen::Offer, koreader_progress("/k")))), cx));
+    test_cx(&theme, |cx| {
+        r.koreader_checked(Ok(Some((verso_core::koreader::OnOpen::Offer, koreader_progress("/k")))), cx)
+    });
     let (request, _) = locate_sent(&commands).unwrap();
     test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
     let (_, go) = r.offer.card().unwrap().buttons();
@@ -138,11 +142,13 @@ fn koreader_card_go_there_jumps_with_the_way_back() {
 
 #[test]
 fn koreader_page_turns_before_and_after_the_reply() {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     // Before: nothing shown and nothing recorded, so the next open asks again.
     let (mut r, commands) = koreader_reader("koreader-turn-before", &theme);
-    test_cx(&theme, |cx| r.koreader_checked(Ok(Some((crate::koreader::OnOpen::Offer, koreader_progress("/k")))), cx));
+    test_cx(&theme, |cx| {
+        r.koreader_checked(Ok(Some((verso_core::koreader::OnOpen::Offer, koreader_progress("/k")))), cx)
+    });
     let (request, _) = locate_sent(&commands).unwrap();
     r.cache.insert(test_page(1, 1), (0, 0));
     tap_at(&mut r, &theme, Point::new(590, 400));
@@ -153,7 +159,9 @@ fn koreader_page_turns_before_and_after_the_reply() {
     remove_store("koreader-turn-before");
     // After: the card is up, and a page turn counts as Stay here.
     let (mut r, commands) = koreader_reader("koreader-turn-after", &theme);
-    test_cx(&theme, |cx| r.koreader_checked(Ok(Some((crate::koreader::OnOpen::Offer, koreader_progress("/k")))), cx));
+    test_cx(&theme, |cx| {
+        r.koreader_checked(Ok(Some((verso_core::koreader::OnOpen::Offer, koreader_progress("/k")))), cx)
+    });
     let (request, _) = locate_sent(&commands).unwrap();
     test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
     assert!(r.offer.card().is_some());
@@ -165,7 +173,9 @@ fn koreader_page_turns_before_and_after_the_reply() {
     remove_store("koreader-turn-after");
     // A page button, and the menu, count as Stay here too.
     let (mut r, commands) = koreader_reader("koreader-menu", &theme);
-    test_cx(&theme, |cx| r.koreader_checked(Ok(Some((crate::koreader::OnOpen::Offer, koreader_progress("/k")))), cx));
+    test_cx(&theme, |cx| {
+        r.koreader_checked(Ok(Some((verso_core::koreader::OnOpen::Offer, koreader_progress("/k")))), cx)
+    });
     let (request, _) = locate_sent(&commands).unwrap();
     test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
     tap_at(&mut r, &theme, Point::new(300, 400));
@@ -180,7 +190,9 @@ fn positions_without_a_card_are_recorded() {
     // On the page shown: KOReader's, and the server's by position or by
     // its percentage alone (no lookup).
     let (mut r, commands) = koreader_reader("koreader-same-page", &theme);
-    test_cx(&theme, |cx| r.koreader_checked(Ok(Some((crate::koreader::OnOpen::Offer, koreader_progress("/k")))), cx));
+    test_cx(&theme, |cx| {
+        r.koreader_checked(Ok(Some((verso_core::koreader::OnOpen::Offer, koreader_progress("/k")))), cx)
+    });
     let (request, _) = locate_sent(&commands).unwrap();
     test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((0, 0)) }, cx));
     assert!(r.offer.card().is_none() && !r.busy());
@@ -193,7 +205,7 @@ fn positions_without_a_card_are_recorded() {
             test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((0, 200)) }, cx));
         }
         assert!(r.offer.card().is_none() && !r.busy(), "{name}");
-        assert_eq!(sync_seen(&mut r), Some(crate::sync::Seen::of(&phone)), "{name}");
+        assert_eq!(sync_seen(&mut r), Some(verso_core::sync::Seen::of(&phone)), "{name}");
         remove_store(name);
     }
     // The pill records a Readest position at most 3 pages behind the page
@@ -208,20 +220,22 @@ fn positions_without_a_card_are_recorded() {
         let (request, _) = locate_sent(&commands).expect("the pill's page is looked up");
         test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((found_page, 2000)) }, cx));
         assert_eq!(r.sync.pill.is_some(), offered, "{name}");
-        assert_eq!(sync_seen(&mut r), (!offered).then(|| crate::sync::Seen::of(&readest)), "{name}");
+        assert_eq!(sync_seen(&mut r), (!offered).then(|| verso_core::sync::Seen::of(&readest)), "{name}");
         remove_store(name);
     }
     // Exactly where Verso opened: recorded without asking the book thread.
     let (mut r, commands) = koreader_reader("koreader-record", &theme);
     test_cx(&theme, |cx| {
-        r.koreader_checked(Ok(Some((crate::koreader::OnOpen::Record, koreader_progress("page-0")))), cx)
+        r.koreader_checked(Ok(Some((verso_core::koreader::OnOpen::Record, koreader_progress("page-0")))), cx)
     });
     assert!(locate_sent(&commands).is_none() && !r.busy());
     assert_eq!(koreader_seen(&mut r), Some(koreader_progress("page-0").seen()));
     remove_store("koreader-record");
     // A relayout before the reply drops the check: nothing recorded.
     let (mut r, commands) = koreader_reader("koreader-relayout", &theme);
-    test_cx(&theme, |cx| r.koreader_checked(Ok(Some((crate::koreader::OnOpen::Offer, koreader_progress("/k")))), cx));
+    test_cx(&theme, |cx| {
+        r.koreader_checked(Ok(Some((verso_core::koreader::OnOpen::Offer, koreader_progress("/k")))), cx)
+    });
     let (request, _) = locate_sent(&commands).unwrap();
     r.changed();
     assert!(!r.offer.busy());
@@ -232,7 +246,9 @@ fn positions_without_a_card_are_recorded() {
     // The read arriving before the book opens waits for it.
     let (mut r, commands) = test_reader("koreader-early");
     r.offer = offer::Check::new(&BookState::default(), true);
-    test_cx(&theme, |cx| r.koreader_checked(Ok(Some((crate::koreader::OnOpen::Offer, koreader_progress("/k")))), cx));
+    test_cx(&theme, |cx| {
+        r.koreader_checked(Ok(Some((verso_core::koreader::OnOpen::Offer, koreader_progress("/k")))), cx)
+    });
     assert!(locate_sent(&commands).is_none() && r.busy());
     test_cx(&theme, |cx| {
         r.receive(
@@ -323,26 +339,26 @@ fn the_koreader_check_runs_on_the_io_thread_only_when_the_setting_is_on() {
         let name = format!("koreader-setting-{on}");
         let (mut r, _commands) = test_reader(&name);
         r.settings.koreader_progress = on;
-        let mut book = crate::library::selection_tests::book(1);
+        let mut book = verso_core::library::selection_tests::book(1);
         book.path = path.clone();
         r.annotations(book, &BookState::default());
         assert_eq!(r.offer.busy(), on);
         // Everything the I/O thread sends up to the annotations it loads.
         let mut replies = vec![];
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !replies.iter().any(|r| matches!(r, crate::annotations::worker::Reply::Loaded(_))) {
+        while !replies.iter().any(|r| matches!(r, verso_core::annotations::worker::Reply::Loaded(_))) {
             assert!(Instant::now() < deadline, "the I/O thread didn't load");
             replies.extend(r.annotations.service.as_ref().unwrap().drain());
             std::thread::sleep(Duration::from_millis(2));
         }
         let checked = replies.iter().find_map(|r| match r {
-            crate::annotations::worker::Reply::Koreader(result) => Some(result.clone()),
+            verso_core::annotations::worker::Reply::Koreader(result) => Some(result.clone()),
             _ => None,
         });
         if on {
             let (found, progress) = checked.expect("checked first").unwrap().unwrap();
-            assert_eq!((found, progress.position.0.as_str()), (crate::koreader::OnOpen::Offer, "/k"));
-            assert!(matches!(replies[0], crate::annotations::worker::Reply::Koreader(_)));
+            assert_eq!((found, progress.position.0.as_str()), (verso_core::koreader::OnOpen::Offer, "/k"));
+            assert!(matches!(replies[0], verso_core::annotations::worker::Reply::Koreader(_)));
         } else {
             assert!(checked.is_none(), "off: the sidecar isn't looked at");
         }
@@ -353,7 +369,7 @@ fn the_koreader_check_runs_on_the_io_thread_only_when_the_setting_is_on() {
 
 #[test]
 fn a_server_offer_shows_the_card_while_on_the_opened_page() {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let phone = remote(Some("/s"), 0.45);
     let (mut r, commands) = opened_reader("server-card", &theme, false);
@@ -367,7 +383,7 @@ fn a_server_offer_shows_the_card_while_on_the_opened_page() {
     let (stay, _) = r.offer.card().unwrap().buttons();
     tap_at(&mut r, &theme, stay.center());
     assert!(r.offer.card().is_none());
-    assert_eq!(sync_seen(&mut r), Some(crate::sync::Seen::of(&phone)));
+    assert_eq!(sync_seen(&mut r), Some(verso_core::sync::Seen::of(&phone)));
     remove_store("server-card");
     // After a page turn, or a wake, the pill offers it, unrecorded.
     for (name, woke) in [("server-turned", false), ("server-woke", true)] {
@@ -393,11 +409,14 @@ fn a_server_offer_shows_the_card_while_on_the_opened_page() {
 
 /// A reader turned to page 2 with the phone's position on page 10 in the
 /// pill, drawn.
-fn reader_with_pill(name: &str, theme: &Theme) -> (Reader, std::sync::mpsc::Receiver<Command>, crate::sync::Remote) {
+fn reader_with_pill(
+    name: &str,
+    theme: &Theme,
+) -> (Reader, std::sync::mpsc::Receiver<Command>, verso_core::sync::Remote) {
     let phone = remote(Some("/s"), 0.45);
     let (mut r, commands) = opened_reader(name, theme, false);
     r.cache.insert(test_page(1, 1), (0, 0));
-    tap_at(&mut r, theme, crate::geom::Point::new(590, 400));
+    tap_at(&mut r, theme, verso_core::geom::Point::new(590, 400));
     test_cx(theme, |cx| r.offer_server(phone.clone(), 0, cx));
     let (request, _) = locate_sent(&commands).unwrap();
     test_cx(theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
@@ -408,7 +427,7 @@ fn reader_with_pill(name: &str, theme: &Theme) -> (Reader, std::sync::mpsc::Rece
 
 #[test]
 fn the_pills_jump_and_its_dismissal_record_sync_seen() {
-    use crate::geom::Point;
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     // A tap jumps there, with the way back.
     let (mut r, commands, phone) = reader_with_pill("pill-go", &theme);
@@ -425,7 +444,7 @@ fn the_pills_jump_and_its_dismissal_record_sync_seen() {
     test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(1, 9) }, cx));
     assert!(r.sync.pill.is_none() && r.back_visible());
     assert_eq!(r.back_label(), "Back to p. 2");
-    assert_eq!(sync_seen(&mut r), Some(crate::sync::Seen::of(&phone)));
+    assert_eq!(sync_seen(&mut r), Some(verso_core::sync::Seen::of(&phone)));
     remove_store("pill-go");
     // The next page turn dismisses it.
     let (mut r, _commands, phone) = reader_with_pill("pill-turn", &theme);
@@ -433,7 +452,7 @@ fn the_pills_jump_and_its_dismissal_record_sync_seen() {
     tap_at(&mut r, &theme, Point::new(590, 400));
     assert_eq!(r.shown.as_ref().unwrap().number, 2, "the page still turns");
     assert!(r.sync.pill.is_none() && r.sync.pulled.is_none());
-    assert_eq!(sync_seen(&mut r), Some(crate::sync::Seen::of(&phone)));
+    assert_eq!(sync_seen(&mut r), Some(verso_core::sync::Seen::of(&phone)));
     remove_store("pill-turn");
     // So does its ×, without a jump or a turn.
     let (mut r, commands, phone) = reader_with_pill("pill-close", &theme);
@@ -443,14 +462,14 @@ fn the_pills_jump_and_its_dismissal_record_sync_seen() {
     assert!(!commands.try_iter().any(|c| matches!(c, Command::Position { .. })));
     assert_eq!((r.shown.as_ref().unwrap().number, r.target), (1, 1));
     assert!(r.sync.pill.is_none() && r.sync.pulled.is_none() && r.back.is_none());
-    assert_eq!(sync_seen(&mut r), Some(crate::sync::Seen::of(&phone)));
+    assert_eq!(sync_seen(&mut r), Some(verso_core::sync::Seen::of(&phone)));
     remove_store("pill-close");
 }
 
 #[test]
 fn with_both_sources_the_newer_one_is_offered() {
     let theme = Theme::for_dpi(150);
-    let koreader = || Ok(Some((crate::koreader::OnOpen::Offer, koreader_progress("/k"))));
+    let koreader = || Ok(Some((verso_core::koreader::OnOpen::Offer, koreader_progress("/k"))));
     // KOReader's, then the server's newer one: the server's card.
     let (mut r, commands) = koreader_reader("both-server-newer", &theme);
     test_cx(&theme, |cx| r.koreader_checked(koreader(), cx));
@@ -470,7 +489,7 @@ fn with_both_sources_the_newer_one_is_offered() {
     test_cx(&theme, |cx| r.koreader_checked(koreader(), cx));
     let (request, _) = locate_sent(&commands).unwrap();
     test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((5, 2500)) }, cx));
-    let older = crate::sync::Remote { timestamp: KOREADER_AT - 60, ..remote(Some("/s"), 0.45) };
+    let older = verso_core::sync::Remote { timestamp: KOREADER_AT - 60, ..remote(Some("/s"), 0.45) };
     test_cx(&theme, |cx| r.offer_server(older, 0, cx));
     assert!(locate_sent(&commands).is_none());
     assert!(r.offer.card().unwrap().title.starts_with("KOReader:"));
@@ -493,6 +512,6 @@ fn a_percentage_only_remote_locates_by_progress() {
     assert!(commands.try_iter().all(|c| !matches!(c, Command::Position { .. })));
     assert_eq!(r.target, 12);
     assert!(r.back.is_some());
-    assert_eq!(sync_seen(&mut r), Some(crate::sync::Seen::of(&phone)));
+    assert_eq!(sync_seen(&mut r), Some(verso_core::sync::Seen::of(&phone)));
     remove_store("server-percent");
 }

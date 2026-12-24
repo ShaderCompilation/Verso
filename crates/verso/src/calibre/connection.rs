@@ -20,14 +20,15 @@
 
 use super::session::{self, Device, End, Event};
 use super::wire::{Conn, Stream};
-use crate::platform::Waker;
+use crate::app_store::Store;
 use crate::platform::wifi;
-use crate::store::Store;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use verso_core::device::Waker;
+use verso_core::network::Wait;
 
 /// The local port calibre's discovery reply comes to (KOReader's).
 pub const DISCOVERY_PORT: u16 = 8134;
@@ -298,9 +299,9 @@ fn wait_network(platform: &Platform, shared: &Shared) -> Option<wifi::Hold> {
     loop {
         match hold.wait_connected(SLICE) {
             Ok(()) => return Some(hold),
-            Err(wifi::Wait::Failed) => return None,
-            Err(wifi::Wait::TimedOut) if shared.stopping() || started.elapsed() >= limit => return None,
-            Err(wifi::Wait::TimedOut) => {}
+            Err(Wait::Failed) => return None,
+            Err(Wait::TimedOut) if shared.stopping() || started.elapsed() >= limit => return None,
+            Err(Wait::TimedOut) => {}
         }
     }
 }

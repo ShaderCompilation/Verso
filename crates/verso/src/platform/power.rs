@@ -9,10 +9,11 @@
 //! charger either way.
 //! On MTP firmware (PW6) `usbConfigured` comes from MTP, which needs the
 //! `volumd` our launcher stops, so it never arrives while Verso runs.
-use super::{Battery, Event};
+use super::Event;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use verso_core::device::Battery;
 
 /// The kernel's battery and charger files (`/sys/class/power_supply`).
 /// Reading them takes well under a millisecond; `lipc-get-prop` starts a

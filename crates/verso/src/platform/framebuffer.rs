@@ -5,9 +5,10 @@
 //! copy it always had. A 32-bit panel (Colorsoft) writes true color pixels
 //! in the panel's channel order (`RGBA`/`RGB32` or `BGRA`/`BGR32`).
 
-use crate::geom::Rect;
-use crate::gfx::{Canvas, ColorMode, RotateScratch};
+use crate::gfx::{Canvas, RotateScratch};
 use crate::platform::{FrameCheck, Orientation};
+use verso_core::geom::Rect;
+use verso_core::gfx::ColorMode;
 
 /// Panel rows `Writer::check` compares: enough to notice a status bar.
 const CHECK_STRIPS: u32 = 48;
@@ -367,7 +368,7 @@ mod tests {
                     for x in 0..W {
                         let (cx, cy) = canvas_pixel(orientation, x, y);
                         let i = (1 + y) as usize * l.stride + (1 + x) as usize * format.bytes();
-                        if rect.contains(crate::geom::Point::new(cx as i32, cy as i32)) {
+                        if rect.contains(verso_core::geom::Point::new(cx as i32, cy as i32)) {
                             assert_eq!(gray_at(&fb, &l, x, y), (10 * cy + cx) as u8, "{what} ({x}, {y})");
                         } else {
                             assert_eq!(fb[i], 0, "{what} ({x}, {y}) untouched");
@@ -382,7 +383,7 @@ mod tests {
 
     #[test]
     fn color_canvas_swizzles_channels_for_rgba32_and_bgra32() {
-        use crate::gfx::{ColorMode, luma};
+        use verso_core::gfx::{ColorMode, luma};
         for format in [Format::Gray8, Format::Rgba32, Format::Bgra32] {
             for inverted in [false, true] {
                 for dark in [false, true] {

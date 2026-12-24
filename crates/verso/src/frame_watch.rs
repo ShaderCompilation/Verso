@@ -12,8 +12,8 @@
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use crate::geom::Rect;
 use crate::platform::{TouchPhase, Update};
+use verso_core::geom::Rect;
 
 /// After the frame, and past the wake cleanup's repaint.
 const CHECK_AFTER: Duration = Duration::from_secs(2);

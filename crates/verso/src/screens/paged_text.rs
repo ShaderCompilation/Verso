@@ -4,10 +4,10 @@
 //! (‹ 1 of 3 ›) and swipes anywhere turn pages too. Laid out on the first
 //! draw, on the UI thread, so it is for short texts of a few pages.
 use crate::{
-    geom::Rect,
     gfx::{HAlign, StyledBlock, StyledPagination, TextRenderer},
     ui::{gesture::Gesture, theme::Theme, widget::DrawCx, widgets::Pager},
 };
+use verso_core::geom::Rect;
 
 pub struct PagedText {
     blocks: Vec<StyledBlock>,
@@ -162,7 +162,7 @@ mod tests {
         let mut renderer = TextRenderer::new();
         let text = |words: usize| {
             let blocks = styled_blocks(
-                &crate::dictionary::html_blocks(&"word ".repeat(words)),
+                &verso_core::dictionary::html_blocks(&"word ".repeat(words)),
                 &t,
                 crate::i18n::L10n::english(),
             )

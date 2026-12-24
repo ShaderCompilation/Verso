@@ -5,9 +5,9 @@ use super::*;
 use crate::screens::dictionary::content::content;
 
 /// The middle of the picker's visible row `i`.
-fn picker_row(lookup: &Lookup, i: i32, t: &Theme) -> crate::geom::Point {
+fn picker_row(lookup: &Lookup, i: i32, t: &Theme) -> verso_core::geom::Point {
     let set = lookup.picker.as_ref().unwrap().set.rect();
-    crate::geom::Point::new(set.center().x, set.bottom() + t.mm(2.0) + t.row2 * i + t.row2 / 2)
+    verso_core::geom::Point::new(set.center().x, set.bottom() + t.mm(2.0) + t.row2 * i + t.row2 / 2)
 }
 
 #[test]
@@ -18,7 +18,7 @@ fn picker_pages_only_matches_switches_sets_and_preserves_pages_on_final_counts()
         let (root, store) = fixture();
         let t = Theme::for_dpi(dpi);
         let screen = Rect::new(0, 0, w, h);
-        let worker = Rc::new(Worker::new(store.clone(), Waker::new(|| {})));
+        let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
         let mut lookup =
             Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
         wait(&mut lookup, &t, screen);
@@ -96,8 +96,8 @@ fn picker_pages_only_matches_switches_sets_and_preserves_pages_on_final_counts()
         assert_eq!(lookup.matches.len(), 1);
         assert_eq!(lookup.selection.book_set.as_deref(), Some("english"));
         // Settings edits invalidate a retained lookup without rebuilding the reader.
-        let settings = Worker::new(store.clone(), Waker::new(|| {}));
-        settings.edit(crate::dictionary::sets::Edit::Disabled {
+        let settings = Worker::new(store.core().clone(), Waker::new(|| {}));
+        settings.edit(verso_core::dictionary::sets::Edit::Disabled {
             set: "english".into(),
             dictionary: "01.ifo".into(),
             disabled: true,
@@ -106,7 +106,7 @@ fn picker_pages_only_matches_switches_sets_and_preserves_pages_on_final_counts()
         wait(&mut lookup, &t, screen);
         assert_eq!(lookup.state, State::Disabled);
         assert!(lookup.matches.is_empty());
-        settings.edit(crate::dictionary::sets::Edit::Disabled {
+        settings.edit(verso_core::dictionary::sets::Edit::Disabled {
             set: "english".into(),
             dictionary: "01.ifo".into(),
             disabled: false,
@@ -134,7 +134,7 @@ fn a_gone_choice_falls_back_and_a_late_first_result_cannot_replace_a_new_one_or_
     let (root, store) = fixture();
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
     let mut lookup =
         Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
     wait(&mut lookup, &t, screen);
@@ -159,7 +159,7 @@ fn a_gone_choice_falls_back_and_a_late_first_result_cannot_replace_a_new_one_or_
         &lookup.state,
         false,
         false,
-        &[crate::dictionary::worker::Warning::Plain("Broken dictionary".into())],
+        &[verso_core::dictionary::worker::Warning::Plain("Broken dictionary".into())],
         false,
         &t,
         L10n::default(),
@@ -171,7 +171,7 @@ fn a_gone_choice_falls_back_and_a_late_first_result_cannot_replace_a_new_one_or_
         &State::NoResult,
         false,
         false,
-        &[crate::dictionary::worker::Warning::Plain("Broken dictionary".into())],
+        &[verso_core::dictionary::worker::Warning::Plain("Broken dictionary".into())],
         false,
         &t,
         L10n::default(),

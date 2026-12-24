@@ -18,9 +18,10 @@ use std::time::Instant;
 
 use anyhow::Result;
 
+use crate::platform::Orientation;
 use crate::platform::eink::input::{InputEvent, abs_info, open_device};
 use crate::platform::motion::{self, ABS_PRESSURE, EV_ABS, Follower};
-use crate::platform::{Orientation, Waker};
+use verso_core::device::Waker;
 
 /// An input device as sysfs describes it, found without opening it.
 #[derive(Clone, Debug)]

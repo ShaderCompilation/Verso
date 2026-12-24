@@ -103,15 +103,16 @@ impl FontList {
         let back_w = t.mm(28.0).min(close_rect.x - m - t.mm(2.0));
         let back_rect = Rect::new(m, head_y, back_w, head_h);
 
-        let mut fonts = menu_fonts(fonts, &listing_folders(), language, current);
+        let mut fonts = listed_fonts(fonts, &listing_folders(), language, current);
         // An installed Inter is the default row already.
         fonts.retain(|f| !(first == FirstFont::Inter && f.name.eq_ignore_ascii_case(INTER)));
         match first {
             FirstFont::None => {}
-            FirstFont::Publisher => {
-                fonts.insert(0, FontFace { name: crate::document::PUBLISHER_FONT.into(), file: None })
-            }
-            FirstFont::Inter => fonts.insert(0, FontFace { name: INTER.into(), file: None }),
+            FirstFont::Publisher => fonts.insert(
+                0,
+                FontFace { name: verso_core::document::typography::PUBLISHER_FONT.into(), file: None, index: 0 },
+            ),
+            FirstFont::Inter => fonts.insert(0, FontFace { name: INTER.into(), file: None, index: 0 }),
         }
         let mut pager = Pager::new(1);
         pager.place(Rect::new(m, screen.bottom() - t.mm(11.0), screen.w - 2 * m, t.mm(11.0)), t);

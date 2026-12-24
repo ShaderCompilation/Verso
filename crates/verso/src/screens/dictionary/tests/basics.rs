@@ -3,26 +3,24 @@
 
 use super::*;
 use crate::screens::dictionary::content::content;
-use crate::{
-    dictionary::sets::{DEFAULT, Edit},
-    platform::{TextInput, Waker},
-    store::Store,
-};
+use crate::{app_store::Store, platform::TextInput};
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
+use verso_core::device::Waker;
+use verso_core::dictionary::sets::{DEFAULT, Edit};
 
 #[test]
 fn styled_lookup_orders_content_and_pages_identically_in_both_orientations() -> anyhow::Result<()> {
     use crate::{
-        dictionary::{Block, Entry, Span, worker::BaseForms},
         gfx::{Canvas, IconRenderer},
         ui::gesture::Direction,
     };
+    use verso_core::dictionary::{Block, Entry, Span, worker::BaseForms};
     let t = Theme::for_dpi(300);
     let root = std::env::temp_dir().join(format!("verso-styled-lookup-{}", std::process::id()));
-    let worker = Rc::new(Worker::new(Store::at(root.clone()), Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(verso_core::store::Store::at(root.clone()), Waker::new(|| {})));
     for screen in [Rect::new(0, 0, 1272, 1696), Rect::new(0, 0, 1696, 1272)] {
         let mut lookup =
             Lookup::new("leaves", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
@@ -54,7 +52,7 @@ fn styled_lookup_orders_content_and_pages_identically_in_both_orientations() -> 
             ],
             base_forms: Some(BaseForms { query: "leaves".into(), count: 2, parts: false }),
         };
-        lookup.warnings = vec![crate::dictionary::worker::Warning::Plain("/gone is not available.".into())];
+        lookup.warnings = vec![verso_core::dictionary::worker::Warning::Plain("/gone is not available.".into())];
         let input = content(&lookup.state, false, false, &lookup.warnings, false, &t, L10n::default());
         let StyledBlock::Paragraph(p) = &input[3] else { panic!("definition paragraph") };
         assert_eq!(p.indent, (4 * t.dictionary_indent) as f32);
@@ -149,7 +147,7 @@ fn query_editing_switching_preferences_and_stale_replies() -> anyhow::Result<()>
     }
     let (tx, wake) = mpsc::channel();
     let worker = Rc::new(Worker::new(
-        store.clone(),
+        store.core().clone(),
         Waker::new(move || {
             let _ = tx.send(());
         }),
@@ -195,7 +193,7 @@ fn query_editing_switching_preferences_and_stale_replies() -> anyhow::Result<()>
         [(1, false, "Base form of “axes”"), (2, false, "Base forms of “axes”"), (2, true, "Parts of “axes”")]
     {
         if let State::Definition { base_forms, .. } = &mut lookup.state {
-            *base_forms = Some(crate::dictionary::worker::BaseForms { query: "axes".into(), count, parts });
+            *base_forms = Some(verso_core::dictionary::worker::BaseForms { query: "axes".into(), count, parts });
         }
         assert_eq!(first_paragraph(&lookup.state), label);
     }
@@ -236,10 +234,10 @@ fn query_editing_switching_preferences_and_stale_replies() -> anyhow::Result<()>
     assert_eq!(lookup.state, State::NoResult);
     worker.edit(Edit::Disabled { set: DEFAULT.into(), dictionary: "b.ifo".into(), disabled: true });
     worker.flush()?;
-    let prefs: crate::dictionary::sets::Preferences =
+    let prefs: verso_core::dictionary::sets::Preferences =
         serde_json::from_slice(&std::fs::read(store.dictionary_preferences())?)?;
     // Disabled, it moves below the enabled dictionaries.
-    let default = prefs.set(crate::dictionary::sets::DEFAULT);
+    let default = prefs.set(verso_core::dictionary::sets::DEFAULT);
     let b = default.dictionaries.iter().position(|d| d.id == "b.ifo").unwrap();
     assert!(default.dictionaries[b].disabled);
     assert_eq!(b, default.boundary());
@@ -252,7 +250,7 @@ fn query_editing_switching_preferences_and_stale_replies() -> anyhow::Result<()>
     let old = lookup.request;
     lookup.request += 1;
     lookup.pending = true;
-    lookup.worker.result_for_test(crate::dictionary::worker::Reply {
+    lookup.worker.result_for_test(verso_core::dictionary::worker::Reply {
         id: old,
         matches: vec![],
         complete: true,
@@ -260,7 +258,7 @@ fn query_editing_switching_preferences_and_stale_replies() -> anyhow::Result<()>
         unprepared: vec![],
         missing: vec![],
         sets: vec![],
-        active_set: crate::dictionary::sets::DEFAULT.into(),
+        active_set: verso_core::dictionary::sets::DEFAULT.into(),
         change_error: None,
         word_forms: vec![],
         dictionaries: Vec::new(),

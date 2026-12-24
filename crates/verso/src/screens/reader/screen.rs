@@ -108,7 +108,7 @@ impl Screen for Reader {
         // alone. The layout screen shows them live.
         let bare = matches!(self.overlay, Overlay::None);
         if self.bars.live_due || bare && !self.bars.drawn_bare || matches!(self.overlay, Overlay::Layout(_)) {
-            self.bars.clock = crate::clock::LocalTime::now();
+            self.bars.clock = verso_core::clock::LocalTime::now();
             self.bars.battery = cx.battery;
             self.bars.live_due = false;
         }
@@ -169,7 +169,7 @@ impl Screen for Reader {
                 let title = reader::chapter_title(&self.toc, page).unwrap_or(book_fallback);
                 // The same percentage as the bars and Home, for the page on screen.
                 let last_main = hidden.last_main_page(self.pages);
-                let percent = here.map(|p| reader::bars::book_percent(p.number, last_main, self.bars.progress(p)));
+                let percent = here.map(|p| reader::book_percent(p.number, last_main, self.bars.progress(p)));
                 let laid_out = !self.layout.busy();
                 let on = self.shown.as_ref().is_some_and(|p| self.annotations.bookmarked(p.number));
                 menu.set_bookmark(on, laid_out && !self.annotations.checking());
@@ -443,7 +443,10 @@ impl Screen for Reader {
             lookup.receive(cx);
         }
         let bookmarked = self.page_bookmarked();
-        if self.annotations.drain(self.cache.generation, &self.worker, cx) {
+        if let Some(notices) = self.annotations.drain(self.cache.generation, &self.worker) {
+            for n in &notices {
+                cx.toast(annotations::notice(n, cx.l10n), None);
+            }
             self.sync_annotated();
             if let Overlay::Highlights(view) = &mut self.overlay {
                 let numbering = notes_numbering_for(&self.page_map, &self.bars, &self.settings, self.pdf.is_some());
@@ -534,9 +537,7 @@ impl Screen for Reader {
         // The end sheet is dropped below, so its mark goes too: it waits for
         // the sheet to reach the screen. A forward turn's stays, like the
         // position, and is sent when its page shows after wake.
-        if self.page_status == Some(paging::PageStatus::End) {
-            self.page_status = None;
-        }
+        self.status.sleep();
         // Tried settings are laid out in full, not waited for.
         if self.trying_text() {
             self.close_text();

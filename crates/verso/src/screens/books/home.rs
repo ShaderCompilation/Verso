@@ -10,7 +10,7 @@ use crate::home_card::HomeItem;
 use crate::i18n::L10n;
 use crate::screens::format;
 use crate::screens::reader::bars::{BarStyle, slots};
-use crate::stats::aggregate::{Goal, Measure};
+use verso_core::stats::aggregate::{Goal, Measure};
 
 pub(super) const HOME_RECENT_LABELS_MM: f32 = 8.0;
 /// The no-books line above its buttons, which it is centred over.
@@ -143,9 +143,9 @@ impl Books {
     /// so it is current only once the reader is dropped.
     pub(super) fn reload_stats_card(&mut self) {
         if self.reader.is_none() && self.home_reading_stats {
-            let summary = crate::stats::store::read_summary(&self.store.root());
-            let goal = Goal::from_settings(&self.store.settings());
-            let (subtitle, short) = stats_subtitles(summary.as_ref(), crate::stats::Day::today(), goal, self.l10n);
+            let summary = verso_core::stats::store::read_summary(&self.store.root());
+            let goal = self.store.settings().goal();
+            let (subtitle, short) = stats_subtitles(summary.as_ref(), verso_core::stats::Day::today(), goal, self.l10n);
             self.home_view.stats_subtitle = subtitle;
             self.home_view.stats_subtitle_short = short;
         }
@@ -432,7 +432,7 @@ impl Books {
         let Some(text) = read.take() else { return };
         let (id, stamp) = (read.id.clone(), read.stamp.clone());
         self.synopsis_read = None;
-        self.home_synopsis = Some(crate::store::Synopsis { id, stamp, text });
+        self.home_synopsis = Some(verso_core::store::Synopsis { id, stamp, text });
         if self.is_home() && self.reader.is_none() && self.resume_synopsis().is_some() {
             self.refresh(cx.theme);
             cx.redraw();
@@ -673,7 +673,11 @@ pub(super) fn continue_cover_rect(r: Rect) -> Rect {
 }
 
 pub(super) fn continue_cover_fit(rect: Rect) -> Fit {
-    if crate::library::covers::needs_hero(rect.w.max(1) as u32, rect.h.max(1) as u32) { Fit::Hero } else { Fit::Cover }
+    if verso_core::library::covers::needs_hero(rect.w.max(1) as u32, rect.h.max(1) as u32) {
+        Fit::Hero
+    } else {
+        Fit::Cover
+    }
 }
 
 /// Shared vertical rhythm for the portrait solo Continue reading showcase,
@@ -827,8 +831,8 @@ pub(super) fn draw_home_card(
 /// week's. A summary from an earlier day or week counts for nothing there.
 #[cfg(test)]
 pub(super) fn stats_subtitle(
-    summary: Option<&crate::stats::store::StatsSummary>,
-    today: Option<crate::stats::Day>,
+    summary: Option<&verso_core::stats::store::StatsSummary>,
+    today: Option<verso_core::stats::Day>,
     l10n: L10n,
 ) -> String {
     stats_subtitles(summary, today, Goal::default(), l10n).0
@@ -841,13 +845,13 @@ pub(super) fn stats_subtitle(
 /// A page goal with a summary that has no page counts yet (one from before
 /// pages were kept) shows the no-goal texts.
 pub(super) fn stats_subtitles(
-    summary: Option<&crate::stats::store::StatsSummary>,
-    today: Option<crate::stats::Day>,
+    summary: Option<&verso_core::stats::store::StatsSummary>,
+    today: Option<verso_core::stats::Day>,
     goal: Goal,
     l10n: L10n,
 ) -> (String, String) {
     use crate::screens::stats::{short_duration, short_pages};
-    use crate::stats::Day;
+    use verso_core::stats::Day;
     let Some(summary) = summary else {
         let text = l10n.t("home-stats-none-yet").into_owned();
         return (text.clone(), text);
@@ -892,7 +896,7 @@ fn pages_text(n: u64, l10n: L10n) -> String {
     l10n.fmt("stats-pages", &[("count", n.into()), ("formatted", grouped(n, l10n).into())])
 }
 
-fn goal_texts(summary: &crate::stats::store::StatsSummary, goal: Goal, l10n: L10n) -> (String, String) {
+fn goal_texts(summary: &verso_core::stats::store::StatsSummary, goal: Goal, l10n: L10n) -> (String, String) {
     use crate::screens::stats::{grouped, short_duration, short_mins};
     let met = |amount: String| {
         (
@@ -900,14 +904,14 @@ fn goal_texts(summary: &crate::stats::store::StatsSummary, goal: Goal, l10n: L10
             l10n.t("home-stats-goal-met-short").into_owned(),
         )
     };
-    let today = crate::stats::Totals {
+    let today = verso_core::stats::Totals {
         secs: summary.today_secs,
         pages: summary.today_pages.unwrap_or(0),
         ..Default::default()
     };
     match goal.measure {
         Measure::Time => {
-            let done_mins = crate::stats::aggregate::mins(summary.today_secs);
+            let done_mins = verso_core::stats::aggregate::mins(summary.today_secs);
             if goal.met(&today) {
                 return met(short_duration(summary.today_secs, l10n));
             }

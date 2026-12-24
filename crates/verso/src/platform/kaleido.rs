@@ -11,7 +11,7 @@
 //! An impression for judging layouts and highlight contrast, not a
 //! calibrated model of the panel (to verify against a Colorsoft).
 
-use crate::gfx::luma;
+use verso_core::gfx::luma;
 
 /// What the panel shows for white and black (the frontlight still dims it).
 const PAPER: i32 = 228;

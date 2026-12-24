@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::Instant;
 
-use super::super::Waker;
+use verso_core::device::Waker;
 
 /// Set by SIGINT/SIGTERM/SIGHUP, so we can shut down cleanly.
 static QUIT: AtomicBool = AtomicBool::new(false);

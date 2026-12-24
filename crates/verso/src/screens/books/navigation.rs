@@ -279,9 +279,8 @@ impl Books {
         self.apply_update_status(cx);
         if let Some(mut home) = self.pending_home.take()
             && {
-                let settings = self.store.settings();
-                let text_files = settings.text_files();
-                let stale = home.library_counts_stale(&settings.library_scope(&self.roots));
+                let text_files = self.store.settings().text_files();
+                let stale = home.library_counts_stale(&self.store.library_scope(&self.roots));
                 if stale {
                     home.set_library_counts((0, 0, 0));
                 }
@@ -586,7 +585,7 @@ pub(super) fn relayout_stack_from(
     state: &RelayoutState,
     t: &Theme,
     store: Store,
-    waker: crate::platform::Waker,
+    waker: verso_core::device::Waker,
     net: std::sync::Arc<crate::screens::top_drawer::DrawerWorker>,
     kept: Option<KeptReader>,
 ) -> Vec<Box<dyn Screen>> {

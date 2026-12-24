@@ -180,7 +180,7 @@ impl Updates {
     fn keep_release(&self, version: &Version, manifest: &[u8], signature: &str) {
         let dir = self.paths.root.join(verso_update::files::RELEASE_DIR).join(version.to_string());
         for (name, bytes) in [("latest.json", manifest), ("latest.json.minisig", signature.as_bytes())] {
-            if let Err(e) = crate::store::atomic_bytes(&dir.join(name), bytes) {
+            if let Err(e) = verso_core::store::atomic_bytes(&dir.join(name), bytes) {
                 log::warn!("keeping {}: {e:#}", dir.join(name).display());
             }
         }

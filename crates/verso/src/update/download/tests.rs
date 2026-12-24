@@ -2,11 +2,11 @@
 //! `verso-release`'s packing code. The manifests here aren't signed:
 //! `run` takes a manifest that was already verified.
 use super::*;
-use crate::net::tests::{Reply, Server};
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 use tempfile::TempDir;
+use verso_core::net::test_server::{Reply, Server};
 use verso_update::files::{FileInfo, Part};
 use verso_update::release::{self, ComponentSpec, PackOptions, ZipLayout};
 use verso_update::stage::{PLAN_FILE, STAGED_FILE};

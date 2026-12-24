@@ -9,7 +9,7 @@ fn a_russian_miss_offers_word_forms_while_the_pack_is_offered() {
     let (root, store) = fixture();
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
     let card = |query: &str, offer: Option<Module>| {
         let tabs = Tabs::offline(Tab::Dictionary);
         let mut lookup =
@@ -41,7 +41,7 @@ fn a_russian_miss_offers_word_forms_while_the_pack_is_offered() {
 #[test]
 fn the_compact_card_stands_away_from_the_word_and_expands_on_demand() {
     let root = std::env::temp_dir().join(format!("verso-lookup-geometry-{}", std::process::id()));
-    let worker = Rc::new(Worker::new(Store::at(root.clone()), Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(verso_core::store::Store::at(root.clone()), Waker::new(|| {})));
     for (w, h, dpi) in [(1272, 1696, 300), (1072, 1448, 300), (600, 800, 167)] {
         let t = Theme::for_dpi(dpi);
         let screen = Rect::new(0, 0, w, h);
@@ -146,7 +146,7 @@ fn picker_and_typing_expand_temporarily_and_actions_are_direct() {
     let (root, store) = fixture();
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
     let word = Rect::new(400, 1300, 200, 50);
     let mut lookup = Lookup::new(
         "boxes",
@@ -207,7 +207,7 @@ fn picker_and_typing_expand_temporarily_and_actions_are_direct() {
         let p = lookup.heading.center();
         tap(&mut lookup, p, &t, screen)
     };
-    tap(&mut lookup, crate::geom::Point::new(600, 300), &t, screen);
+    tap(&mut lookup, verso_core::geom::Point::new(600, 300), &t, screen);
     assert!(!lookup.keyboard.visible);
     assert!(lookup.allows_handles());
     // The action strip reports its actions directly; Search takes the query.
@@ -230,7 +230,7 @@ fn picker_and_typing_expand_temporarily_and_actions_are_direct() {
             .map(|g| lookup.on_gesture(&g, cx))
     });
     assert!(matches!(held, [None, Some(LookupEvent::PickStyle), None]));
-    let mark = crate::annotations::Mark::default();
+    let mark = verso_core::annotations::mark::Mark::default();
     lookup.pick_style(&t, mark, true);
     let strip = lookup.actions[0].rect().union(&lookup.actions[3].rect());
     // The strip's width; its buttons leave the rounding remainder.
@@ -240,9 +240,11 @@ fn picker_and_typing_expand_temporarily_and_actions_are_direct() {
     assert!(tap(&mut lookup, away, &t, screen).is_none());
     assert!(lookup.style_picker().is_none());
     lookup.pick_style(&t, mark, true);
-    let pink = lookup.style_picker().unwrap().color_rect(crate::annotations::Color::Pink).unwrap().center();
+    let pink = lookup.style_picker().unwrap().color_rect(verso_core::annotations::mark::Color::Pink).unwrap().center();
     let saved = tap(&mut lookup, pink, &t, screen);
-    assert!(matches!(saved, Some(LookupEvent::HighlightAs(m)) if m.color == crate::annotations::Color::Pink));
+    assert!(
+        matches!(saved, Some(LookupEvent::HighlightAs(m)) if m.color == verso_core::annotations::mark::Color::Pink)
+    );
     assert!(lookup.style_picker().is_none());
     // A miss offers the query field and Manage dictionaries at once.
     {
@@ -298,7 +300,7 @@ fn picker_and_typing_expand_temporarily_and_actions_are_direct() {
     draw(&mut lookup);
     assert!(lookup.layout_error.is_none() && !lookup.expanded && !lookup.paged);
     assert_eq!(lookup.rect(&t), compact);
-    let field = crate::geom::Point::new(lookup.search.rect().x - t.mm(10.0), lookup.search.rect().center().y);
+    let field = verso_core::geom::Point::new(lookup.search.rect().x - t.mm(10.0), lookup.search.rect().center().y);
     assert!(compact.contains(field) && field.y < lookup.manage.rect().y);
     tap(&mut lookup, field, &t, screen);
     assert!(lookup.keyboard.visible, "tapping the field opens the keyboard");
@@ -319,7 +321,7 @@ fn the_pager_shows_only_for_definitions_longer_than_a_page() {
     let (root, store) = fixture();
     let screen = Rect::new(0, 0, 1272, 1696);
     let t = Theme::for_dpi(300);
-    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
     let mut lookup =
         Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
     wait(&mut lookup, &t, screen);
@@ -335,7 +337,10 @@ fn the_pager_shows_only_for_definitions_longer_than_a_page() {
     assert_eq!(lookup.pages.as_ref().unwrap().size(), (lookup.body.w, lookup.body.h));
     // A short entry takes the pager's row for text.
     lookup.state = State::Definition {
-        entries: vec![crate::dictionary::Entry { headword: "box".into(), blocks: vec![Block::plain("A container.")] }],
+        entries: vec![verso_core::dictionary::Entry {
+            headword: "box".into(),
+            blocks: vec![Block::plain("A container.")],
+        }],
         base_forms: None,
     };
     lookup.pages = None;
@@ -360,7 +365,7 @@ fn the_pager_shows_only_for_definitions_longer_than_a_page() {
 #[test]
 fn the_text_size_row_resizes_the_text_in_place() {
     let (root, store) = fixture();
-    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
     let mut text = TextRenderer::new();
     for (w, h, dpi) in [(1272, 1696, 300), (600, 800, 167), (800, 600, 167)] {
         let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));

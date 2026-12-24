@@ -1,11 +1,11 @@
 //! The bar at the top of a screen: back arrow, title, and a line under it.
 
-use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::button::IconButton;
+use verso_core::geom::{Point, Rect};
 
 pub struct TopBar {
     pub title: String,

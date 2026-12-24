@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use resvg::{tiny_skia, usvg};
 
 use super::Canvas;
-use crate::geom::Rect;
+use verso_core::geom::Rect;
 
 /// The Lucide icons in `assets/icons/`.
 #[allow(dead_code)] // some are for screens still to come (library, settings)

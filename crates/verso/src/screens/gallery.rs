@@ -3,8 +3,6 @@
 //! a settings-style list and the sheet; page 3 has the cover grid and its
 //! long-press menu. The Phase 2 engine spike opens from page 1.
 
-use crate::document::thread::Worker;
-use crate::geom::{Point, Rect};
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
 use crate::platform::RefreshMode;
 use crate::screens::books::Books;
@@ -17,6 +15,8 @@ use crate::ui::widgets::{
     Segmented, Sheet, SideLabel, Slider, SliderEvent, Step, Stepper, Toggle, TopBar,
 };
 use std::rc::Rc;
+use verso_core::document::thread::Worker;
+use verso_core::geom::{Point, Rect};
 
 const PAGES: usize = 3;
 

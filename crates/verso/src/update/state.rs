@@ -82,7 +82,7 @@ fn write_state(written: &Mutex<u64>, path: &Path, state: &State, number: u64) {
     if *written >= number {
         return;
     }
-    if let Err(e) = crate::store::atomic(path, state) {
+    if let Err(e) = verso_core::store::atomic(path, state) {
         log::error!("saving the update check: {e:#}");
     }
     *written = number;

@@ -27,19 +27,12 @@ mod search;
 mod selection;
 mod server_sync;
 mod sync_pill;
-use crate::document::{
-    FontFace, Link, Metadata, PageMap, PageNumbering, Position, SelectionQuery, TocEntry, Typography,
-    pdf::{self, PdfView},
-    thread::{Command, ImageRequest, LAST_PART, LinkRequest, Page, PanelRequest, Reply, SelectionRequest, Worker},
-};
-use crate::geom::Rect;
+use crate::app_store::{Settings, Store};
 use crate::gfx::{HAlign, Icon};
 #[cfg(test)]
 use crate::i18n::L10n;
-use crate::page_layout::PageLayout;
 use crate::platform::{KeyAction, RefreshMode, TurnDirection};
 use crate::reader::hidden::Hidden;
-use crate::reader::speed::{ReadingSpeed, Sampler, Turn};
 use crate::reader::{self, PageCache, Refresh, TextMap, Zone};
 use crate::screens::books::ConfirmDelete;
 use crate::screens::contents::{Contents, ContentsEvent};
@@ -53,16 +46,10 @@ use crate::screens::reader_menu::{BookKind, MenuBook, MenuEvent, ReaderMenu};
 use crate::screens::text_sheet::{FirstFont, FontEvent, FontList, MoreFonts, TextEvent, TextSheet};
 use crate::screens::update::UpdateScreen;
 use crate::screens::{Action, EventCx, Screen, TopDrawerBook, TopDrawerBookAction};
-use crate::stats::tracker::{Moment, ReadingTracker};
-use crate::store::{
-    HiddenSection, Settings, Store,
-    position::{Status, Writer},
-};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{BusyDots, Toast};
-use book_language::BookLanguage;
 use end::{EndEvent, EndSheet};
 use image_viewer::ImageViewer;
 use layout::{LayoutEvent, LayoutView};
@@ -72,6 +59,19 @@ use selection::SelectionState;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use verso_core::document::typography::Typography;
+use verso_core::document::{
+    FontFace, Link, Metadata, PageMap, PageNumbering, Position, SelectionQuery, TocEntry,
+    pdf::{self, PdfView},
+    thread::{Command, ImageRequest, LinkRequest, Page, PanelRequest, Reply, SelectionRequest, Worker},
+};
+use verso_core::geom::Rect;
+use verso_core::page_layout::PageLayout;
+use verso_core::reader::language::BookLanguage;
+use verso_core::reader::speed::{ReadingSpeed, Sampler, Turn};
+use verso_core::reader::status::ReadStatus;
+use verso_core::stats::tracker::{Moment, ReadingTracker};
+use verso_core::store::{HiddenSection, position::Writer};
 
 pub struct Reader {
     screen: Rect,
@@ -151,17 +151,17 @@ pub struct Reader {
     /// Delayed animated dots for `"Opening book…"` when opening takes 5+ seconds.
     opening_dots: BusyDots,
     selection: SelectionState,
-    dictionary: Option<Rc<crate::dictionary::worker::Worker>>,
+    dictionary: Option<Rc<verso_core::dictionary::worker::Worker>>,
     language: BookLanguage,
     /// Reading direction declared by the book's metadata (`page-progression-direction`).
-    page_progression: Option<crate::library::PageProgression>,
+    page_progression: Option<verso_core::library::PageProgression>,
     /// A comic's direction from ComicInfo (`Manga`); the PDF view's
     /// `direction` override wins over it in `is_rtl`.
-    comic_progression: Option<crate::library::PageProgression>,
+    comic_progression: Option<verso_core::library::PageProgression>,
     /// The book file, for language detection and the next book in its folder.
     book_path: Option<std::path::PathBuf>,
     /// The book as progress sync may name it to the server.
-    sync_details: crate::sync::Details,
+    sync_details: verso_core::sync::Details,
     /// When to open the dictionaries' indexes in the background: a moment
     /// after the first page is on screen, once per open book.
     dictionary_prepare_at: Option<Instant>,
@@ -210,7 +210,7 @@ pub struct Reader {
     panel_touch: bool,
     /// A long-press on a comic page without panels switched to Grid from
     /// this view; the next long-press outside Panels goes back to it.
-    grid_return: Option<crate::document::pdf::View>,
+    grid_return: Option<verso_core::document::pdf::View>,
     /// Temporary mid-page reading mark (margin dot), auto-cleared on page turn.
     reading_mark: reading_mark::ReadingMarkState,
     /// The bookmark mark changed over the bare page: the next draw updates
@@ -220,27 +220,21 @@ pub struct Reader {
     offer: offer::Check,
     /// Progress sync with a server: what to pull and push for this open.
     sync: server_sync::State,
-    /// The reading status as this reader loaded or last wrote it.
-    finished: bool,
-    rereading: bool,
-    did_not_finish: bool,
-    /// A forward page turn was made this session: only the first one can
-    /// start a re-read or resume a did-not-finish book.
-    turned_forward: bool,
-    /// What the page or sheet on its way to the screen does to the book's
-    /// status, sent from `after_present` once it is there.
-    page_status: Option<paging::PageStatus>,
+    /// The reading status as this reader loaded or last wrote it, and the
+    /// change the page or sheet on its way to the screen makes, sent from
+    /// `after_present` once it is there.
+    status: ReadStatus,
     /// The next book in the folder, for the end-of-book sheet; filled by
     /// `Books` from an in-memory library index when opened or when a complete
     /// snapshot arrives.
-    next_book: Option<crate::library::Book>,
+    next_book: Option<verso_core::library::Book>,
     /// What to show once the book closes (`take_leave`).
     leave: Leave,
     /// Reading time for the statistics, written at barriers and checkpoints.
     stats: ReadingTracker,
     /// The book's statistics as this open loaded them; with `stats`'
     /// sittings, what it has read so far.
-    stats_saved: crate::stats::BookStats,
+    stats_saved: verso_core::stats::BookStats,
     /// How the page shown last came, for the statistics.
     stats_turn: Turn,
     /// The app shows something over this screen (`Screen::set_covered`).
@@ -255,7 +249,7 @@ pub enum Leave {
     /// Home, from the end-of-book sheet.
     Home,
     /// The next book in the folder, from the end-of-book sheet.
-    Next(Box<crate::library::Book>),
+    Next(Box<verso_core::library::Book>),
 }
 /// What the bars show beyond the page itself: chapter offsets, reading
 /// speed, and the clock and battery as of the last reader redraw.
@@ -290,8 +284,8 @@ struct BarState {
     stepping: bool,
     /// A sample was added since the global average was last written.
     unsaved_seed: bool,
-    clock: Option<crate::clock::LocalTime>,
-    battery: Option<crate::platform::Battery>,
+    clock: Option<verso_core::clock::LocalTime>,
+    battery: Option<verso_core::device::Battery>,
     /// Clock and battery are read again at the next draw.
     live_due: bool,
     /// The last draw showed the bare page, with no overlay.
@@ -315,15 +309,7 @@ impl BarState {
     /// Main progress at a raw `progress` (basis points), or at the raw
     /// character `offset` when known.
     pub(super) fn main_progress(&self, progress: u32, offset: Option<u64>) -> u32 {
-        if self.hidden.is_empty() {
-            return progress;
-        }
-        let Some(text) = self.text.as_deref().filter(|t| t.length > 0) else {
-            return progress;
-        };
-        let raw_offset =
-            offset.unwrap_or_else(|| (u128::from(text.length) * u128::from(progress.min(10_000)) / 10_000) as u64);
-        self.hidden.main_progress(raw_offset, text.length)
+        verso_core::reader::main_progress(&self.hidden, self.text.as_deref(), progress, offset)
     }
 }
 /// Where the book's layout stands. The open starts one; new text or page
@@ -467,18 +453,17 @@ impl Reader {
         fonts: Vec<FontFace>,
         anchor: Position,
     ) -> Self {
-        let mut cache = PageCache::default();
+        let mut cache = PageCache::with_max_bytes(crate::PAGE_BUDGET);
         cache.reset(generation);
         let dark = settings.dark_mode;
         let mut refresh = Refresh::new(settings.page_flash);
         refresh.set_dark(settings.dark_page_flash, settings.dark_chapter_flash);
         let now = Instant::now();
-        let l10n = store.l10n();
         Self {
             settings_seen: store.settings_saves(),
             screen,
             dpi,
-            persistence: Writer::new(store.clone(), id.clone(), worker.waker()),
+            persistence: Writer::new(store.core().clone(), id.clone(), worker.waker()),
             worker,
             store,
             id,
@@ -523,7 +508,7 @@ impl Reader {
             page_progression: None,
             comic_progression: None,
             book_path: None,
-            sync_details: crate::sync::Details::default(),
+            sync_details: verso_core::sync::Details::default(),
             dictionary_prepare_at: None,
             search: Session::default(),
             search_bar: None,
@@ -536,7 +521,7 @@ impl Reader {
             next_jump: 0,
             jump_destination: None,
             pending_position: None,
-            annotations: annotations::State::new(l10n),
+            annotations: annotations::State::default(),
             adjusting: None,
             adjust_pending: false,
             extension: None,
@@ -556,11 +541,7 @@ impl Reader {
             reading_mark: reading_mark::ReadingMarkState::default(),
             offer: offer::Check::default(),
             sync: server_sync::State::default(),
-            finished: false,
-            rereading: false,
-            did_not_finish: false,
-            turned_forward: false,
-            page_status: None,
+            status: ReadStatus::default(),
             next_book: None,
             leave: Leave::Back,
             stats: ReadingTracker::default(),
@@ -633,38 +614,20 @@ impl Reader {
     /// open Contents, updates the menu slider bounds, and asks for the pages
     /// turns now land on. Returns whether `bars.hidden` changed.
     pub(super) fn rebuild_hidden(&mut self) -> bool {
-        use reader::hidden::{manual_sections, marked_pages};
-        // A book with no text gets a length-0 map; it resolves nothing, like
-        // a map that hasn't arrived.
-        let text = self.bars.text.as_deref().filter(|t| t.length > 0);
-        // A PDF has no text offsets to leave an entry out by.
-        let manual = if self.pdf.is_none() {
-            manual_sections(
-                &self.hidden_sections,
-                &self.toc,
-                text,
-                &self.bars.starts,
-                self.pages,
-                self.columns as usize,
-            )
-        } else {
-            Default::default()
+        let laid = reader::hidden::Laid {
+            toc: &self.toc,
+            text: self.bars.text.as_deref(),
+            flows: &self.bars.flows,
+            starts: &self.bars.starts,
+            pages: self.pages,
+            columns: self.columns as usize,
+            fixed: self.pdf.is_some(),
         };
-        let any_manual = !manual.kept.is_empty();
-        // Only once the text map came, after this open's Contents.
-        if self.pdf.is_none() && text.is_some() && !self.toc.is_empty() && manual.kept != self.hidden_sections {
-            self.hidden_sections = manual.kept;
+        let (hidden, pruned) = reader::hidden::left_out(self.effective_hide_notes(), &self.hidden_sections, &laid);
+        if let Some(kept) = pruned {
+            self.hidden_sections = kept;
             self.sections_pruned = true;
         }
-        let marked = self.effective_hide_notes();
-        let hidden = if marked || any_manual {
-            let marked_ranges = text.filter(|_| marked).map(|t| t.marked_hidden.iter().copied());
-            let marked_runs = if marked { marked_pages(&self.bars.flows) } else { Vec::new() };
-            Hidden::new(marked_ranges.into_iter().flatten().chain(manual.ranges))
-                .with_pages(self.pages, marked_runs.into_iter().chain(manual.pages))
-        } else {
-            Hidden::default()
-        };
         let changed = self.bars.hidden != hidden;
         if changed {
             self.bars.hidden = hidden;
@@ -704,40 +667,42 @@ impl Reader {
     }
     /// Starts the book's I/O thread: annotations and, when the setting is
     /// on, the KOReader check against `saved`, the state this open loaded.
-    pub fn annotations(&mut self, mut book: crate::library::Book, saved: &crate::store::BookState) {
+    pub fn annotations(&mut self, mut book: verso_core::library::Book, saved: &verso_core::store::BookState) {
         self.language.tag = book.metadata.language.clone();
         self.page_progression = book.metadata.page_progression;
-        self.comic_progression = (crate::library::format::BookFormat::from_path(&book.path)
-            == Some(crate::library::format::BookFormat::Comic))
+        self.comic_progression = (verso_core::library::format::BookFormat::from_path(&book.path)
+            == Some(verso_core::library::format::BookFormat::Comic))
         .then_some(book.metadata.page_progression)
         .flatten();
         self.language.title = book.metadata.title.clone();
         self.book_path = Some(book.path.clone());
-        self.sync_details = crate::sync::Details::of(&book.path, &book.metadata);
+        self.sync_details = verso_core::sync::Details::of(&book.path, &book.metadata);
         if book.annotation_id.is_empty() {
             book.annotation_id = book.id.clone();
         }
         // Off, the sidecar isn't even looked at.
         let check = (self.settings.koreader_progress)
-            .then(|| crate::koreader::metadata_path(&book.path))
+            .then(|| verso_core::koreader::metadata_path(&book.path))
             .flatten()
-            .map(|path| crate::annotations::worker::KoreaderCheck { path, state: saved.clone() });
+            .map(|path| verso_core::annotations::worker::KoreaderCheck { path, state: saved.clone() });
         self.offer = offer::Check::new(saved, check.is_some());
         self.start_sync(&book.path, saved);
-        self.finished = saved.finished;
-        self.rereading = saved.finished && saved.rereading;
-        self.did_not_finish = saved.did_not_finish && !saved.finished;
+        self.status = ReadStatus::opened(saved);
         self.stats_saved = saved.stats.clone().unwrap_or_default();
-        self.persistence.stats_title(crate::stats::Title::of(&book));
-        self.annotations.service =
-            Some(crate::annotations::worker::Worker::new(self.store.clone(), book, self.worker.waker(), check));
+        self.persistence.stats_title(verso_core::stats::Title::of(&book));
+        self.annotations.service = Some(verso_core::annotations::worker::Worker::new(
+            self.store.core().clone(),
+            book,
+            self.worker.waker(),
+            check,
+        ));
     }
     /// The book after this one in its folder, for the end-of-book sheet.
-    pub fn next_book(&mut self, next: Option<crate::library::Book>) {
+    pub fn next_book(&mut self, next: Option<verso_core::library::Book>) {
         self.next_book = next;
     }
     /// The next book currently known for the end-of-book sheet, if any.
-    pub fn cached_next_book(&self) -> Option<&crate::library::Book> {
+    pub fn cached_next_book(&self) -> Option<&verso_core::library::Book> {
         self.next_book.as_ref()
     }
     /// Why the book didn't open (a broken file, a password-protected PDF).
@@ -753,7 +718,7 @@ impl Reader {
     /// turning flipped page turns off cannot make the reader and the
     /// engine disagree about the pages shown.
     pub(super) fn book_rtl(&self) -> bool {
-        crate::document::book_is_rtl(self.page_progression, &self.book_language())
+        verso_core::document::book_is_rtl(self.page_progression, &self.book_language())
     }
     /// The font size in pixels at this display's density, as the engine
     /// lays it out.
@@ -781,21 +746,20 @@ impl Reader {
         }
         if self.kind() == BookKind::Comic {
             let declared = self.pdf.as_ref().and_then(|v| v.direction).or(self.comic_progression);
-            return matches!(declared, Some(crate::library::PageProgression::Rtl));
+            return matches!(declared, Some(verso_core::library::PageProgression::Rtl));
         }
         self.book_rtl()
     }
     /// The interface font or language changed and this reader was kept
     /// through the rebuild: its sheets and menus were placed in the old font,
     /// so they close. The page and its layout stay. The bars still up are
-    /// built again, and the notes' messages take the new language.
+    /// built again.
     pub fn interface_changed(&mut self, t: &Theme) {
         if self.trying_text() {
             self.close_text();
         }
         self.overlay = Overlay::None;
         let l10n = self.store.l10n();
-        self.annotations.l10n = l10n;
         if let Some(bar) = &mut self.search_bar {
             let folded = bar.folded();
             *bar = SearchBar::new(t, self.screen, l10n);
@@ -811,21 +775,16 @@ impl Reader {
     pub(crate) fn show_search_bar(&mut self, t: &Theme) {
         self.search_bar = Some(SearchBar::new(t, self.screen, self.store.l10n()));
     }
-    /// The language of the notes' messages, and the search bar's Results
-    /// label when the bar is up.
+    /// The search bar's Results label when the bar is up.
     #[cfg(test)]
-    pub(crate) fn kept_text(&self) -> (L10n, Option<String>) {
-        (self.annotations.l10n, self.search_bar.as_ref().map(|b| b.results_label().to_owned()))
+    pub(crate) fn kept_text(&self) -> Option<String> {
+        self.search_bar.as_ref().map(|b| b.results_label().to_owned())
     }
     /// What to show after this reader closed: Home, the Library or the next
     /// book. Asked once, by the screen that opened the book.
     pub fn take_leave(&mut self) -> Leave {
         std::mem::take(&mut self.leave)
     }
-}
-/// A book's title for the end-of-book sheet, or its file name.
-pub(crate) fn book_title(book: &crate::library::Book) -> String {
-    if book.metadata.title.is_empty() { file_title(&book.path) } else { book.metadata.title.clone() }
 }
 fn file_title(path: &std::path::Path) -> String {
     path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()

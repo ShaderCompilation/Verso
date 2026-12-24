@@ -3,8 +3,8 @@
 //! The tests are in `tests/`.
 use super::home::{HOME_CARD_GAP_MM, HomeCard, continue_cover_rect, stats_subtitle, stats_subtitles};
 use super::*;
-use crate::library::selection_tests::book;
 use crate::platform::KeyAction;
+use verso_core::library::selection_tests::book;
 
 mod book_actions;
 mod catalogs;
@@ -144,7 +144,7 @@ fn paperwhite() -> crate::platform::DeviceInfo {
         width: 1272,
         height: 1696,
         dpi: 300,
-        color: crate::gfx::ColorMode::Gray8,
+        color: verso_core::gfx::ColorMode::Gray8,
     }
 }
 
@@ -189,7 +189,7 @@ fn wait_deleting(books: &mut Books, cx: &mut EventCx) {
 }
 
 /// The off-thread warm-up's result (5 s at most).
-fn wait_warm(books: &mut Books) -> crate::library::worker::WarmResult {
+fn wait_warm(books: &mut Books) -> verso_core::library::worker::WarmResult {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         if let Some(warm) = books.library.take_warm() {
@@ -226,11 +226,10 @@ fn collection_fixture(label: &str) -> anyhow::Result<(Store, PathBuf)> {
 /// One library folder `/books` whose tree hangs a store folder `/store`
 /// outside it (a Kobo whose `.kobo/kepub` is not under the library root):
 /// ids 0–19 are the folder's books, 20–21 the store's, and 22 lies outside
-/// every root. Set `override_store_books(Path::new("/store"))` before
-/// building Books.
+/// every root.
 fn store_books_fixture(label: &str) -> anyhow::Result<(Store, PathBuf)> {
     let root = temp_root(&format!("store-{label}"));
-    let store = Store::at(root.clone());
+    let store = Store::at(root.clone()).with_store_books("/store");
     let mut settings = store.settings();
     settings.library_folders = Some(vec!["/books".into()]);
     store.save_settings(&settings)?;
@@ -269,9 +268,9 @@ fn preview_fixture(label: &str) -> anyhow::Result<(Store, PathBuf)> {
         .collect();
     for b in &mut books[..48] {
         image::GrayImage::from_pixel(288, 432, image::Luma([136]))
-            .save(crate::library::covers::in_shard(store.cover_path(&b.id)))?;
+            .save(verso_core::library::covers::in_shard(store.cover_path(&b.id)))?;
         image::GrayImage::from_pixel(144, 216, image::Luma([51]))
-            .save(crate::library::covers::in_shard(store.small_cover_path(&b.id)))?;
+            .save(verso_core::library::covers::in_shard(store.small_cover_path(&b.id)))?;
         b.cover = Cover::Ready(b.id.clone());
     }
     store.save_library(&LibraryIndex { books, ..Default::default() })?;
@@ -301,11 +300,11 @@ fn warm_fixture(label: &str, extra: usize) -> anyhow::Result<(Store, PathBuf)> {
         .collect();
     for (i, b) in books.iter_mut().enumerate() {
         if !(32..36).contains(&i) {
-            let key = covers::key(b, crate::gfx::ColorMode::Gray8, false);
+            let key = covers::key(b, verso_core::gfx::ColorMode::Gray8, false);
             image::GrayImage::from_pixel(288, 432, image::Luma([128]))
-                .save(crate::library::covers::in_shard(store.cover_path(&key)))?;
+                .save(verso_core::library::covers::in_shard(store.cover_path(&key)))?;
             image::GrayImage::from_pixel(144, 216, image::Luma([50]))
-                .save(crate::library::covers::in_shard(store.small_cover_path(&key)))?;
+                .save(verso_core::library::covers::in_shard(store.small_cover_path(&key)))?;
             b.cover = Cover::Ready(key);
         }
     }

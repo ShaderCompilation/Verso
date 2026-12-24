@@ -1,78 +1,41 @@
-//! Temporary selection and touch capture. At most one engine request is in
-//! flight; movement while waiting replaces a single queued focus point.
-use crate::document::{
-    Selection, SelectionQuery, TextRange,
-    thread::{Command, SelectionRequest, Worker},
-};
-use crate::geom::{Point, Rect};
+//! The temporary selection's touches and drawing. The selection itself (one
+//! engine request in flight, the queued focus, the release's quotation) is
+//! `verso_core::reader::selection`'s `Selecting`, which this derefs to.
 use crate::platform::RefreshMode;
 use crate::screens::EventCx;
 use crate::ui::{gesture::Gesture, widget::DrawCx};
-
-/// A selection's range, text and anchor from before `fit` changed them.
-struct Fitted {
-    range: TextRange,
-    text: String,
-    anchor: Option<TextRange>,
-}
+use verso_core::document::{
+    Selection,
+    thread::{SelectionRequest, Worker},
+};
+use verso_core::geom::{Point, Rect};
+use verso_core::reader::selection::{Received, Selecting};
 
 #[derive(Default)]
 pub(super) struct SelectionState {
-    pub selected: Option<Selection>,
-    pub extending: bool,
-    needs_quote: bool,
-    pending: Option<SelectionRequest>,
-    next_id: u64,
-    anchor: Option<TextRange>,
-    queued: Option<Point>,
+    selecting: Selecting,
     captured: bool,
-    dragging: bool,
     moved: bool,
-    /// A handle was dragged or the selection extended since it was seeded:
-    /// an untouched Adjust saves nothing, whatever form crengine rewrote
-    /// the seeded range into.
-    pub(super) edited: bool,
     offset: Point,
-    released: bool,
-    /// The `Geometry` request that resizes a long-pressed word to a
-    /// dictionary match (`fit`): its reply keeps the text and context. With
-    /// it, the range, text and anchor to restore if the engine finds nothing.
-    fitting: Option<(u64, Fitted)>,
+}
+
+impl std::ops::Deref for SelectionState {
+    type Target = Selecting;
+    fn deref(&self) -> &Selecting {
+        &self.selecting
+    }
+}
+
+impl std::ops::DerefMut for SelectionState {
+    fn deref_mut(&mut self) -> &mut Selecting {
+        &mut self.selecting
+    }
 }
 
 impl SelectionState {
-    pub fn clear(&mut self) {
-        self.extending = false;
-        self.needs_quote = false;
-        self.selected = None;
-        self.pending = None;
-        self.anchor = None;
-        self.queued = None;
-        self.dragging = false;
-        self.edited = false;
-        self.released = false;
-    }
-
-    pub fn busy(&self) -> bool {
-        self.pending.is_some()
-    }
-
-    /// A selection is shown, asked for, or still under the finger.
-    pub fn active(&self) -> bool {
-        self.selected.is_some() || self.busy() || self.dragging
-    }
-
     /// The current touch is the selection's, as one that dismissed it is.
     pub fn owns_touch(&self) -> bool {
         self.captured
-    }
-
-    pub fn take_released(&mut self) -> Option<String> {
-        if !self.released || self.busy() {
-            return None;
-        }
-        self.released = false;
-        self.selected.as_ref().map(|s| s.text.clone())
     }
 
     pub fn adjusting(&self, g: Gesture, theme: &crate::ui::theme::Theme, cover: Option<Rect>) -> bool {
@@ -89,89 +52,11 @@ impl SelectionState {
             .is_some_and(|handles| handles.iter().any(|(center, _)| center.distance(p) <= theme.mm(4.0) as f32))
     }
 
-    fn finish(&mut self, context: SelectionRequest, worker: &Worker) {
-        if self.released
-            && !self.busy()
-            && self.needs_quote
-            && let Some(s) = &self.selected
-        {
-            let range = s.range.clone();
-            self.needs_quote = false;
-            self.request(context, SelectionQuery::Range(range), worker);
-        }
-    }
-    /// Resizes a long-pressed word's selection to `units` of its lookup
-    /// context, the span the dictionary shown matched: the range and text at
-    /// once, the rectangles when the engine replies. Not while a request is
-    /// in flight or a touch holds the selection; true when it asked.
+    /// `Selecting::fit`, but not while a touch holds the selection.
     pub fn fit(&mut self, units: std::ops::Range<usize>, context: SelectionRequest, worker: &Worker) -> bool {
-        if self.busy() || self.captured || self.extending {
-            return false;
-        }
-        let Some(selection) = &mut self.selected else { return false };
-        let Some(lookup) = &selection.context else { return false };
-        let (Some(first), Some(last)) =
-            (lookup.units.get(units.start), units.end.checked_sub(1).and_then(|i| lookup.units.get(i)))
-        else {
-            return false;
-        };
-        let range = TextRange { start: first.range.start.clone(), end: last.range.end.clone() };
-        if range == selection.range {
-            return false;
-        }
-        let Some(text) = lookup.text.get(first.span.start..last.span.end) else { return false };
-        let previous = Fitted {
-            range: std::mem::replace(&mut selection.range, range.clone()),
-            text: std::mem::replace(&mut selection.text, text.to_owned()),
-            anchor: self.anchor.replace(range.clone()),
-        };
-        self.request(context, SelectionQuery::Geometry(range), worker);
-        self.fitting = self.pending.map(|p| (p.id, previous));
-        true
+        !self.captured && self.selecting.fit(units, context, worker)
     }
-    /// Seeds a selection with a saved highlight's range and quotation, on
-    /// `start_page`: the start of an Adjust, before its rectangles arrive.
-    pub fn seed(&mut self, range: TextRange, text: String, start_page: usize) {
-        self.clear();
-        self.selected = Some(Selection {
-            range: range.clone(),
-            text,
-            rects: vec![],
-            start_page,
-            start_visible: false,
-            end_visible: false,
-            start_rtl: false,
-            end_rtl: false,
-            context: None,
-            offset: None,
-        });
-        self.anchor = Some(range);
-    }
-    pub fn extend(&mut self) {
-        self.extending = true;
-        self.released = false;
-        // A dragged handle left the anchor at the other end only: the
-        // passage selected so far is what extends.
-        if let Some(s) = &self.selected {
-            self.anchor = Some(s.range.clone());
-        }
-    }
-    pub fn page(&mut self, context: SelectionRequest, worker: &Worker) {
-        if !self.extending {
-            self.clear();
-            return;
-        }
-        self.pending = None;
-        self.queued = None;
-        self.released = false;
-        if let Some(s) = &mut self.selected {
-            s.rects.clear();
-            s.start_visible = false;
-            s.end_visible = false;
-            let range = s.range.clone();
-            self.request(context, SelectionQuery::Geometry(range), worker);
-        }
-    }
+
     pub fn sleep(&mut self) {
         self.clear();
         self.captured = false;
@@ -224,29 +109,17 @@ impl SelectionState {
                 cx.canvas.fill_circle(center.x as f32, center.y as f32, radius as f32, 0);
             }
         }
-        if self.dragging {
+        if self.dragging() {
             // Fast (DU) updates keep drag feedback responsive; App draws
             // them in black and white and cleans them up once the touch ends.
             cx.hint(cx.canvas.bounds(), RefreshMode::Fast);
         }
     }
 
-    fn request(&mut self, mut context: SelectionRequest, query: SelectionQuery, worker: &Worker) {
-        self.next_id += 1;
-        context.id = self.next_id;
-        self.pending = Some(context);
-        worker.send(Command::Select { request: context, query });
-    }
-
-    fn focus(&mut self, point: Point, context: SelectionRequest, worker: &Worker) {
-        self.edited = true;
-        self.needs_quote = true;
-        let focus = Point::new(point.x - self.offset.x, point.y - self.offset.y);
-        if self.pending.is_some() {
-            self.queued = Some(focus);
-        } else if let Some(anchor) = self.anchor.clone() {
-            self.request(context, SelectionQuery::Extend { anchor, focus }, worker);
-        }
+    /// The dragged point at `p`, where the touch is.
+    fn focus(&mut self, p: Point, context: SelectionRequest, worker: &Worker) {
+        let focus = Point::new(p.x - self.offset.x, p.y - self.offset.y);
+        self.selecting.focus(focus, context, worker);
     }
 
     /// Returns true for every event in a touch owned by selection, including
@@ -256,12 +129,11 @@ impl SelectionState {
         // Every fresh Down still starts a fresh contact.
         if matches!(g, Gesture::Down(_)) {
             self.captured = false;
-            self.dragging = false;
+            self.selecting.touch();
         }
         match g {
-            Gesture::Down(p) if self.selected.is_some() || self.pending.is_some() => {
+            Gesture::Down(p) if self.selected.is_some() || self.busy() => {
                 self.captured = true;
-                self.dragging = false;
                 self.moved = false;
                 let radius = cx.theme.mm(1.2).max(2);
                 let handle = self.handles(radius, None).and_then(|handles| {
@@ -272,17 +144,11 @@ impl SelectionState {
                         .min_by(|(_, (a, _)), (_, (b, _))| a.distance(p).total_cmp(&b.distance(p)))
                 });
                 if let Some((index, (_, target))) = handle {
-                    self.released = false;
-                    let range = &self.selected.as_ref().unwrap().range;
-                    let fixed = if index == 0 { &range.end } else { &range.start }.clone();
-                    self.anchor = Some(TextRange { start: fixed.clone(), end: fixed });
-                    self.queued = None;
+                    self.selecting.grab(index);
                     self.offset = Point::new(p.x - target.x, p.y - target.y);
-                    self.dragging = true;
                 } else if self.extending {
-                    self.dragging = true;
                     self.offset = Point::default();
-                    self.focus(p, context, worker);
+                    self.selecting.drag_from(p, context, worker);
                 } else {
                     self.clear();
                     cx.redraw();
@@ -290,16 +156,14 @@ impl SelectionState {
                 true
             }
             Gesture::LongPress(p) if !self.captured => {
-                self.clear();
                 self.captured = true;
-                self.dragging = true;
                 self.moved = false;
                 self.offset = Point::default();
-                self.request(context, SelectionQuery::Word(p), worker);
+                self.selecting.word(p, context, worker);
                 true
             }
             Gesture::Move(p) if self.captured => {
-                if self.dragging {
+                if self.dragging() {
                     self.moved = true;
                     self.focus(p, context, worker);
                 }
@@ -307,13 +171,12 @@ impl SelectionState {
             }
             _ if self.captured => {
                 if g.ends_touch() {
-                    self.released = self.dragging;
-                    if self.dragging && (self.moved || matches!(g, Gesture::Swipe { .. })) {
-                        self.focus(g.pos(), context, worker);
-                    }
-                    self.dragging = false;
+                    let last = (self.dragging() && (self.moved || matches!(g, Gesture::Swipe { .. }))).then(|| {
+                        let p = g.pos();
+                        Point::new(p.x - self.offset.x, p.y - self.offset.y)
+                    });
+                    self.selecting.release(last, context, worker);
                     self.captured = false;
-                    self.finish(context, worker);
                 }
                 true
             }
@@ -329,60 +192,19 @@ impl SelectionState {
         worker: &Worker,
         cx: &mut EventCx,
     ) {
-        if self.pending != Some(request)
-            || context.is_none_or(|c| c.generation != request.generation || c.page != request.page)
-        {
-            return;
+        match self.selecting.receive(request, result, context, worker) {
+            Received::Selected => cx.redraw(),
+            Received::Failed(_) => cx.toast(cx.l10n.t("reader-select-text-error"), None),
+            Received::Stale | Received::Blank => {}
         }
-        self.pending = None;
-        let fitted = self.fitting.take().filter(|(id, _)| *id == request.id).map(|(_, previous)| previous);
-        if !matches!(result, Ok(Some(_)))
-            && let Some(previous) = fitted.as_ref()
-            && let Some(s) = &mut self.selected
-        {
-            // The range and text change only with the rectangles that show them.
-            s.range = previous.range.clone();
-            s.text = previous.text.clone();
-            self.anchor = previous.anchor.clone();
-        }
-        match result {
-            Ok(Some(mut selection)) => {
-                if fitted.is_some()
-                    && let Some(previous) = self.selected.take()
-                {
-                    selection.text = previous.text;
-                    selection.context = previous.context;
-                }
-                if selection.text.is_empty() {
-                    selection.text = self.selected.as_ref().map(|s| s.text.clone()).unwrap_or_default();
-                }
-                // The initial word remains fixed while extending in either direction.
-                if self.anchor.is_none() {
-                    self.anchor = Some(selection.range.clone());
-                }
-                self.selected = Some(selection);
-                cx.redraw();
-            }
-            Ok(None) => {} // Blank space leaves the last valid selection intact.
-            Err(message) => {
-                log::warn!("selection: {message}");
-                cx.toast(cx.l10n.t("reader-select-text-error"), None);
-            }
-        }
-        if let Some(focus) = self.queued.take()
-            && let Some(anchor) = self.anchor.clone()
-        {
-            self.request(request, SelectionQuery::Extend { anchor, focus }, worker);
-        }
-        self.finish(request, worker);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::Position;
     use crate::ui::{gesture::Direction, theme::Theme};
+    use verso_core::document::{Position, SelectionQuery, TextRange, thread::Command};
 
     fn with_context(
         test: impl FnOnce(&mut SelectionState, &Worker, &std::sync::mpsc::Receiver<Command>, &mut EventCx),
@@ -411,6 +233,7 @@ mod tests {
             text: text.into(),
             rects: vec![Rect::new(100, 100, 200, 30)],
             start_page: 0,
+            end_page: 0,
             start_visible: true,
             end_visible: true,
             start_rtl: false,
@@ -424,32 +247,6 @@ mod tests {
             Command::Select { request, query } => (request, query),
             _ => panic!("expected selection request"),
         }
-    }
-
-    #[test]
-    fn movement_before_word_reply_is_bounded_and_release_keeps_final_focus() {
-        with_context(|state, worker, commands, cx| {
-            assert!(state.on_gesture(Gesture::LongPress(Point::new(120, 110)), CONTEXT, worker, cx));
-            let (word, _) = next(commands);
-            for x in 121..300 {
-                assert!(state.on_gesture(Gesture::Move(Point::new(x, 110)), CONTEXT, worker, cx));
-            }
-            assert!(commands.try_recv().is_err(), "only one request can be in flight");
-            assert!(state.on_gesture(Gesture::End(Point::new(310, 110)), CONTEXT, worker, cx));
-            state.receive(word, Ok(Some(selected("word"))), Some(CONTEXT), worker, cx);
-            let (extension, query) = next(commands);
-            assert!(matches!(query, SelectionQuery::Extend { focus: Point { x: 310, y: 110 }, .. }));
-            assert_eq!((extension.generation, extension.page), (7, 3));
-            assert!(extension.id > word.id);
-            state.receive(word, Ok(Some(selected("obsolete"))), Some(CONTEXT), worker, cx);
-            assert_eq!(state.selected.as_ref().unwrap().text, "word");
-            state.receive(extension, Ok(Some(selected("passage"))), Some(CONTEXT), worker, cx);
-            assert_eq!(state.selected.as_ref().unwrap().text, "passage");
-            let (quote, query) = next(commands);
-            assert!(matches!(query, SelectionQuery::Range(_)));
-            state.receive(quote, Ok(Some(selected("passage"))), Some(CONTEXT), worker, cx);
-            assert!(!state.busy());
-        });
     }
 
     #[test]
@@ -472,6 +269,9 @@ mod tests {
             assert!(state.on_gesture(Gesture::Swipe { dir: Direction::Left, from: end, to }, CONTEXT, worker, cx));
             state.receive(request, Ok(None), Some(CONTEXT), worker, cx);
             assert_eq!(state.selected.as_ref().unwrap().text, "passage", "blank drag preserves selection");
+            // The release's point, queued behind that reply, keeps the grab's offset.
+            let (_, query) = next(commands);
+            assert!(matches!(query, SelectionQuery::Extend { focus: Point { x: 49, y: 115 }, .. }));
             let outside = Point::new(590, 600);
             assert!(state.on_gesture(Gesture::Down(outside), CONTEXT, worker, cx));
             assert!(state.selected.is_none());
@@ -505,36 +305,6 @@ mod tests {
     }
 
     #[test]
-    fn obsolete_book_layout_page_request_and_sleep_replies_are_ignored() {
-        with_context(|state, worker, commands, cx| {
-            let press = Gesture::LongPress(Point::new(120, 110));
-            state.on_gesture(press, CONTEXT, worker, cx);
-            let (request, _) = next(commands);
-            for context in [
-                None,
-                Some(SelectionRequest { page: 4, ..CONTEXT }),
-                Some(SelectionRequest { generation: 8, ..CONTEXT }),
-            ] {
-                state.receive(request, Ok(Some(selected("wrong"))), context, worker, cx);
-                assert!(state.selected.is_none());
-            }
-            state.sleep();
-            state.receive(request, Ok(Some(selected("slept"))), Some(CONTEXT), worker, cx);
-            assert!(state.selected.is_none());
-            state.on_gesture(press, CONTEXT, worker, cx);
-            let (new, _) = next(commands);
-            assert!(new.id > request.id, "IDs must not be reused after sleep");
-            state.receive(request, Ok(Some(selected("old"))), Some(CONTEXT), worker, cx);
-            assert!(state.selected.is_none());
-            state.receive(new, Ok(Some(selected("new"))), Some(CONTEXT), worker, cx);
-            assert_eq!(state.selected.as_ref().unwrap().text, "new");
-            state.clear(); // Same path used by typography, displayed-page changes, and close.
-            state.receive(new, Ok(Some(selected("late"))), Some(CONTEXT), worker, cx);
-            assert!(state.selected.is_none());
-        });
-    }
-
-    #[test]
     fn blank_long_press_with_a_missed_release_does_not_capture_the_next_touch() {
         with_context(|state, worker, commands, cx| {
             let p = Point::new(590, 10);
@@ -547,28 +317,12 @@ mod tests {
     }
 
     #[test]
-    fn release_waits_for_the_final_reply_and_is_consumed_once() {
-        with_context(|state, worker, commands, cx| {
-            let p = Point::new(120, 110);
-            state.on_gesture(Gesture::LongPress(p), CONTEXT, worker, cx);
-            let (request, _) = next(commands);
-            assert!(state.take_released().is_none());
-            state.on_gesture(Gesture::End(p), CONTEXT, worker, cx);
-            assert!(state.take_released().is_none());
-            state.receive(request, Ok(Some(selected("word"))), Some(CONTEXT), worker, cx);
-            assert_eq!(state.take_released().as_deref(), Some("word"));
-            assert!(state.take_released().is_none());
-            state.sleep();
-            assert!(state.take_released().is_none());
-        });
-    }
-    #[test]
     fn extending_pages_preserves_endpoints_hides_false_and_covered_handles_and_rejects_old_replies() {
         with_context(|state, worker, commands, cx| {
             let initial = selected("passage");
             state.selected = Some(initial.clone());
             // As a dragged start handle leaves it.
-            state.anchor = Some(TextRange { start: initial.range.end.clone(), end: initial.range.end.clone() });
+            state.grab(0);
             state.extend();
             let next_page = SelectionRequest { page: 4, ..CONTEXT };
             state.page(next_page, worker);
@@ -626,16 +380,14 @@ mod tests {
         let ltr_end = (Point::new(last.right(), last.bottom() + r), Point::new(last.right() - 1, last.center().y));
         let rtl_end = (Point::new(last.x, last.bottom() + r), Point::new(last.x + 1, last.center().y));
 
+        let mut state = SelectionState::default();
         for ((start_rtl, end_rtl), expected) in [
             ((false, false), [ltr_start, ltr_end]),
             ((true, true), [rtl_start, rtl_end]),
             ((true, false), [rtl_start, ltr_end]),
             ((false, true), [ltr_start, rtl_end]),
         ] {
-            let state = SelectionState {
-                selected: Some(Selection { rects: vec![first, last], start_rtl, end_rtl, ..selected("text") }),
-                ..Default::default()
-            };
+            state.selected = Some(Selection { rects: vec![first, last], start_rtl, end_rtl, ..selected("text") });
             assert_eq!(state.handles(r, None), Some(expected), "{start_rtl} {end_rtl}");
         }
     }

@@ -1065,9 +1065,9 @@ fn sweeping_a_folder_removes_only_stale_parts() {
     File::create(&fresh).unwrap();
     // An upload still writing stays, even if the clock jumped past its date.
     let writing = env.root.join("documents/.verso-upload.3.part");
-    let live = crate::library::intake::PartFile::create(writing.clone()).unwrap();
+    let live = verso_core::library::intake::PartFile::create(writing.clone()).unwrap();
     File::options().write(true).open(&writing).unwrap().set_modified(old).unwrap();
-    crate::library::intake::sweep_stale_parts(&env.root.join("documents"));
+    verso_core::library::intake::sweep_stale_parts(&env.root.join("documents"));
     assert!(!stale.exists());
     assert!(fresh.exists());
     assert!(writing.exists());

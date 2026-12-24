@@ -10,9 +10,9 @@
 //! All parsers are pure and take the file's text, so the awkward cases
 //! (a kernel without `MemAvailable`, a firmware template placeholder) are
 //! testable without touching the filesystem.
-use super::Waker;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use verso_core::device::Waker;
 
 /// Memory, in KiB as `/proc/meminfo` reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +32,7 @@ pub struct Memory {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
     pub memory: Option<Memory>,
-    /// Verso's current resident set. `perf::peak_rss_kib` reads `VmHWM`, the
+    /// Verso's current resident set. `verso_core::perf::peak_rss_kib` reads `VmHWM`, the
     /// peak; this is `VmRSS`, what it is using now.
     pub rss_kib: Option<u64>,
     pub uptime_secs: Option<u64>,

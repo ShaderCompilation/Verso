@@ -10,7 +10,7 @@ fn covers_use_tile_or_small_thumbnails_and_fall_back_to_the_full_one() -> anyhow
     book.cover = Cover::Ready("k".into());
     std::fs::create_dir_all(store.cover_path("k").parent().unwrap())?;
     image::GrayImage::from_pixel(288, 432, image::Luma([136]))
-        .save(crate::library::covers::in_shard(store.cover_path("k")))?;
+        .save(verso_core::library::covers::in_shard(store.cover_path("k")))?;
     let t = Theme::for_dpi(300);
     let (mut canvas, mut text, mut icons) = renderers(400, 400);
     let mut cache = Thumbnails::default();
@@ -30,17 +30,17 @@ fn covers_use_tile_or_small_thumbnails_and_fall_back_to_the_full_one() -> anyhow
     // Until the worker backfills it, a small slot resizes the full thumbnail.
     assert_eq!(draw(small, &mut cache), Some(136));
     image::GrayImage::from_pixel(144, 216, image::Luma([34]))
-        .save(crate::library::covers::in_shard(store.small_cover_path("k")))?;
+        .save(verso_core::library::covers::in_shard(store.small_cover_path("k")))?;
     assert_eq!(draw(small, &mut cache), Some(34));
     assert_eq!(draw(large, &mut cache), Some(136), "larger slots keep the full thumbnail");
     // Once the worker has made a thumbnail of the slot's size, it is used as it is.
     assert_eq!(cache.take_new_sizes(), [(200, 300)], "only sizes above the small one get tiles");
     image::GrayImage::from_pixel(200, 300, image::Luma([85]))
-        .save(crate::library::covers::in_shard(store.tile_cover_path("k", 200, 300)))?;
+        .save(verso_core::library::covers::in_shard(store.tile_cover_path("k", 200, 300)))?;
     assert_eq!(draw(large, &mut cache), Some(85));
     assert!(cache.take_new_sizes().is_empty(), "each size is sent to the worker once");
     // A broken small file shows the title cover and asks for one repair.
-    std::fs::write(crate::library::covers::in_shard(store.small_cover_path("k")), b"corrupt")?;
+    std::fs::write(verso_core::library::covers::in_shard(store.small_cover_path("k")), b"corrupt")?;
     assert_eq!(draw(small, &mut cache), None);
     assert_eq!(cache.requests, vec![book.id.clone()]);
     std::fs::remove_dir_all(root)?;
@@ -75,7 +75,7 @@ fn folder_previews_pick_visible_folders_only_and_follow_a_book_just_read() -> an
         books.open("5".into(), cx);
         assert!(books.reader.is_some());
         let state =
-            BookState { position: crate::document::Position("a".into()), last_opened: 50, ..Default::default() };
+            BookState { position: verso_core::document::Position("a".into()), last_opened: 50, ..Default::default() };
         store.save_book("5", &state).unwrap();
         books.returned(cx);
         assert!(!books.previews.has_order(), "the order is read again when next needed");
@@ -100,7 +100,7 @@ fn decoded_covers_keep_nearby_pages_within_their_budget() -> anyhow::Result<()> 
     std::fs::create_dir_all(store.cover_path("0").parent().unwrap())?;
     for b in &mut index.books {
         image::GrayImage::from_pixel(288, 432, image::Luma([136]))
-            .save(crate::library::covers::in_shard(store.cover_path(&b.id)))?;
+            .save(verso_core::library::covers::in_shard(store.cover_path(&b.id)))?;
         b.cover = Cover::Ready(b.id.clone());
     }
     store.save_library(&index)?;
@@ -198,7 +198,7 @@ fn off_thread_warm_matches_refresh_covers_and_protects_newer_states() -> anyhow:
     store.save_book(
         "0",
         &BookState {
-            position: crate::document::Position("old".into()),
+            position: verso_core::document::Position("old".into()),
             progress: 1200,
             last_opened: 50,
             ..Default::default()
@@ -254,7 +254,7 @@ fn off_thread_warm_matches_refresh_covers_and_protects_newer_states() -> anyhow:
     books.set_book_state(
         "0".into(),
         BookState {
-            position: crate::document::Position("newer".into()),
+            position: verso_core::document::Position("newer".into()),
             progress: 8900,
             last_opened: 999,
             ..Default::default()
@@ -364,19 +364,19 @@ fn failed_home_cover_shows_title_requests_one_repair_and_retries_after_reply() -
     std::fs::create_dir_all(store.cover_path("0").parent().unwrap())?;
     for (i, b) in index.books.iter_mut().take(3).enumerate() {
         image::GrayImage::from_pixel(288, 432, image::Luma([136]))
-            .save(crate::library::covers::in_shard(store.cover_path(&b.id)))?;
+            .save(verso_core::library::covers::in_shard(store.cover_path(&b.id)))?;
         b.cover = Cover::Ready(b.id.clone());
         store.save_book(
             &b.id,
             &BookState {
-                position: crate::document::Position("anchor".into()),
+                position: verso_core::document::Position("anchor".into()),
                 last_opened: i as u64 + 1,
                 ..Default::default()
             },
         )?;
     }
     store.rebuild_home_summary(&index)?;
-    std::fs::write(crate::library::covers::in_shard(store.cover_path("1")), b"corrupt")?;
+    std::fs::write(verso_core::library::covers::in_shard(store.cover_path("1")), b"corrupt")?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     // The stub: a real worker would treat these covers, of books not on
@@ -397,7 +397,7 @@ fn failed_home_cover_shows_title_requests_one_repair_and_retries_after_reply() -
     draw(&mut books);
     assert!(books.thumbnails.requests.is_empty() && books.thumbnails.failed.len() == 2, "no reload loop");
     image::GrayImage::from_pixel(288, 432, image::Luma([136]))
-        .save(crate::library::covers::in_shard(store.cover_path("1")))?;
+        .save(verso_core::library::covers::in_shard(store.cover_path("1")))?;
     books.library.post_repaired(vec!["1".into()]);
     books.neighbours_due = false;
     with_cx(&t, screen, |cx| books.on_background(cx));
@@ -424,11 +424,11 @@ fn home_startup_prefetches_exact_first_draw_covers_and_draw_keeps_queue() -> any
             b.id = id.clone();
             b.cover = Cover::Ready(id.clone());
             image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([40 + i as u8 * 20]))
-                .save(crate::library::covers::in_shard(store.cover_path(&id)))?;
+                .save(verso_core::library::covers::in_shard(store.cover_path(&id)))?;
             store.save_book(
                 &id,
                 &BookState {
-                    position: if i == 0 { crate::document::Position("p1".into()) } else { Default::default() },
+                    position: if i == 0 { verso_core::document::Position("p1".into()) } else { Default::default() },
                     progress: if i == 0 { 3500 } else { 0 },
                     last_opened: 100 - i as u64,
                     ..Default::default()

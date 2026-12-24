@@ -10,24 +10,25 @@
 
 use std::time::{Duration, Instant};
 
-use crate::geom::Rect;
+use crate::app_store::{AutoRotate, SleepBackground};
 use crate::gfx::{Canvas, HAlign, IconRenderer, TextRenderer};
 use crate::platform::ambient::{Sample, Window};
 use crate::platform::{
-    Battery, DarkRefresh, DeviceInfo, Frontlight, KeyAction, KeyFrom, LightRange, Orientation, RefreshMode,
-    SleepRefusal, StartupLight, TextInput, TurnDirection, Update,
+    DarkRefresh, DeviceInfo, Frontlight, KeyAction, KeyFrom, LightRange, Orientation, RefreshMode, SleepRefusal,
+    StartupLight, TextInput, TurnDirection, Update,
 };
 use crate::screens::prompts::{ExitChoice, ExitPrompt};
 use crate::screens::top_drawer::{DrawerWorker, TopDrawer};
 use crate::screens::untested::UntestedSheet;
 use crate::screens::update::{RollbackSheet, WhatsNewSheet};
 use crate::screens::{Action, EventCx, RelayoutState, Screen, SleepArt};
-use crate::store::{AutoRotate, SleepBackground};
 use crate::ui::damage::{self, FrameDiff};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Toast;
+use verso_core::device::Battery;
+use verso_core::geom::Rect;
 
 mod drawer;
 mod screenshot;
@@ -159,7 +160,7 @@ pub struct App {
     /// A screen asked to turn the display; see `prepare_orientation`.
     orientation_request: Option<Orientation>,
     /// A saved interface font to apply; see `prepare_rebuild`.
-    ui_font_request: Option<Option<crate::store::UiFont>>,
+    ui_font_request: Option<Option<crate::app_store::UiFont>>,
     /// A saved language to show; see `prepare_rebuild`.
     language_request: bool,
     /// The language the screens were built in (`Store::l10n` when they were).
@@ -283,7 +284,7 @@ impl App {
     /// its file can't be read and Inter stays, which the store notes for
     /// Settings → Display. Call before screens measure text: at startup
     /// (after `set_services`), before the first frame, or in `prepare_rebuild`.
-    pub fn set_ui_font(&mut self, font: Option<&crate::store::UiFont>) -> bool {
+    pub fn set_ui_font(&mut self, font: Option<&crate::app_store::UiFont>) -> bool {
         let loaded = self.text.set_ui_font(font.map(|f| (f.name.as_str(), f.file.as_path())));
         if let Some(services) = &self.services {
             services.store.set_ui_font_failed(!loaded);
@@ -523,7 +524,7 @@ impl App {
         if let Some((dark, _)) = self.dark_pending.take() {
             self.commit_dark_switch(dark);
         }
-        self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
+        self.on_gesture(Gesture::Cancel(verso_core::geom::Point::default()));
         self.drop_drawer();
         for s in &mut self.stack {
             if let Err(e) = s.on_quit() {
@@ -671,7 +672,7 @@ impl App {
     }
 
     fn show_exit_prompt(&mut self, ssh: bool) {
-        self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
+        self.on_gesture(Gesture::Cancel(verso_core::geom::Point::default()));
         self.toast = None;
         self.toast_touch = false;
         self.exit_prompt = Some(ExitPrompt::new(&self.theme, self.canvas.bounds(), ssh, self.l10n));
@@ -951,7 +952,7 @@ impl App {
             return;
         }
         let settings = self.services.as_ref().map(|s| s.store.settings());
-        let setting = |pick: fn(&crate::store::Settings) -> bool| settings.as_ref().is_some_and(pick);
+        let setting = |pick: fn(&crate::app_store::Settings) -> bool| settings.as_ref().is_some_and(pick);
         let key = match from {
             KeyFrom::Button if setting(|s| s.swap_page_buttons) => key.reversed(),
             KeyFrom::FrameTap if !setting(|s| s.double_tap_turn) => return,
@@ -1387,7 +1388,7 @@ impl App {
 
     pub fn on_sleep(&mut self) {
         // Cancel captures before dropping raw touch state, including overlays.
-        self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
+        self.on_gesture(Gesture::Cancel(verso_core::geom::Point::default()));
         self.drop_drawer();
         self.sleep_drawer = None;
         // The requested frame never drew; the wake frame is a different screen.
@@ -1552,7 +1553,7 @@ impl App {
         }
         self.usb_connected = connected;
         if !self.asleep {
-            self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
+            self.on_gesture(Gesture::Cancel(verso_core::geom::Point::default()));
         }
         self.usb_prompt = connected.then(|| {
             Box::new(crate::screens::prompts::UsbPrompt::new(&self.theme, self.canvas.bounds(), self.l10n))
@@ -1581,7 +1582,7 @@ impl App {
             && services.store.settings().progress_sync.sends_automatically()
             && services.store.sync().open().is_none()
         {
-            use crate::sync::service::{Job, Trigger};
+            use verso_core::sync::service::{Job, Trigger};
             services.store.sync().send(Job::Flush { trigger: Trigger::Wake, battery: self.battery });
         }
         // Sleep turned Wi-Fi off and its holds stopped counting; a running SSH
@@ -1638,7 +1639,7 @@ impl App {
     /// can't open (it's gone, or its saved state couldn't be read), the
     /// catalogue comes back on top with the gone message, and its sheet
     /// offers *Download* again.
-    fn open_downloaded(&mut self, book: crate::library::Book) {
+    fn open_downloaded(&mut self, book: verso_core::library::Book) {
         if self.stack.len() < 2 {
             return;
         }

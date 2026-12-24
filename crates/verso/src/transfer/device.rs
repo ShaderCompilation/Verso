@@ -10,8 +10,8 @@ use std::time::Duration;
 use anyhow::Result;
 
 use super::{Activity, IDLE, NETWORK_WAIT, POSTPONE_SLEEP, Phase};
+use crate::app_store::Store;
 use crate::platform::wifi;
-use crate::store::Store;
 
 type Hook<T> = Box<dyn Fn() -> T + Send + Sync>;
 type Do<T> = Box<dyn Fn(T) + Send + Sync>;
@@ -174,8 +174,9 @@ pub fn simulator(storage: PathBuf, options: &str) -> Device {
 
 #[cfg(not(any(feature = "kindle", feature = "kobo")))]
 mod sim {
-    use crate::platform::wifi::{self, Link};
+    use crate::platform::wifi;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use verso_core::network::Link;
 
     /// The simulator's own Wi-Fi switch, always online when on.
     pub struct Radio(pub AtomicBool);
@@ -215,6 +216,7 @@ fn sample_activity() -> Vec<Activity> {
 pub mod fake {
     use super::*;
     use std::sync::{Arc, Mutex};
+    use verso_core::network::Link;
 
     /// A port nothing listens on, for the session to bind. It comes from below
     /// Linux's ephemeral range (32768 up), where binding port 0 never lands, so
@@ -235,12 +237,12 @@ pub mod fake {
     pub struct NetRadio(pub Arc<Mutex<Net>>);
 
     impl wifi::Radio for NetRadio {
-        fn link(&self) -> Result<wifi::Link> {
+        fn link(&self) -> Result<Link> {
             let net = self.0.lock().unwrap();
             Ok(match (net.wifi, net.address) {
-                (false, _) => wifi::Link::Off,
-                (true, None) => wifi::Link::Connecting,
-                (true, Some(_)) => wifi::Link::Connected,
+                (false, _) => Link::Off,
+                (true, None) => Link::Connecting,
+                (true, Some(_)) => Link::Connected,
             })
         }
         fn bluetooth_staying_on(&self) -> bool {

@@ -3,25 +3,26 @@
 //! immediately on tap (or on lift after a held stepper) and apply to all books.
 use std::time::Instant;
 
-use crate::document::{Alignment, FontFace, PUBLISHER_FONT, Paragraphs, Typography};
-use crate::geom::Rect;
+use crate::app_store::Settings;
 use crate::gfx::{Family, HAlign, TextRenderer, TextStyle, Weight};
 use crate::i18n::L10n;
 use crate::platform::KeyAction;
 use crate::screens::downloads::DownloadsScreen;
 use crate::screens::text_sheet::{FirstFont, FontEvent, FontList, MoreFonts, TextEvent, TextSheet};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
-use crate::store::Settings;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::TopBar;
+use verso_core::document::FontFace;
+use verso_core::document::typography::{Alignment, PUBLISHER_FONT, Paragraphs, Typography};
+use verso_core::geom::Rect;
 
 use super::{Env, PageId, PendingSave, SettingsScreen};
 
 /// Current font and size, for Reading's link row and Settings search.
 pub(super) fn summary(s: &Settings, l10n: L10n) -> String {
-    let font = crate::gfx::isolate_bidi(&s.typography.font);
+    let font = verso_core::gfx::isolate_bidi(&s.typography.font);
     l10n.fmt("text-summary", &[("font", font.into()), ("size", (s.typography.size_pt.round() as i32).into())])
 }
 
@@ -282,7 +283,7 @@ mod tests {
 
     use super::super::screen::tests::{back, draw, env, tap, with_cx};
     use super::*;
-    use crate::store::Store;
+    use crate::app_store::Store;
     use crate::ui::fit::SCREENS;
 
     const PW: Rect = Rect { x: 0, y: 0, w: 1272, h: 1696 };
@@ -355,8 +356,8 @@ mod tests {
 
         // Fonts finish registering: on_background populates FontList.
         *shared.lock().unwrap() = Some(vec![
-            FontFace { name: "Bookerly".into(), file: None },
-            FontFace { name: "Literata".into(), file: None },
+            FontFace { name: "Bookerly".into(), file: None, index: 0 },
+            FontFace { name: "Literata".into(), file: None, index: 0 },
         ]);
         with_cx(&t, PW, &mut redraw, |cx| s.on_background(cx));
         assert!(!s.busy());

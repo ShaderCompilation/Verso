@@ -5,8 +5,8 @@
 //! alone in the library (`cover_draw::draw_title_card`).
 use super::cover_draw::draw_title_card;
 use super::*;
-use crate::store::FolderPreview;
 use crate::ui::theme::PAPER;
+use verso_core::library::preview::FolderPreview;
 
 /// Where a tile draws its previews.
 #[derive(Debug, PartialEq, Eq)]
@@ -337,10 +337,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let store = Store::at(root.clone());
         std::fs::create_dir_all(store.cover_path("x").parent().unwrap())?;
-        let mut b = crate::library::selection_tests::book(0);
+        let mut b = verso_core::library::selection_tests::book(0);
         b.cover = Cover::Ready("c0".into());
         image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([0xcc]))
-            .save(crate::library::covers::in_shard(store.cover_path("c0")))?;
+            .save(verso_core::library::covers::in_shard(store.cover_path("c0")))?;
         let (t, r) = tile();
         let l = layout(FolderPreview::Stack, 1, r, &t).unwrap();
         let mut canvas = crate::gfx::Canvas::new(1272, 1696);

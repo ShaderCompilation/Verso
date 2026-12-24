@@ -23,8 +23,8 @@
 use super::opening::load_states;
 use super::*;
 use crate::i18n::L10n;
-use crate::library::groups::{self, Group, ReadingStatus};
 use crate::screens::format;
+use verso_core::library::groups::{self, Group, ReadingStatus};
 
 /// A view name's letters at most, in the button's style (Inter SemiBold,
 /// `small`): its slot is sized without text measurement, which layout
@@ -481,7 +481,7 @@ pub(super) fn fit_breadcrumb(
     if parts.len() <= 1 {
         return parts.first().cloned().unwrap_or_default();
     }
-    let isolated: Vec<String> = parts.iter().map(|p| crate::gfx::isolate_bidi(p).into_owned()).collect();
+    let isolated: Vec<String> = parts.iter().map(|p| verso_core::gfx::isolate_bidi(p).into_owned()).collect();
     let joined = isolated.join(" › ");
     let [first, .., last] = isolated.as_slice() else { return joined };
     if text.width(&joined, style) <= width as f32 {

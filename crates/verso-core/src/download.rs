@@ -1,0 +1,113 @@
+//! Generic download helpers shared by the core's downloaders: battery and
+//! space limits, progress pacing, archive addresses and free-space probes.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// Updating needs this much battery, or a charger.
+pub const MIN_BATTERY: u8 = 20;
+/// Free space kept on top of the archives and their unpacked files.
+pub const SPACE_MARGIN: u64 = 20_000_000;
+
+/// Paces download progress for e-ink. A progress line redrawn per percent
+/// changes faster than a partial refresh finishes on a fast connection: the
+/// digits blur, and on i.MX overlapping refreshes leave old digits showing
+/// through. So a download publishes its first and last bytes, and otherwise
+/// at most once per [`Pacer::INTERVAL`].
+#[derive(Debug, Default)]
+pub struct Pacer {
+    last: Option<Instant>,
+}
+
+impl Pacer {
+    pub const INTERVAL: Duration = Duration::from_secs(1);
+
+    /// Whether to publish now: `Some((done, total))` for download progress,
+    /// `None` for any other step (always published; the next download
+    /// starts afresh).
+    pub fn due(&mut self, progress: Option<(u64, u64)>, now: Instant) -> bool {
+        let due = match progress {
+            None => {
+                self.last = None;
+                return true;
+            }
+            Some((done, total)) => {
+                done >= total || self.last.is_none_or(|last| now.duration_since(last) >= Self::INTERVAL)
+            }
+        };
+        if due {
+            self.last = Some(now);
+        }
+        due
+    }
+}
+
+/// An archive's address: relative to the folder the manifest was requested
+/// from (not where a redirect led), unless it is a full address.
+pub fn archive_url(manifest_url: &str, archive: &str) -> String {
+    if archive.contains("://") {
+        return archive.to_owned();
+    }
+    let base = manifest_url.rfind('/').map_or(manifest_url, |i| &manifest_url[..=i]);
+    format!("{base}{archive}")
+}
+
+/// Removes everything in the download folder except `keep`.
+pub fn forget_other_downloads(dir: &Path, keep: &[PathBuf]) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !keep.contains(&path) {
+            let removed = if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
+            if let Err(e) = removed {
+                log::warn!("removing {}: {e}", path.display());
+            }
+        }
+    }
+}
+
+/// Bytes an unprivileged writer can use on the filesystem holding `path`.
+pub fn free_space(path: &Path) -> io::Result<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `path` is a valid C string and `stat` a writable statvfs.
+    if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // The field types differ between targets (u32 on 32-bit ARM).
+    #[allow(clippy::unnecessary_cast)]
+    Ok(stat.f_bavail as u64 * stat.f_frsize as u64)
+}
+
+/// Free and total bytes on the filesystem holding `path`, for the About
+/// page. `free` matches [`free_space`]: what an unprivileged writer can use,
+/// which is less than the unused total because of the reserved blocks.
+/// Walks up to the nearest existing ancestor, so a folder Verso has not
+/// created yet still reports its filesystem rather than failing.
+pub fn storage_space(path: &Path) -> io::Result<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut probe = path;
+    let target = loop {
+        if probe.exists() {
+            break probe;
+        }
+        match probe.parent() {
+            Some(parent) => probe = parent,
+            None => return Err(io::Error::new(io::ErrorKind::NotFound, "no existing ancestor")),
+        }
+    };
+    let target = std::ffi::CString::new(target.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `target` is a valid C string and `stat` a writable statvfs.
+    if unsafe { libc::statvfs(target.as_ptr(), &mut stat) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // Cast each field before multiplying: they are u32 on 32-bit ARM, where
+    // blocks * frsize overflows a Kindle-sized card otherwise.
+    #[allow(clippy::unnecessary_cast)]
+    let (free, total) = (stat.f_bavail as u64 * stat.f_frsize as u64, stat.f_blocks as u64 * stat.f_frsize as u64);
+    Ok((free, total))
+}

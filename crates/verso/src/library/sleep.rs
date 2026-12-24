@@ -27,13 +27,11 @@
 //! At sleep, [`Chooser`] picks the next ready picture (a shuffled deck, the
 //! name after the one in `cache/sleep/last`, or the one the user selected)
 //! and [`load`] reads it back.
+//!
+//! A book's sleep cover is prepared the same way, at the panel size, into
+//! `cache/sleep/covers/` ([`prepare_cover`]).
 
-use super::Stamp;
-use super::covers::{self, CoverImage};
-use super::sort::Natural;
-use crate::geom::Rect;
-use crate::gfx::{ColorMode, luma};
-use crate::store::{SleepFit, SleepOrder, SleepShow, Store};
+use crate::app_store::{SavedSettings, SleepBackground, SleepFit, SleepOrder, SleepShow, Store};
 use anyhow::{Context, Result, ensure};
 use image::metadata::Orientation;
 use image::{
@@ -42,8 +40,14 @@ use image::{
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
+use verso_core::geom::Rect;
+use verso_core::gfx::{ColorMode, luma};
+use verso_core::library::app_work::{AppWork, Outcome, Pictures, Ready};
+use verso_core::library::covers::{self, CoverImage};
+use verso_core::library::sort::Natural;
+use verso_core::library::{Book, Stamp};
 
 /// 2: see-through pixels are kept instead of put on black.
 const VERSION: u8 = 2;
@@ -79,37 +83,6 @@ const PUBLISH_EVERY: Duration = Duration::from_secs(1);
 
 /// The last picture shown in order, in the cache folder.
 pub const LAST: &str = "last";
-
-/// A picture ready to show: its file name, its prepared PNG and its
-/// thumbnail. The thumbnail path is deterministic; the file may not exist
-/// yet (readiness is the full PNG alone), and the picker draws an outline
-/// cell for a missing one.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Ready {
-    pub name: String,
-    pub path: PathBuf,
-    pub thumb: PathBuf,
-}
-
-/// What a pass found: the ready pictures in natural name order, how many
-/// files couldn't be used, and how many subfolders were passed over (their
-/// pictures are never used, so Settings says so).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Pictures {
-    pub ready: Vec<Ready>,
-    pub skipped: usize,
-    pub subfolders: usize,
-}
-
-/// How a pass ended.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Outcome {
-    /// Show is Book cover, or the panel size is unknown: nothing was done.
-    Off,
-    /// Stopped before a picture, for other work; nothing was pruned.
-    Interrupted,
-    Done(Pictures),
-}
 
 /// A prepared sleep picture: its colours on black, and when any pixel is
 /// see-through, how much of each pixel is the picture (255: all of it).
@@ -170,7 +143,7 @@ impl Picture {
     }
 
     /// Draws the picture over what the canvas holds at `rect`.
-    pub fn draw(&self, canvas: &mut crate::gfx::Canvas, rect: crate::geom::Rect) {
+    pub fn draw(&self, canvas: &mut crate::gfx::Canvas, rect: verso_core::geom::Rect) {
         let Some(alpha) = &self.alpha else { return self.image.blit(canvas, rect) };
         let (src, channels) = match &self.image {
             CoverImage::Gray(i) => (i.as_raw(), 1),
@@ -206,7 +179,7 @@ impl Picture {
             CompressionType::Fast,
             FilterType::Adaptive,
         ))?;
-        crate::store::atomic_bytes(path, bytes.get_ref())
+        verso_core::store::atomic_bytes(path, bytes.get_ref())
     }
 }
 
@@ -233,8 +206,14 @@ pub fn key(name: &str, stamp: &Stamp, target: Target) -> String {
 /// The worker's side: remembers the pictures that failed and the pictures
 /// whose thumbnail write failed, so each is tried and logged once a
 /// session.
-#[derive(Default)]
 pub struct Sleep {
+    settings: Arc<SavedSettings>,
+    /// The user's pictures and their prepared copies.
+    pictures: PathBuf,
+    cache: PathBuf,
+    /// The panel held in portrait.
+    panel: (u32, u32),
+    color: ColorMode,
     failed: HashSet<String>,
     thumb_failed: HashSet<String>,
     /// Pictures decoded and written, for the log and tests.
@@ -242,6 +221,41 @@ pub struct Sleep {
 }
 
 impl Sleep {
+    /// Takes what it needs of the app's store, not the store: the library
+    /// thread must not keep the store's services alive.
+    pub fn new(store: &Store) -> Self {
+        Self {
+            settings: store.saved_settings(),
+            pictures: store.sleep_dir(),
+            cache: store.sleep_cache_dir(),
+            panel: store.panel(),
+            color: store.color_mode(),
+            failed: HashSet::new(),
+            thumb_failed: HashSet::new(),
+            prepared: 0,
+        }
+    }
+}
+
+impl AppWork for Sleep {
+    fn prepared(&self) -> usize {
+        self.prepared
+    }
+
+    /// Prepares `book`'s sleep cover as the settings say now.
+    fn job(&self, book: &Book) {
+        let (width, height) = self.panel;
+        if width == 0 || height == 0 {
+            return;
+        }
+        let settings = self.settings.get();
+        let fill = settings.sleep_cover_fit == SleepFit::Fill;
+        let background = settings.sleep_cover_background;
+        if let Err(e) = prepare_cover(book, &self.cache, self.color, width, height, fill, background) {
+            log::debug!("preparing sleep cover for {}: {e:#}", book.path.display());
+        }
+    }
+
     /// Lists the folder, prepares new pictures, derives missing thumbnails
     /// from the cached full PNGs and prunes unused entries. `interrupted` is
     /// asked before each picture is decoded or derived. `publish` gets every
@@ -249,19 +263,14 @@ impl Sleep {
     /// before the first of them, at most every [`PUBLISH_EVERY`] after, and
     /// when the pass is interrupted, so the caller holds them before it waits
     /// behind an open book; a finished pass returns them instead.
-    pub fn pass(
-        &mut self,
-        store: &Store,
-        interrupted: &dyn Fn() -> bool,
-        publish: &mut dyn FnMut(Pictures),
-    ) -> Outcome {
-        let settings = store.settings();
-        let (width, height) = store.panel();
+    fn pass(&mut self, interrupted: &dyn Fn() -> bool, publish: &mut dyn FnMut(Pictures)) -> Outcome {
+        let settings = self.settings.get();
+        let (width, height) = self.panel;
         if settings.sleep_show == SleepShow::BookCover || width == 0 || height == 0 {
             return Outcome::Off;
         }
-        let target = Target { width, height, fit: settings.sleep_fit, color: store.color_mode() };
-        let cache = store.sleep_cache_dir();
+        let target = Target { width, height, fit: settings.sleep_fit, color: self.color };
+        let cache = self.cache.clone();
         let mut cached_pngs = HashSet::new();
         let mut prune_candidates = Vec::new();
         for entry in std::fs::read_dir(&cache).into_iter().flatten().flatten() {
@@ -274,7 +283,7 @@ impl Sleep {
             }
         }
         let mut keep = HashSet::new();
-        let (files, subfolders) = list(&store.sleep_dir());
+        let (files, subfolders) = list(&self.pictures);
         let mut entries: Vec<Entry> = files
             .into_iter()
             .map(|(name, source, stamp)| {
@@ -444,7 +453,7 @@ fn list(dir: &Path) -> (Vec<(String, PathBuf, Stamp)>, usize) {
                 subfolders += 1;
             }
             let meta = Some(meta).filter(|m| m.is_file())?;
-            let stamp = super::worker::stamp(&meta).ok()?;
+            let stamp = verso_core::library::worker::stamp(&meta).ok()?;
             Some((name, path, stamp))
         })
         .collect();
@@ -754,10 +763,108 @@ fn load_png(path: &Path, max_width: u32, max_height: u32, max_alloc: u64, color:
     Ok(Picture { image, alpha })
 }
 
+/// The prepared sleep cover for a thumbnail `key`, panel size, framing and
+/// baked background. Black keeps the name covers had before the background
+/// choice, so every cached black cover is found where it was; White gets a
+/// `white` suffix, and the caches never collide. `cache` is the sleep cache.
+pub fn cover_path(
+    cache: &Path,
+    key: &str,
+    width: u32,
+    height: u32,
+    fill: bool,
+    background: SleepBackground,
+) -> PathBuf {
+    let fit = if fill { "fill" } else { "fit" };
+    let suffix = if background == SleepBackground::White { "-white" } else { "" };
+    cache.join("covers").join(format!("{key}-{width}x{height}-{fit}{suffix}.png"))
+}
+
+/// Reads a prepared sleep cover. Source books are never opened here.
+pub fn load_cover(path: &Path, width: u32, height: u32, color: ColorMode) -> Result<CoverImage> {
+    Ok(load(path, width, height, color)?.image)
+}
+
+/// Prepares a book's sleep cover on the library worker. The key is computed
+/// before the metadata fallback, matching what the screen's index holds.
+/// An existing PNG at the panel size is reused; a missing or invalid one is
+/// replaced. Returns whether a new PNG was rendered and written.
+pub fn prepare_cover(
+    book: &Book,
+    cache: &Path,
+    color: ColorMode,
+    width: u32,
+    height: u32,
+    fill: bool,
+    background: SleepBackground,
+) -> Result<bool> {
+    ensure!(width > 0 && height > 0, "sleep cover has no panel size");
+    let key = covers::key(book, color, false);
+    let path = cover_path(cache, &key, width, height, fill, background);
+    if covers::has_png(&path, width, height) {
+        prune_covers(&path);
+        return Ok(false);
+    }
+    let mut source = book.clone();
+    if source.metadata.cover.is_none()
+        && let Ok(metadata) = verso_core::library::read_metadata(&source.path)
+    {
+        source.metadata = metadata;
+    }
+    // Covers bake their bars: White is 255, Black (and a hand-edited
+    // Transparent normalize already mapped) is today's 0.
+    let gray = if background == SleepBackground::White { 255 } else { 0 };
+    let image = covers::sleep_cover(&source, width, height, gray, color, fill)?;
+    covers::write_png(&path, &image)?;
+    prune_covers(&path);
+    Ok(true)
+}
+
+/// Only a few opened books need a screen-sized sleep cover. Keep the one just
+/// prepared and the seven most recently prepared others, including the other
+/// fit and background: fit × background is four files per book, so eight
+/// keeps about two books' worth of every combination.
+fn prune_covers(kept: &Path) {
+    const KEEP: usize = 8;
+    let Some(dir) = kept.parent() else { return };
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            continue;
+        }
+        let path = entry.path();
+        if path == kept {
+            continue;
+        }
+        if path.extension().is_some_and(|ext| ext == "tmp") {
+            if let Err(e) = std::fs::remove_file(&path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                log::warn!("removing an interrupted sleep cover {}: {e}", path.display());
+            }
+            continue;
+        }
+        let modified = entry.metadata().and_then(|m| m.modified()).ok();
+        files.push((modified, path));
+    }
+    files.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+    for (_, path) in files.into_iter().skip(KEEP - 1) {
+        if let Err(e) = std::fs::remove_file(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            log::warn!("removing an old sleep cover {}: {e}", path.display());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use image::GenericImageView;
+    use verso_core::device::Waker;
+    use verso_core::library::LibraryIndex;
+    use verso_core::library::worker::{Worker, scan};
+    use verso_core::store::BookState;
 
     const W: u32 = 30;
     const H: u32 = 40;
@@ -859,8 +966,8 @@ mod tests {
         let store = store(dir.path(), SleepShow::Pictures);
         picture(&store, "10.png", 20, 20);
         picture(&store, "2.png", 20, 20);
-        let mut sleep = Sleep::default();
-        let first = done(sleep.pass(&store, &|| false, &mut |_| {}));
+        let mut sleep = Sleep::new(&store);
+        let first = done(sleep.pass(&|| false, &mut |_| {}));
         let names: Vec<_> = first.ready.iter().map(|r| r.name.as_str()).collect();
         assert_eq!((names, first.skipped, sleep.prepared), (vec!["2.png", "10.png"], 0, 2));
         assert_eq!(image::open(&first.ready[0].path).unwrap().dimensions(), (W, H));
@@ -873,12 +980,12 @@ mod tests {
         assert_eq!(before.len(), 4, "two files per picture: the full PNG and its thumbnail");
 
         // Nothing changed: nothing decoded, nothing removed.
-        let again = done(sleep.pass(&store, &|| false, &mut |_| {}));
+        let again = done(sleep.pass(&|| false, &mut |_| {}));
         assert_eq!((again, sleep.prepared, cached(&store)), (first.clone(), 2, before.clone()));
 
         // A changed picture: both its files are replaced.
         picture(&store, "2.png", 24, 20);
-        done(sleep.pass(&store, &|| false, &mut |_| {}));
+        done(sleep.pass(&|| false, &mut |_| {}));
         let after = cached(&store);
         assert_eq!((sleep.prepared, after.len()), (3, 4));
         let gone: Vec<_> = before.iter().filter(|k| !after.contains(k)).collect();
@@ -888,8 +995,9 @@ mod tests {
         store.update_settings(|s| s.sleep_fit = SleepFit::Fit).unwrap();
         for store in [store.clone(), store.clone().with_color(ColorMode::Color32)] {
             let before = cached(&store);
+            sleep.color = store.color_mode();
             let prepared = sleep.prepared;
-            done(sleep.pass(&store, &|| false, &mut |_| {}));
+            done(sleep.pass(&|| false, &mut |_| {}));
             let after = cached(&store);
             assert_eq!((sleep.prepared - prepared, after.len()), (2, 4));
             assert!(after.iter().all(|k| !before.contains(k)), "{before:?} {after:?}");
@@ -911,14 +1019,14 @@ mod tests {
         std::fs::create_dir(folder.join("nested")).unwrap();
         picture(&store, "nested/inside.png", 10, 10);
         std::fs::create_dir(folder.join(".Trashes")).unwrap();
-        let mut sleep = Sleep::default();
-        let pictures = done(sleep.pass(&store, &|| false, &mut |_| {}));
+        let mut sleep = Sleep::new(&store);
+        let pictures = done(sleep.pass(&|| false, &mut |_| {}));
         assert_eq!(pictures.ready.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["good.jpg"]);
         // A subfolder is passed over but counted, so Settings can say so.
         assert_eq!((pictures.skipped, pictures.subfolders, sleep.prepared), (3, 1, 1));
         // Failures aren't tried again this session, but still count.
         let failed = sleep.failed.len();
-        assert_eq!(done(sleep.pass(&store, &|| false, &mut |_| {})).skipped, 3);
+        assert_eq!(done(sleep.pass(&|| false, &mut |_| {})).skipped, 3);
         assert_eq!(sleep.failed.len(), failed);
     }
 
@@ -935,17 +1043,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = store(dir.path(), SleepShow::Pictures);
         picture(&store, "a.png", 10, 10);
-        let mut sleep = Sleep::default();
-        done(sleep.pass(&store, &|| false, &mut |_| {}));
+        let mut sleep = Sleep::new(&store);
+        done(sleep.pass(&|| false, &mut |_| {}));
         let before = cached(&store);
         store.update_settings(|s| s.sleep_show = SleepShow::BookCover).unwrap();
         picture(&store, "b.png", 10, 10);
         std::fs::remove_file(store.sleep_dir().join("a.png")).unwrap();
-        assert_eq!(sleep.pass(&store, &|| false, &mut |_| {}), Outcome::Off);
+        assert_eq!(sleep.pass(&|| false, &mut |_| {}), Outcome::Off);
         assert_eq!((sleep.prepared, cached(&store)), (1, before));
         // An interrupted pass prunes nothing either.
         store.update_settings(|s| s.sleep_show = SleepShow::Pictures).unwrap();
-        assert_eq!(sleep.pass(&store, &|| true, &mut |_| {}), Outcome::Interrupted);
+        assert_eq!(sleep.pass(&|| true, &mut |_| {}), Outcome::Interrupted);
         assert_eq!(cached(&store).len(), 2, "the picture's PNG and its thumbnail both survive");
     }
 
@@ -955,8 +1063,8 @@ mod tests {
         let store = store(dir.path(), SleepShow::Pictures);
         picture(&store, "a.png", 10, 10);
         picture(&store, "c.png", 10, 10);
-        let mut sleep = Sleep::default();
-        done(sleep.pass(&store, &|| false, &mut |_| {}));
+        let mut sleep = Sleep::new(&store);
+        done(sleep.pass(&|| false, &mut |_| {}));
         picture(&store, "b.png", 10, 10);
         picture(&store, "d.png", 10, 10);
         let mut published = Vec::new();
@@ -972,12 +1080,12 @@ mod tests {
         };
         // A book opens before the first decode: the caller gets every
         // cached picture, also those after the new one.
-        assert_eq!(sleep.pass(&store, &stop_after(0), &mut |p| published.push(names(p))), Outcome::Interrupted);
+        assert_eq!(sleep.pass(&stop_after(0), &mut |p| published.push(names(p))), Outcome::Interrupted);
         assert_eq!(published, [["a.png", "c.png"]]);
         // Interrupted after one decode: that picture counts. The list went
         // out once before the first decode too, not before every picture.
         published.clear();
-        assert_eq!(sleep.pass(&store, &stop_after(1), &mut |p| published.push(names(p))), Outcome::Interrupted);
+        assert_eq!(sleep.pass(&stop_after(1), &mut |p| published.push(names(p))), Outcome::Interrupted);
         assert_eq!(published, [vec!["a.png", "c.png"], vec!["a.png", "b.png", "c.png"]]);
     }
 
@@ -988,8 +1096,8 @@ mod tests {
         for name in ["a.png", "b.png", "c.png"] {
             picture(&store, name, 10, 10);
         }
-        let mut sleep = Sleep::default();
-        let first = done(sleep.pass(&store, &|| false, &mut |_| {}));
+        let mut sleep = Sleep::new(&store);
+        let first = done(sleep.pass(&|| false, &mut |_| {}));
         assert_eq!(first.ready.len(), 3);
         // An upgrade's cache: full PNGs only. One stale entry, too.
         for r in &first.ready {
@@ -1009,14 +1117,14 @@ mod tests {
             calls.get() > 1
         };
         let mut publish = |p: Pictures| offered.push(p.ready.into_iter().map(|r| r.name).collect::<Vec<_>>());
-        assert_eq!(sleep.pass(&store, &stop_second, &mut publish), Outcome::Interrupted);
+        assert_eq!(sleep.pass(&stop_second, &mut publish), Outcome::Interrupted);
         assert_eq!(offered, [["a.png", "b.png", "c.png"], ["a.png", "b.png", "c.png"]]);
         assert!(first.ready[0].thumb.is_file(), "the derived thumbnail exists");
         assert!(!first.ready[1].thumb.exists() && !first.ready[2].thumb.exists(), "the rest are not derived yet");
         assert_eq!(cached(&store).len(), 5, "the derived thumb joined; the stale entry survives unpruned");
         assert!(sleep.failed.is_empty() && sleep.prepared == 3, "derivation decodes nothing new");
         // A completed pass derives the rest, still without decoding.
-        let finished = done(sleep.pass(&store, &|| false, &mut |_| {}));
+        let finished = done(sleep.pass(&|| false, &mut |_| {}));
         assert_eq!(finished.ready.len(), 3, "readiness needs only the full PNG");
         assert!(first.ready.iter().all(|r| r.thumb.is_file()), "every thumbnail is remade");
         assert_eq!(sleep.prepared, 3, "the sources were not re-decoded");
@@ -1027,11 +1135,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = store(dir.path(), SleepShow::Pictures);
         picture(&store, "a.png", 10, 10);
-        let mut sleep = Sleep::default();
-        let first = done(sleep.pass(&store, &|| false, &mut |_| {}));
+        let mut sleep = Sleep::new(&store);
+        let first = done(sleep.pass(&|| false, &mut |_| {}));
         std::fs::remove_file(&first.ready[0].thumb).unwrap();
         std::fs::write(&first.ready[0].path, b"not a png").unwrap();
-        let again = done(sleep.pass(&store, &|| false, &mut |_| {}));
+        let again = done(sleep.pass(&|| false, &mut |_| {}));
         assert_eq!(again.ready.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["a.png"]);
         assert_eq!(sleep.prepared, 2, "the corrupt cache was re-prepared from the source");
         assert!(again.ready[0].thumb.is_file());
@@ -1043,8 +1151,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = store(dir.path(), SleepShow::Pictures);
         picture(&store, "a.png", 10, 10);
-        let mut sleep = Sleep::default();
-        let first = done(sleep.pass(&store, &|| false, &mut |_| {}));
+        let mut sleep = Sleep::new(&store);
+        let first = done(sleep.pass(&|| false, &mut |_| {}));
         std::fs::remove_file(&first.ready[0].thumb).unwrap();
         std::fs::write(&first.ready[0].path, b"not a png").unwrap();
         // The source cannot be prepared either. Same size and mtime, so the
@@ -1053,12 +1161,12 @@ mod tests {
         let meta = std::fs::metadata(&source).unwrap();
         std::fs::write(&source, vec![0u8; meta.len() as usize]).unwrap();
         std::fs::File::options().write(true).open(&source).unwrap().set_modified(meta.modified().unwrap()).unwrap();
-        let pictures = done(sleep.pass(&store, &|| false, &mut |_| {}));
+        let pictures = done(sleep.pass(&|| false, &mut |_| {}));
         assert!(pictures.ready.is_empty(), "not offered");
         assert_eq!(pictures.skipped, 1, "counted as skipped");
         assert!(!first.ready[0].path.exists(), "the corrupt full PNG is deleted");
         // Next pass, with a fresh session: still not offered.
-        let again = done(Sleep::default().pass(&store, &|| false, &mut |_| {}));
+        let again = done(Sleep::new(&store).pass(&|| false, &mut |_| {}));
         assert!(again.ready.is_empty());
         assert_eq!(again.skipped, 1);
     }
@@ -1068,8 +1176,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = store(dir.path(), SleepShow::Pictures);
         picture(&store, "a.png", 10, 10);
-        let mut sleep = Sleep::default();
-        let first = done(sleep.pass(&store, &|| false, &mut |_| {}));
+        let mut sleep = Sleep::new(&store);
+        let first = done(sleep.pass(&|| false, &mut |_| {}));
         let thumb = first.ready[0].thumb.clone();
         assert!(thumb.is_file());
         // A directory in place of the thumbnail's temp file makes its
@@ -1081,7 +1189,7 @@ mod tests {
             PathBuf::from(t)
         };
         std::fs::create_dir(&tmp).unwrap();
-        let failed = done(sleep.pass(&store, &|| false, &mut |_| {}));
+        let failed = done(sleep.pass(&|| false, &mut |_| {}));
         assert_eq!(failed.ready.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["a.png"], "still ready");
         assert_eq!(failed.skipped, 0, "not counted as skipped");
         assert!(sleep.failed.is_empty(), "not failed for the session");
@@ -1090,12 +1198,12 @@ mod tests {
         // A second pass this session does not retry it: clearing the
         // blockage doesn't help until restart.
         std::fs::remove_dir(&tmp).unwrap();
-        let again = done(sleep.pass(&store, &|| false, &mut |_| {}));
+        let again = done(sleep.pass(&|| false, &mut |_| {}));
         assert_eq!(again.ready.len(), 1, "still ready, on the full PNG alone");
         assert_eq!(again.skipped, 0, "not counted as skipped");
         assert!(!thumb.exists(), "not retried this session");
         // A fresh session tries again and derives it.
-        let next = done(Sleep::default().pass(&store, &|| false, &mut |_| {}));
+        let next = done(Sleep::new(&store).pass(&|| false, &mut |_| {}));
         assert_eq!(next.ready.len(), 1);
         assert!(thumb.is_file(), "retried next session");
     }
@@ -1106,13 +1214,13 @@ mod tests {
         let store = store(dir.path(), SleepShow::Pictures);
         picture(&store, "a.png", 10, 10);
         picture(&store, "b.png", 10, 10);
-        let mut sleep = Sleep::default();
-        let first = done(sleep.pass(&store, &|| false, &mut |_| {}));
+        let mut sleep = Sleep::new(&store);
+        let first = done(sleep.pass(&|| false, &mut |_| {}));
         assert_eq!(cached(&store).len(), 4);
         let gone = first.ready.iter().find(|r| r.name == "a.png").unwrap();
         let (full, thumb) = (gone.path.clone(), gone.thumb.clone());
         std::fs::remove_file(store.sleep_dir().join("a.png")).unwrap();
-        let again = done(sleep.pass(&store, &|| false, &mut |_| {}));
+        let again = done(sleep.pass(&|| false, &mut |_| {}));
         assert_eq!(again.ready.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["b.png"]);
         assert_eq!(cached(&store).len(), 2, "only b's pair remains");
         assert!(!full.exists() && !thumb.exists(), "a's thumbnail is pruned with it");
@@ -1124,7 +1232,6 @@ mod tests {
         // A panel bigger than the thumb box, so thumbs shrink. Fill and Fit
         // are prepared in separate passes, each with its own key.
         let big = |fit: SleepFit| Store::at(dir.path().join(format!("data-{fit:?}"))).with_panel((720, 960));
-        let mut sleep = Sleep::default();
         let mut thumbs = Vec::new();
         for (fit, name, w, h) in [(SleepFit::Fill, "fill.png", 40, 30), (SleepFit::Fit, "fit.png", 80, 20)] {
             let store = big(fit);
@@ -1136,7 +1243,7 @@ mod tests {
                 .unwrap();
             std::fs::create_dir_all(store.sleep_dir()).unwrap();
             GrayImage::from_pixel(w, h, image::Luma([200])).save(store.sleep_dir().join(name)).unwrap();
-            let pictures = done(sleep.pass(&store, &|| false, &mut |_| {}));
+            let pictures = done(Sleep::new(&store).pass(&|| false, &mut |_| {}));
             assert_eq!(pictures.ready.len(), 1, "{fit:?}");
             let (tw, th) = image::open(&pictures.ready[0].thumb).unwrap().dimensions();
             assert!(tw <= THUMB_WIDTH && th <= THUMB_HEIGHT, "{fit:?}: {tw}x{th} exceeds the box");
@@ -1222,7 +1329,7 @@ mod tests {
         for name in ["b10.png", "B2.png", "a.png"] {
             picture(&store, name, 10, 10);
         }
-        let list = done(Sleep::default().pass(&store, &|| false, &mut |_| {})).ready;
+        let list = done(Sleep::new(&store).pass(&|| false, &mut |_| {})).ready;
         let mut chooser = Chooser::default();
         let mut next = |last| chooser.next(&list, SleepOrder::InOrder, last, None).unwrap().name.clone();
         assert_eq!(next(None), "a.png");
@@ -1257,5 +1364,189 @@ mod tests {
         let rest: Vec<_> =
             (0..2).map(|_| chooser.next(&list, SleepOrder::Shuffle, None, None).unwrap().name.clone()).collect();
         assert!(rest.iter().all(|name| name != &before) && rest[0] != rest[1], "{rest:?}");
+    }
+
+    #[test]
+    fn cover_paths_distinguish_background_and_keep_blacks_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("state"));
+        let black = cover_path(&store.sleep_cache_dir(), "k", 600, 800, false, SleepBackground::Black);
+        let white = cover_path(&store.sleep_cache_dir(), "k", 600, 800, false, SleepBackground::White);
+        let transparent = cover_path(&store.sleep_cache_dir(), "k", 600, 800, false, SleepBackground::Transparent);
+        assert_eq!(black.file_name().unwrap(), "k-600x800-fit.png", "Black keeps today's name");
+        assert_eq!(white.file_name().unwrap(), "k-600x800-fit-white.png");
+        assert_eq!(transparent, black, "Transparent shares Black's path");
+        assert_ne!(
+            cover_path(&store.sleep_cache_dir(), "k", 600, 800, true, SleepBackground::White),
+            white,
+            "fit and fill stay distinct within a background"
+        );
+    }
+
+    #[test]
+    fn prepare_cover_bakes_the_background_into_the_bars() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let store = Store::at(root.join("state"));
+        // A 2:3 cover fitted to 600x800 leaves bars top and bottom.
+        let img = GrayImage::from_pixel(200, 300, image::Luma([40u8]));
+        img.save(root.join("cover.png"))?;
+        std::fs::write(root.join("book.md"), "---\ntitle: Bars\ncover: cover.png\n---\nBody\n")?;
+        let scanned = scan(root, &Default::default(), false, &|| false, |_| {}).unwrap().index;
+        let book = scanned.books.into_iter().next().unwrap();
+        for (background, gray) in [(SleepBackground::White, 255u8), (SleepBackground::Black, 0u8)] {
+            assert!(
+                prepare_cover(&book, &store.sleep_cache_dir(), store.color_mode(), 600, 800, false, background)?,
+                "{background:?}: first render"
+            );
+            let path = cover_path(
+                &store.sleep_cache_dir(),
+                &covers::key(&book, store.color_mode(), false),
+                600,
+                800,
+                false,
+                background,
+            );
+            let CoverImage::Gray(image) = load_cover(&path, 600, 800, store.color_mode())? else {
+                panic!("expected a gray sleep cover for {background:?}")
+            };
+            assert_eq!(image.get_pixel(0, 0)[0], gray, "{background:?}: corner is the baked bar");
+            assert_eq!(image.get_pixel(covers::WIDTH, 400)[0], 40, "{background:?}: the cover itself is untouched");
+            assert!(
+                !prepare_cover(&book, &store.sleep_cache_dir(), store.color_mode(), 600, 800, false, background)?,
+                "{background:?}: a valid cache is not rendered again"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn prune_covers_keeps_eight_covers() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().join("state"));
+        let dir = store.sleep_cache_dir().join("covers");
+        std::fs::create_dir_all(&dir)?;
+        // The kept cover plus eight others, oldest first; at the old budget
+        // of four most of them would be evicted.
+        let mut paths = Vec::new();
+        for i in 0..9 {
+            let path = dir.join(format!("book{i}-600x800-fit.png"));
+            std::fs::write(&path, b"x")?;
+            paths.push(path);
+        }
+        prune_covers(&paths[8]);
+        let remaining: Vec<_> = (0..9).filter(|&i| paths[i].exists()).collect();
+        assert_eq!(remaining.len(), 8, "eight covers survive: {remaining:?}");
+        assert!(paths[8].exists(), "the just-prepared cover is kept");
+        Ok(())
+    }
+
+    #[test]
+    fn passes_publish_sleep_pictures_and_a_settings_change_asks_for_one() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let books = dir.path().join("books");
+        std::fs::create_dir_all(&books)?;
+        let store = Store::at(dir.path().join("data")).with_panel((30, 40));
+        std::fs::create_dir_all(store.sleep_dir())?;
+        image::GrayImage::new(10, 10).save(store.sleep_dir().join("a.png"))?;
+        let worker =
+            Worker::with_app(store.core().clone(), vec![books], Some(Box::new(Sleep::new(&store))), Waker::new(|| {}));
+        let wait = |ready: usize| {
+            let started = Instant::now();
+            while worker.app_results().ready.len() != ready {
+                assert!(started.elapsed().as_secs() < 20, "worker timed out");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        // Book cover: the launch pass prepares nothing.
+        while worker.take_status().is_none_or(|s| s.working) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(worker.app_results().ready.len(), 0);
+        store.update_settings(|s| s.sleep_show = SleepShow::Pictures)?;
+        worker.request_app_pass();
+        wait(1);
+        Ok(())
+    }
+
+    #[test]
+    fn sleep_covers_prepare_while_reading_pauses_the_library() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let books = dir.path().join("books");
+        std::fs::create_dir_all(&books)?;
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/library3.epub"),
+            books.join("book.epub"),
+        )?;
+        let index = scan(&books, &LibraryIndex::default(), false, &|| false, |_| {}).unwrap().index;
+        let book = index.books[0].clone();
+        let store = Store::at(dir.path().join("data")).with_panel((60, 80));
+        store.save_library(&index)?;
+        store.save_book(&book.id, &BookState { last_opened: 10, ..Default::default() })?;
+        store.rebuild_home_summary(&index)?;
+        let worker =
+            Worker::with_app(store.core().clone(), vec![books], Some(Box::new(Sleep::new(&store))), Waker::new(|| {}));
+        worker.pause(true);
+        worker.request_book_job(book.clone());
+        let fit = cover_path(
+            &store.sleep_cache_dir(),
+            &covers::key(&book, store.color_mode(), false),
+            60,
+            80,
+            false,
+            SleepBackground::Black,
+        );
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !fit.exists() {
+            assert!(Instant::now() < deadline, "paused worker never prepared the opening book's cover");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(worker.paused());
+        assert!(load_cover(&fit, 60, 80, store.color_mode()).is_ok());
+        assert!(
+            !prepare_cover(&book, &store.sleep_cache_dir(), store.color_mode(), 60, 80, false, SleepBackground::Black)?,
+            "a valid cache is not rendered again"
+        );
+
+        // Launch and the cover-fit setting use the last-read Home entry.
+        store.update_settings(|settings| settings.sleep_cover_fit = SleepFit::Fill)?;
+        worker.request_last_read_job();
+        let fill = cover_path(
+            &store.sleep_cache_dir(),
+            &covers::key(&book, store.color_mode(), false),
+            60,
+            80,
+            true,
+            SleepBackground::Black,
+        );
+        while !fill.exists() {
+            assert!(Instant::now() < deadline, "paused worker never prepared the last-read book's cover");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(load_cover(&fill, 60, 80, store.color_mode()).is_ok());
+
+        // Only with a cover prepared: the background comes from the settings
+        // too. (Library3's 2:3 cover leaves bars at 60x80: corners carry it.)
+        store.update_settings(|settings| {
+            settings.sleep_cover_fit = SleepFit::Fit;
+            settings.sleep_cover_background = SleepBackground::White;
+        })?;
+        worker.request_last_read_job();
+        let white = cover_path(
+            &store.sleep_cache_dir(),
+            &covers::key(&book, store.color_mode(), false),
+            60,
+            80,
+            false,
+            SleepBackground::White,
+        );
+        while !white.exists() {
+            assert!(Instant::now() < deadline, "paused worker never prepared the white last-read cover");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let white = load_cover(&white, 60, 80, store.color_mode())?;
+        let CoverImage::Gray(white) = white else { panic!("the white sleep cover should be gray") };
+        assert_eq!(white.get_pixel(0, 0)[0], 255, "the white cover's bars are white");
+        Ok(())
     }
 }

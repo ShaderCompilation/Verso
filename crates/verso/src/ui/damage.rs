@@ -15,9 +15,9 @@
 //!   to fix. Binarized, the glass, the controller and the baseline agree, and
 //!   the first non-`Fast` frame finds the grays changed and refreshes them.
 
-use crate::geom::Rect;
 use crate::gfx::Canvas;
 use crate::platform::{RefreshMode, Update};
+use verso_core::geom::Rect;
 
 /// Tile size in pixels. Small enough not to refresh much more than changed,
 /// big enough to keep the comparison and the rectangle count cheap.
@@ -496,8 +496,9 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gfx::{Color, ColorMode};
+    use crate::gfx::Color;
     use RefreshMode::*;
+    use verso_core::gfx::ColorMode;
 
     const W: u32 = 160;
     const H: u32 = 96;
@@ -1323,7 +1324,7 @@ mod tests {
                 for y in u.rect.y..u.rect.bottom() {
                     for x in u.rect.x..u.rect.right() {
                         let covered =
-                            out.iter().any(|o| o.mode == u.mode && o.rect.contains(crate::geom::Point::new(x, y)));
+                            out.iter().any(|o| o.mode == u.mode && o.rect.contains(verso_core::geom::Point::new(x, y)));
                         prop_assert!(covered, "pixel ({x},{y}) of {u:?} lost; out={out:?}");
                     }
                 }

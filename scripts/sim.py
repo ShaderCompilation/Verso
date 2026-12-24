@@ -518,7 +518,11 @@ def state(path, library=None, settings=None, files=None):
     shutil.rmtree(path, ignore_errors=True)
     path.mkdir(parents=True)
     folders = [str(f) for f in (library if isinstance(library, (list, tuple)) else [library]) if f]
-    write_json(path / 'settings.json', {'setup_done': True,
+    # What a new install saves where it differs from what a file's missing
+    # keys read as, so captures of the default look show it.
+    new_install = {'typography': {'book_margins': False}, 'page_numbers': 'book',
+                   'page_layout': {'bottom': {'on': True, 'slots': ['chapter_title', 'book_page', 'percent']}}}
+    write_json(path / 'settings.json', {'setup_done': True, **new_install,
                                         **({'library_folders': folders} if library is not None else {}),
                                         **with_language(settings)})
     for name, value in (files or {}).items():

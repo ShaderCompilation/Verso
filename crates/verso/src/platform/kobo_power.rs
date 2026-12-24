@@ -30,9 +30,9 @@
 //!   night after its remove never came. Only when neither file can be read
 //!   (no battery or charger folder, no `status`) does the last uevent decide.
 
-use super::Battery;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use verso_core::device::Battery;
 
 /// How long a cable uevent counts as plugged before sysfs agrees.
 pub const UEVENT_GRACE: Duration = Duration::from_secs(10);

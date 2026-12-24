@@ -18,7 +18,7 @@ fn highlights_export_one_book_and_zip_in_saved_order() {
         for (id, quote) in quotes {
             col.add(Annotation {
                 version: 1,
-                kind: crate::annotations::Kind::Highlight,
+                kind: verso_core::annotations::Kind::Highlight,
                 style: Default::default(),
                 color: Default::default(),
                 id: (*id).into(),

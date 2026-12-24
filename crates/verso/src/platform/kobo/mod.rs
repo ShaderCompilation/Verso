@@ -61,11 +61,9 @@ use super::kobo_sleep::{Action, Sleeper, Timeouts};
 use super::remote::Gate;
 use super::touch::Mapping;
 use super::waveform::{Column, GRAYSCALE_8BIT_INVERTED};
-use super::{
-    Battery, DeviceInfo, DeviceModel, Event, FrameCheck, Frontlight, Orientation, Platform, Update, Waker,
-    kobo_profiles,
-};
+use super::{DeviceInfo, DeviceModel, Event, FrameCheck, Frontlight, Orientation, Platform, Update, kobo_profiles};
 use crate::gfx::Canvas;
+use verso_core::device::{Battery, Waker};
 
 /// FBInk's canonical upright rotation (`FB_ROTATE_UR`), which keeps the
 /// touch transform the same on every model.
@@ -207,9 +205,9 @@ impl Kobo {
             None => format!("model: not in the profile table, {} (untested), {:?}", model.name, caps.column),
         };
         let color = if display.session.has_color_panel && display.session.bpp == 32 {
-            crate::gfx::ColorMode::Color32
+            verso_core::gfx::ColorMode::Color32
         } else {
-            crate::gfx::ColorMode::Gray8
+            verso_core::gfx::ColorMode::Gray8
         };
         let info = DeviceInfo {
             name: display.name.clone(),

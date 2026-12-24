@@ -4,16 +4,16 @@
 //! checking the book the reader has open.
 use super::server::{Field, halves};
 use super::*;
-use crate::net::tests::{Reply as NetReply, Server};
+use crate::app_store::Store;
 use crate::platform::TextInput;
 use crate::screens::Screen;
 use crate::screens::settings::screen::SettingsPage;
 use crate::screens::settings::screen::tests::{back, draw, env, settle, tap, with_cx};
-use crate::store::Store;
-use crate::sync::service::tests::{Setup, setup_with};
-use crate::sync::service::{Reply, SignInStep};
-use crate::sync::{Config, Direction, ReadestLogin, WifiRule};
 use std::time::Duration;
+use verso_core::net::test_server::{Reply as NetReply, Server};
+use verso_core::sync::config::{Config, Direction, ReadestLogin, WifiRule};
+use verso_core::sync::service::tests::{Setup, setup_with};
+use verso_core::sync::service::{Reply, SignInStep};
 
 fn page(store: &Store) -> (Theme, Rect, SettingsPage<ProgressSyncPage>) {
     let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
@@ -204,7 +204,7 @@ fn test_connection_and_sync_now_answer_on_the_page() {
     assert_eq!(sync.fake.requests(), ["check"]);
     assert_eq!(note(&server, "test").as_deref(), Some("Connected: the address and login work."));
     // A 401 from BookOrbit points at its own sync login, not the web sign-in.
-    server.page.tested = Some(Err(crate::sync::SyncError::Unauthorized));
+    server.page.tested = Some(Err(verso_core::sync::SyncError::Unauthorized));
     assert_eq!(note(&server, "test").as_deref(), Some("Wrong username or password."));
     store.update_settings(|s| s.progress_sync.preset = Preset::BookOrbit).unwrap();
     assert!(note(&server, "test").is_some_and(|n| n.contains("Settings → KOReader in BookOrbit")));
@@ -317,7 +317,7 @@ fn the_stopped_note_shows_while_either_direction_is_automatic() {
     }
     // Network errors stay concise rather than embedding raw transport text.
     let net_status = Status {
-        last: Some((100, Err(crate::sync::SyncError::Network("dns error: very long transport detail".into())))),
+        last: Some((100, Err(verso_core::sync::SyncError::Network("dns error: very long transport detail".into())))),
         last_login: Some(login.login()),
         stopped: None,
         ..Default::default()
@@ -431,7 +431,7 @@ fn sync_options_disabled_states_and_search() {
 }
 #[test]
 fn send_highlights_switch_saves_per_preset_and_asks_for_a_backfill() {
-    use crate::sync::clippings::ClippingsState;
+    use verso_core::sync::clippings::ClippingsState;
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().join("data"));
     let config = Config {
@@ -489,7 +489,7 @@ fn send_highlights_switch_saves_per_preset_and_asks_for_a_backfill() {
 
 #[test]
 fn the_unsupported_note_shows_for_the_server_that_refused_highlights() {
-    use crate::sync::clippings::ClippingsState;
+    use verso_core::sync::clippings::ClippingsState;
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().join("data"));
     let config = Config {
@@ -678,7 +678,7 @@ fn an_expired_readest_code_offers_try_again() {
     let base = t.clock.lock().unwrap().unwrap();
     *t.clock.lock().unwrap() = Some(base + Duration::from_secs(20));
     t.service.tick_sign_in();
-    assert_eq!(t.service.sign_in_step(), SignInStep::Failed(crate::sync::service::SignInError::Expired));
+    assert_eq!(t.service.sign_in_step(), SignInStep::Failed(verso_core::sync::service::SignInError::Expired));
 
     let (theme, screen, mut page) = server_page(&store);
     draw(&mut page, &theme, screen);
@@ -773,7 +773,10 @@ fn readest_failed_sign_out_offers_sign_out_anyway() {
     tap(&mut page, &theme, screen, sign_out);
     assert_eq!(t.service.sign_in_step(), SignInStep::SigningOut);
     t.service.wait_idle();
-    assert_eq!(t.service.sign_in_step(), SignInStep::SignOutFailed(crate::sync::service::SignInError::Status(500)));
+    assert_eq!(
+        t.service.sign_in_step(),
+        SignInStep::SignOutFailed(verso_core::sync::service::SignInError::Status(500))
+    );
     assert_eq!(t.config.lock().unwrap().readest, login, "a failed sign-out keeps the login");
     let mut redraw = false;
     with_cx(&theme, screen, &mut redraw, |cx| page.on_background(cx));
@@ -807,13 +810,13 @@ fn readest_server_page_fits_every_screen_even_after_failures() {
     tap(&mut page, &theme, screen, sign_out);
     t.service.wait_idle();
     assert!(matches!(t.service.sign_in_step(), SignInStep::SignOutFailed(_)));
-    let long = crate::sync::SyncError::Network(
+    let long = verso_core::sync::SyncError::Network(
         "dns error: failed to lookup address information for very-long-hostname.local.example.com: Name or service not known".into(),
     );
     for &(w, h, dpi) in &crate::ui::fit::SCREENS {
         let screen = Rect::new(0, 0, w, h);
         let theme = Theme::for_dpi(dpi);
-        for tested in [long.clone(), crate::sync::SyncError::Unauthorized] {
+        for tested in [long.clone(), verso_core::sync::SyncError::Unauthorized] {
             let mut page = SettingsPage::new(&theme, screen, store.clone(), SyncServerPage::new(screen, env(&store)));
             page.page.set_tested(Err(tested.clone()));
             let errors = page.fit_errors(&theme, screen);
@@ -841,14 +844,14 @@ fn a_failed_readest_re_sign_in_shows_failed_while_the_old_login_stays() {
     let login = ReadestLogin { username: "reader@example.com".into(), key: "saved-key".into(), key_id: KEY_ID.into() };
     let (t, store) = readest_setup(&server, Some(login.clone()));
     let (theme, screen, mut page) = server_page(&store);
-    page.page.set_tested(Err(crate::sync::SyncError::Unauthorized));
+    page.page.set_tested(Err(verso_core::sync::SyncError::Unauthorized));
     let mut redraw = false;
     with_cx(&theme, screen, &mut redraw, |cx| page.on_background(cx));
     draw(&mut page, &theme, screen);
     let sign_in = page.control("sign_in");
     tap(&mut page, &theme, screen, sign_in);
     t.service.wait_idle();
-    assert_eq!(t.service.sign_in_step(), SignInStep::Failed(crate::sync::service::SignInError::Status(500)));
+    assert_eq!(t.service.sign_in_step(), SignInStep::Failed(verso_core::sync::service::SignInError::Status(500)));
     assert_eq!(store.settings().progress_sync.readest, login, "the old login is still saved");
     draw(&mut page, &theme, screen);
     assert!(page.page.has_overlay(), "the failed re-sign-in keeps the panel");
@@ -877,7 +880,7 @@ fn signing_in_to_readest_again_forgets_the_old_keys_test() {
     let login = ReadestLogin { username: "reader@example.com".into(), key: "old-key".into(), key_id: KEY_ID.into() };
     let (t, store) = readest_setup(&server, Some(login));
     let (theme, screen, mut page) = server_page(&store);
-    page.page.set_tested(Err(crate::sync::SyncError::Unauthorized));
+    page.page.set_tested(Err(verso_core::sync::SyncError::Unauthorized));
     let mut redraw = false;
     with_cx(&theme, screen, &mut redraw, |cx| page.on_background(cx));
     draw(&mut page, &theme, screen);
@@ -905,11 +908,11 @@ fn a_401_under_readest_says_readest_signed_this_device_out() {
     let stopped_note = status_note(Some(&stopped), &sync, 0, l10n);
     assert!(stopped_note.starts_with(&format!("Readest signed this {device} out")), "{stopped_note}");
     assert_eq!(
-        format::sync_error_for(&crate::sync::SyncError::Unauthorized, Preset::Readest, l10n),
+        format::sync_error_for(&verso_core::sync::SyncError::Unauthorized, Preset::Readest, l10n),
         format!("Readest signed this {device} out")
     );
     assert_eq!(
-        format::sync_error_for(&crate::sync::SyncError::Unauthorized, Preset::BookOrbit, l10n),
+        format::sync_error_for(&verso_core::sync::SyncError::Unauthorized, Preset::BookOrbit, l10n),
         "Wrong username or password",
         "the old message stays for the other presets"
     );
@@ -917,7 +920,7 @@ fn a_401_under_readest_says_readest_signed_this_device_out() {
     let store = Store::at(dir.path().join("data"));
     store.update_settings(|s| s.progress_sync = sync).unwrap();
     let (t, screen, mut page) = server_page(&store);
-    page.page.set_tested(Err(crate::sync::SyncError::Unauthorized));
+    page.page.set_tested(Err(verso_core::sync::SyncError::Unauthorized));
     let expected = format!("Readest signed this {device} out.");
     assert_eq!(note(&page, "test").as_deref(), Some(expected.as_str()));
     let _ = (t, screen);

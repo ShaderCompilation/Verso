@@ -24,15 +24,16 @@ use super::http::{BUFFER, Body, Request, Response, ScratchPath, Stop};
 use super::upload::{
     ActivitySink, UploadGuard, err, intake_error, read_error, read_json, receive, restart_first, write_error,
 };
-use crate::annotations::{self, Collection, Manifest, export};
+use crate::app_store::Store;
 use crate::i18n::L10n;
-use crate::library::collections::{self, Collections};
-use crate::library::format::{self, BookFormat};
-use crate::library::intake::{self, Reservation};
-use crate::library::{self, Book, LibraryIndex, PathChange, files, search};
+use verso_core::annotations::{self, Collection, Manifest, export};
+use verso_core::library::collections::{self, Collections};
+use verso_core::library::format::{self, BookFormat};
+use verso_core::library::intake::{self, Reservation};
+use verso_core::library::{self, Book, LibraryIndex, PathChange, files, search};
 #[cfg(test)]
-use crate::library::{Cover, epub};
-use crate::store::{BookState, Store};
+use verso_core::library::{Cover, epub};
+use verso_core::store::BookState;
 
 /// Everything the Books API handlers need.
 pub struct Books {
@@ -53,7 +54,7 @@ impl Books {
         let query = request.param("q").map(|q| search::fold(q.trim())).unwrap_or_default();
         let l10n = self.store.l10n();
 
-        let (default_folder, folders) = destination_folders(&index, &roots);
+        let (default_folder, folders) = destination_folders(&index, &roots, self.store.paths().store_books.as_deref());
         // One listing each of the saved states and annotations, then only
         // the books shown are read.
         let saved = self.store.book_state_ids();
@@ -134,9 +135,11 @@ impl Books {
             Err(e) => return Err(intake_error(e)),
         };
         let format = BookFormat::from_path(Path::new(&name)).expect("validated by sanitize_book_name");
-        intake::size_limit(format, &name, size).map_err(|msg| err(413, msg))?;
+        intake::size_limit(format, &name, size)
+            .map_err(|e| err(413, &crate::screens::format::intake_error_plain(&e)))?;
         if format == BookFormat::Text {
-            intake::text_shown(&self.store.settings().text_files(), &name, size).map_err(|msg| err(400, &msg))?;
+            intake::text_shown(&self.store.settings().text_files(), &name, size)
+                .map_err(|e| err(400, &crate::screens::format::intake_error_plain(&e)))?;
         }
         let reserved = self.store.space().reserve(&dest_dir, size).map_err(intake_error)?;
         Ok((roots, dest_dir, name, format, reserved))
@@ -172,7 +175,7 @@ impl Books {
             return intake_error(e);
         }
 
-        let display_stem = crate::library::format::split_name(&name).0.to_owned();
+        let display_stem = verso_core::library::format::split_name(&name).0.to_owned();
         let guard = UploadGuard::start(&*self.activity, display_stem);
         let (target, metadata, fingerprint) =
             match receive_book(body, &mut buf, first_len, &mut reserved, &dest_dir, &name, format) {
@@ -705,9 +708,15 @@ fn activity_folder_label(folder: &Path, roots: &[PathBuf]) -> String {
     collections::name(folder)
 }
 
-fn destination_folders(index: &LibraryIndex, roots: &[PathBuf]) -> (Option<PathBuf>, Vec<(PathBuf, String)>) {
+/// Where an upload may go, the default first and then every folder with its
+/// label. `store_books` (`CorePaths::store_books`) is never among them.
+fn destination_folders(
+    index: &LibraryIndex,
+    roots: &[PathBuf],
+    store_books: Option<&Path>,
+) -> (Option<PathBuf>, Vec<(PathBuf, String)>) {
     let roots = collections::distinct_roots(roots);
-    let tree = Collections::from_index(index, &roots);
+    let tree = Collections::from_index(index, &roots, store_books);
     let mut existing: Vec<PathBuf> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
     for root in &roots {
@@ -715,7 +724,7 @@ fn destination_folders(index: &LibraryIndex, roots: &[PathBuf]) -> (Option<PathB
             existing.push(root.clone());
         }
     }
-    let default_folder = intake::default_folder(index, &roots).filter(|p| !files::is_store_books_folder(p));
+    let default_folder = intake::default_folder(index, &roots, store_books);
     let mut subs: Vec<PathBuf> = tree
         .folders
         .keys()

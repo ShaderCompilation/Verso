@@ -271,8 +271,8 @@ impl Dictionaries {
             return None;
         }
         let id = d.path.parent()?.file_name()?.to_str()?;
-        let folder = crate::dictionary::downloads::Folder::new(self.store.dictionary_downloads_dir());
-        crate::dictionary::downloads::Installed::read(&folder).pack(id).cloned()
+        let folder = verso_core::dictionary::downloads::Folder::new(self.store.dictionary_downloads_dir());
+        verso_core::dictionary::downloads::Installed::read(&folder).pack(id).cloned()
     }
     /// The rows of `View::Sets`: dictionary sets, then an Options heading,
     /// Word forms and Lookup card.

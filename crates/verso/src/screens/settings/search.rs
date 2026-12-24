@@ -20,17 +20,17 @@
 //! row marked; Back comes back here with the query kept.
 use std::time::Instant;
 
-use crate::geom::Rect;
+use crate::app_store::Store;
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
-use crate::library::search::fold;
 use crate::platform::TextInput;
 use crate::screens::{Action, EventCx, RelayoutState, SEARCH_DEBOUNCE, Screen};
-use crate::store::Store;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Keyboard, List, ListEvent, Pager, PagerEvent, TextField, TopBar, list};
+use verso_core::geom::Rect;
+use verso_core::library::search::fold;
 
 use super::model::RowId;
 use super::{Env, PageId, SettingsScreen};
@@ -547,7 +547,7 @@ mod tests {
     use super::super::model::Kind;
     use super::super::screen::tests::{draw, env, tap, with_cx};
     use super::*;
-    use crate::store::TranslateProvider;
+    use crate::app_store::TranslateProvider;
     use crate::ui::theme::PAPER;
     use crate::ui::widgets::KeyboardLayout;
 
@@ -681,7 +681,7 @@ mod tests {
         assert!(found(&index, "photo").contains(&(PageId::SleepPicture, None)), "by its keywords");
         assert!(found(&index, "Pictures").contains(&(PageId::SleepOptions, None)), "the Pictures page");
         // Selected: still a page entry, not a row.
-        store.update_settings(|s| s.sleep_order = crate::store::SleepOrder::Selected).unwrap();
+        store.update_settings(|s| s.sleep_order = crate::app_store::SleepOrder::Selected).unwrap();
         let index = super::index(&t, SCREEN, &env(&store));
         assert!(found(&index, "Sleep picture").contains(&(PageId::SleepPicture, None)));
         assert!(!found(&index, "Picture").contains(&(PageId::SleepOptions, Some("picture"))));
@@ -823,7 +823,7 @@ mod tests {
     /// changes, and a relayout still places the rows in their new rect.
     #[test]
     fn typing_rebuilds_rows_once_per_changed_query_and_relayout_places_them() {
-        use crate::geom::Point;
+        use verso_core::geom::Point;
 
         let dir = tempfile::tempdir().unwrap();
         let store = store(&dir);

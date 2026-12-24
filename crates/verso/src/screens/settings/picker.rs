@@ -1,13 +1,13 @@
 //! Shared chrome for settings pickers: the top bar (back arrow with press
 //! feedback, title, battery) and `PagedChecklist` (top bar + paged `List`
 //! + `Pager`) used by Language, Catalogue preset and Save books to.
-use crate::geom::Rect;
 use crate::platform::KeyAction;
 use crate::screens::EventCx;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{List, ListEvent, Pager, PagerEvent, TopBar, list};
+use verso_core::geom::Rect;
 
 /// A settings screen's top bar: title, back arrow and battery, placed on
 /// `screen`.

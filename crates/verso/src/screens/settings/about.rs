@@ -19,7 +19,6 @@ use std::time::{Duration, Instant};
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId};
-use crate::geom::Rect;
 use crate::gfx::{HAlign, TextRenderer};
 use crate::i18n::L10n;
 use crate::platform::sysinfo::{self, CpuSample, Snapshot, Storage};
@@ -29,6 +28,7 @@ use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::ButtonKind;
 use fluent_bundle::FluentValue;
+use verso_core::geom::Rect;
 
 /// One key-value line. Tuned with the section label so the whole page fits
 /// a 6" portrait screen (see `every_page_fits_every_screen`).
@@ -167,7 +167,7 @@ impl AboutPage {
             None => {
                 // The storage the books are on (/mnt/us on a Kindle), not the
                 // data folder, which on a desktop can be another filesystem.
-                let path = crate::store::storage_root().unwrap_or_else(|| self.env.store.root().to_path_buf());
+                let path = self.env.store.paths().storage.clone().unwrap_or_else(|| self.env.store.root());
                 Some(sysinfo::read_storage(path, self.env.waker.clone()))
             }
         };
@@ -606,8 +606,8 @@ mod tests {
     use super::super::screen::SettingsPage;
     use super::super::screen::tests::{draw, tap, with_cx};
     use super::*;
+    use crate::app_store::Store;
     use crate::screens::EventCx;
-    use crate::store::Store;
     use crate::ui::theme::Theme;
 
     /// A fixture tree with the files the readings come from, so the CPU

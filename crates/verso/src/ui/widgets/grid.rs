@@ -1,10 +1,10 @@
 //! A paged grid of cells (book covers). The screen draws each cell; the grid
 //! does the layout, paging and touch handling.
 
-use crate::geom::{Point, Rect};
 use crate::ui::gesture::Gesture;
 use crate::ui::layout::Paging;
 use crate::ui::widget::{DrawCx, Press, PressEvent};
+use verso_core::geom::{Point, Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GridEvent {

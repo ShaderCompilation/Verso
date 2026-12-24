@@ -12,8 +12,8 @@ fn queued_turns_in_one_batch_skip_intermediate_pages() {
     r.shown = Some(test_page(1, 5));
     r.cache.insert(test_page(1, 5), (5, 0));
     r.cache.insert(test_page(1, 6), (5, 0)); // already prefetched
-    let forward = crate::geom::Point::new(500, 400);
-    let back = crate::geom::Point::new(50, 400);
+    let forward = verso_core::geom::Point::new(500, 400);
+    let back = verso_core::geom::Point::new(50, 400);
 
     // Three rapid forward taps queued together skip cached page 6 and uncached page 7.
     test_cx(&theme, |cx| {
@@ -86,7 +86,7 @@ fn queued_turns_in_one_batch_skip_intermediate_pages() {
     test_cx(&theme, |cx| {
         r.begin_batch();
         r.on_gesture(Gesture::Tap(forward), cx);
-        r.on_gesture(Gesture::Tap(crate::geom::Point::new(300, 400)), cx);
+        r.on_gesture(Gesture::Tap(verso_core::geom::Point::new(300, 400)), cx);
         r.finish_batch(cx);
         assert_eq!(r.shown.as_ref().unwrap().number, 10);
         assert!(matches!(r.overlay, Overlay::Menu(_)));
@@ -172,8 +172,8 @@ fn page_buttons_turn_pages_in_plain_reading_and_page_open_lists() {
 
 #[test]
 fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page() {
-    use crate::document::{Opening, TextRange};
-    use crate::geom::Point;
+    use verso_core::document::{Opening, TextRange};
+    use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("bookmarks");
     r.pages = 10;
@@ -359,20 +359,22 @@ fn hinting_saved_over_the_book_draws_the_page_again_without_a_layout() -> anyhow
     r.store.save_settings(&settings)?;
     while commands.try_recv().is_ok() {}
     // Saved with a contrast change: both apply before the one page drawn.
-    settings.font_hinting = crate::document::FontHinting::FontsOwn;
+    settings.font_hinting = verso_core::document::typography::FontHinting::FontsOwn;
     settings.typography.contrast += 1;
     r.store.save_settings(&settings)?;
     test_cx(&theme, |cx| r.on_background(cx));
-    assert_eq!(r.settings.font_hinting, crate::document::FontHinting::FontsOwn);
+    assert_eq!(r.settings.font_hinting, verso_core::document::typography::FontHinting::FontsOwn);
     assert!(r.layout.due().is_none() && !r.layout.running(), "no layout");
     let sent: Vec<_> = commands.try_iter().collect();
-    let hinting = sent.iter().position(|c| matches!(c, Command::Hinting(crate::document::FontHinting::FontsOwn)));
+    let hinting = sent
+        .iter()
+        .position(|c| matches!(c, Command::Hinting(verso_core::document::typography::FontHinting::FontsOwn)));
     let pages: Vec<_> = sent.iter().enumerate().filter(|(_, c)| matches!(c, Command::Page { .. })).collect();
     assert_eq!(pages.len(), 1, "one page drawn, in the new hinting and contrast");
     assert!(hinting.is_some_and(|h| h < pages[0].0), "hinting is sent before the page");
     // The page shown was drawn in the old hinting: the one drawn again
     // replaces it and the screen redraws, though nothing else about it differs.
-    let own = crate::document::FontHinting::FontsOwn;
+    let own = verso_core::document::typography::FontHinting::FontsOwn;
     r.target = 3;
     r.shown = Some(test_page(1, 3));
     let mut old = (*test_page(1, 4)).clone();
@@ -406,10 +408,14 @@ fn hinting_saved_over_the_book_draws_the_page_again_without_a_layout() -> anyhow
     assert!(redraw, "the page on screen is drawn again");
     // The reader never edits hinting, so its pending text save doesn't hold it back.
     r.settings_save_pending = true;
-    settings.font_hinting = crate::document::FontHinting::Automatic;
+    settings.font_hinting = verso_core::document::typography::FontHinting::Automatic;
     r.store.save_settings(&settings)?;
     test_cx(&theme, |cx| r.on_background(cx));
-    assert!(commands.try_iter().any(|c| matches!(c, Command::Hinting(crate::document::FontHinting::Automatic))));
+    assert!(
+        commands
+            .try_iter()
+            .any(|c| matches!(c, Command::Hinting(verso_core::document::typography::FontHinting::Automatic)))
+    );
     r.settings_save_pending = false;
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
     Ok(())
@@ -505,17 +511,18 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     .into();
     r.page_map = PageMap {
         entries: vec![
-            crate::document::PageMapEntry { page: 7, label: "12".into() },
-            crate::document::PageMapEntry { page: 20, label: "340".into() },
+            verso_core::document::PageMapEntry { page: 7, label: "12".into() },
+            verso_core::document::PageMapEntry { page: 20, label: "340".into() },
         ],
     };
+    r.settings.page_numbers = Some(verso_core::page_layout::PageNumbers::Screen);
     r.open_contents(&theme);
     let Overlay::Contents(contents) = &r.overlay else { unreachable!() };
     assert_eq!(contents.position(), "p. 8 / 25");
     assert_eq!(contents.row_values(), vec![Some("1"), Some("8")]);
     settings.typography.size_pt = 18.0;
     settings.page_layout.bottom.on = true;
-    settings.page_numbers = Some(crate::page_layout::PageNumbers::Book);
+    settings.page_numbers = Some(verso_core::page_layout::PageNumbers::Book);
     r.store.save_settings(&settings)?;
     let mut needs_redraw = false;
     r.on_return(&mut EventCx {
@@ -533,33 +540,34 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     assert!(needs_redraw);
     assert_eq!(r.settings.typography.size_pt, 18.0);
     assert!(r.settings.page_layout.bottom.on);
-    assert_eq!(r.settings.page_numbers(), crate::page_layout::PageNumbers::Book);
+    assert_eq!(r.settings.page_numbers(), verso_core::page_layout::PageNumbers::Book);
     let Overlay::Contents(contents) = &r.overlay else { unreachable!() };
     assert_eq!(contents.position(), "p. 12 / 340");
     assert_eq!(contents.row_values(), vec![None, Some("12")]);
     assert!(r.layout.due().is_some());
     // Changing Page numbers also refreshes an open Highlights overlay on return.
     r.annotations.ready = true;
-    r.annotations.collection.add(crate::annotations::Annotation {
+    r.annotations.collection.add(verso_core::annotations::Annotation {
         version: 1,
-        kind: crate::annotations::Kind::Highlight,
+        kind: verso_core::annotations::Kind::Highlight,
         style: Default::default(),
         color: Default::default(),
         id: "h1".into(),
         book: "b".into(),
         fingerprint: String::new(),
-        range: crate::document::TextRange { start: Position("a".into()), end: Position("b".into()) },
+        range: verso_core::document::TextRange { start: Position("a".into()), end: Position("b".into()) },
         quotation: "Quoted text".into(),
         created: "2026-01-01T00:00:00Z".into(),
         chapter: "Chapter 1".into(),
         note: None,
         provenance: None,
     });
-    r.annotations.resolved = vec![crate::document::thread::Resolved { index: 0, page: Some(7), last: 7, offset: None }];
+    r.annotations.resolved =
+        vec![verso_core::document::thread::Resolved { index: 0, page: Some(7), last: 7, offset: None }];
     test_cx(&theme, |cx| r.open_highlights(None, cx));
     let Overlay::Highlights(view) = &r.overlay else { unreachable!() };
     assert_eq!(view.row_subs(), vec![Some("Chapter 1 · p. 12")]);
-    settings.page_numbers = Some(crate::page_layout::PageNumbers::Screen);
+    settings.page_numbers = Some(verso_core::page_layout::PageNumbers::Screen);
     r.store.save_settings(&settings)?;
     test_cx(&theme, |cx| r.on_return(cx));
     let Overlay::Highlights(view) = &r.overlay else { unreachable!() };
@@ -642,9 +650,9 @@ fn menu_ignores_noop_outside_down_but_redraws_on_press_drag_and_close() {
     };
     test_cx(&theme, |cx| r.menu(cx));
     let Overlay::Menu(menu) = &r.overlay else { unreachable!() };
-    let outside = crate::geom::Point::new(300, 400);
+    let outside = verso_core::geom::Point::new(300, 400);
     let text_btn = menu.button_rects()[2].center();
-    let slider_right = crate::geom::Point::new(menu.progress.rect().right() - 4, menu.progress.rect().center().y);
+    let slider_right = verso_core::geom::Point::new(menu.progress.rect().right() - 4, menu.progress.rect().center().y);
     // Down outside the menu changes nothing visually.
     assert!(!run(&mut r, Gesture::Down(outside)));
     assert!(!run(&mut r, Gesture::Move(outside)));
@@ -675,8 +683,8 @@ fn auto_rotate_waits_for_plain_reading() {
 
 #[test]
 fn holding_the_footer_band_opens_the_layout_panel() {
-    use crate::geom::Point;
-    use crate::page_layout::ProgressLine;
+    use verso_core::geom::Point;
+    use verso_core::page_layout::ProgressLine;
     let (mut r, _commands) = test_reader("footer-hold");
     let theme = Theme::for_dpi(150);
     r.pages = 20;
@@ -686,11 +694,12 @@ fn holding_the_footer_band_opens_the_layout_panel() {
         s.page_layout.progress = progress;
         s
     };
-    let selection = crate::document::Selection {
+    let selection = verso_core::document::Selection {
         text: "word".into(),
-        range: crate::document::TextRange { start: Position("s".into()), end: Position("e".into()) },
+        range: verso_core::document::TextRange { start: Position("s".into()), end: Position("e".into()) },
         rects: vec![Rect::new(30, 80, 50, 20)],
         start_page: 5,
+        end_page: 5,
         start_visible: true,
         end_visible: true,
         start_rtl: false,

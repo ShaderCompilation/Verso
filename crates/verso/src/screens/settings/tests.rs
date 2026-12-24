@@ -7,8 +7,8 @@ use std::sync::Arc;
 use super::model::RowId;
 use super::screen::tests::{back, draw, env, tap};
 use super::*;
+use crate::app_store::{ProgressStyle, SleepShow, TranslateProvider};
 use crate::screens::Action;
-use crate::store::{ProgressStyle, SleepShow, TranslateProvider};
 use crate::ui::fit::SCREENS;
 
 fn store(dir: &tempfile::TempDir) -> Store {
@@ -39,7 +39,7 @@ pub(super) fn offer() -> verso_update::check::Offer {
 /// mode, many sleep pictures, Translate with DeepL with and without a key.
 #[test]
 fn every_page_fits_every_screen() {
-    use crate::library::sleep::{Pictures, Ready};
+    use verso_core::library::app_work::{Pictures, Ready};
     let dir = tempfile::tempdir().unwrap();
     let store = store(&dir).with_page_buttons(true).with_accelerometer(true).with_page_animation(true);
     let folders = ["/mnt/us/documents/Books from the library sale", "/mnt/us/documents/Calibre exports/Fiction"];
@@ -62,7 +62,7 @@ fn every_page_fits_every_screen() {
             errors.extend(fit(&t, screen, &store, reading::PagesPage::new(store.clone())));
             errors.extend(fit(&t, screen, &store, reading::TapZonesPage::new(screen, store.clone())));
             errors.extend(fit(&t, screen, &store, interface::KeyboardLayoutsPage::new(store.clone())));
-            let colour = store.clone().with_color(crate::gfx::ColorMode::Color32);
+            let colour = store.clone().with_color(verso_core::gfx::ColorMode::Color32);
             errors.extend(fit(&t, screen, &colour, reading::HighlightsPage::new(colour.clone())));
             let sensor = store.clone().with_accelerometer(dpi >= 300);
             errors.extend(fit(&t, screen, &sensor, display::DisplayPage::new(super::screen::tests::env(&sensor))));
@@ -101,24 +101,24 @@ fn every_page_fits_every_screen() {
             // http address shows its warning; both checks off shows its note;
             // status notes are checked with both the 401 stop and a long network error.
             let sync = store.clone();
-            let sync_cfg = crate::sync::Config {
+            let sync_cfg = verso_core::sync::config::Config {
                 on: true,
                 check_on_open: false,
                 check_on_wake: false,
-                preset: crate::sync::Preset::BookOrbit,
+                preset: verso_core::sync::config::Preset::BookOrbit,
                 address: "http://192.168.100.200:3000".into(),
                 username: "a-long-user-name@example.com".into(),
                 key: "5f4dcc3b5aa765d61d8327deb882cf99".into(),
                 ..Default::default()
             };
             sync.update_settings(|s| s.progress_sync = sync_cfg.clone()).unwrap();
-            let long_net = crate::sync::SyncError::Network(
+            let long_net = verso_core::sync::SyncError::Network(
             "dns error: failed to lookup address information for very-long-hostname.local.example.com: Name or service not known".into(),
         );
             let login = sync_cfg.login();
             let statuses = [
-                crate::sync::service::Status { stopped: Some(login.clone()), ..Default::default() },
-                crate::sync::service::Status {
+                verso_core::sync::service::Status { stopped: Some(login.clone()), ..Default::default() },
+                verso_core::sync::service::Status {
                     last: Some((0, Err(long_net.clone()))),
                     last_login: Some(login),
                     stopped: None,
@@ -140,8 +140,11 @@ fn every_page_fits_every_screen() {
             let readest = store.clone();
             readest
                 .update_settings(|s| {
-                    s.progress_sync =
-                        crate::sync::Config { on: true, preset: crate::sync::Preset::Readest, ..Default::default() };
+                    s.progress_sync = verso_core::sync::config::Config {
+                        on: true,
+                        preset: verso_core::sync::config::Preset::Readest,
+                        ..Default::default()
+                    };
                 })
                 .unwrap();
             errors.extend(fit(
@@ -152,7 +155,7 @@ fn every_page_fits_every_screen() {
             ));
             readest
                 .update_settings(|s| {
-                    s.progress_sync.readest = crate::sync::ReadestLogin {
+                    s.progress_sync.readest = verso_core::sync::config::ReadestLogin {
                         username: "a-very-long-readest-account-name@example.com".into(),
                         key: "5f4dcc3b5aa765d61d8327deb882cf99".into(),
                         key_id: "12345678-1234-5678-9abc-def012345678".into(),
@@ -167,7 +170,7 @@ fn every_page_fits_every_screen() {
             // untrusted string on the page.
             store
                 .update_settings(|s| {
-                    s.sleep_order = crate::store::SleepOrder::Selected;
+                    s.sleep_order = crate::app_store::SleepOrder::Selected;
                     s.sleep_picture = Some("صورة-ذات-اسم-عربي-طويل-جداً-للاختبار-في-صف-الصورة-المحددة.png".into());
                 })
                 .unwrap();
@@ -268,7 +271,9 @@ fn every_page_opens_from_its_row_and_back_returns() {
     let mut sleep = SettingsPage::new(&t, screen, store.clone(), sleep::SleepPage::new(env.clone()));
     opens(&mut sleep, "pictures", PageId::SleepOptions, &t, screen);
     store
-        .update_settings(|s| (s.sleep_show, s.sleep_order) = (SleepShow::Pictures, crate::store::SleepOrder::Selected))
+        .update_settings(|s| {
+            (s.sleep_show, s.sleep_order) = (SleepShow::Pictures, crate::app_store::SleepOrder::Selected)
+        })
         .unwrap();
     let mut options = SettingsPage::new(&t, screen, store.clone(), sleep::SleepOptionsPage::new(env.clone()));
     opens(&mut options, "picture", PageId::SleepPicture, &t, screen);
@@ -388,9 +393,9 @@ fn summaries_follow_the_settings() {
     );
     assert_eq!(PageId::Text.summary(&store), "Literata · 10 pt");
     // The highlight's colour only where colours show.
-    let colour = store.clone().with_color(crate::gfx::ColorMode::Color32);
+    let colour = store.clone().with_color(verso_core::gfx::ColorMode::Color32);
     assert_eq!(PageId::Highlights.summary(&colour), "Highlight · Yellow");
-    store.update_settings(|s| s.highlight.style = crate::annotations::Style::Underline).unwrap();
+    store.update_settings(|s| s.highlight.style = verso_core::annotations::mark::Style::Underline).unwrap();
     assert_eq!(PageId::Highlights.summary(&store), "Underline");
     store
         .update_settings(|s| {
@@ -409,7 +414,7 @@ fn summaries_follow_the_settings() {
     assert_eq!(PageId::PageLayout.summary(&store), "Top bar");
     store.update_settings(|s| s.page_layout.top.on = false).unwrap();
     assert_eq!(PageId::PageLayout.summary(&store), "Progress line only");
-    store.update_settings(|s| s.page_layout.progress = crate::page_layout::ProgressLine::Off).unwrap();
+    store.update_settings(|s| s.page_layout.progress = verso_core::page_layout::ProgressLine::Off).unwrap();
     assert_eq!(PageId::PageLayout.summary(&store), "No bars");
     // Each category's summary starts with a capital, and a deeper page's
     // shows on its parent's link.

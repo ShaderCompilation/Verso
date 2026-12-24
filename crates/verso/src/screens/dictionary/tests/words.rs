@@ -27,13 +27,13 @@ fn words(entries: &[(&str, &str)]) -> (std::path::PathBuf, Store) {
 }
 
 /// Where `word` is on the definition's current page.
-fn find_word(lookup: &mut Lookup, word: &str, text: &mut TextRenderer) -> crate::geom::Point {
+fn find_word(lookup: &mut Lookup, word: &str, text: &mut TextRenderer) -> verso_core::geom::Point {
     let body = lookup.body;
     let page = lookup.pager.page;
     let pages = lookup.pages.as_mut().expect("laid out");
     for y in (body.y..body.bottom()).step_by(8) {
         for x in (body.x..body.right()).step_by(8) {
-            let p = crate::geom::Point::new(x, y);
+            let p = verso_core::geom::Point::new(x, y);
             if text.hit_test_styled_page(pages, page, body, p, 0).is_some_and(|hit| hit.query == word) {
                 return p;
             }
@@ -48,7 +48,7 @@ fn words_in_a_definition_look_up_on_tap_or_long_press_but_not_on_swipes() {
     let (root, store) = words(&[("box", "A container, often a crate."), ("crate", &long)]);
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
     let mut text = TextRenderer::new();
     let mut lookup =
         Lookup::new("box", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
@@ -67,7 +67,7 @@ fn words_in_a_definition_look_up_on_tap_or_long_press_but_not_on_swipes() {
             .all(|r| hints.iter().any(|h| h.mode == crate::platform::RefreshMode::Fast && h.rect.contains(r.center())))
     );
     // Sliding away lets go; the swipe turns pages, never looks up.
-    let away = crate::geom::Point::new(crate_at.x + t.mm(15.0), crate_at.y);
+    let away = verso_core::geom::Point::new(crate_at.x + t.mm(15.0), crate_at.y);
     cx(&t, screen, |cx| {
         lookup.on_gesture(&Gesture::Move(away), cx);
         assert!(lookup.word_press.is_none());
@@ -89,8 +89,8 @@ fn words_in_a_definition_look_up_on_tap_or_long_press_but_not_on_swipes() {
     // Taps where they were at depth 0 reach the pager, with › and ‹ at its ends.
     let [first, .., last] = actions;
     let mut taps = actions.map(|r| (r.center(), 1)).to_vec();
-    taps.insert(0, (crate::geom::Point::new(last.right() - t.target / 2, last.center().y), 1));
-    taps.push((crate::geom::Point::new(first.x + t.target / 2, first.center().y), 0));
+    taps.insert(0, (verso_core::geom::Point::new(last.right() - t.target / 2, last.center().y), 1));
+    taps.push((verso_core::geom::Point::new(first.x + t.target / 2, first.center().y), 0));
     for (p, page) in taps {
         assert!(tap(&mut lookup, p, &t, screen).is_none(), "a hidden action took the tap at {p:?}");
         draw_hints(&mut lookup, &t, screen, &mut text);
@@ -108,7 +108,7 @@ fn words_in_a_definition_look_up_on_tap_or_long_press_but_not_on_swipes() {
         lookup.on_gesture(&Gesture::LongPress(box_at), cx);
     });
     draw_hints(&mut lookup, &t, screen, &mut text);
-    let jitter = crate::geom::Point::new(box_at.x + 2, box_at.y + 1);
+    let jitter = verso_core::geom::Point::new(box_at.x + 2, box_at.y + 1);
     cx(&t, screen, |cx| {
         lookup.on_gesture(&Gesture::Move(jitter), cx);
         lookup.on_gesture(&Gesture::End(jitter), cx);
@@ -129,7 +129,7 @@ fn a_character_tapped_in_a_definition_looks_up_the_longest_word_around_it() {
     let (root, store) = words(&[("china", "他是中国人。"), ("中国人", "Chinese person"), ("国", "country")]);
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
     let mut text = TextRenderer::new();
     let mut lookup =
         Lookup::new("china", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
@@ -162,7 +162,7 @@ fn a_button_hidden_under_the_finger_lets_go() {
     let (root, store) = fixture();
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
     let mut lookup =
         Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
     lookup.place(&t);
@@ -192,7 +192,7 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
     let (root, store) = fixture();
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
     let mut text = TextRenderer::new();
     let mut lookup =
         Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
@@ -253,8 +253,8 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
     // then restores the dictionary and the page.
     lookup.look_up_word("box".into(), None);
     wait(&mut lookup, &t, screen);
-    worker.edit(crate::dictionary::sets::Edit::MoveDictionary {
-        set: crate::dictionary::sets::DEFAULT.into(),
+    worker.edit(verso_core::dictionary::sets::Edit::MoveDictionary {
+        set: verso_core::dictionary::sets::DEFAULT.into(),
         dictionary: "13.ifo".into(),
         position: 13,
     });
@@ -282,7 +282,7 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
 #[test]
 fn history_keeps_24_steps_and_the_newest_6_replies() {
     let root = std::env::temp_dir().join(format!("verso-history-{}", std::process::id()));
-    let worker = Rc::new(Worker::new(Store::at(root.clone()), Waker::new(|| {})));
+    let worker = Rc::new(Worker::new(verso_core::store::Store::at(root.clone()), Waker::new(|| {})));
     let t = Theme::for_dpi(300);
     let mut lookup = Lookup::new(
         "w0",

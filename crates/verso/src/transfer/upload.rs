@@ -12,7 +12,7 @@ use serde_json::json;
 
 use super::Activity;
 use super::http::{Body, Response};
-use crate::library::intake::{self, Reservation};
+use verso_core::library::intake::{self, Reservation};
 
 /// Reports uploads and deletes to the Kindle screen's activity list.
 pub trait ActivitySink: Send + Sync {
@@ -55,7 +55,7 @@ pub(super) fn err(status: u16, message: &str) -> Response {
 
 /// What a change refused until Verso restarts says, after Files edited its
 /// data.
-pub(super) fn restart_first(store: &crate::store::Store) -> String {
+pub(super) fn restart_first(store: &crate::app_store::Store) -> String {
     let device = crate::platform::device_name();
     store.l10n().fmt("web-restart-first", &[("device", device.into())])
 }
@@ -81,6 +81,7 @@ pub(super) fn write_error(context: &str, e: io::Error) -> Response {
 /// An intake failure as the response its old inline check gave: intake is
 /// plain, so the status and the page's wording live here.
 pub(super) fn intake_error(e: intake::Error) -> Response {
+    use crate::screens::format::intake_error_plain;
     match e {
         intake::Error::DestinationMissing => err(400, "Choose a destination folder."),
         intake::Error::DestinationOutside => err(403, "Choose a folder inside your library."),
@@ -89,7 +90,11 @@ pub(super) fn intake_error(e: intake::Error) -> Response {
         intake::Error::DestinationNotFound => err(404, "That folder doesn't exist."),
         intake::Error::DestinationUnreadable => err(400, "Couldn't open that folder."),
         intake::Error::DestinationAlias => err(400, "Use the folder's name as the library lists it."),
-        intake::Error::Name(msg) => err(400, msg),
+        other @ (intake::Error::Name(_)
+        | intake::Error::Invalid(_)
+        | intake::Error::Metadata { .. }
+        | intake::Error::TooLarge(_)
+        | intake::Error::HiddenText(_)) => err(400, &intake_error_plain(&other)),
         intake::Error::SpaceFull => err(
             507,
             &format!("Not enough free space on the {} (50 MB is kept in reserve).", crate::platform::device_name()),
@@ -97,9 +102,9 @@ pub(super) fn intake_error(e: intake::Error) -> Response {
         intake::Error::SpaceUnreadable(_) => {
             err(500, &format!("Couldn't check free space on the {}.", crate::platform::device_name()))
         }
-        intake::Error::Invalid(msg) => err(400, msg),
-        intake::Error::Metadata(e) => err(400, &format!("{e:#}")),
-        intake::Error::Io { context, error } => write_error(context, error),
+        intake::Error::Io { context: intake::IoContext::SavedBook, error } => {
+            write_error("Couldn't read the saved book.", error)
+        }
         intake::Error::WorkerStopped => err(503, "Wi-Fi transfer is stopping."),
     }
 }

@@ -13,15 +13,18 @@
 
 ## Testing
 
-<!-- What you tried and where: the simulator, or which Kindle model.
-     If you couldn't test on a Kindle, just say so. -->
+<!-- What you tried and where: the simulator, which Kindle or Kobo model, or which
+     phone or emulator and Android version.
+     If you couldn't test on the right device, just say so. -->
 
 ## Checklist
 
 - [ ] I ran it myself and described how above
 - [ ] I understand every change and can answer questions about it
 - [ ] `cargo test`, `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` pass
-- [ ] User-visible changes are described in `docs/user-guide.md`
+- [ ] For `verso-core` changes: `scripts/check-core-edges.sh` passes
+- [ ] For Android app or `verso-mobile` changes: the Gradle command in `CONTRIBUTING.md` passes
+- [ ] User-visible changes are described in `docs/user-guide.md` (it doesn't cover the Android app yet)
 
 AI use (pick one):
 - [ ] None

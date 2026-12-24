@@ -1,7 +1,7 @@
 //! Builds Hunspell's library (`src/hunspell/*.cxx` from the
 //! third_party/hunspell submodule) and Verso's small C++ shim with the `cc`
 //! crate, the same way crengine-sys builds crengine: the same sources for the
-//! desktop and the Kindle, no autotools.
+//! desktop, the Kindle and Android, no autotools.
 
 use std::env;
 use std::fs;
@@ -40,7 +40,7 @@ fn main() {
     {
         println!("cargo:rustc-link-search=native={}", out.display());
         println!("cargo:rustc-link-lib=static=hunspell");
-        println!("cargo:rustc-link-lib={}", if arm { "c++" } else { "stdc++" });
+        link_cxx_runtime(arm);
         return;
     }
 
@@ -68,9 +68,22 @@ fn main() {
         save_cached_lib(entry, &out, "hunspell");
     }
 
-    // C++ runtime: Zig's libc++ (linked statically) on the Kindle, the system
-    // libstdc++ on the desktop, as in crengine-sys.
-    println!("cargo:rustc-link-lib={}", if arm { "c++" } else { "stdc++" });
+    link_cxx_runtime(arm);
+}
+
+/// Links the C++ runtime: Zig's libc++ (linked statically) on the Kindle, the
+/// NDK's static libc++ on Android, the system libstdc++ on the desktop. As in
+/// crengine-sys.
+fn link_cxx_runtime(arm: bool) {
+    let android = env::var("CARGO_CFG_TARGET_OS").unwrap() == "android";
+    let libs: &[&str] = match (android, arm) {
+        (true, _) => &["c++_static", "c++abi"],
+        (false, true) => &["c++"],
+        (false, false) => &["stdc++"],
+    };
+    for lib in libs {
+        println!("cargo:rustc-link-lib={lib}");
+    }
 }
 
 fn native_cache_entry(manifest: &Path, hunspell: &Path, arm: bool) -> Option<PathBuf> {

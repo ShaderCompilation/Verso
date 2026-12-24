@@ -16,14 +16,15 @@
 
 use super::records::{Record, Records};
 use super::session::{Device, Event, Incoming, Space};
-use crate::library::format::BookFormat;
-use crate::library::intake::{self, Hasher, PartFile, Reservation};
-use crate::library::{PathChange, collections, files};
-use crate::store::Store;
+use crate::app_store::Store;
+use crate::screens::format::intake_error_plain;
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use verso_core::library::format::BookFormat;
+use verso_core::library::intake::{self, Hasher, PartFile, Reservation};
+use verso_core::library::{PathChange, collections, files};
 
 pub struct LibraryDevice {
     store: Store,
@@ -136,7 +137,8 @@ fn say(store: &Store, id: &str, args: &[(&str, String)]) -> String {
 /// when it's missing.
 fn destination(store: &Store, folder: &Path, roots: &[PathBuf]) -> Result<PathBuf, String> {
     let inside = roots.iter().any(|root| folder.starts_with(root));
-    let made = inside && !folder.exists();
+    // Never inside the device store's own folder, which is read-only.
+    let made = inside && !folder.exists() && !verso_core::library::files::in_store_books(folder);
     if made {
         std::fs::create_dir_all(folder).map_err(|e| {
             log::warn!("calibre: making {}: {e}", folder.display());
@@ -144,7 +146,11 @@ fn destination(store: &Store, folder: &Path, roots: &[PathBuf]) -> Result<PathBu
         })?;
     }
     let checked = intake::validate_destination(&folder.to_string_lossy(), roots, intake::list_names).map_err(|e| {
-        say(store, "calibre-err-folder", &[("folder", collections::name(folder).to_string()), ("error", e.to_string())])
+        say(
+            store,
+            "calibre-err-folder",
+            &[("folder", collections::name(folder).to_string()), ("error", intake_error_plain(&e))],
+        )
     })?;
     if made && let Some(worker) = store.running_library_worker() {
         worker.apply_sync(vec![PathChange::AddEmpty(checked.clone())]);
@@ -326,7 +332,7 @@ impl Device for LibraryDevice {
             Some(file) => (file.file_name().unwrap_or_default().to_string_lossy().into_owned(), book.lpath.to_owned()),
             None => {
                 let base = book.lpath.rsplit(['/', '\\']).next().unwrap_or_default();
-                let name = intake::sanitize_book_name(base).map_err(|e| e.to_string())?;
+                let name = intake::sanitize_book_name(base).map_err(|e| intake_error_plain(&e))?;
                 let name = self.free_name(&name)?;
                 if !book.may_rename && self.records.books.contains_key(book.lpath) {
                     return Err(say(
@@ -341,14 +347,15 @@ impl Device for LibraryDevice {
         };
         let format =
             BookFormat::from_path(Path::new(&name)).ok_or_else(|| say(&self.store, "calibre-err-format", &[]))?;
-        intake::size_limit(format, &name, book.length)?;
+        intake::size_limit(format, &name, book.length).map_err(|e| intake_error_plain(&e))?;
         if format == BookFormat::Text {
-            intake::text_shown(&self.store.settings().text_files(), &name, book.length)?;
+            intake::text_shown(&self.store.settings().text_files(), &name, book.length)
+                .map_err(|e| intake_error_plain(&e))?;
         }
         // A book sent again is written beside its file, which may be in an
         // earlier destination on another volume: a rename can't cross one.
         let folder = replaces.as_deref().and_then(Path::parent).unwrap_or(&self.folder).to_path_buf();
-        let reserved = self.store.space().reserve(&folder, book.length).map_err(|e| e.to_string())?;
+        let reserved = self.store.space().reserve(&folder, book.length).map_err(|e| intake_error_plain(&e))?;
         intake::sweep_stale_parts(&folder);
         let file = intake::create_part(&folder, intake::UPLOAD_PART).map_err(|e| {
             log::warn!("calibre: starting {}: {e}", folder.join(&name).display());
@@ -377,9 +384,9 @@ impl Device for LibraryDevice {
             log::warn!("calibre: writing {}: {e}", shown.display());
             return Err(say(&self.store, "calibre-err-write", &[("error", e.to_string())]));
         }
-        intake::sniff(format, &name, &head).map_err(|e| e.to_string())?;
+        intake::sniff(format, &name, &head).map_err(|e| intake_error_plain(&e))?;
         file.sync().map_err(|e| say(&self.store, "calibre-err-write", &[("error", e.to_string())]))?;
-        let book_metadata = intake::read_book_metadata(file.path(), format).map_err(|e| e.to_string())?;
+        let book_metadata = intake::read_book_metadata(file.path(), format).map_err(|e| intake_error_plain(&e))?;
         // Data edited while the book came in would be saved over by adding
         // it; the scan after a restart finds the file instead.
         if self.store.live_data_edited() {
@@ -400,8 +407,8 @@ impl Device for LibraryDevice {
         self.records.books.insert(lpath.to_owned(), Record::new(collections::normalize(&target), metadata));
         self.dirty = true;
         log::info!("calibre: received {}", target.display());
-        let book = intake::library_book(&target, book_metadata, hasher.finish()).map_err(|e| e.to_string())?;
-        intake::add_book(&self.store, book).map_err(|e| e.to_string())?;
+        let book = intake::library_book(&target, book_metadata, hasher.finish()).map_err(|e| intake_error_plain(&e))?;
+        intake::add_book(&self.store, book).map_err(|e| intake_error_plain(&e))?;
         // Unsaved, calibre wouldn't list the book at the next connection.
         self.persist()
     }

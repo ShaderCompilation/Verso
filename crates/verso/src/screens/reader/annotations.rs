@@ -1,34 +1,22 @@
-//! The reader's highlights, notes and bookmarks. `State` holds the book's
-//! annotation collection, its saves, imports and page resolutions; `View` is
-//! the Notes overlay (the list, an entry's details and the note editor);
-//! `ExtendBar` is the Previous/Next/Done/Cancel bar while a selection is
-//! extended across pages.
+//! The reader's highlights, notes and bookmarks. `State` is
+//! `verso_core::reader::annotations`'s `Annotations`: the book's annotation
+//! collection, its saves, imports and page resolutions. `View` is the Notes
+//! overlay (the list, an entry's details and the note editor); `ExtendBar` is
+//! the Previous/Next/Done/Cancel bar while a selection is extended across
+//! pages. The functions here word the core's errors and notices.
 
-mod bookmarks;
 mod draw;
-mod edits;
 mod extend_bar;
-mod import_export;
 mod input;
-mod replies;
-mod state;
 mod view;
 
-use import_export::import_summary;
 use view::{bookmark_label, format_page_status};
 
 use crate::{
-    annotations::{Annotation, Collection, Color, Kind, NOTE_LIMIT, Style, export::Export, import::Preview, worker},
-    document::{
-        Opening, PageMap, PageNumbering,
-        thread::{Command, OpeningRequest, Reply, Resolved, Worker},
-    },
-    geom::Rect,
     gfx::{HAlign, Icon},
     i18n::L10n,
-    page_layout::PageNumbers,
     platform::TextInput,
-    screens::{EventCx, dictionary::style_icon, format::color_name},
+    screens::{dictionary::style_icon, format::color_name},
     ui::{
         gesture::Gesture,
         theme::{INK2, PAPER, Theme},
@@ -40,97 +28,78 @@ use crate::{
     },
 };
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::path::PathBuf;
-#[derive(Default)]
-pub(super) struct State {
-    pub l10n: L10n,
-    pub service: Option<worker::Worker>,
-    pub collection: Collection,
-    pub revision: u64,
-    /// The `Page::annotation_revision` of pages painted with the current
-    /// records, from the last resolution (`Reply::Resolved::painted`).
-    pub painted: u64,
-    /// Highlight id currently hidden from painted pages (while adjusting).
-    pub hidden: Option<String>,
-    pub resolved: Vec<Resolved>,
-    /// Text offsets of saved annotations' starts, by start position, from
-    /// the text map's batch: the fallback for entries whose resolution ran
-    /// before the offsets were collected. Kept across relayouts.
-    pub offsets: HashMap<String, u64>,
-    /// Indices the last applied resolution removed (lost bulk-imported
-    /// bookmarks), numbered before the removal; the reader takes them to
-    /// remap the open Notes view (`View::records_removed`).
-    pub removed: Vec<usize>,
-    pub ready: bool,
-    pub resolving: bool,
-    pub paint_pending: bool,
-    pub pending: bool,
-    /// Loading the committed collection failed; nothing can be saved.
-    pub load_error: Option<String>,
-    /// The latest save failed and its snapshot is waiting for a retry.
-    pub save_error: Option<String>,
-    /// Saves whose reply wasn't read yet.
-    pub unread_saves: usize,
-    /// An edit sync wasn't told about, its reply unread or its save failed:
-    /// close, sleep and quit tell it once their flush has saved it.
-    pub changed: bool,
-    /// A save's success was read: the reader tells sync (`Job::Annotated`).
-    pub saved: bool,
-    /// Reading, parsing or validating the chosen KOReader file failed, or its
-    /// preview became stale. Shown only in Import, separate from save retries.
-    pub import_error: Option<String>,
-    pub preview: Option<Preview>,
-    pub preview_resolved: Vec<Resolved>,
-    pub import_id: u64,
-    pub importing: bool,
-    pub exporting: bool,
-    /// The latest export's destination, or why it failed. Separate from the
-    /// other errors: exporting never changes annotations or their saving.
-    pub export_result: Option<Result<PathBuf, String>>,
-    /// A page bookmark waiting for its page's opening words, with the
-    /// resolution revision it was asked under.
-    pub bookmark_request: Option<(OpeningRequest, u64)>,
-    /// The last opening-words request ID; IDs are never reused.
-    bookmark_id: u64,
-    /// The running save toggled a bookmark: its success shows no "Saved"
-    /// (the mark or the ribbon is the confirmation). Failures still show.
-    quiet: bool,
-    /// The KOReader check's reply, for the reader to take
-    /// (`Reader::koreader_checked`).
-    pub koreader: Option<Result<Option<(crate::koreader::OnOpen, crate::koreader::Progress)>, String>>,
-}
-impl State {
-    pub fn new(l10n: L10n) -> Self {
-        Self { l10n, ..Default::default() }
-    }
-}
-/// What a KOReader import preview found (`State::preview_counts`).
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct ImportCounts {
-    /// New highlights, including unresolved ones (imported all the same).
-    pub highlights: usize,
-    pub unresolved_highlights: usize,
-    /// New page bookmarks that resolved; only these are imported.
-    pub bookmarks: usize,
-    pub unresolved_bookmarks: usize,
-    pub duplicates: usize,
-    pub unsupported: usize,
-}
-/// What toggling the bookmark on a page did or needs.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Toggle {
-    /// Every bookmark on the page was removed.
-    Removed,
-    /// A bookmark on the page has a note: ask before removing it.
-    Confirm,
-    /// The page's opening words were asked for; the bookmark is added when
-    /// they arrive (`State::receive_opening`).
-    Requested,
-}
+use verso_core::annotations::mark::{Color, Style};
+use verso_core::geom::Rect;
+use verso_core::page_layout::PageNumbers;
+pub(super) use verso_core::reader::annotations::{Annotations as State, Toggle};
+use verso_core::reader::annotations::{EditError, ImportCounts, ImportError, Notice};
+use verso_core::{
+    annotations::{Annotation, Kind, NOTE_LIMIT},
+    document::PageNumbering,
+};
 /// Why a highlight or note can't be saved right now.
 pub(super) fn not_ready(l10n: L10n) -> Cow<'static, str> {
     l10n.t("notes-not-ready")
+}
+/// Why an entry couldn't be added or changed.
+pub(super) fn edit_error(error: EditError, l10n: L10n) -> Cow<'static, str> {
+    match error {
+        EditError::NotReady => not_ready(l10n),
+        EditError::Missing => l10n.t("notes-highlight-missing"),
+    }
+}
+/// A notice from the annotations, to show briefly.
+pub(super) fn notice(notice: &Notice, l10n: L10n) -> String {
+    match notice {
+        Notice::LoadFailed(e) => l10n.fmt("notes-load-error", &[("error", e.as_str().into())]),
+        Notice::Saved => l10n.t("notes-saved").into_owned(),
+        Notice::SavedAfterRetry => l10n.t("notes-saved-after-retry").into_owned(),
+        Notice::SaveFailed(e) => l10n.fmt("notes-save-error", &[("error", e.as_str().into())]),
+        Notice::BookmarkFailed(e) => l10n.fmt("notes-bookmark-error", &[("error", e.as_str().into())]),
+        Notice::Edit(e) => edit_error(*e, l10n).into_owned(),
+    }
+}
+/// Why the import has no preview, as the Import view says it.
+fn import_error(error: &ImportError, l10n: L10n) -> String {
+    let error = match error {
+        ImportError::Failed(e) => Cow::Borrowed(e.as_str()),
+        ImportError::HighlightsChanged => l10n.t("notes-import-highlights-changed"),
+        ImportError::TextChanged => l10n.t("notes-import-text-changed"),
+    };
+    l10n.fmt("notes-import-error", &[("error", error.as_ref().into())])
+}
+/// The import preview's status: what is new by kind, what was found
+/// before, and what won't show on a page or isn't imported.
+fn import_summary(c: &ImportCounts, l10n: L10n) -> String {
+    let mut text = l10n.fmt(
+        "notes-import-summary",
+        &[
+            ("highlights", c.highlights.into()),
+            ("bookmarks", c.bookmarks.into()),
+            ("duplicates", c.duplicates.into()),
+            ("unresolved", (c.unresolved_highlights + c.unresolved_bookmarks).into()),
+            ("unsupported", c.unsupported.into()),
+        ],
+    );
+    // One paragraph after the counts, so the text stays clear of the
+    // Confirm button on 6" screens in landscape.
+    text.push_str("\n\n");
+    let mut notes = Vec::new();
+    if c.unresolved_highlights > 0 {
+        notes.push(l10n.t("notes-import-unresolved-highlights"));
+    }
+    if c.unresolved_bookmarks > 0 {
+        notes.push(l10n.t("notes-import-unresolved-bookmarks"));
+    }
+    notes.push(l10n.t("notes-import-one-way"));
+    for (i, part) in notes.iter().enumerate() {
+        if i > 0 {
+            text.push(' ');
+        }
+        text.push_str(part);
+    }
+    text
 }
 pub(super) enum Event {
     Close,

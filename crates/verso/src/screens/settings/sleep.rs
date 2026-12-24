@@ -6,17 +6,18 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::geom::Rect;
+use crate::app_store::{Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, Store};
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::i18n::L10n;
 use crate::library::sleep;
 use crate::platform::RefreshMode;
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
-use crate::store::{Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, Store};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Grid, GridEvent, Pager, PagerEvent, TopBar};
+use verso_core::geom::Rect;
+use verso_core::library::app_work;
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::picker::{top_bar, top_bar_gesture};
@@ -83,7 +84,7 @@ fn sleep_folder_note(l10n: L10n) -> Cow<'static, str> {
 /// None. A stale name is kept as it is, as a hint of what to fix.
 pub(super) fn sleep_picture_value(s: &Settings, l10n: L10n) -> Cow<'static, str> {
     match &s.sleep_picture {
-        Some(name) => crate::gfx::isolate_bidi(name).into_owned().into(),
+        Some(name) => verso_core::gfx::isolate_bidi(name).into_owned().into(),
         None => l10n.t("sleep-none"),
     }
 }
@@ -125,12 +126,12 @@ pub(super) fn options_summary(s: &Settings, l10n: L10n) -> String {
 pub(super) struct SleepPage {
     env: Env,
     /// The library worker's latest pass, for the note's counts.
-    pub(super) pictures: Arc<sleep::Pictures>,
+    pub(super) pictures: Arc<app_work::Pictures>,
 }
 
 impl SleepPage {
     pub(super) fn new(env: Env) -> Self {
-        let pictures = env.store.running_library_worker().map(|w| w.sleep_pictures()).unwrap_or_default();
+        let pictures = env.store.running_library_worker().map(|w| w.app_results()).unwrap_or_default();
         Self { env, pictures }
     }
 
@@ -200,9 +201,9 @@ impl Page for SleepPage {
             && let Some(worker) = self.store().running_library_worker()
         {
             if id == "cover_fill" || id == "cover_background" {
-                worker.prepare_last_sleep_cover();
+                worker.request_last_read_job();
             } else {
-                worker.prepare_sleep_pictures();
+                worker.request_app_pass();
             }
         }
         Action::None
@@ -211,7 +212,7 @@ impl Page for SleepPage {
     /// A pass finished: the note's counts.
     fn on_background(&mut self, cx: &mut EventCx) {
         if let Some(worker) = self.store().running_library_worker() {
-            let pictures = worker.sleep_pictures();
+            let pictures = worker.app_results();
             if !Arc::ptr_eq(&pictures, &self.pictures) {
                 self.pictures = pictures;
                 cx.redraw();
@@ -300,7 +301,7 @@ impl Page for SleepOptionsPage {
         if super::save(self.store(), cx, "settings-what-sleep-screen", change)
             && let Some(worker) = self.store().running_library_worker()
         {
-            worker.prepare_sleep_pictures();
+            worker.request_app_pass();
         }
         Action::None
     }
@@ -327,7 +328,7 @@ pub(super) struct SleepPictureScreen {
     /// clears it.
     thumbs: HashMap<ThumbKey, Option<sleep::Picture>>,
     /// The worker's latest published pass.
-    pub(super) pictures: Arc<sleep::Pictures>,
+    pub(super) pictures: Arc<app_work::Pictures>,
 }
 
 /// A cached thumbnail's key: its picture's name and the size it was
@@ -349,7 +350,7 @@ const NAME_GAP_MM: f32 = 0.8;
 
 impl SleepPictureScreen {
     pub(super) fn new(t: &Theme, screen: Rect, env: Env) -> Self {
-        let pictures = env.store.running_library_worker().map(|w| w.sleep_pictures()).unwrap_or_default();
+        let pictures = env.store.running_library_worker().map(|w| w.app_results()).unwrap_or_default();
         let top = top_bar(PageId::SleepPicture.title(env.store.l10n()), screen, t);
         let mut this =
             Self { env, screen, top, grid: Grid::new(0, 1, 1), pager: Pager::new(1), thumbs: HashMap::new(), pictures };
@@ -480,7 +481,7 @@ impl SleepPictureScreen {
         } else {
             cx.hint(area, RefreshMode::Ui);
         }
-        cx.line(&crate::gfx::isolate_bidi(&name), t.small.weight(Weight::SemiBold), name_rect, HAlign::Center);
+        cx.line(&verso_core::gfx::isolate_bidi(&name), t.small.weight(Weight::SemiBold), name_rect, HAlign::Center);
     }
 }
 
@@ -582,7 +583,7 @@ impl Screen for SleepPictureScreen {
     /// (clamped), and the page's thumbnails go with the old list.
     fn on_background(&mut self, cx: &mut EventCx) {
         if let Some(worker) = self.env.store.running_library_worker() {
-            let pictures = worker.sleep_pictures();
+            let pictures = worker.app_results();
             if !Arc::ptr_eq(&pictures, &self.pictures) {
                 self.pictures = pictures;
                 self.thumbs.clear();
@@ -679,10 +680,10 @@ mod tests {
     use super::super::screen::SettingsPage;
     use super::super::screen::tests::{back, draw, env, tap, with_cx};
     use super::*;
-    use crate::geom::Rect;
-    use crate::platform::Waker;
     use crate::ui::fit::SCREENS;
     use crate::ui::theme::Theme;
+    use verso_core::device::Waker;
+    use verso_core::geom::Rect;
 
     /// Show's choice and its note, on the Sleep screen page.
     fn state(page: &SleepPage) -> (Option<usize>, String) {
@@ -709,11 +710,11 @@ mod tests {
         (value.clone(), row.enabled)
     }
 
-    fn ready(names: &[&str]) -> Arc<sleep::Pictures> {
-        Arc::new(sleep::Pictures {
+    fn ready(names: &[&str]) -> Arc<app_work::Pictures> {
+        Arc::new(app_work::Pictures {
             ready: names
                 .iter()
-                .map(|name| sleep::Ready { name: (*name).to_owned(), path: PathBuf::new(), thumb: PathBuf::new() })
+                .map(|name| app_work::Ready { name: (*name).to_owned(), path: PathBuf::new(), thumb: PathBuf::new() })
                 .collect(),
             skipped: 0,
             subfolders: 0,
@@ -816,7 +817,7 @@ mod tests {
     /// prepared again, never a picture pass.
     #[test]
     fn cover_background_saves_and_asks_for_a_cover_prepare() {
-        use crate::library::worker::Worker;
+        use verso_core::library::worker::Worker;
 
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));
@@ -834,8 +835,8 @@ mod tests {
         let white = background.columns(2, 0)[0];
         tap(&mut page, &t, screen, white);
         assert_eq!(store.settings().sleep_cover_background, SleepBackground::White);
-        assert!(worker.sleep_cover_pending(), "prepares the last-read cover again");
-        assert!(!worker.sleep_pictures_pending(), "no picture pass");
+        assert!(worker.app_job_pending(), "prepares the last-read cover again");
+        assert!(!worker.app_pass_pending(), "no picture pass");
 
         // Pictures shows the row enabled too.
         store.update_settings(|s| s.sleep_show = SleepShow::Pictures).unwrap();
@@ -846,8 +847,8 @@ mod tests {
         let black = page.control("cover_background").columns(2, 0)[1];
         tap(&mut page, &t, screen, black);
         assert_eq!(store.settings().sleep_cover_background, SleepBackground::Black);
-        assert!(worker.sleep_cover_pending(), "still prepares the cover");
-        assert!(!worker.sleep_pictures_pending(), "still no picture pass");
+        assert!(worker.app_job_pending(), "still prepares the cover");
+        assert!(!worker.app_pass_pending(), "still no picture pass");
     }
 
     /// Choosing Selected keeps any saved name.
@@ -1003,14 +1004,14 @@ mod tests {
             })
             .unwrap();
         let worker = store.library_worker(Waker::new(|| {}));
-        worker.set_sleep_pictures((*ready(&["cat.png"])).clone());
+        worker.set_app_results((*ready(&["cat.png"])).clone());
         let mut picker = SleepPictureScreen::new(&t, screen, env(&store));
         assert_eq!(picker.grid.count, 1);
         draw(&mut picker, &t, screen);
         assert!(!picker.thumbs.is_empty());
         // A pass publishes a second picture: it joins the grid, and the
         // page's thumbnails go with the old list.
-        worker.set_sleep_pictures((*ready(&["cat.png", "dog.png"])).clone());
+        worker.set_app_results((*ready(&["cat.png", "dog.png"])).clone());
         let mut redraw = false;
         with_cx(&t, screen, &mut redraw, |cx| picker.on_background(cx));
         assert!(redraw, "the refresh redraws");
@@ -1021,16 +1022,16 @@ mod tests {
         // The page is kept across a refresh…
         let many: Vec<String> = (0..60).map(|i| format!("p{i}.png")).collect();
         let names: Vec<&str> = many.iter().map(String::as_str).collect();
-        worker.set_sleep_pictures((*ready(&names)).clone());
+        worker.set_app_results((*ready(&names)).clone());
         with_cx(&t, screen, &mut redraw, |cx| picker.on_background(cx));
         assert!(picker.grid.paging().pages() > 1);
         picker.grid.page = 1;
         picker.pager.set(1, picker.grid.paging().pages());
-        worker.set_sleep_pictures((*ready(&names)).clone());
+        worker.set_app_results((*ready(&names)).clone());
         with_cx(&t, screen, &mut redraw, |cx| picker.on_background(cx));
         assert_eq!(picker.grid.page, 1, "the page is kept");
         // …and clamped when the list shrinks past it.
-        worker.set_sleep_pictures((*ready(&["dog.png"])).clone());
+        worker.set_app_results((*ready(&["dog.png"])).clone());
         with_cx(&t, screen, &mut redraw, |cx| picker.on_background(cx));
         assert_eq!(picker.grid.page, 0, "the page is clamped");
         assert_eq!(picker.grid.count, 1);
@@ -1044,7 +1045,7 @@ mod tests {
     /// and clear the thumbnails, so the new page's are loaded afresh.
     #[test]
     fn the_pager_turns_the_grid_page() {
-        use crate::geom::Point;
+        use verso_core::geom::Point;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));
         let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
@@ -1141,8 +1142,12 @@ mod tests {
                 })
                 .unwrap();
             let mut picker = SleepPictureScreen::new(&t, screen, env(&store));
-            picker.pictures = Arc::new(sleep::Pictures {
-                ready: vec![sleep::Ready { name: "cat.png".into(), path: PathBuf::new(), thumb: thumb_path.clone() }],
+            picker.pictures = Arc::new(app_work::Pictures {
+                ready: vec![app_work::Ready {
+                    name: "cat.png".into(),
+                    path: PathBuf::new(),
+                    thumb: thumb_path.clone(),
+                }],
                 skipped: 0,
                 subfolders: 0,
             });
@@ -1213,7 +1218,9 @@ mod tests {
             let many: Vec<String> = (0..40).map(|i| format!("picture-{i}.png")).collect();
             let names: Vec<&str> = many.iter().map(String::as_str).collect();
             let mut pictures = (*ready(&names)).clone();
-            pictures.ready.insert(0, sleep::Ready { name: long.into(), path: PathBuf::new(), thumb: PathBuf::new() });
+            pictures
+                .ready
+                .insert(0, app_work::Ready { name: long.into(), path: PathBuf::new(), thumb: PathBuf::new() });
             picker.pictures = Arc::new(pictures);
             picker.reload(&t);
             draw(&mut picker, &t, screen);

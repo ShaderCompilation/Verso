@@ -105,7 +105,7 @@ fn translate_pages_long_answers_and_retries_errors() {
         let mut text = TextRenderer::new();
         // Over 4,000 characters, nothing is sent and there's nothing to retry.
         let sent = hits();
-        let passage = "x".repeat(crate::online::translate::TEXT_LIMIT + 1);
+        let passage = "x".repeat(verso_core::online::translate::TEXT_LIMIT + 1);
         let mut lookup = translate_card(&passage, &server, &link, Some("de"), &t, screen);
         draw_hints(&mut lookup, &t, screen, &mut text);
         assert!(!lookup.busy() && !lookup.retry_shown());

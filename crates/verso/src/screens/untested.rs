@@ -3,15 +3,15 @@
 
 use anyhow::Result;
 
-use crate::geom::Rect;
+use crate::app_store::{Settings, Store};
 use crate::gfx::HAlign;
 use crate::i18n::L10n;
 use crate::platform::DeviceModel;
-use crate::store::{Settings, Store};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Sheet};
+use verso_core::geom::Rect;
 
 /// True when `model` is untested and its notice hasn't been dismissed.
 pub fn due(settings: &Settings, model: &DeviceModel) -> bool {

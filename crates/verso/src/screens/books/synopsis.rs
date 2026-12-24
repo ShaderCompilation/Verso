@@ -2,10 +2,10 @@
 //! runs on the UI thread, so a named thread reads the synopsis, cleans it to
 //! plain text and saves it in the store; it wakes the UI with the text and
 //! `Books::on_background` takes it in.
-use crate::library::{self, Book, Stamp};
-use crate::platform::Waker;
-use crate::store::Store;
+use crate::app_store::Store;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use verso_core::device::Waker;
+use verso_core::library::{self, Book, Stamp};
 
 /// The longest excerpt kept, on a char boundary: far more than the card
 /// draws, and a bound on the saved file.
@@ -37,7 +37,7 @@ impl Read {
 pub(super) fn start(store: &Store, book: &Book, waker: &Waker) -> Option<Read> {
     let (tx, rx) = mpsc::channel();
     let (id, stamp, path) = (book.id.clone(), book.stamp.clone(), book.path.clone());
-    let (store, waker) = (store.file_context(), waker.clone());
+    let (store, waker) = (store.worker_clone(), waker.clone());
     let (read_id, read_stamp) = (id.clone(), stamp.clone());
     let spawned = std::thread::Builder::new().name("verso-home-synopsis".into()).spawn(move || {
         let text = library::read_synopsis(&path).ok().flatten().map(|t| plain(&t)).unwrap_or_default();
@@ -63,7 +63,7 @@ pub(super) fn start(store: &Store, book: &Book, waker: &Waker) -> Option<Read> {
 pub(super) fn plain(text: &str) -> String {
     let html = crate::screens::books::synopsis_html(text);
     let mut joined = String::new();
-    for block in crate::dictionary::html_blocks(&html) {
+    for block in verso_core::dictionary::html_blocks(&html) {
         let text = block.text.trim();
         if text.is_empty() {
             continue;

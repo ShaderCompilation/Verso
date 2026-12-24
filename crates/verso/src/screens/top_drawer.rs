@@ -38,23 +38,24 @@ mod worker;
 use layout::{row_parts_auto, slider_parts};
 pub use tiles::shown_tiles;
 
-use crate::lock::MutexExt;
 use std::borrow::Cow;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use verso_core::lock::MutexExt;
 
-use crate::geom::{Point, Rect};
+use crate::app_store::{AutoRotate, KeptLight, MAX_DRAWER_TILES};
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::i18n::L10n;
-use crate::platform::{Edge, Frontlight, LightRange, NetError, Orientation, RefreshMode, Waker, bluetooth, ssh, wifi};
+use crate::platform::{Edge, Frontlight, LightRange, NetError, Orientation, RefreshMode, bluetooth, ssh, wifi};
 use crate::screens::{TopDrawerBook, format};
-use crate::store::{AutoRotate, KeptLight, MAX_DRAWER_TILES};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{IconButton, RotationPicker, Segmented, Slider, SliderEvent, rotation_picker};
+use verso_core::device::Waker;
+use verso_core::geom::{Point, Rect};
 
 /// While the server runs and Wi-Fi is on but the SSH address or name isn't
 /// there yet (Wi-Fi still connecting), the status is read again this often,

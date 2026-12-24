@@ -7,16 +7,16 @@ use super::{
 use crate::{
     gfx::StyledBlock,
     i18n::L10n,
-    online::{
-        Answer, Error, Reply, Request, Worker,
-        translate::{
-            Fallback, Provider, Translation, check, deepl_fallback, deepl_tier, effective_provider, languages,
-            same_language,
-        },
-    },
     ui::{
         theme::{INK2, Theme},
         widgets::Row,
+    },
+};
+use verso_core::online::{
+    Answer, Error, Reply, Request, Worker,
+    translate::{
+        Fallback, Provider, Translation, check, deepl_fallback, deepl_tier, effective_provider, languages,
+        same_language,
     },
 };
 
@@ -203,7 +203,7 @@ pub fn targets(l: &Languages) -> Vec<&'static str> {
 
 /// The languages to translate from, the likely ones first. None detects it.
 pub fn sources(l: &Languages, detected: Option<&str>) -> Vec<Option<&'static str>> {
-    let detected = detected.and_then(crate::online::translate::language);
+    let detected = detected.and_then(verso_core::online::translate::language);
     std::iter::once(None).chain(likely_first([l.source, detected, l.written]).into_iter().map(Some)).collect()
 }
 

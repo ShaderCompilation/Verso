@@ -3,13 +3,8 @@
 
 use super::*;
 use crate::{
-    dictionary::{Preference, sets::Preferences},
-    gfx::Icon,
-    gfx::{Canvas, IconRenderer},
-    net::tests::{Reply as Http, Server},
-    online::Service,
-    platform::{Waker, wifi::Link},
-    store::Store,
+    app_store::Store,
+    gfx::{Canvas, Icon, IconRenderer},
     ui::gesture::Direction,
 };
 use std::{
@@ -19,6 +14,13 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
+};
+use verso_core::device::Waker;
+use verso_core::network::Link;
+use verso_core::{
+    dictionary::{Preference, sets::Preferences},
+    net::test_server::{Reply as Http, Server},
+    online::Service,
 };
 
 mod basics;
@@ -63,6 +65,7 @@ fn fixture() -> (std::path::PathBuf, Store) {
     let mut prefs = Preferences::default();
     prefs.sets[0].dictionaries = (0..14).map(|i| Preference { id: format!("{i:02}.ifo"), disabled: false }).collect();
     prefs.sets.push(Set {
+        custom_order: true,
         id: "english".into(),
         name: "English".into(),
         languages: vec!["en".into()],
@@ -97,15 +100,15 @@ fn wait(lookup: &mut Lookup, t: &Theme, screen: Rect) {
         std::thread::yield_now();
     }
 }
-fn tap(lookup: &mut Lookup, point: crate::geom::Point, t: &Theme, screen: Rect) -> Option<LookupEvent> {
+fn tap(lookup: &mut Lookup, point: verso_core::geom::Point, t: &Theme, screen: Rect) -> Option<LookupEvent> {
     cx(t, screen, |cx| {
         lookup.on_gesture(&Gesture::Down(point), cx);
         lookup.on_gesture(&Gesture::Tap(point), cx)
     })
 }
 
-fn reply(lookup: &Lookup) -> crate::dictionary::worker::Reply {
-    crate::dictionary::worker::Reply {
+fn reply(lookup: &Lookup) -> verso_core::dictionary::worker::Reply {
+    verso_core::dictionary::worker::Reply {
         id: lookup.request,
         matches: lookup.matches.clone(),
         complete: true,
@@ -214,7 +217,15 @@ fn online_card(
     let service = Service::for_test(&server.base, timeout, Box::new(link));
     let tabs = Tabs::new(tab, &service, Waker::new(|| {}), languages, L10n::default());
     let store = Store::at(std::env::temp_dir().join(format!("verso-online-card-{}", std::process::id())));
-    Lookup::new(query, Rc::new(Worker::new(store, Waker::new(|| {}))), t, screen, None, Default::default(), tabs)
+    Lookup::new(
+        query,
+        Rc::new(Worker::new(store.core().clone(), Waker::new(|| {}))),
+        t,
+        screen,
+        None,
+        Default::default(),
+        tabs,
+    )
 }
 fn submit(lookup: &mut Lookup, query: &str, t: &Theme, screen: Rect) {
     cx(t, screen, |cx| {

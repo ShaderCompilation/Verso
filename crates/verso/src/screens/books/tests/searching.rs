@@ -31,7 +31,7 @@ fn search_preserves_scope_query_result_page_and_underlying_navigation() -> anyho
                 &id,
                 &BookState {
                     progress: 4321,
-                    position: crate::document::Position("anchor".into()),
+                    position: verso_core::document::Position("anchor".into()),
                     ..Default::default()
                 },
             )
@@ -48,7 +48,15 @@ fn search_preserves_scope_query_result_page_and_underlying_navigation() -> anyho
         assert_eq!(store.navigation(), before, "search paging never overwrites library navigation");
         books.open(id, cx);
         let reader = books.reader.as_mut().unwrap();
-        reader.receive(Reply::Error { generation: books.generation, message: "fixture open failure".into() }, cx);
+        reader.receive(
+            Reply::Error {
+                generation: books.generation,
+                message: "fixture open failure".into(),
+                refused: None,
+                jump: None,
+            },
+            cx,
+        );
         assert!(reader.open_error().is_some());
         books.returned(cx);
         assert_eq!(books.pager.page, 1, "failed opens preserve the search too");
@@ -328,7 +336,6 @@ fn search_starts_where_it_was_opened_and_names_the_place() -> anyhow::Result<()>
 #[test]
 fn folder_search_picks_the_store_folders_books_by_the_tree() -> anyhow::Result<()> {
     let (store, root) = store_books_fixture("search-store")?;
-    let _kobo = crate::platform::storage::override_store_books("/store");
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
