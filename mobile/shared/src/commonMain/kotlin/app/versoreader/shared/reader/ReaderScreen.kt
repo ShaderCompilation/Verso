@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.LocalReducedMotion
+import app.versoreader.shared.LocalSurfaceMoving
 import app.versoreader.shared.SHORT_MS
 import app.versoreader.shared.beginTrace
 import app.versoreader.shared.core.AnnotationItem
@@ -129,7 +130,7 @@ data class ReaderActions(
     val onTouched: () -> Unit = {},
     val onSlideFrame: (Long) -> Unit,
     val onSlideFinished: (Long) -> Unit,
-    /** After a frame with this page at rest: no slide, drag, settling back or zoom gesture. */
+    /** After a frame with this page at rest: no slide, drag, settling back, zoom gesture or motion of the whole screen. */
     val onPageRested: (ReaderPageImage) -> Unit = {},
     val onBack: () -> Unit,
     val onGoBack: () -> Unit,
@@ -372,12 +373,13 @@ private fun ReaderScreenBody(
             withFrameNanos { latestActions.value.onFixedFrame(shown) }
         }
     }
+    val surfaceMoving = LocalSurfaceMoving.current
     // The page of each frame drawn at rest. Sent while drawing and received in a later message of the
     // main thread, when that frame has been handed over; a finger may have moved the page by then.
     val restedPages = remember { Channel<ReaderPageImage>(Channel.CONFLATED) }
     LaunchedEffect(restedPages) {
         for (page in restedPages) {
-            if (dragOffset == 0f && fixedPreviewScale == 1f && fixedPreviewOffset == Offset.Zero) {
+            if (dragOffset == 0f && fixedPreviewScale == 1f && fixedPreviewOffset == Offset.Zero && !surfaceMoving()) {
                 latestActions.value.onPageRested(page)
             }
         }
@@ -1052,8 +1054,9 @@ private fun ReaderScreenBody(
                 }
             } else {
                 drawShownPage(0f)
-                // Continuous has no neighbours, and draws on every frame of a scroll.
-                if (place == null) state.page?.let(restedPages::trySend)
+                // Continuous has no neighbours, and draws on every frame of a scroll. The end of the
+                // screen's own motion draws again, which sends the report held back here.
+                if (place == null && !surfaceMoving()) state.page?.let(restedPages::trySend)
             }
             val selection = annotations.selection
             val shownPage = state.page?.page

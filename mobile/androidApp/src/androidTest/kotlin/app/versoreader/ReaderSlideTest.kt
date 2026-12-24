@@ -7,6 +7,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import androidx.activity.BackEventCompat
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -14,7 +16,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.versoreader.shared.Destination
 import app.versoreader.shared.LocalReducedMotion
+import app.versoreader.shared.NavigationSurface
 import app.versoreader.shared.core.AnnotationsSnapshot
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
@@ -25,6 +29,7 @@ import app.versoreader.shared.core.SelectionRect
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.design.VersoTheme
 import app.versoreader.shared.i18n.LocalStrings
+import app.versoreader.shared.navTarget
 import app.versoreader.shared.reader.ContinuousPlace
 import app.versoreader.shared.reader.ReaderActions
 import app.versoreader.shared.reader.ReaderAnnotationUi
@@ -244,6 +249,57 @@ class ReaderSlideTest {
         }
     }
 
+    @Test
+    fun aPageIsReportedOnlyOnceTheScreensOwnMotionEnds() = reader(rtl = false) {
+        fun neighbour(page: ReaderPageImage?) = onMain { state.value = state.value.copy(previous = page) }
+        // Opening a book, also when another change of screen cuts the motion short.
+        for (changes in listOf(listOf(Destination.Home), listOf(Destination.Reader, Destination.Home, Destination.Reader))) {
+            var started = 0L
+            onMain { rested.clear() }
+            for (change in changes) {
+                onMain {
+                    started = SystemClock.uptimeMillis()
+                    target.value = navTarget(change)
+                }
+                SystemClock.sleep(50)
+                // A neighbour that arrives meanwhile draws the page again.
+                neighbour(if (state.value.previous == null) next else null)
+                SystemClock.sleep(20)
+            }
+            settle()
+            onMain {
+                assertEquals("after the motion", setOf(from), rested.map { it.page }.toSet())
+                val after = rested.first().at - started
+                assertTrue("a report $after ms into the motion to ${changes.last()}", after >= 200)
+            }
+        }
+
+        // The finger holds the Back gesture halfway, then goes back.
+        for (again in 1..2) {
+            onMain {
+                activity.onBackPressedDispatcher.dispatchOnBackStarted(back(0f))
+                activity.onBackPressedDispatcher.dispatchOnBackProgressed(back(0.5f))
+            }
+            settle()
+            onMain { rested.clear() }
+            neighbour(next)
+            settle()
+            neighbour(null)
+            settle()
+            onMain { assertTrue("a report during Back, time $again", rested.isEmpty()) }
+            onMain { activity.onBackPressedDispatcher.dispatchOnBackCancelled() }
+            settle()
+            onMain { assertEquals("after Back was cancelled, time $again", setOf(from), rested.map { it.page }.toSet()) }
+            onMain { rested.clear() }
+            neighbour(next)
+            settle()
+            onMain { assertEquals("at rest again, time $again", setOf(from), rested.map { it.page }.toSet()) }
+            neighbour(null)
+        }
+    }
+
+    private fun back(progress: Float) = BackEventCompat(0f, 0f, progress, BackEventCompat.EDGE_LEFT)
+
     private fun assertPage(what: String, color: Int) = assertTrue(what, color == RED || color == BLUE)
 
     private fun assertEdge(what: String, expected: Int, actual: Int) =
@@ -251,10 +307,16 @@ class ReaderSlideTest {
 
     private class Frame(val sliding: Boolean, val compositions: Int, val edge: Int, val probed: List<Int>)
 
-    private class Rested(val page: ReaderPageImage, val moving: Boolean, val inFrame: Boolean)
+    private class Rested(val page: ReaderPageImage, val moving: Boolean, val inFrame: Boolean) {
+        val at = SystemClock.uptimeMillis()
+    }
 
     /** The reader over two plain pages, red now and blue next. */
-    private inner class Reader(val rtl: Boolean, val view: View, val width: Int, val height: Int) {
+    private inner class Reader(
+        val rtl: Boolean, val activity: ComponentActivity, val view: View, val width: Int, val height: Int,
+    ) {
+        /** The screen the reader's surface shows; the reader is drawn whatever it is. */
+        val target = mutableStateOf(navTarget(Destination.Reader))
         val from = page(0, RED)
         val next = page(1, BLUE)
         val state = mutableStateOf(
@@ -401,21 +463,24 @@ class ReaderSlideTest {
                 val content = activity.findViewById<ViewGroup>(android.R.id.content)
                 val width = content.width
                 val height = content.height
+                val place = stub(ContinuousPlace::class.java)
                 val dpi = activity.resources.displayMetrics.densityDpi
                 activity.setContent {
                     VersoTheme {
                         CompositionLocalProvider(LocalStrings provides reader.strings, LocalReducedMotion provides reduced) {
-                            ReaderScreen(
-                                state = reader.state.value,
-                                annotations = reader.annotations.value,
-                                viewport = ReaderViewport(PageSize(width, height, dpi)),
-                                fixedPlace = stub(ContinuousPlace::class.java),
-                                actions = reader.actions,
-                            )
+                            NavigationSurface(reader.target.value, modal = false, onBack = {}) {
+                                ReaderScreen(
+                                    state = reader.state.value,
+                                    annotations = reader.annotations.value,
+                                    viewport = ReaderViewport(PageSize(width, height, dpi)),
+                                    fixedPlace = place,
+                                    actions = reader.actions,
+                                )
+                            }
                         }
                     }
                 }
-                reader = Reader(rtl, content, width, height)
+                reader = Reader(rtl, activity, content, width, height)
             }
             instrumentation.waitForIdleSync()
             SystemClock.sleep(500)

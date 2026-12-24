@@ -1,17 +1,21 @@
 package app.versoreader.shared.design
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -40,12 +44,14 @@ internal fun motionMillis(reducedMotion: Boolean, baseMs: Int = STANDARD_MS): In
     if (reducedMotion) 0 else baseMs
 
 /**
- * Swaps one surface for another where the screen would jump: the new content
- * fades in (and, with a [direction], slides a little in from that side) while
- * the old fades out the other way, and the container height follows instead of
+ * Swaps one surface for another where the screen would jump: the old content
+ * fades out, then the new one fades in (and, with a [direction], both slide a
+ * little away from that side), while the container height follows instead of
  * stepping. Built on one [AnimatedContent], so a new target interrupts the
  * last swap at once, the target staying the same never replays, and there are
  * no stacked transitions. Reduced motion swaps without motion.
+ *
+ * What is behind it must be the theme's plain `surface` color: see [fadeOver].
  *
  * The leaving copy stops taking touches, focus and TalkBack the moment the
  * swap starts and is gone when it ends, so a tap on the new content is never
@@ -55,7 +61,7 @@ internal fun motionMillis(reducedMotion: Boolean, baseMs: Int = STANDARD_MS): In
  * recomposed in place (data that settles immediately), not swapped.
  */
 @Composable
-internal fun <T> VersoSwap(
+fun <T> VersoSwap(
     target: T,
     modifier: Modifier = Modifier,
     /** +1 comes from the end of the layout direction (the right in LTR), -1 from its start, 0 fades in place. */
@@ -65,21 +71,51 @@ internal fun <T> VersoSwap(
     content: @Composable (T) -> Unit,
 ) {
     val ms = motionMillis(LocalReducedMotion.current, durationMs)
+    // Not `background`: in the reader that is the book's paper, while its sheets stand on the app's color.
+    val behind = MaterialTheme.colorScheme.surface
     val step = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -direction else direction
     AnimatedContent(
         targetState = target,
         modifier = modifier,
         transitionSpec = {
-            val enter = fadeIn(tween(ms)) + slideInHorizontally(tween(ms)) { width -> step * width / 8 }
-            val exit = fadeOut(tween(ms)) + slideOutHorizontally(tween(ms)) { width -> -step * width / 8 }
+            val enter = slideInHorizontally(tween(ms)) { width -> step * width / 8 }
+            val exit = slideOutHorizontally(tween(ms)) { width -> -step * width / 8 }
             (enter togetherWith exit).using(SizeTransform(clip = true) { _, _ -> tween(ms) })
         },
         contentKey = contentKey,
         label = "VersoSwap",
     ) { value ->
-        Box(Modifier.swapSurface(active = contentKey(value) == contentKey(target))) { content(value) }
+        // On the content's own transition, which keeps the leaving copy until the fade ends.
+        val fade = transition.animateFloat({ tween(ms) }, label = "VersoSwap") { if (it == EnterExitState.Visible) 1f else 0f }
+        Box(
+            Modifier.fadeOver(behind) { inTurn(fade.value) }.swapSurface(active = contentKey(value) == contentKey(target)),
+        ) { content(value) }
     }
 }
+
+/**
+ * Shows the content at [shown], from 0 to 1, by drawing the plain color [behind] it over it. An alpha
+ * between 0 and 1 would draw the page into an offscreen layer first, which holds up a frame, and an
+ * alpha given to each drawing (ModulateAlpha) leaves shadows at full strength and shows covered things.
+ *
+ * [shown] is read only while drawing. The layer inside keeps the content's drawing from being recorded
+ * again on each frame, the one outside that of everything around it.
+ */
+internal fun Modifier.fadeOver(behind: Color, shown: () -> Float): Modifier =
+    graphicsLayer().drawWithContent {
+        drawContent()
+        val part = shown()
+        if (part > 0f && part < 1f) drawRect(behind, alpha = 1f - part)
+    }.graphicsLayer {
+        // Hidden, it is still drawn: left out of one frame, parts of it stayed missing in the next ones.
+        alpha = if (shown() > 0f) 1f else 0f
+    }
+
+/**
+ * How much of a surface to show at [fade] of its way in, when it swaps places with another: the first
+ * half belongs to the leaving one, as the color drawn over one would hide the other too.
+ */
+internal fun inTurn(fade: Float): Float = (2f * fade - 1f).coerceAtLeast(0f)
 
 /**
  * A surface the swap is leaving stops taking input, focus and TalkBack at

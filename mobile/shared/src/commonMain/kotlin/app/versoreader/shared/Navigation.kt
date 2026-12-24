@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoIcons
+import app.versoreader.shared.design.fadeOver
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.library.fillsAtOnce
 import app.versoreader.shared.settings.SettingsPage
@@ -61,11 +62,11 @@ internal enum class Tab(val label: String) {
 
 // The existing screen models own their data and dismissal. Project their path
 // into one destination so covered screens can't keep focus or intercept Back.
-internal enum class Destination(val depth: Int) {
+enum class Destination(val depth: Int) {
     Home(0), Library(0), Notes(0), NotesBook(1), Group(1), Search(2), HomeSearch(2),
     Stats(3), Details(3), BookStats(4), Reader(4), Dictionaries(6), DictionaryGroup(7), Settings(5);
 
-    val tab: Tab? get() = when (this) {
+    internal val tab: Tab? get() = when (this) {
         Home, HomeSearch -> Tab.Home
         Library, Group, Search -> Tab.Library
         Notes, NotesBook -> Tab.Notes
@@ -79,10 +80,10 @@ internal enum class Destination(val depth: Int) {
 }
 
 /** The open settings page and its depth in the settings path (1-based). */
-internal data class SettingsLocation(val page: SettingsPage, val depth: Int)
+data class SettingsLocation(val page: SettingsPage, val depth: Int)
 
 /** A destination plus the settings page and Library path depth it currently shows. */
-internal data class NavTarget(
+data class NavTarget(
     val destination: Destination,
     val settings: SettingsLocation? = null,
     /** Steps down the current Library tab's path; each level slides like a pushed page. */
@@ -90,10 +91,10 @@ internal data class NavTarget(
     /** The dictionary group whose editor is pushed over the Dictionaries screen. */
     val dictionariesGroup: String? = null,
 ) {
-    val tab: Tab? get() = destination.tab
+    internal val tab: Tab? get() = destination.tab
     val page: SettingsPage? get() = settings?.page
 
-    fun motionTo(next: NavTarget, reduced: Boolean): Motion = when {
+    internal fun motionTo(next: NavTarget, reduced: Boolean): Motion = when {
         reduced || this == next -> Motion.None
         destination == Destination.Settings && next.destination == Destination.Settings ->
             if (requireNotNull(settings).depth > requireNotNull(next.settings).depth) Motion.Pop else Motion.Push
@@ -113,7 +114,7 @@ internal data class NavTarget(
     }
 }
 
-internal fun navTarget(
+fun navTarget(
     destination: Destination,
     page: SettingsPage? = null,
     depth: Int = 0,
@@ -659,9 +660,15 @@ internal suspend fun commitBack(events: Flow<Float>, preview: (Float) -> Unit, b
     }
 }
 
+/**
+ * Whether the [NavigationSurface] around the reader is arriving or following a Back gesture. Read it
+ * while drawing: it is a snapshot state that changes only when a motion starts or ends.
+ */
+val LocalSurfaceMoving = staticCompositionLocalOf<() -> Boolean> { { false } }
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal fun NavigationSurface(
+fun NavigationSurface(
     target: NavTarget,
     modal: Boolean,
     onBack: () -> Unit,
@@ -669,10 +676,10 @@ internal fun NavigationSurface(
 ) {
     val reduced = LocalReducedMotion.current
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
-    var preview by remember(target, modal) { mutableFloatStateOf(0f) }
+    val preview = remember(target, modal) { mutableFloatStateOf(0f) }
     key(target, modal) {
         PredictiveBackHandler(enabled = !modal && target.destination != Destination.Home) { events ->
-            commitBack(events.map { it.progress }, { preview = it }, onBack)
+            commitBack(events.map { it.progress }, { preview.floatValue = it }, onBack)
         }
     }
 
@@ -687,14 +694,26 @@ internal fun NavigationSurface(
     LaunchedEffect(progress) {
         if (progress.value < 1f) progress.animateTo(1f, tween(motion.duration))
     }
-    fun Modifier.travel(entering: Boolean, leaving: Boolean) = graphicsLayer {
-        val remaining = if (entering) 1f - progress.value else 0f
-        val gesture = if (leaving && !reduced) preview else 0f
-        alpha = (1f - remaining) * (1f - gesture * .15f)
-        translationX = direction * size.width * (motion.offset * remaining + .08f * gesture)
+    // Both holders start again with a new target, so a motion cut short can't leave this at moving.
+    val moving = rememberUpdatedState(
+        remember(progress, preview, reduced) {
+            derivedStateOf { progress.value < 1f || !reduced && preview.floatValue != 0f }
+        },
+    )
+    val isMoving = remember { { moving.value.value } }
+    // The app's root Surface. The screen that was left is gone, so nothing else is behind this one.
+    val behind = MaterialTheme.colorScheme.surface
+    fun Modifier.travel(entering: Boolean, leaving: Boolean): Modifier {
+        fun remaining() = if (entering) 1f - progress.value else 0f
+        fun gesture() = if (leaving && !reduced) preview.floatValue else 0f
+        return graphicsLayer {
+            translationX = direction * size.width * (motion.offset * remaining() + .08f * gesture())
+        }.fadeOver(behind) { (1f - remaining()) * (1f - gesture() * .15f) }
     }
     val page = Modifier.travel(entering = pageOnly, leaving = target.tab != null)
-    Box(Modifier.fillMaxSize().travel(entering = !pageOnly, leaving = target.tab == null)) { content(page) }
+    CompositionLocalProvider(LocalSurfaceMoving provides isMoving) {
+        Box(Modifier.fillMaxSize().travel(entering = !pageOnly, leaving = target.tab == null)) { content(page) }
+    }
 }
 
 private class PreviousSurface(var target: NavTarget)

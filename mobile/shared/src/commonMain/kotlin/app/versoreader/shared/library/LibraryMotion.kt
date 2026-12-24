@@ -18,10 +18,12 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +38,8 @@ import androidx.compose.ui.unit.Constraints
 import app.versoreader.shared.LONG_MS
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.core.LibraryBrowse
+import app.versoreader.shared.design.fadeOver
+import app.versoreader.shared.design.inTurn
 import app.versoreader.shared.design.motionMillis
 import app.versoreader.shared.design.swapSurface
 import kotlinx.coroutines.delay
@@ -208,7 +212,8 @@ internal fun coverSettled(browse: LibraryBrowse, loaded: Boolean): Boolean {
 @Composable
 internal fun Modifier.underCover(searching: Boolean, inGroup: Boolean): Modifier {
     val millis = motionMillis(LocalReducedMotion.current)
-    val alpha = animateFloatAsState(if (searching) 0f else 1f, tween(millis), label = "library-tabs")
+    val fade = animateFloatAsState(if (searching) 0f else 1f, tween(millis), label = "library-tabs")
+    val gone by remember { derivedStateOf { fade.value == 0f } }
     // Search opened over a group has nothing of the tabs to fade.
     val groupBelow = remember { booleanArrayOf(inGroup) }
     if (!searching) groupBelow[0] = inGroup
@@ -221,15 +226,13 @@ internal fun Modifier.underCover(searching: Boolean, inGroup: Boolean): Modifier
         measured[0] = used
         val pages = measurable.measure(used)
         layout(constraints.maxWidth, constraints.maxHeight) {
-            val shown = alpha.value
             when {
-                hidden || searching && shown == 0f -> {}
+                hidden || searching && gone -> {}
                 // Whichever is arriving is on top, to take touches at once.
-                shown < 1f -> pages.placeWithLayer(0, 0, if (searching) 0f else 1f) { this.alpha = alpha.value }
                 else -> pages.place(0, 0, if (searching) 0f else 1f)
             }
         }
-    }
+    }.fadeOver(MaterialTheme.colorScheme.background) { inTurn(fade.value) }
 }
 
 /** The parts of Library's content that swap rather than update in place. */
