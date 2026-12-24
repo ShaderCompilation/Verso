@@ -325,6 +325,8 @@ fun LibraryScreen(
                             browse = state.browse,
                             covered = !inPager,
                             coverSettled = coverSettled,
+                            // Search fades the tabs out; a group hides them at once.
+                            hidden = !inPager && (coverSettled || state.path.isNotEmpty()),
                             userScrollEnabled = canSwipe && !state.selectionActive,
                             onBrowseSettled = onBrowseSwipe,
                             modifier = Modifier.underCover(state.searchActive, state.path.isNotEmpty()),
@@ -378,7 +380,8 @@ private fun <T> keptWhileLeaving(current: Boolean, value: T): T {
 /**
  * Library's tabs side by side. While [covered] by a group or search it never reports a tab,
  * slides, or takes input, and it moves to a new [browse] once [coverSettled], or when uncovered.
- * The pages beside the one in view fill once a slide is over; see [LibraryFill].
+ * The pages beside the one in view, and any new item once it is [hidden], fill once a slide is
+ * over; see [LibraryFill].
  */
 @Composable
 private fun LibraryTabPager(
@@ -386,6 +389,7 @@ private fun LibraryTabPager(
     browse: LibraryBrowse,
     covered: Boolean,
     coverSettled: Boolean,
+    hidden: Boolean,
     userScrollEnabled: Boolean,
     onBrowseSettled: (LibraryBrowse) -> Unit,
     modifier: Modifier = Modifier,
@@ -418,9 +422,9 @@ private fun LibraryTabPager(
     val latestOnBrowseSettled by rememberUpdatedState(onBrowseSettled)
     val browseNow = rememberUpdatedState(browse)
     val latestBrowse by browseNow
-    val coveredNow = rememberUpdatedState(covered)
-    val latestCovered by coveredNow
-    val fill = remember(state) { LibraryFill(state, browseNow, coveredNow) }
+    val latestCovered by rememberUpdatedState(covered)
+    val hiddenNow = rememberUpdatedState(hidden)
+    val fill = remember(state) { LibraryFill(state, browseNow, hiddenNow) }
     // Under a cover, not while that is still arriving.
     fill.Run { !slide.running && (!covered || coverSettled) }
     val wasCovered = remember(state) { booleanArrayOf(covered) }

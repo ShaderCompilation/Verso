@@ -308,6 +308,18 @@ class LibraryCoverTest {
     }
 
     @Test
+    fun booksThatArriveWhileSearchFadesTheTabOutAreWhole() = library { root ->
+        SystemClock.sleep(SETTLE_MS)
+        val books = books("AllBooks", 120).drop(60)
+        val arrived = listings + (LibraryBrowse.AllBooks to LibraryTabListing(books = books))
+        show(search(LibraryBrowse.AllBooks))
+        val frames = framesAfter(root, search(LibraryBrowse.AllBooks).copy(tabListings = arrived)) { items(it, "AllBooks") }
+        val new = frames.flatten().filter { it.first.substringAfter(' ').toInt() >= 60 }
+        assertTrue("the new books show", new.isNotEmpty())
+        assertEquals("shells", emptyList<String>(), new.filter { !it.second })
+    }
+
+    @Test
     fun aScrollPlaceSurvivesTheShell() {
         // At the very end the place is what the last items' heights leave.
         saved = LibraryPosition(index = 60)

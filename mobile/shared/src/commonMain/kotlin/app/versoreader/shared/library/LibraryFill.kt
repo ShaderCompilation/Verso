@@ -30,10 +30,10 @@ internal fun fillsAtOnce(
     target: Int,
     offset: Float,
     dragging: Boolean,
-    covered: Boolean,
+    hidden: Boolean,
 ): Boolean = when {
     // Nobody sees it, and what was in view before keeps what it had.
-    covered -> false
+    hidden -> false
     dragging || page == selected || page == current || page == target -> true
     // Less than a pixel is only rounding.
     else -> page == current + 1 && offset > 0.001f || page == current - 1 && offset < -0.001f
@@ -47,7 +47,7 @@ internal fun fillsAtOnce(
 internal class LibraryFill(
     private val pager: PagerState,
     private val browse: State<LibraryBrowse>,
-    private val covered: State<Boolean>,
+    private val hidden: State<Boolean>,
 ) {
     /** A finger holds the pager. */
     var dragging by mutableStateOf(false)
@@ -85,7 +85,7 @@ internal class LibraryFill(
                 target = pager.targetPage,
                 offset = pager.currentPageOffsetFraction,
                 dragging = dragging,
-                covered = covered.value,
+                hidden = hidden.value,
             )
         }
 
