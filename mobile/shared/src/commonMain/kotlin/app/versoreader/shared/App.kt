@@ -533,6 +533,7 @@ fun App(
                             onTouched = readerViewModel::onTouched,
                             onSlideFrame = readerViewModel::onSlideFrame,
                             onSlideFinished = readerViewModel::onSlideFinished,
+                            onPageRested = readerViewModel::onPageRested,
                             onBack = readerViewModel::leave,
                             onGoBack = readerViewModel::goBack,
                             onClearReturn = readerViewModel::clearReturnHistory,

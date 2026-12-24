@@ -44,6 +44,9 @@ class AndroidPageDecoder(context: Context) : PageDecoder {
         }
     }
 
+    // Only queues the upload on RenderThread, behind the frame it is drawing, so any thread may ask.
+    override fun uploadPage(bitmap: ImageBitmap) = bitmap.asAndroidBitmap().prepareToDraw()
+
     override suspend fun decodePreview(pixels: PagePixels): PageBitmap? =
         decode(pixels.width, pixels.height, pixels.rgba, "preview", "verso.picture.preview")
 

@@ -356,7 +356,10 @@ class ReaderViewModel(
         val revision: Long,
         val copyNanos: Long,
         val decodeNanos: Long,
-    )
+    ) {
+        /** Whether its bitmap was drawn at rest or its upload asked for. */
+        var uploaded = false
+    }
 
     private data class TurnRequest(
         val forward: Boolean,
@@ -425,6 +428,8 @@ class ReaderViewModel(
     private var desiredKeys: Set<PageKey> = emptySet()
     private var neighbourPrev: PageKey? = null
     private var neighbourNext: PageKey? = null
+    /** The way the last turn went: the neighbour there is uploaded first. */
+    private var turnedForward = true
     private var prefetchToken = 0L
     private var prefetchJob: Job? = null
 
@@ -2526,6 +2531,22 @@ class ReaderViewModel(
         presentIfSettled()
     }
 
+    /**
+     * A frame with [page] at rest was drawn and handed over, so uploading the neighbours that wait
+     * delays nothing. The screen draws, and so reports, again when a neighbour arrives.
+     */
+    fun onPageRested(page: ReaderPageImage) {
+        // An older page's report, or the still frame between a slide cut short and the turn that cut it.
+        if (page != current || slide != null || turnJob?.isActive == true) return
+        cache[keyOf(page.page)]?.uploaded = true
+        val neighbours = if (turnedForward) listOf(neighbourNext, neighbourPrev) else listOf(neighbourPrev, neighbourNext)
+        for (key in neighbours) {
+            val waiting = neighbourAt(key)?.takeIf { !it.uploaded } ?: continue
+            waiting.uploaded = true
+            waiting.frame.bitmap?.let(platform::uploadPage)
+        }
+    }
+
     private fun snapshotSlide() {
         val active = slide ?: return
         slide = null
@@ -2679,6 +2700,7 @@ class ReaderViewModel(
         desiredKeys = emptySet()
         neighbourPrev = null
         neighbourNext = null
+        turnedForward = true
         presented = null
         dropFixedPlace()
         _state.update {
@@ -3103,6 +3125,7 @@ class ReaderViewModel(
         val completingTurn = waiter != null && turnWaiterBefore != key
         if (completingTurn) {
             val request = activeTurn
+            turnedForward = request?.forward ?: true
             val from = current
             if (from == null) {
                 cache.clear()
@@ -3282,11 +3305,14 @@ class ReaderViewModel(
     }
 
     private fun publishNeighbours() {
-        val generation = _state.value.layout?.generation
-        val prev = neighbourPrev?.let { cache[it] }?.frame?.takeIf { it.page.generation == generation }
-        val next = neighbourNext?.let { cache[it] }?.frame?.takeIf { it.page.generation == generation }
+        val prev = neighbourAt(neighbourPrev)?.frame
+        val next = neighbourAt(neighbourNext)?.frame
         _state.update { it.copy(previous = prev, next = next) }
     }
+
+    /** A neighbour's page, once copied and while the layout is still its own. */
+    private fun neighbourAt(key: PageKey?): CachedFrame? =
+        key?.let { cache[it] }?.takeIf { it.frame.page.generation == _state.value.layout?.generation }
 
     private fun presentIfSettled() {
         if (appScreenCovered) return

@@ -100,6 +100,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
@@ -128,6 +129,8 @@ data class ReaderActions(
     val onTouched: () -> Unit = {},
     val onSlideFrame: (Long) -> Unit,
     val onSlideFinished: (Long) -> Unit,
+    /** After a frame with this page at rest: no slide, drag, settling back or zoom gesture. */
+    val onPageRested: (ReaderPageImage) -> Unit = {},
     val onBack: () -> Unit,
     val onGoBack: () -> Unit,
     val onClearReturn: () -> Unit,
@@ -367,6 +370,16 @@ private fun ReaderScreenBody(
             // A touch can move it just ahead of a frame: the one after that starts once it is drawn.
             withFrameNanos { }
             withFrameNanos { latestActions.value.onFixedFrame(shown) }
+        }
+    }
+    // The page of each frame drawn at rest. Sent while drawing and received in a later message of the
+    // main thread, when that frame has been handed over; a finger may have moved the page by then.
+    val restedPages = remember { Channel<ReaderPageImage>(Channel.CONFLATED) }
+    LaunchedEffect(restedPages) {
+        for (page in restedPages) {
+            if (dragOffset == 0f && fixedPreviewScale == 1f && fixedPreviewOffset == Offset.Zero) {
+                latestActions.value.onPageRested(page)
+            }
         }
     }
     val flingDecay = rememberSplineBasedDecay<Offset>()
@@ -1032,6 +1045,8 @@ private fun ReaderScreenBody(
                 }
             } else {
                 drawShownPage(0f)
+                // Continuous has no neighbours, and draws on every frame of a scroll.
+                if (place == null) state.page?.let(restedPages::trySend)
             }
             val selection = annotations.selection
             val shownPage = state.page?.page

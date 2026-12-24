@@ -1,5 +1,6 @@
 package app.versoreader.shared.reader
 
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.LibrarySnapshot
@@ -215,6 +216,128 @@ class ReaderViewModelTest {
         assertEquals(listOf(0, 1, 0), session.presented.map { it.page })
         assertTrue(session.presented.all { it.generation == oldGeneration || it.generation == nextGeneration })
         assertFalse(session.presented.dropLast(1).any { it.generation == nextGeneration })
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Reports the shown page as drawn at rest, as the screen does after such a frame. */
+    private fun ReaderViewModel.rest() = onPageRested(state.value.page!!)
+
+    private fun ReaderViewModel.endSlide() = onSlideFinished(state.value.slide!!.id)
+
+    @Test
+    fun aNeighbourIsUploadedOnceAndOnlyWhileThePageRests() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val decoder = FakePageDecoder()
+        decoder.pageCopy = { PageBitmap(FakeImageBitmap()) }
+        val viewModel = ReaderViewModel(core, decoder, FakeSharing())
+        open(core, viewModel)
+        val first = assertNotNull(viewModel.state.value.next?.bitmap)
+        assertTrue(decoder.uploads.isEmpty(), "no frame at rest was drawn yet")
+        viewModel.rest()
+        viewModel.rest()
+        assertEquals(listOf<ImageBitmap>(first), decoder.uploads)
+
+        // The next page arrives during the slide.
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        val second = assertNotNull(viewModel.state.value.next?.bitmap)
+        val left = viewModel.state.value.page!!
+        viewModel.rest()
+        viewModel.endSlide()
+        viewModel.onPageRested(left)
+        assertEquals(1, decoder.uploads.size, "during the slide, or for the page before it")
+        viewModel.rest()
+        assertEquals(listOf<ImageBitmap>(first, second), decoder.uploads)
+
+        // And here once the page rests again.
+        val copied = CompletableDeferred<Unit>()
+        decoder.pageCopy = {
+            copied.await()
+            PageBitmap(FakeImageBitmap())
+        }
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        viewModel.endSlide()
+        viewModel.rest()
+        assertEquals(2, decoder.uploads.size)
+        copied.complete(Unit)
+        advanceUntilIdle()
+        viewModel.rest()
+        assertEquals(listOf(first, second, viewModel.state.value.next?.bitmap), decoder.uploads)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aTapDuringASlideUploadsNothing() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val decoder = FakePageDecoder()
+        decoder.pageCopy = { PageBitmap(FakeImageBitmap()) }
+        val viewModel = ReaderViewModel(core, decoder, FakeSharing())
+        open(core, viewModel)
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.next?.bitmap)
+
+        // The slide cut short leaves its page still until the next turn's page is there.
+        viewModel.turn(forward = true)
+        assertNull(viewModel.state.value.slide)
+        viewModel.rest()
+        assertTrue(decoder.uploads.isEmpty())
+
+        advanceUntilIdle()
+        viewModel.endSlide()
+        viewModel.rest()
+        assertEquals(listOf(viewModel.state.value.next?.bitmap), decoder.uploads.take(1))
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun theWayLastTurnedIsUploadedFirstAndDroppedPagesNever() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val decoder = FakePageDecoder()
+        decoder.pageCopy = { PageBitmap(FakeImageBitmap()) }
+        val viewModel = ReaderViewModel(core, decoder, FakeSharing())
+        val session = open(core, viewModel)
+        fun neighbours() = viewModel.state.value.run { listOf(previous!!.bitmap!!, next!!.bitmap!!) }
+
+        // The start's neighbour is dropped by the jump.
+        viewModel.goToProgress(5_000)
+        advanceUntilIdle()
+        viewModel.rest()
+        assertEquals(neighbours().reversed(), decoder.uploads)
+
+        viewModel.turn(forward = false)
+        advanceUntilIdle()
+        viewModel.endSlide()
+        decoder.uploads.clear()
+        // A new layout drops the page waiting there, also before its own page is ready.
+        session.layout.value = session.layout.value!!.copy(generation = session.layout.value!!.generation + 1)
+        advanceUntilIdle()
+        viewModel.rest()
+        assertTrue(decoder.uploads.isEmpty())
+        session.page.value = session.pageAt(4)
+        advanceUntilIdle()
+        viewModel.rest()
+        assertEquals(neighbours(), decoder.uploads)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun withPageAnimationOffANeighbourIsUploadedAfterTheTurnedPageWasDrawn() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        core.settings.phoneSettings = core.settings.phoneSettings.copy(pageAnimation = false)
+        val decoder = FakePageDecoder()
+        decoder.pageCopy = { PageBitmap(FakeImageBitmap()) }
+        val viewModel = ReaderViewModel(core, decoder, FakeSharing())
+        open(core, viewModel)
+        val left = viewModel.state.value.page!!
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.slide)
+        viewModel.onPageRested(left)
+        assertTrue(decoder.uploads.isEmpty(), "the turned page isn't drawn yet")
+        viewModel.rest()
+        assertEquals(viewModel.state.value.next?.bitmap, decoder.uploads.first())
         viewModel.viewModelScope.cancel()
     }
 

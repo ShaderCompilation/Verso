@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.core.AnnotationsSnapshot
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
@@ -168,12 +169,51 @@ class ReaderSlideTest {
         }
     }
 
+    @Test
+    fun aPageIsReportedOnlyAfterAFrameAtRest() {
+        for (reduced in listOf(false, true)) {
+            reader(rtl = false, reduced = reduced) {
+                onMain { rested.clear() }
+                framesAfter({ rested.clear(); turn(0f) }) { state.value.slide == null }
+                settle()
+                onMain {
+                    assertTrue("a report during a slide, reduced $reduced", rested.none { it.moving })
+                    assertTrue("a report inside a frame, reduced $reduced", rested.none { it.inFrame })
+                    assertEquals("the page reported, reduced $reduced", setOf(next), rested.map { it.page }.toSet())
+                }
+            }
+        }
+        reader(rtl = false) {
+            down(width * 0.7f)
+            move(width * 0.6f)
+            onMain { rested.clear() }
+            move(width * 0.55f)
+            // A neighbour that arrives under the finger draws the page again.
+            onMain { state.value = state.value.copy(previous = next) }
+            settle()
+            onMain { assertTrue("a report during a drag", rested.isEmpty()) }
+            up(width * 0.55f)
+            settle()
+            onMain { assertEquals("after the drag settled back", setOf(from), rested.map { it.page }.toSet()) }
+
+            // One that arrives at rest does too, and is reported without a turn.
+            onMain {
+                rested.clear()
+                state.value = state.value.copy(previous = null)
+            }
+            settle()
+            onMain { assertEquals("after a neighbour arrived", setOf(from), rested.map { it.page }.toSet()) }
+        }
+    }
+
     private fun assertPage(what: String, color: Int) = assertTrue(what, color == RED || color == BLUE)
 
     private fun assertEdge(what: String, expected: Int, actual: Int) =
         assertTrue("$what: the pages meet $actual px from the start, not $expected", abs(expected - actual) <= 3)
 
     private class Frame(val sliding: Boolean, val compositions: Int, val edge: Int, val probed: List<Int>)
+
+    private class Rested(val page: ReaderPageImage, val moving: Boolean, val inFrame: Boolean)
 
     /** The reader over two plain pages, red now and blue next. */
     private inner class Reader(val rtl: Boolean, val view: View, val width: Int, val height: Int) {
@@ -192,6 +232,10 @@ class ReaderSlideTest {
         private var landing = next
         private var downTime = 0L
 
+        /** The pages reported at rest. */
+        val rested = mutableListOf<Rested>()
+        private var inFrame = false
+
         /** The reader words its page's description each time it composes. */
         val strings = object : Strings {
             override val code = "en"
@@ -208,6 +252,7 @@ class ReaderSlideTest {
             onTurn = { _, progress -> turn(progress) },
             onSlideFrame = {},
             onSlideFinished = { state.value = state.value.copy(page = landing, slide = null) },
+            onPageRested = { rested += Rested(it, state.value.slide != null, inFrame) },
         )
 
         private fun page(number: Int, color: Int) = ReaderPageImage(
@@ -264,6 +309,9 @@ class ReaderSlideTest {
             var finished = false
             val before = compositions()
             val listener = ViewTreeObserver.OnPreDrawListener {
+                // Until the frame's own message ends, which is after it is handed over.
+                inFrame = true
+                view.handler.postAtFrontOfQueue { inFrame = false }
                 // Only frames composed with the change.
                 if (composed > before && !finished) {
                     frames += Frame(state.value.slide != null, composed, movedNow(), probes.map { (x, y) -> row(y)[x] })
@@ -307,7 +355,7 @@ class ReaderSlideTest {
         }
     }
 
-    private fun reader(rtl: Boolean, test: Reader.() -> Unit) {
+    private fun reader(rtl: Boolean, reduced: Boolean = false, test: Reader.() -> Unit) {
         ActivityScenario.launch(GalleryActivity::class.java).use { scenario ->
             instrumentation.waitForIdleSync()
             lateinit var reader: Reader
@@ -318,7 +366,7 @@ class ReaderSlideTest {
                 val dpi = activity.resources.displayMetrics.densityDpi
                 activity.setContent {
                     VersoTheme {
-                        CompositionLocalProvider(LocalStrings provides reader.strings) {
+                        CompositionLocalProvider(LocalStrings provides reader.strings, LocalReducedMotion provides reduced) {
                             ReaderScreen(
                                 state = reader.state.value,
                                 annotations = reader.annotations.value,

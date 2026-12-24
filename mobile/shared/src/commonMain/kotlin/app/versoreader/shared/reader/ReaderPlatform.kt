@@ -28,6 +28,12 @@ interface PageDecoder {
 
     /** Copies a drawn page into a bitmap of its own; the caller closes [pixels] after it. */
     suspend fun loadPage(pixels: LentPixels): PageBitmap?
+
+    /**
+     * Asks for a page's bitmap to be uploaded as a texture before a frame needs it. Returns at once;
+     * the upload can delay a frame, so ask while the page rests.
+     */
+    fun uploadPage(bitmap: ImageBitmap)
     suspend fun decodePreview(pixels: PagePixels): PageBitmap?
     suspend fun decodeImage(image: ReaderImage): PageBitmap?
 
