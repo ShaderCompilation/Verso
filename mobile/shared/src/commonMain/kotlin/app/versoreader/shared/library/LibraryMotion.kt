@@ -9,6 +9,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Transition
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
@@ -30,10 +31,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import app.versoreader.shared.LONG_MS
 import app.versoreader.shared.LocalReducedMotion
+import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.design.motionMillis
 import app.versoreader.shared.design.swapSurface
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
 /** How grid turns into list and back. */
@@ -175,6 +180,53 @@ private fun LayoutSwitchContent(
         CompositionLocalProvider(LocalCoverMotion provides cover) {
             Box(Modifier.fillMaxSize().swapSurface(active = layout == shown)) {
                 content(layout.mode, layout == shown)
+            }
+        }
+    }
+}
+
+/**
+ * Whether the group or search over the tabs has its list and is done arriving; until then, work
+ * nobody sees would hold up its frames. Starts again for another [browse].
+ */
+@Composable
+internal fun coverSettled(browse: LibraryBrowse, loaded: Boolean): Boolean {
+    var settled by remember(browse) { mutableStateOf(false) }
+    LaunchedEffect(browse, loaded) {
+        if (loaded) {
+            delay(LONG_MS.toLong())
+            settled = true
+        }
+    }
+    return settled
+}
+
+/**
+ * Keeps the tabs under a group or search. Once fully covered they are measured, so that they are
+ * ready at once, but not placed. A group covers at once; [searching] fades the tabs out and back in.
+ */
+@Composable
+internal fun Modifier.underCover(searching: Boolean, inGroup: Boolean): Modifier {
+    val millis = motionMillis(LocalReducedMotion.current)
+    val alpha = animateFloatAsState(if (searching) 0f else 1f, tween(millis), label = "library-tabs")
+    // Search opened over a group has nothing of the tabs to fade.
+    val groupBelow = remember { booleanArrayOf(inGroup) }
+    if (!searching) groupBelow[0] = inGroup
+    val hidden = inGroup || groupBelow[0]
+    val measured = remember { arrayOfNulls<Constraints>(1) }
+    return layout { measurable, constraints ->
+        // A covered page keeps its height, or the keyboard would lay it out again on every frame.
+        val kept = measured[0]?.takeIf { (searching || inGroup) && it.maxWidth == constraints.maxWidth }
+        val used = kept ?: constraints
+        measured[0] = used
+        val pages = measurable.measure(used)
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            val shown = alpha.value
+            when {
+                hidden || searching && shown == 0f -> {}
+                // Whichever is arriving is on top, to take touches at once.
+                shown < 1f -> pages.placeWithLayer(0, 0, if (searching) 0f else 1f) { this.alpha = alpha.value }
+                else -> pages.place(0, 0, if (searching) 0f else 1f)
             }
         }
     }

@@ -1014,22 +1014,8 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     }
 
     fun closeSearch() {
-        // A short result list would clamp the scroll restored for the page underneath.
         staleTabs += _state.value.browse
-        _state.update {
-            it.copy(
-                books = null,
-                groups = emptyList(),
-                seriesOrder = false,
-                searchActive = false,
-                query = "",
-                searchAll = false,
-                selectionActive = false,
-                selectedBookIds = emptySet(),
-                selectedGroupKeys = emptySet(),
-            )
-        }
-        refreshListing()
+        setPath(_state.value.path)
     }
 
     /** Switches search between the current tab/path scope and the whole library. */

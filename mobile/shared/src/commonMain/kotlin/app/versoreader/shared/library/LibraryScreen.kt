@@ -2,9 +2,11 @@ package app.versoreader.shared.library
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -117,6 +119,7 @@ import app.versoreader.shared.design.versoControlBounds
 import app.versoreader.shared.design.VersoChip
 import app.versoreader.shared.design.VersoSwap
 import app.versoreader.shared.design.motionMillis
+import app.versoreader.shared.design.swapSurface
 import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.imports.ImportStatus
@@ -221,14 +224,16 @@ fun LibraryScreen(
                     }
                 }
                 val inPager = !state.searchActive && state.path.isEmpty()
-                val currentPagerState = if (inPager) {
+                // The pager stays under an open group or search. Its own work there waits until
+                // the cover has arrived, so opening it, or returning to it from a book, isn't slower.
+                val coverSettled = !inPager && coverSettled(state.browse, loaded = state.books != null)
+                val pagerBuilt = remember { booleanArrayOf(false) }
+                if (inPager || coverSettled) pagerBuilt[0] = true
+                val pagerState = if (pagerBuilt[0]) {
                     rememberPagerState(initialPage = state.browse.ordinal) { LibraryBrowse.entries.size }
                 } else {
                     null
                 }
-                // Held for the copies still on screen while the pager is swapped out.
-                val pagerHolder = remember { arrayOfNulls<PagerState>(1) }
-                if (currentPagerState != null) pagerHolder[0] = currentPagerState
                 VersoSwap(target = state.searchActive) { searching ->
                     val shown = keptWhileLeaving(searching == state.searchActive, state)
                     if (searching) {
@@ -267,7 +272,7 @@ fun LibraryScreen(
                             onGoToPath = onGoToPath,
                         )
                     } else {
-                        pagerHolder[0]?.let { pagerState ->
+                        if (pagerState != null) {
                             LibraryTabs(
                                 selected = shown.browse,
                                 pagerState = pagerState,
@@ -311,22 +316,26 @@ fun LibraryScreen(
                     }
                 }
                 val surface = librarySurface(state)
-                VersoSwap(target = surface, modifier = Modifier.weight(1f).fillMaxWidth()) { target ->
-                    val shown = keptWhileLeaving(target == surface, state)
-                    val pagerState = pagerHolder[0]
-                    Box(Modifier.fillMaxSize()) {
-                        if (!shown.searchActive && shown.path.isEmpty() && pagerState != null) {
-                            LibraryTabPager(
-                                state = pagerState,
-                                browse = shown.browse,
-                                userScrollEnabled = canSwipe && !shown.selectionActive,
-                                // A swipe still settling when search opens would switch tabs and close it.
-                                onBrowseSettled = { if (target == surface) onBrowseSwipe(it) },
-                            ) { pageBrowse ->
-                                pageContent(shown.pageState(pageBrowse), pageBrowse == shown.browse)
-                            }
-                        } else {
-                            pageContent(shown.contentState(), true)
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if (pagerState != null) {
+                        LibraryTabPager(
+                            state = pagerState,
+                            browse = state.browse,
+                            covered = !inPager,
+                            coverSettled = coverSettled,
+                            userScrollEnabled = canSwipe && !state.selectionActive,
+                            onBrowseSettled = onBrowseSwipe,
+                            modifier = Modifier.underCover(state.searchActive, state.path.isNotEmpty()),
+                        ) { pageBrowse ->
+                            val page = state.pageState(pageBrowse)
+                            // Nobody sees a covered page's spinner, and it would ask for every frame.
+                            if (inPager || page.books != null) pageContent(page, inPager && pageBrowse == state.browse)
+                        }
+                    }
+                    VersoSwap(target = surface, modifier = Modifier.fillMaxSize()) { target ->
+                        val shown = keptWhileLeaving(target == surface, state)
+                        Box(Modifier.fillMaxSize()) {
+                            if (shown.searchActive || shown.path.isNotEmpty()) pageContent(shown.contentState(), true)
                         }
                     }
                 }
@@ -360,12 +369,19 @@ private fun <T> keptWhileLeaving(current: Boolean, value: T): T {
     return kept[0]
 }
 
+/**
+ * Library's tabs side by side. While [covered] by a group or search it never reports a tab,
+ * slides, or takes input, and it moves to a new [browse] once [coverSettled], or when uncovered.
+ */
 @Composable
 private fun LibraryTabPager(
     state: PagerState,
     browse: LibraryBrowse,
+    covered: Boolean,
+    coverSettled: Boolean,
     userScrollEnabled: Boolean,
     onBrowseSettled: (LibraryBrowse) -> Unit,
+    modifier: Modifier = Modifier,
     pageContent: @Composable (LibraryBrowse) -> Unit,
 ) {
     val reduced = LocalReducedMotion.current
@@ -394,15 +410,33 @@ private fun LibraryTabPager(
     slide.Run()
     val latestOnBrowseSettled by rememberUpdatedState(onBrowseSettled)
     val latestBrowse by rememberUpdatedState(browse)
+    val latestCovered by rememberUpdatedState(covered)
+    val wasCovered = remember(state) { booleanArrayOf(covered) }
 
     SideEffect {
+        // Before this frame is measured, so the tab left behind never shows.
+        if (wasCovered[0] && !covered &&
+            (state.currentPage != browse.ordinal || state.currentPageOffsetFraction != 0f)
+        ) {
+            state.requestScrollToPage(browse.ordinal)
+        }
+        // The page stays, so a book focused on it would still take the keyboard.
+        if (covered && !wasCovered[0]) focusManager.clearFocus()
+        wasCovered[0] = covered
         if (browse.ordinal != coordinator.selectedIndex) {
             coordinator.onModelIndex(browse.ordinal, state.settledPage)
         }
     }
-    LaunchedEffect(state, browse, reduced) {
+    LaunchedEffect(state, browse, reduced, covered, coverSettled) {
         val firstSync = !initialized
         initialized = true
+        if (covered) {
+            lastBrowse = browse
+            // A swipe still settling would pick a tab, which closes the group or search.
+            state.stopScroll(MutatePriority.PreventUserInput)
+            if (coverSettled) state.scrollToPage(browse.ordinal)
+            return@LaunchedEffect
+        }
         if (!firstSync && lastBrowse != browse) {
             focusManager.clearFocus()
         }
@@ -445,6 +479,7 @@ private fun LibraryTabPager(
         snapshotFlow { state.settledPage to state.isScrollInProgress }
             .distinctUntilChanged()
             .collect { (settledPage, scrolling) ->
+                if (latestCovered) return@collect
                 val next = coordinator.onPagerState(settledPage, scrolling)
                 if (next != null && next != latestBrowse.ordinal) {
                     latestOnBrowseSettled(LibraryBrowse.entries[next])
@@ -460,8 +495,9 @@ private fun LibraryTabPager(
 
     HorizontalPager(
         state = state,
-        modifier = Modifier.fillMaxSize().then(slide.modifier()).nestedScroll(handoverConnection),
-        userScrollEnabled = userScrollEnabled,
+        modifier = modifier.fillMaxSize().swapSurface(active = !covered).then(slide.modifier())
+            .nestedScroll(handoverConnection),
+        userScrollEnabled = userScrollEnabled && !covered,
         beyondViewportPageCount = 1,
         flingBehavior = flingBehavior,
         key = { LibraryBrowse.entries[it].name },

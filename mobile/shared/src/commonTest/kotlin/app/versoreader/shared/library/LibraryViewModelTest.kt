@@ -255,6 +255,30 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun closingSearchAtATabsTopShowsItsListingAndRefreshesIt() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        var top = listOf(book("a", "First"), book("b", "Second"))
+        core.library.onLibraryListing = { query, _ ->
+            LibraryListing(if (query.query.isEmpty()) top else top.take(1), emptyList(), seriesOrder = false)
+        }
+        core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = top)
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+        model.openSearch()
+        model.setQuery("first")
+        advanceUntilIdle()
+        assertEquals(listOf("a"), model.state.value.books?.map { it.id })
+
+        val known = top
+        top = top + book("c", "Third")
+        model.closeSearch()
+        assertEquals(known, model.state.value.books)
+        advanceUntilIdle()
+        assertEquals(top, model.state.value.books)
+        model.viewModelScope.cancel()
+    }
+
+    @Test
     fun layoutsAreIndependentForViewsWithGroupsAndBooksOnlyViews() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val group = LibraryGroup("author", "An Author", 1)
