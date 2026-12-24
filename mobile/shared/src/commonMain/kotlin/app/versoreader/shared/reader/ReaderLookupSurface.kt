@@ -60,15 +60,13 @@ import kotlinx.coroutines.launch
 
 /*
  * The one surface a lookup shows on. It sits at the bottom of the page, even
- * over the selection, and has two heights: normal, which fits its content up to a limit,
- * and full, the whole page. Only the reader changes between them, and a drag
- * below the normal one closes it. Once a second tab was opened, the normal
- * height only grows, so switching never shrinks it.
+ * over the selection, and has two heights: normal and full, the whole page.
+ * Neither depends on the content, so another word or tab never makes it jump.
+ * Only the reader changes between them, and a drag below the normal one closes it.
  */
 
 /**
- * The most height the card takes at rest on a page [height] tall unless it is
- * full: 3/5 of the page, or [minHeight], which a card needs to be of use.
+ * The card's normal height on a page [height] tall: 3/5 of the page, or [minHeight], which a card needs to be of use.
  */
 internal fun lookupLimit(height: Int, minHeight: Int): Int = maxOf(height * 3 / 5, minHeight).coerceAtMost(height)
 
@@ -111,104 +109,58 @@ internal fun Modifier.drawnOnly(only: Boolean): Modifier = if (!only) this else 
 /** Where the surface comes to rest. */
 internal enum class LookupRest { Closed, Normal, Full }
 
-/** The surface's height in pixels: at rest, under the finger and on the way between its two heights. */
+/** The surface's height in pixels: at rest, under the finger and on the way between where it rests. */
 @Stable
 internal class LookupHeight(full: Boolean) {
-    /** The height it rests at or moves to. */
+    /** Whether it rests at or moves to the full height. */
     var target = full
         private set
     private var full by mutableStateOf(full)
 
-    /** The least height while it is dragged or moves; null at rest. */
+    /** The height while it is dragged or moves; null at rest. */
     private var moving by mutableStateOf<Float?>(null)
 
     // The last layout's, which a drag starts from.
-    private var shown = 0
-    private var limit = 0
-    private var room = 0
-    private var keeps = false
-
-    /** The normal height, last or, once it is kept, so far. */
     private var normal = 0
+    private var room = 0
 
-    /** Where the content stops the surface from getting lower; 0 while that isn't known. */
-    private var stop = 0
+    /** The height it is at, which below the normal one is what still shows of it. */
+    val now: Float get() = moving ?: (if (full) room else normal).toFloat()
 
-    /** Whether it goes on down past [stop], sliding off the page: under the finger, not on the way from full to normal. */
-    private var sinks = false
+    /** How far it is slid down off the page: below the normal height it keeps its size. */
+    val sunk: Int get() = (normal - now.roundToInt()).coerceAtLeast(0)
 
-    /** The height it is dragged or moves to, which can be less than what it shows. */
-    val now: Float get() = moving ?: shown.toFloat()
-
-    /** How far it is slid down off the page. */
-    val sunk: Int
-        get() {
-            val moving = moving
-            return if (moving == null || !sinks) 0 else (stop - moving.roundToInt()).coerceAtLeast(0)
-        }
-
-    /**
-     * What the surface may take of [room], where its normal height stops at
-     * [limit]. When it [keeps] its height, that never gets less than it was.
-     */
-    fun range(limit: Int, room: Int, keeps: Boolean): IntRange {
-        this.limit = limit.coerceAtMost(room)
+    /** The height to lay out in [room], where the normal one is [limit]. */
+    fun layout(limit: Int, room: Int): Int {
+        normal = limit.coerceAtMost(room)
         this.room = room
-        this.keeps = keeps
-        val moving = moving
-        return when {
-            moving != null -> {
-                val least = moving.roundToInt().coerceIn(least(), room)
-                least..least.coerceAtLeast(this.limit)
-            }
-            full -> room..room
-            else -> least()..this.limit
-        }
+        return now.roundToInt().coerceIn(normal, room)
     }
 
-    private fun least(): Int = if (keeps) normal.coerceAtMost(limit) else 0
-
-    /** The height its content took of the [range]. */
-    fun measured(height: Int) {
-        shown = height
-        val moving = moving
-        if (!full && moving == null) normal = if (keeps) maxOf(normal, height) else height
-        stop = when {
-            moving == null -> if (full) 0 else height
-            height > moving.roundToInt() -> height
-            height < stop -> 0
-            else -> stop
-        }
-    }
-
-    /** Follows a finger that moved the inner edge [by] pixels away from the edge it sits at. */
+    /** Follows a finger that moved the top edge up [by] pixels. */
     fun drag(by: Float) {
-        // On its way to normal the target runs ahead of the content; the finger is where the edge shows.
-        val from = if (sinks) now else maxOf(now, stop.toFloat())
-        sinks = true
-        moving = (from + by).coerceIn(0f, room.toFloat())
+        moving = (now + by).coerceIn(0f, room.toFloat())
     }
 
     /** Where a drag let go at [velocity] pixels a second goes on to; a flick goes one step. */
     fun ends(velocity: Float, fling: Float): LookupRest = when {
         velocity >= fling -> if (sunk > 0) LookupRest.Normal else LookupRest.Full
         velocity <= -fling -> if (sunk > 0 && !full) LookupRest.Closed else LookupRest.Normal
-        now > (limit + room) / 2f -> LookupRest.Full
-        now < stop / 2f -> LookupRest.Closed
+        now > (normal + room) / 2f -> LookupRest.Full
+        now < normal / 2f -> LookupRest.Closed
         else -> LookupRest.Normal
     }
 
-    /** Moves to where it rests; the normal height is wherever the content stops the way down. */
+    /** Moves to where it rests. */
     suspend fun settle(rest: LookupRest, durationMs: Int) {
-        val from = now
         val to = when (rest) {
             LookupRest.Full -> room
+            LookupRest.Normal -> normal
             LookupRest.Closed -> 0
-            LookupRest.Normal -> if (sunk > 0) stop else least().also { sinks = false }
         }
         if (rest != LookupRest.Closed) target = rest == LookupRest.Full
         if (durationMs > 0) {
-            animate(from, to.toFloat(), animationSpec = tween(durationMs)) { value, _ -> moving = value }
+            animate(now, to.toFloat(), animationSpec = tween(durationMs)) { value, _ -> moving = value }
         }
         if (rest == LookupRest.Closed) {
             // Stays out of sight until the reader's state drops it.
@@ -217,7 +169,6 @@ internal class LookupHeight(full: Boolean) {
         }
         full = rest == LookupRest.Full
         moving = null
-        sinks = false
     }
 }
 
@@ -274,13 +225,12 @@ private class LookupPull(
  */
 @Composable
 internal fun LookupSurface(
-    /** Where the normal height stops, in pixels. */
+    /** The normal height, in pixels. */
     limit: Int,
     slide: LookupSlide,
     viewport: ReaderViewport,
     title: String,
     full: Boolean,
-    keepsHeight: Boolean,
     onFull: (Boolean) -> Unit,
     onClose: () -> Unit,
     top: @Composable () -> Unit,
@@ -363,11 +313,11 @@ internal fun LookupSurface(
                 ),
             ) { (handles, tops, bodies, bottoms), constraints ->
                 val room = constraints.maxHeight
-                val range = height.range(limit, room, keepsHeight)
+                val tall = height.layout(limit, room)
                 val keyboard = ime.getBottom(this)
                 // The keyboard covers the inset under it, and the far inset counts once the card reaches it.
                 val under = (viewport.bottom - keyboard).coerceAtLeast(0)
-                val start = (range.first - room + viewport.top).coerceIn(0, viewport.top)
+                val start = (tall - room + viewport.top).coerceIn(0, viewport.top)
                 val end = under + 6.dp.roundToPx()
                 val free = Constraints(maxWidth = constraints.maxWidth, maxHeight = room)
                 val handle = handles.first().measure(free)
@@ -375,17 +325,11 @@ internal fun LookupSurface(
                 var actions = bottoms.first().measure(free).takeIf { it.height > 0 }
                 val taken = start + end + handle.height + header.height
                 // While typing in little room, the field matters more than the actions.
-                if (keyboard > 0 && range.last - taken - (actions?.height ?: 0) < LEAST_BODY.roundToPx()) actions = null
+                if (keyboard > 0 && tall - taken - (actions?.height ?: 0) < LEAST_BODY.roundToPx()) actions = null
                 val around = taken + (actions?.height ?: 0)
-                val content = bodies.first().measure(
-                    free.copy(
-                        minHeight = (range.first - around).coerceAtLeast(0),
-                        maxHeight = (range.last - around).coerceAtLeast(0),
-                    ),
-                )
-                val total = (around + content.height).coerceAtMost(room)
-                height.measured(total)
-                layout(constraints.maxWidth, total) {
+                val left = (tall - around).coerceAtLeast(0)
+                val content = bodies.first().measure(free.copy(minHeight = left, maxHeight = left))
+                layout(constraints.maxWidth, tall) {
                     var y = start
                     for (part in listOf(handle, header, content, actions)) {
                         part?.placeRelative((constraints.maxWidth - part.width) / 2, y)

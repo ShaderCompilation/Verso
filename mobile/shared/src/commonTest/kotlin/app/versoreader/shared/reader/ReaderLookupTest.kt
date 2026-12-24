@@ -46,87 +46,50 @@ class ReaderLookupTest {
     }
 
     @Test
-    fun theCardTakesUpToThreeFifthsUnlessThatIsTooLittle() {
+    fun theCardTakesThreeFifthsUnlessThatIsTooLittle() {
         assertEquals(600, lookupLimit(height = 1000, minHeight = 250))
         assertEquals(300, lookupLimit(height = 400, minHeight = 300), "a low window")
         assertEquals(200, lookupLimit(height = 200, minHeight = 300))
     }
 
     @Test
-    fun aDragAndAFollowedEntryKeepTheHeight() = runTest {
+    fun aDragMovesTheCardOneStepOrSnapsBack() = runTest {
         val height = LookupHeight(full = false)
-        fun range() = height.range(600, 1000, keeps = false)
-        assertEquals(0..600, range())
-        height.measured(300)
+        fun layout(room: Int = 1000) = height.layout(limit = 600, room)
+        fun ends(velocity: Float = 0f) = height.ends(velocity, fling = 1000f)
+        assertEquals(600, layout())
+        assertEquals(400, layout(room = 400), "over the keyboard")
+        assertEquals(600, layout())
 
         height.drag(100f)
-        assertEquals(400..600, range(), "the edge follows the finger")
-        assertEquals(LookupRest.Normal, height.ends(velocity = 0f, fling = 1000f))
-        assertEquals(LookupRest.Full, height.ends(velocity = 1000f, fling = 1000f))
-        height.drag(450f)
-        assertEquals(850..850, range())
-        assertEquals(LookupRest.Full, height.ends(velocity = 0f, fling = 1000f))
+        assertEquals(700, layout(), "the edge follows the finger")
+        assertEquals(LookupRest.Normal, ends())
+        assertEquals(LookupRest.Full, ends(velocity = 1000f))
+        assertEquals(LookupRest.Normal, ends(velocity = -1000f))
+        height.drag(150f)
+        assertEquals(LookupRest.Full, ends())
         height.settle(LookupRest.Full, durationMs = 0)
-        assertEquals(1000..1000, range())
-        height.measured(1000)
+        assertEquals(1000, layout())
 
-        val followed = ReaderLookupUi(listOf(LookupVisit("cat")), full = true).visit("dog")
-        assertTrue(followed.full)
-        assertEquals(1000..1000, range(), "a shorter entry changes nothing")
+        height.drag(-500f)
+        assertEquals(600 to 100, layout() to height.sunk, "below normal it slides down at its size")
+        assertEquals(LookupRest.Normal, ends(velocity = -1000f), "a flick from the full height stops at the normal one")
         height.settle(LookupRest.Normal, durationMs = 0)
-        assertEquals(0..600, range())
-    }
+        assertEquals(600 to 0, layout() to height.sunk)
 
-    @Test
-    fun aDragBelowTheNormalHeightClosesTheCardOrSnapsBack() = runTest {
-        val height = LookupHeight(full = false)
-        // The content is 300 tall, and more only when it has to be.
-        fun layout() = height.measured(height.range(600, 1000, keeps = false).let { 300.coerceIn(it) })
-        fun drag(by: Float) {
-            height.drag(by)
-            layout()
-        }
-        fun ends(velocity: Float = 0f) = height.ends(velocity, fling = 1000f)
-        layout()
-
-        drag(-100f)
-        assertEquals(100, height.sunk, "it slides down with the finger")
+        height.drag(-200f)
         assertEquals(LookupRest.Normal, ends())
         assertEquals(LookupRest.Closed, ends(velocity = -1000f))
         assertEquals(LookupRest.Normal, ends(velocity = 1000f), "a flick back up goes one step")
-        drag(-60f)
+        height.drag(-150f)
         assertEquals(LookupRest.Closed, ends(), "past half its height")
-        height.settle(LookupRest.Normal, durationMs = 0)
-        layout()
-        assertEquals(0, height.sunk)
-
-        height.settle(LookupRest.Full, durationMs = 0)
-        layout()
-        drag(-800f)
-        assertEquals(100, height.sunk)
-        assertEquals(LookupRest.Normal, ends(velocity = -1000f), "a flick from the full height stops at the normal one")
         height.settle(LookupRest.Closed, durationMs = 0)
-        assertEquals(300, height.sunk, "out of sight until it is gone")
+        assertEquals(600, height.sunk, "out of sight until it is gone")
     }
 
     @Test
-    fun switchingTabsNeverShrinksTheCardOrMakesItFull() {
-        val height = LookupHeight(full = false)
-        height.range(limit = 600, room = 1000, keeps = false)
-        height.measured(300)
-        for ((content, range) in listOf(
-            200 to 300..600,
-            450 to 300..600,
-            200 to 450..600,
-            5000 to 450..600,
-            200 to 600..600,
-        )) {
-            assertEquals(range, height.range(600, 1000, keeps = true))
-            height.measured(content.coerceIn(range))
-        }
-        assertEquals(400..400, height.range(600, 400, keeps = true), "over the keyboard")
-        height.measured(400)
-        assertEquals(600..600, height.range(600, 1000, keeps = true))
+    fun aFollowedEntryKeepsTheFullHeight() {
+        assertTrue(ReaderLookupUi(listOf(LookupVisit("cat")), full = true).visit("dog").full)
     }
 
     @Test

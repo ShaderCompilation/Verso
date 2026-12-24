@@ -317,7 +317,6 @@ private fun ReaderLookupCard(
         viewport = viewport,
         title = tr(lookup.tab.label),
         full = lookup.full,
-        keepsHeight = wikipedia != null || translation != null,
         onFull = lookupActions.onFull,
         onClose = lookupActions.onClose,
         top = { LookupTabs(lookup.tab, lookupActions.onTab, lookupActions) },
