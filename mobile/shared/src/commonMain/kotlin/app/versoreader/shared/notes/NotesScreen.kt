@@ -1025,7 +1025,6 @@ private fun NotesEntryCard(
                     imageLoader = imageLoader,
                     modifier = Modifier.width(34.dp).aspectRatio(2f / 3f),
                     small = true,
-                    elevation = 1.dp,
                 )
                 Spacer(Modifier.width(Space.m))
             }

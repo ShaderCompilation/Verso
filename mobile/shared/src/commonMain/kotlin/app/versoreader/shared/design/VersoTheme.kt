@@ -45,7 +45,6 @@ object Layout {
     val controlHeight = 40.dp
     /** The room above and below a control's fill. */
     val controlInset = (touchTarget - controlHeight) / 2
-    val coverElevation = 4.dp
     val sheetElevation = 12.dp
     /**
      * The three corner sizes: small items (a segment, a thumbnail), controls, and cards and sheets.

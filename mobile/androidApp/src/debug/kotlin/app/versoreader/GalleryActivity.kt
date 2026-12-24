@@ -146,7 +146,7 @@ private fun Gallery(reading: FontFamily, mode: InterfaceMode, setMode: (Interfac
 private fun Specimen(palette: Palette, mode: InterfaceMode, reading: FontFamily) {
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
-    Surface(shape = Layout.cardShape, shadowElevation = Layout.coverElevation) {
+    Surface(shape = Layout.cardShape, shadowElevation = 4.dp) {
         Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Verso", style = type.displaySmall, color = colors.primary)
             Text(palette.name, style = type.headlineSmall)

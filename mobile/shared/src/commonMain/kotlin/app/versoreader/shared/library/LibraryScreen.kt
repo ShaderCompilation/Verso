@@ -1207,7 +1207,6 @@ private fun GroupCoverTile(cover: LibraryGroupCover, imageLoader: ImageLoader, s
         imageLoader = imageLoader,
         modifier = Modifier.fillMaxSize(),
         small = small,
-        elevation = 1.dp,
     )
 }
 
@@ -1250,7 +1249,6 @@ private fun CoverStack(covers: List<LibraryGroupCover>, imageLoader: ImageLoader
                     },
                 // Only the front one is seen whole and near its full size.
                 small = index != jackets.lastIndex,
-                elevation = 2.dp,
             )
         }
     }
