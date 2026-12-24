@@ -1,5 +1,6 @@
 package app.versoreader.shared.library
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BookDetails
@@ -96,12 +97,18 @@ private fun LibraryUiState.viewOrigin() = LibraryViewOrigin(
     searchAll = searchAll,
 )
 
+@Immutable
 data class LibraryUiState(
     /** The visible books; null until the first listing arrives. */
     val books: List<BookItem>? = null,
     val groups: List<LibraryGroup> = emptyList(),
-    /** Counts listing replies adopted by the active view, even when the rows are unchanged. */
+    /**
+     * Counts listing replies adopted by the view this state draws, even when the rows are unchanged.
+     * In a tab's page it is that tab's count from [tabRevisions].
+     */
     val listingRevision: Long = 0,
+    /** Counts the top-level listings adopted for each tab, shown or preloaded. */
+    val tabRevisions: Map<LibraryBrowse, Long> = emptyMap(),
     /** Counts book-sort changes across tabs, so the UI can reset scroll after a sort reply. */
     val sortRevision: Long = 0,
     /** Counts per-tab group-sort changes so sorting one tab doesn't scroll neighbouring pager tabs. */
@@ -161,7 +168,8 @@ data class LibraryUiState(
 
     /** This state projected to [tab]'s top-level page for the Library tab pager. */
     fun pageState(tab: LibraryBrowse): LibraryUiState {
-        if (tab == browse && path.isEmpty() && !searchActive) return this
+        val revision = tabRevisions[tab] ?: 0L
+        if (tab == browse && path.isEmpty() && !searchActive) return contentState().copy(listingRevision = revision)
         val listing = tabListing(tab)
         return copy(
             browse = tab,
@@ -177,8 +185,30 @@ data class LibraryUiState(
             selectionActive = false,
             selectedBookIds = emptySet(),
             selectedGroupKeys = emptySet(),
-        )
+            listingRevision = revision,
+        ).contentState()
     }
+
+    /**
+     * This state without what a page's list doesn't draw, so that a change to the rest leaves the
+     * page equal and Compose skips it.
+     */
+    fun contentState(): LibraryUiState = copy(
+        tabListings = emptyMap(),
+        tabRevisions = emptyMap(),
+        paths = emptyMap(),
+        groupSorts = emptyMap(),
+        groupSortRevisions = groupSortRevisions.filterKeys { it == browse },
+        detailsBook = null,
+        details = null,
+        detailsLoading = false,
+        fromDetails = false,
+        deleteFailedTitle = null,
+    )
+
+    /** The folder that book and selection actions work in; null outside Folders and in search. */
+    val actionFolder: String?
+        get() = if (browse == LibraryBrowse.Folders && !searchActive) currentFolder else null
 
     /** The nested path for [tab]; empty at its top level. */
     fun pathFor(tab: LibraryBrowse): List<LibrarySegment> =
@@ -443,6 +473,11 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                         books = visible,
                         groups = listing.groups,
                         listingRevision = current.listingRevision + 1,
+                        tabRevisions = if (cacheTopLevel) {
+                            current.tabRevisions.raised(requestBrowse)
+                        } else {
+                            current.tabRevisions
+                        },
                         seriesOrder = listing.seriesOrder,
                         currentFolder = listing.folder,
                         tabListings = if (cacheTopLevel) {
@@ -510,10 +545,15 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 return@update current
             }
             applied = true
-            current.copy(tabListings = current.tabListings + (target to tabListing))
+            current.copy(
+                tabListings = current.tabListings + (target to tabListing),
+                tabRevisions = current.tabRevisions.raised(target),
+            )
         }
         if (applied) staleTabs.remove(target)
     }
+
+    private fun Map<LibraryBrowse, Long>.raised(tab: LibraryBrowse) = this + (tab to (this[tab] ?: 0L) + 1)
 
     private fun Map<LibraryBrowse, LibraryTabListing>.withoutBooks(ids: Set<String>): Map<LibraryBrowse, LibraryTabListing> =
         mapValues { (_, tab) ->

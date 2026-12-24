@@ -61,6 +61,34 @@ class BookActionsViewModelTest {
     }
 
     @Test
+    fun tileMenusActOnTheStateAsItIsWhenPressed() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val library = LibraryViewModel(core)
+        val actions = BookActionsViewModel(core)
+        // Made before the reader moves, as the tiles keep theirs.
+        val tiles = LibraryTileActions(library, actions)
+        val book = book("l1", "Local Book", linked = false)
+
+        library.setBrowse(LibraryBrowse.Collections)
+        library.openGroup(LibraryGroup(key = "c1", name = "Favorites", bookCount = 1))
+        advanceUntilIdle()
+        tiles.book(book)
+        assertEquals("c1", assertIs<ActionsSheet.BookMenu>(actions.state.value.sheet).collectionId)
+        tiles.group(LibraryGroup(key = "c2", name = "Inner", bookCount = 1))
+        assertEquals(listOf("c1"), assertIs<ActionsSheet.GroupMenu>(actions.state.value.sheet).path.map { it.key })
+
+        library.setBrowse(LibraryBrowse.Folders)
+        library.openGroup(LibraryGroup(key = "/books/SciFi", name = "SciFi", bookCount = 1))
+        advanceUntilIdle()
+        tiles.book(book)
+        val menu = assertIs<ActionsSheet.BookMenu>(actions.state.value.sheet)
+        assertNull(menu.collectionId)
+        assertEquals(library.state.value.currentFolder, menu.folderPath)
+        library.viewModelScope.cancel()
+        actions.viewModelScope.cancel()
+    }
+
+    @Test
     fun deleteProtectionBlocksNonFolderGroupsAndLinkedBooks() = runTest(dispatcher) {
         val local = book("l1", "Local Book", linked = false)
         val linked = book("k1", "Linked Book", linked = true)

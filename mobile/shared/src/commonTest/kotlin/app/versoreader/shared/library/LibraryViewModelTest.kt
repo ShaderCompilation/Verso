@@ -472,6 +472,51 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun aTabsListingRevisionOnlyCountsItsOwnListings() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        var gate: CompletableDeferred<LibraryListing>? = null
+        var folders: CompletableDeferred<LibraryListing>? = null
+        core.library.onLibraryListing = { query, _ ->
+            val held = if (query.browse == LibraryBrowse.Folders && query.folder == null) folders else gate
+            held?.await() ?: LibraryListing(listOf(book("old", "Old")), emptyList())
+        }
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+        fun revision(tab: LibraryBrowse) = model.state.value.pageState(tab).listingRevision
+        val all = revision(LibraryBrowse.AllBooks)
+        val beside = revision(LibraryBrowse.Folders)
+
+        val current = CompletableDeferred<LibraryListing>().also { gate = it }
+        val preload = CompletableDeferred<LibraryListing>().also { folders = it }
+        model.setSort(LibrarySort.Author)
+        runCurrent()
+        current.complete(LibraryListing(emptyList(), emptyList()))
+        runCurrent()
+        assertEquals(all + 1, revision(LibraryBrowse.AllBooks))
+        assertEquals(beside, revision(LibraryBrowse.Folders), "another tab's reply isn't this tab's new order")
+        preload.complete(LibraryListing(emptyList(), emptyList()))
+        advanceUntilIdle()
+        assertEquals(beside + 1, revision(LibraryBrowse.Folders))
+
+        // Inside a group, the reply is the group's and not the tab's.
+        gate = null
+        model.openGroup(LibraryGroup("g", "Group", 1))
+        advanceUntilIdle()
+        val inGroup = model.state.value.contentState().listingRevision
+        model.setSort(LibrarySort.Title)
+        advanceUntilIdle()
+        assertEquals(inGroup + 1, model.state.value.contentState().listingRevision)
+        assertEquals(all + 1, revision(LibraryBrowse.AllBooks))
+
+        // What no list draws doesn't change a page, so its tiles can skip.
+        val page = model.state.value.contentState()
+        model.openBook(book("old", "Old"))
+        advanceUntilIdle()
+        assertEquals(page, model.state.value.contentState())
+        model.viewModelScope.cancel()
+    }
+
+    @Test
     fun returningToAViewRestoresItsRememberedRowAndPosition() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val item = book("a", "First")

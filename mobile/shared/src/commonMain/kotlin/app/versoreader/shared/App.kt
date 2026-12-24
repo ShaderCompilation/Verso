@@ -109,6 +109,7 @@ import app.versoreader.shared.library.BookActionsViewModel
 import app.versoreader.shared.library.BookDetailsScreen
 import app.versoreader.shared.library.LibraryScreen
 import app.versoreader.shared.library.LibrarySegment
+import app.versoreader.shared.library.LibraryTileActions
 import app.versoreader.shared.library.LibraryUiState
 import app.versoreader.shared.library.LibraryViewModel
 import app.versoreader.shared.library.LocalBookPresses
@@ -1575,99 +1576,78 @@ private fun TabContent(
             onDismissUnreadable = onDismissUnreadable,
             syncRejected = syncRejected,
         )
-        Tab.Library -> LibraryScreen(
-            state = libraryState,
-            importStatus = importStatus,
-            imageLoader = imageLoader,
-            onViewModeChange = library::setViewMode,
-            onSortChange = library::setSort,
-            onBrowseChange = library::setBrowse,
-            onOpenGroup = library::openGroup,
-            onCloseGroup = library::closeGroup,
-            onOpenSearch = library::openSearch,
-            onCloseSearch = library::closeSearch,
-            onQueryChange = library::setQuery,
-            onSearchAllChange = library::setSearchAll,
-            onOpenBook = openBook,
-            onBookActions = { book ->
-                bookActions.openBookMenu(
-                    book = book,
-                    collectionId = libraryState.currentCollectionId,
-                    folderPath = if (
-                        libraryState.browse == LibraryBrowse.Folders && !libraryState.searchActive
-                    ) {
-                        libraryState.currentFolder
-                    } else {
-                        null
-                    },
-                )
-            },
-            onGroupActions = { group ->
-                bookActions.openGroupMenu(
-                    group = group,
-                    browse = libraryState.browse,
-                    path = libraryState.path,
-                )
-            },
-            onOpenCurrentGroupActions = {
-                // At the top of Folders with one root, the open folder is that root.
-                val segment = libraryState.path.lastOrNull()
-                    ?: libraryState.currentFolder?.let { LibrarySegment(key = it, name = "") }
-                if (segment != null) {
-                    bookActions.openGroupMenu(
-                        group = LibraryGroup(
-                            key = segment.key,
-                            name = segment.name,
-                            bookCount = libraryState.books?.size ?: 0,
-                        ),
+        Tab.Library -> {
+            val tiles = remember(library, bookActions) { LibraryTileActions(library, bookActions) }
+            LibraryScreen(
+                state = libraryState,
+                importStatus = importStatus,
+                imageLoader = imageLoader,
+                onViewModeChange = library::setViewMode,
+                onSortChange = library::setSort,
+                onBrowseChange = library::setBrowse,
+                onOpenGroup = library::openGroup,
+                onCloseGroup = library::closeGroup,
+                onOpenSearch = library::openSearch,
+                onCloseSearch = library::closeSearch,
+                onQueryChange = library::setQuery,
+                onSearchAllChange = library::setSearchAll,
+                onOpenBook = openBook,
+                onBookActions = tiles::book,
+                onGroupActions = tiles::group,
+                onOpenCurrentGroupActions = {
+                    // At the top of Folders with one root, the open folder is that root.
+                    val segment = libraryState.path.lastOrNull()
+                        ?: libraryState.currentFolder?.let { LibrarySegment(key = it, name = "") }
+                    if (segment != null) {
+                        bookActions.openGroupMenu(
+                            group = LibraryGroup(
+                                key = segment.key,
+                                name = segment.name,
+                                bookCount = libraryState.books?.size ?: 0,
+                            ),
+                            browse = libraryState.browse,
+                            path = libraryState.path,
+                            isCurrentOpen = true,
+                        )
+                    }
+                },
+                onNewCollection = { bookActions.openCreateCollection() },
+                onNewFolder = {
+                    val parent = libraryState.currentFolder
+                    if (parent != null && isLinkedFolderPath(parent)) {
+                        bookActions.openNewFolder(parent, libraryState.path.lastOrNull()?.name)
+                    }
+                },
+                onStartSelection = library::startSelection,
+                onCancelSelection = library::cancelSelection,
+                onToggleSelectBook = library::toggleSelectBook,
+                onToggleSelectGroup = library::toggleSelectGroup,
+                onSelectAll = library::selectAll,
+                onSelectionActions = {
+                    bookActions.openSelectionActions(
                         browse = libraryState.browse,
                         path = libraryState.path,
-                        isCurrentOpen = true,
+                        selectedBooks = library.selectedBooks(),
+                        selectedGroups = library.selectedGroups(),
+                        collectionId = libraryState.currentCollectionId,
+                        folderKey = libraryState.actionFolder,
                     )
-                }
-            },
-            onNewCollection = { bookActions.openCreateCollection() },
-            onNewFolder = {
-                val parent = libraryState.currentFolder
-                if (parent != null && isLinkedFolderPath(parent)) {
-                    bookActions.openNewFolder(parent, libraryState.path.lastOrNull()?.name)
-                }
-            },
-            onStartSelection = library::startSelection,
-            onCancelSelection = library::cancelSelection,
-            onToggleSelectBook = library::toggleSelectBook,
-            onToggleSelectGroup = library::toggleSelectGroup,
-            onSelectAll = library::selectAll,
-            onSelectionActions = {
-                bookActions.openSelectionActions(
-                    browse = libraryState.browse,
-                    path = libraryState.path,
-                    selectedBooks = library.selectedBooks(),
-                    selectedGroups = library.selectedGroups(),
-                    collectionId = libraryState.currentCollectionId,
-                    folderKey = if (
-                        libraryState.browse == LibraryBrowse.Folders && !libraryState.searchActive
-                    ) {
-                        libraryState.currentFolder
-                    } else {
-                        null
-                    },
-                )
-            },
-            onImport = onImport,
-            onOpenSettings = onOpenSettings,
-            onOpenUnreadable = onOpenDiscovery,
-            onDismissUnreadable = onDismissUnreadable,
-            collectionPreviews = collectionPreviews,
-            showSeriesBadges = showSeriesBadges,
-            showFormatBadges = showFormatBadges,
-            onGroupSortChange = library::setGroupSort,
-            onGoToPath = library::goToPath,
-            savedPosition = { viewKey -> library.savedPosition(viewKey) },
-            onPositionChange = { viewKey, position -> library.rememberPosition(viewKey, position) },
-            canSwipe = canSwipeLibrary,
-            onBrowseSwipe = { library.setBrowse(it, restorePath = false) },
-        )
+                },
+                onImport = onImport,
+                onOpenSettings = onOpenSettings,
+                onOpenUnreadable = onOpenDiscovery,
+                onDismissUnreadable = onDismissUnreadable,
+                collectionPreviews = collectionPreviews,
+                showSeriesBadges = showSeriesBadges,
+                showFormatBadges = showFormatBadges,
+                onGroupSortChange = library::setGroupSort,
+                onGoToPath = library::goToPath,
+                savedPosition = { viewKey -> library.savedPosition(viewKey) },
+                onPositionChange = { viewKey, position -> library.rememberPosition(viewKey, position) },
+                canSwipe = canSwipeLibrary,
+                onBrowseSwipe = { library.setBrowse(it, restorePath = false) },
+            )
+        }
         Tab.Notes -> NotesScreen(
             state = notesState,
             imageLoader = imageLoader,

@@ -326,7 +326,7 @@ fun LibraryScreen(
                                 pageContent(shown.pageState(pageBrowse), pageBrowse == shown.browse)
                             }
                         } else {
-                            pageContent(shown, true)
+                            pageContent(shown.contentState(), true)
                         }
                     }
                 }
@@ -634,6 +634,9 @@ private fun LibraryContent(
             key(viewKey) {
                 val initial = savedPosition(viewKey)
                 val groups = if (state.searchActive) emptyList() else state.groups
+                // The tiles' handlers capture these and not the state, so an unchanged tile skips.
+                val browse = state.browse
+                val selecting = state.selectionActive
                 val grid = mode == LibraryViewMode.Grid
                 val columns = if (wide) 12 else 6
                 val fontScale = LocalDensity.current.fontScale
@@ -669,13 +672,13 @@ private fun LibraryContent(
                     gridItems(groups, key = { "group:${it.key}" }, span = { GridItemSpan(columns / 2) }) { group ->
                         GroupGridItem(
                             group = group,
-                            browse = state.browse,
+                            browse = browse,
                             imageLoader = imageLoader,
                             previews = collectionPreviews,
-                            selectionActive = state.selectionActive,
+                            selectionActive = selecting,
                             selected = group.key in state.selectedGroupKeys,
                             onClick = {
-                                if (state.selectionActive) {
+                                if (selecting) {
                                     onToggleSelectGroup(group.key)
                                 } else {
                                     onOpenGroup(group)
@@ -700,15 +703,15 @@ private fun LibraryContent(
                             imageLoader = imageLoader,
                             showSeriesBadges = showSeriesBadges,
                             showFormatBadges = showFormatBadges,
-                            originLabel = if (state.browse == LibraryBrowse.Folders) {
+                            originLabel = if (browse == LibraryBrowse.Folders) {
                                 tr(if (book.linked) "file-origin-original-short" else "file-origin-copy-short")
                             } else {
                                 null
                             },
-                            selectionActive = state.selectionActive,
+                            selectionActive = selecting,
                             selected = book.id in state.selectedBookIds,
                             onClick = {
-                                if (state.selectionActive) {
+                                if (selecting) {
                                     onToggleSelectBook(book.id)
                                 } else {
                                     onOpenBook(book)
@@ -747,13 +750,13 @@ private fun LibraryContent(
                     listItems(groups, key = { "group:${it.key}" }) { group ->
                         GroupRow(
                             group = group,
-                            browse = state.browse,
+                            browse = browse,
                             imageLoader = imageLoader,
                             previews = collectionPreviews,
-                            selectionActive = state.selectionActive,
+                            selectionActive = selecting,
                             selected = group.key in state.selectedGroupKeys,
                             onClick = {
-                                if (state.selectionActive) {
+                                if (selecting) {
                                     onToggleSelectGroup(group.key)
                                 } else {
                                     onOpenGroup(group)
@@ -776,15 +779,15 @@ private fun LibraryContent(
                             book = book,
                             imageLoader = imageLoader,
                             showFormatBadges = showFormatBadges,
-                            originLabel = if (state.browse == LibraryBrowse.Folders) {
+                            originLabel = if (browse == LibraryBrowse.Folders) {
                                 tr(if (book.linked) "file-origin-original-short" else "file-origin-copy-short")
                             } else {
                                 null
                             },
-                            selectionActive = state.selectionActive,
+                            selectionActive = selecting,
                             selected = book.id in state.selectedBookIds,
                             onClick = {
-                                if (state.selectionActive) {
+                                if (selecting) {
                                     onToggleSelectBook(book.id)
                                 } else {
                                     onOpenBook(book)
