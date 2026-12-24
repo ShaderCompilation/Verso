@@ -1280,7 +1280,7 @@ private fun BookGridItem(
                     onClick = onClick,
                     onLongClick = onLongClick,
                     onLongClickLabel = tr("book-actions-for", mapOf("title" to book.title)),
-                )
+                ).opensEarly(book)
             },
         ),
     ) {
@@ -1423,7 +1423,7 @@ internal fun BookRow(
                             onClick = onClick,
                             onLongClick = onLongClick,
                             onLongClickLabel = tr("book-actions-for", mapOf("title" to book.title)),
-                        )
+                        ).opensEarly(book)
                     },
                 )
                 .padding(vertical = Space.s),

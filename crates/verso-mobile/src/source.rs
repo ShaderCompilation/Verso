@@ -513,6 +513,16 @@ impl Links {
             .map(|(path, _)| path.clone())
     }
 
+    /// Whether the book at `path` is a file in the phone's own storage, which
+    /// Android's provider opens without fetching anything. Not a cloud
+    /// provider's, and not on an SD card, whose document IDs start otherwise.
+    pub(crate) fn opens_early(&self, path: &Path) -> bool {
+        let Some(Ok(directory)) = self.directory.get() else { return false };
+        directory.lock_unpoisoned().routes.get(path).is_some_and(|route| {
+            route.authority == "com.android.externalstorage.documents" && route.document.id.starts_with("primary:")
+        })
+    }
+
     /// The chosen folders that reach the document shown at `path`.
     pub(crate) fn folders_of(&self, path: &Path) -> Vec<LinkedFolder> {
         let Some(Ok(directory)) = self.directory.get() else { return Vec::new() };

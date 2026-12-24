@@ -284,11 +284,23 @@ enum class DetailsConsumer {
     Reader,
 }
 
+/** Gets the file of a pressed book ready, in case the press becomes a tap that opens it. */
+interface BookPresses {
+    /**
+     * A finger went down on [bookId]: starts opening its file if that is safe to do early. Never
+     * waits. Returns the press's number. The file closes by itself unless the reader soon opens it.
+     */
+    fun openEarly(bookId: String): Long
+
+    /** [press] became something else than a tap. Changes nothing once the reader has the file. */
+    fun cancelEarly(press: Long)
+}
+
 /**
  * The library: what it holds, its listings and details, covers, imports, deletes and collections.
  * Chosen folders are [LinkedFolders]; status, pin and Home actions are [BookActions].
  */
-interface Library {
+interface Library : BookPresses {
     /** The latest library snapshot, updated by drained events. */
     val librarySnapshot: StateFlow<LibrarySnapshot?>
 

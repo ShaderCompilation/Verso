@@ -111,6 +111,7 @@ import app.versoreader.shared.library.LibraryScreen
 import app.versoreader.shared.library.LibrarySegment
 import app.versoreader.shared.library.LibraryUiState
 import app.versoreader.shared.library.LibraryViewModel
+import app.versoreader.shared.library.LocalBookPresses
 import app.versoreader.shared.library.LocalNewerPlaces
 import app.versoreader.shared.library.UndoKind
 import app.versoreader.shared.library.isLinkedFolderPath
@@ -229,6 +230,7 @@ fun App(
                 LocalRippleConfiguration provides rippleConfiguration(stillness),
                 LocalIndication provides PressIndication,
                 LocalNewerPlaces provides newerPlaces,
+                LocalBookPresses provides core.library,
                 LocalLayoutDirection provides direction,
             ) {
                 if (openError != null) {

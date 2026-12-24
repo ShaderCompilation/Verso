@@ -4,14 +4,14 @@ use std::os::unix::net::UnixStream;
 use std::sync::atomic::AtomicUsize;
 use std::time::Instant;
 
-const FREE: fn(&Path) -> io::Result<u64> = |_| Ok(u64::MAX / 2);
+pub(super) const FREE: fn(&Path) -> io::Result<u64> = |_| Ok(u64::MAX / 2);
 
 /// A provider over a function, counting how often it is asked.
-struct Fake<F> {
+pub(super) struct Fake<F> {
     give: F,
-    asked: AtomicUsize,
+    pub(super) asked: AtomicUsize,
     /// How long the book was when it was added, if that is checked.
-    added: Mutex<Option<u64>>,
+    pub(super) added: Mutex<Option<u64>>,
 }
 
 impl<F: Fn() -> io::Result<File> + Send + Sync> Opener for Fake<F> {
@@ -28,22 +28,25 @@ impl<F: Fn() -> io::Result<File> + Send + Sync> Opener for Fake<F> {
 }
 
 /// Sources of their own, so tests don't share the process's provider.
-fn sources<F: Fn() -> io::Result<File> + Send + Sync + 'static>(give: F) -> (&'static Sources, Arc<Fake<F>>) {
+pub(super) fn sources<F: Fn() -> io::Result<File> + Send + Sync + 'static>(
+    give: F,
+) -> (&'static Sources, Arc<Fake<F>>) {
     let fake = Arc::new(Fake { give, asked: AtomicUsize::new(0), added: Mutex::default() });
     let sources = Sources {
         openers: RwLock::new(vec![Provider::new(ROOT.into(), fake.clone())]),
         held: Mutex::default(),
+        early: Early::new(),
         next: AtomicU64::new(0),
     };
     (Box::leak(Box::new(sources)), fake)
 }
 
-fn book() -> PathBuf {
+pub(super) fn book() -> PathBuf {
     Path::new(ROOT).join("0/Novels/Book.epub")
 }
 
 /// How many of this process's descriptors are open on `file`.
-fn descriptors_on(file: &Path) -> usize {
+pub(super) fn descriptors_on(file: &Path) -> usize {
     let open = std::fs::read_dir("/proc/self/fd").unwrap().flatten();
     open.filter(|entry| std::fs::read_link(entry.path()).is_ok_and(|to| to == file)).count()
 }

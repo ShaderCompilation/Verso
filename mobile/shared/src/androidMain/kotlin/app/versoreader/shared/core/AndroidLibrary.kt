@@ -2,6 +2,7 @@ package app.versoreader.shared.core
 
 import android.os.ParcelFileDescriptor
 import app.versoreader.shared.traced
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.flow.Flow
@@ -286,6 +287,22 @@ internal class AndroidLibrary(
         }
     }
 
+    override fun openEarly(bookId: String): Long {
+        val press = presses.incrementAndGet()
+        dispatcher.post {
+            try {
+                library?.openEarly(bookId, press.toULong())
+            } catch (e: MobileException) {
+                VersoLog.w("VersoCore", "open_early failed: $e")
+            }
+        }
+        return press
+    }
+
+    override fun cancelEarly(press: Long) {
+        dispatcher.post { library?.cancelEarly(press.toULong()) }
+    }
+
     override suspend fun requestCover(key: String, small: Boolean): ByteArray? =
         suspendCancellableCoroutine { continuation ->
             val requestId = java.util.concurrent.atomic.AtomicLong(0L)
@@ -485,6 +502,9 @@ internal class AndroidLibrary(
         }
     }
 }
+
+/** Numbers presses for the whole process, as Rust has one place for a pressed book's file. */
+private val presses = AtomicLong()
 
 /** Gives every waiting caller [answer]. */
 internal fun <T> settle(pending: MutableMap<Long, CancellableContinuation<T>>, answer: T) {

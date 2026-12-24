@@ -97,6 +97,7 @@ import app.versoreader.shared.i18n.displayStrings
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.imports.ImportStatus
 import app.versoreader.shared.imports.ImportStatusLine
+import app.versoreader.shared.library.opensEarly
 import app.versoreader.shared.library.shownProgress
 import app.versoreader.shared.ui.VersoIcons as LegacyIcons
 import coil3.ImageLoader
@@ -532,6 +533,7 @@ private fun HomeHero(
                 onLongClickLabel = tr("book-actions-for", mapOf("title" to entry.book.title)),
                 role = Role.Button,
             )
+            .opensEarly(entry.book)
             .semantics(mergeDescendants = true) {},
     ) {
         val layout = heroLayout(maxWidth, height, fontScale)
@@ -799,6 +801,7 @@ private fun OtherBookItem(
                 onLongClickLabel = tr("book-actions-for", mapOf("title" to entry.book.title)),
                 role = Role.Button,
             )
+            .opensEarly(entry.book)
             .semantics(mergeDescendants = true) {},
         horizontalAlignment = alignment,
     ) {

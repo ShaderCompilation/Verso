@@ -3,6 +3,8 @@
 use std::fs::File;
 use std::os::fd::FromRawFd;
 
+use verso_core::library::source;
+
 use super::Library;
 use super::jobs::ImportJob;
 use crate::error::MobileError;
@@ -59,6 +61,29 @@ impl Library {
             self.import_jobs.send(ImportJob::CheckLinkedBook { request_id, book_id })?;
             Ok(request_id)
         })
+    }
+
+    /// A finger went down on book `book_id`: starts opening its file, for the
+    /// reader to take if this becomes a tap. Never waits, and does nothing for
+    /// a book that isn't in a chosen folder in the phone's own storage.
+    /// `press` is the caller's number for it, never used twice.
+    pub fn open_early(&self, book_id: String, press: u64) -> Result<(), MobileError> {
+        self.guarded("Library::open_early", || {
+            let index = self.current_index().ok_or(MobileError::NotReady)?;
+            let book = index.books.iter().find(|book| book.available && book.id == book_id);
+            if let Some(book) = book.filter(|book| self.links.opens_early(&book.path)) {
+                // Without it the book opens the usual way.
+                if let Err(e) = source::open_early(&book.path, press) {
+                    log::debug!("not opening a pressed book early: {e}");
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Press `press` was no tap: closes its file, unless the reader took it.
+    pub fn cancel_early(&self, press: u64) {
+        source::cancel_early(press);
     }
 
     /// Saves a chosen folder before its first listing so every list includes it at once.

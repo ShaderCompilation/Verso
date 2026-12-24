@@ -19,7 +19,8 @@
 //! What the provider gives is checked against what was added
 //! ([`Opener::check`]), so a place or highlight never lands in other bytes.
 //! Its calls can hang and can't be interrupted, only left behind: [`Calls`]
-//! limits how many do, and keeps some for the reader.
+//! limits how many do, and keeps some for the reader. A book likely to be read
+//! next can be opened a moment early ([`open_early`]).
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -33,6 +34,9 @@ use std::time::{Duration, Instant, SystemTime};
 use super::Stamp;
 use super::intake::{self, Space, StrideReservation};
 use crate::lock::MutexExt;
+
+mod early;
+use early::Early;
 
 /// Where linked books' display paths start.
 pub const ROOT: &str = "/verso-linked";
@@ -169,6 +173,16 @@ impl Calls {
         *out += 1;
         Ok(Place(self.clone()))
     }
+
+    /// A background place, if one is free now.
+    fn free_place(self: &Arc<Self>) -> Option<Place> {
+        let mut out = self.out.lock_unpoisoned();
+        if *out >= BACKGROUND_CALLS {
+            return None;
+        }
+        *out += 1;
+        Some(Place(self.clone()))
+    }
 }
 
 impl Drop for Place {
@@ -183,6 +197,25 @@ impl Caller<'_> {
         match self {
             Self::Reader(stop) => stop.load(Ordering::Relaxed),
             Self::Background(stopped) => stopped(),
+        }
+    }
+}
+
+/// The next answer, or None after `limit`.
+fn wait<T>(rx: &mpsc::Receiver<T>, caller: Caller, limit: Option<Duration>) -> io::Result<Option<T>> {
+    let asked = Instant::now();
+    loop {
+        if caller.stopped() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let left = limit.map_or(PATIENCE, |limit| limit.saturating_sub(asked.elapsed()));
+        if left.is_zero() {
+            return Ok(None);
+        }
+        match rx.recv_timeout(left.min(PATIENCE)) {
+            Ok(answer) => return Ok(Some(answer)),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(io::Error::other("the provider failed")),
         }
     }
 }
@@ -239,30 +272,29 @@ impl Provider {
         caller: Caller,
         call: impl FnOnce(&dyn Opener) -> io::Result<T> + Send + 'static,
     ) -> io::Result<T> {
+        let (tx, rx) = mpsc::channel();
+        self.send(caller, tx, call)?;
+        let limit = matches!(caller, Caller::Background(_)).then_some(ANSWER);
+        wait(&rx, caller, limit)?
+            .unwrap_or_else(|| Err(io::Error::new(io::ErrorKind::TimedOut, "the provider didn't answer")))
+    }
+
+    /// Starts `call` once it has a place; its answer goes to `tx`.
+    fn send<T: Send + 'static>(
+        &self,
+        caller: Caller,
+        tx: mpsc::Sender<io::Result<T>>,
+        call: impl FnOnce(&dyn Opener) -> io::Result<T> + Send + 'static,
+    ) -> io::Result<()> {
         let place = self.calls.place(caller)?;
         if caller.stopped() {
             return Err(io::ErrorKind::Interrupted.into());
         }
         let opener = self.opener.clone();
-        let (tx, rx) = mpsc::channel();
         self.dispatch(Box::new(move || {
             let _place = place;
             let _ = tx.send(call(&*opener));
-        }))?;
-        let asked = Instant::now();
-        loop {
-            if caller.stopped() {
-                return Err(io::ErrorKind::Interrupted.into());
-            }
-            if matches!(caller, Caller::Background(_)) && asked.elapsed() >= ANSWER {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "the provider didn't answer"));
-            }
-            match rx.recv_timeout(PATIENCE) {
-                Ok(answer) => return answer,
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(io::Error::other("the provider failed")),
-            }
-        }
+        }))
     }
 
     /// The book's descriptor, checked unless it is a stream, whose length
@@ -282,11 +314,16 @@ impl Provider {
 struct Sources {
     openers: RwLock<Vec<Provider>>,
     held: Mutex<Vec<HeldFile>>,
+    early: Early,
     next: AtomicU64,
 }
 
-static SOURCES: Sources =
-    Sources { openers: RwLock::new(Vec::new()), held: Mutex::new(Vec::new()), next: AtomicU64::new(0) };
+static SOURCES: Sources = Sources {
+    openers: RwLock::new(Vec::new()),
+    held: Mutex::new(Vec::new()),
+    early: Early::new(),
+    next: AtomicU64::new(0),
+};
 
 /// Each store registers its own display prefix. A live reader keeps the
 /// registration alive through its library, including during app teardown.
@@ -417,6 +454,19 @@ pub fn hold(path: &Path, staging: &Staging, stop: &AtomicBool) -> io::Result<Hel
     SOURCES.hold(path, staging, stop)
 }
 
+/// Starts opening the linked book at `path`, which may be read next, for
+/// [`hold`] to take. Never waits: false when background calls hold their
+/// places. It replaces the last one, and closes by itself after two seconds.
+/// The app numbers its presses and never uses a number twice.
+pub fn open_early(path: &Path, press: u64) -> io::Result<bool> {
+    SOURCES.open_early(path, press)
+}
+
+/// The book of `press` won't be read: closes its file, unless [`hold`] took it.
+pub fn cancel_early(press: u64) {
+    SOURCES.cancel_early(press);
+}
+
 impl Sources {
     fn provider(&self, path: &Path) -> io::Result<Provider> {
         self.openers
@@ -463,7 +513,7 @@ impl Sources {
 
     fn hold(&'static self, path: &Path, staging: &Staging, stop: &AtomicBool) -> io::Result<Held> {
         let provider = self.provider(path)?;
-        let mut file = provider.open(path, Caller::Reader(stop), true)?;
+        let mut file = self.open_for_reader(&provider, path, stop)?;
         let staged = !is_seekable(&file);
         if staged {
             file = stage(file, staging, stop)?;

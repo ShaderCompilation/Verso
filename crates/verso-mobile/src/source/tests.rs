@@ -489,6 +489,61 @@ fn a_write_detected_on_relayout_forces_a_read_even_when_the_listing_is_unchanged
     assert!(source::open(&restored.path).is_ok());
 }
 
+/// The only test that presses: the process has one place for a pressed book.
+#[test]
+fn only_a_book_in_the_phones_own_storage_is_opened_early_and_checked_when_taken() {
+    let (dir, app) = test_app(TestWaker::new());
+    let files = Files::new();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    let from = |authority: &str, id: &str| {
+        let name = id.split_once(':').unwrap().1.to_owned();
+        let mut listing = listing(id, vec![LinkedDocument { name, ..files.book(id, "reader.epub") }]);
+        listing.folder.uri = listing.folder.uri.replacen("books", authority, 1);
+        listing.folder.authority = authority.into();
+        listing
+    };
+    let android = "com.android.externalstorage.documents";
+    let own = from(android, "primary:own.epub");
+    let uri = own.folder.uri.clone();
+    let others = [from(android, "1A2B-3C4D:card.epub"), from("cloud", "primary:cloud.epub")];
+    let books = update(&library, [vec![own], others.to_vec()].concat());
+    assert_eq!(books.len(), 3);
+    let staging = source::Staging { dir: dir.path(), space: app.store.space(), limit: u64::MAX };
+    let hold = |book: &Book| source::hold(&book.path, &staging, &std::sync::atomic::AtomicBool::new(false));
+    let book =
+        |id: &str| books.iter().find(|book| id.ends_with(book.path.file_name().unwrap().to_str().unwrap())).unwrap();
+    let mut number = 0;
+    let mut press = |id: &str| {
+        number += 1;
+        let before = files.opens(id);
+        library.open_early(book(id).id.clone(), number).unwrap();
+        before
+    };
+    let own = "primary:own.epub";
+    let pressed = |before: usize| until("the early open", || files.opens(own) == before + 1);
+
+    for id in ["1A2B-3C4D:card.epub", "primary:cloud.epub"] {
+        let before = press(id);
+        hold(book(id)).unwrap();
+        assert_eq!(files.opens(id), before + 1, "{id}: only the reader's own");
+    }
+    let before = press(own);
+    pressed(before);
+    hold(book(own)).unwrap();
+    assert_eq!(files.opens(own), before + 1);
+
+    // Its folder is unlinked between the press and the tap.
+    let before = press(own);
+    pressed(before);
+    let request = library.unlink_folder(uri).unwrap();
+    crate::library::tests::wait_event(
+        &library,
+        |event| matches!(event, LibraryEvent::Unlinked { request_id, .. } if *request_id == request),
+    );
+    assert!(hold(book(own)).is_err());
+}
+
 #[test]
 fn only_the_providers_own_file_with_the_listed_date_saves_the_date_query() {
     const LISTED: u64 = 1_700_000_000_123;

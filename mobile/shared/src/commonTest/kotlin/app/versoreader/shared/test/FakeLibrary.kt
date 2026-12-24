@@ -67,6 +67,19 @@ class FakeLibrary : Library {
         rescans.value += 1
     }
 
+    /** The books pressed, and the presses cancelled by their place in that list, from 1. */
+    val presses = mutableListOf<String>()
+    val cancelledPresses = mutableListOf<Long>()
+
+    override fun openEarly(bookId: String): Long {
+        presses += bookId
+        return presses.size.toLong()
+    }
+
+    override fun cancelEarly(press: Long) {
+        cancelledPresses += press
+    }
+
     override suspend fun requestCover(key: String, small: Boolean): ByteArray? {
         nextCoverRequest += 1
         return null
