@@ -30,7 +30,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -232,16 +231,8 @@ internal fun ReaderLookupCard(
 ) {
     val density = LocalDensity.current
     val height = viewport.top + viewport.screen.height + viewport.bottom
-    // A new layout drops the selection; the card stays where it was.
-    var bottom by remember { mutableIntStateOf(viewport.top) }
-    annotations.selection?.rects?.takeIf { it.isNotEmpty() }?.let { rects ->
-        bottom = viewport.top + rects.maxOf { it.y + it.height }
-    }
     val limit = with(density) {
-        // The handles' lines and dots reach past the text.
-        val handles = (HANDLE_GAP + HANDLE_DOT_RADIUS * 2).roundToPx()
-        val least = (300 * density.fontScale.coerceIn(1f, 1.5f)).dp.roundToPx()
-        lookupLimit(bottom + handles, height, least)
+        lookupLimit(height, minHeight = (300 * density.fontScale.coerceIn(1f, 1.5f)).dp.roundToPx())
     }
     // Kept here, so a tab returned to is where it was left.
     val definition = lookupListState(lookup)
@@ -255,6 +246,7 @@ internal fun ReaderLookupCard(
         full = lookup.full,
         keepsHeight = wikipedia != null || translation != null,
         onFull = lookupActions.onFull,
+        onClose = lookupActions.onClose,
         top = { LookupTabs(lookup.tab, lookupActions.onTab, lookupActions) },
         body = {
             when (lookup.tab) {

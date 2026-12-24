@@ -46,11 +46,10 @@ class ReaderLookupTest {
     }
 
     @Test
-    fun theCardStopsAtTheSelectionUnlessThatLeavesTooLittle() {
-        fun limit(bottom: Int) = lookupLimit(bottom, height = 1000, minHeight = 250)
-        assertEquals(600, limit(140), "at most 3/5 of the page")
-        assertEquals(440, limit(560), "stops at the selection")
-        assertEquals(250, limit(900), "covers a low selection")
+    fun theCardTakesUpToThreeFifthsUnlessThatIsTooLittle() {
+        assertEquals(600, lookupLimit(height = 1000, minHeight = 250))
+        assertEquals(300, lookupLimit(height = 400, minHeight = 300), "a low window")
+        assertEquals(200, lookupLimit(height = 200, minHeight = 300))
     }
 
     @Test
@@ -62,20 +61,52 @@ class ReaderLookupTest {
 
         height.drag(100f)
         assertEquals(400..600, range(), "the edge follows the finger")
-        assertFalse(height.endsFull(velocity = 0f, fling = 1000f))
-        assertTrue(height.endsFull(velocity = 1000f, fling = 1000f))
+        assertEquals(LookupRest.Normal, height.ends(velocity = 0f, fling = 1000f))
+        assertEquals(LookupRest.Full, height.ends(velocity = 1000f, fling = 1000f))
         height.drag(450f)
         assertEquals(850..850, range())
-        assertTrue(height.endsFull(velocity = 0f, fling = 1000f))
-        height.settle(full = true, durationMs = 0)
+        assertEquals(LookupRest.Full, height.ends(velocity = 0f, fling = 1000f))
+        height.settle(LookupRest.Full, durationMs = 0)
         assertEquals(1000..1000, range())
         height.measured(1000)
 
         val followed = ReaderLookupUi(listOf(LookupVisit("cat")), full = true).visit("dog")
         assertTrue(followed.full)
         assertEquals(1000..1000, range(), "a shorter entry changes nothing")
-        height.settle(full = false, durationMs = 0)
+        height.settle(LookupRest.Normal, durationMs = 0)
         assertEquals(0..600, range())
+    }
+
+    @Test
+    fun aDragBelowTheNormalHeightClosesTheCardOrSnapsBack() = runTest {
+        val height = LookupHeight(full = false)
+        // The content is 300 tall, and more only when it has to be.
+        fun layout() = height.measured(height.range(600, 1000, keeps = false).let { 300.coerceIn(it) })
+        fun drag(by: Float) {
+            height.drag(by)
+            layout()
+        }
+        fun ends(velocity: Float = 0f) = height.ends(velocity, fling = 1000f)
+        layout()
+
+        drag(-100f)
+        assertEquals(100, height.sunk, "it slides down with the finger")
+        assertEquals(LookupRest.Normal, ends())
+        assertEquals(LookupRest.Closed, ends(velocity = -1000f))
+        assertEquals(LookupRest.Normal, ends(velocity = 1000f), "a flick back up goes one step")
+        drag(-60f)
+        assertEquals(LookupRest.Closed, ends(), "past half its height")
+        height.settle(LookupRest.Normal, durationMs = 0)
+        layout()
+        assertEquals(0, height.sunk)
+
+        height.settle(LookupRest.Full, durationMs = 0)
+        layout()
+        drag(-800f)
+        assertEquals(100, height.sunk)
+        assertEquals(LookupRest.Normal, ends(velocity = -1000f), "a flick from the full height stops at the normal one")
+        height.settle(LookupRest.Closed, durationMs = 0)
+        assertEquals(300, height.sunk, "out of sight until it is gone")
     }
 
     @Test

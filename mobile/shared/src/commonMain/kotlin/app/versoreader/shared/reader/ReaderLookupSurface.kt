@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -30,6 +31,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -40,12 +45,13 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.STANDARD_MS
 import app.versoreader.shared.design.Layout as Sizes
 import app.versoreader.shared.i18n.tr
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -53,18 +59,19 @@ import kotlinx.coroutines.launch
 /*
  * The one surface a lookup shows on. It sits at the bottom of the page, even
  * over the selection, and has two heights: normal, which fits its content up to a limit,
- * and full, the whole page. Only the reader changes between them. Once a second
- * tab was opened, the normal height only grows, so switching never shrinks it.
+ * and full, the whole page. Only the reader changes between them, and a drag
+ * below the normal one closes it. Once a second tab was opened, the normal
+ * height only grows, so switching never shrinks it.
  */
 
 /**
- * The most height the card takes at the bottom of a page [height] tall whose
- * selection ends at [bottom]: down to the selection, at most 3/5 of the page.
- * With less room than [minHeight], which a card needs to be of use, it covers
- * the selection.
+ * The most height the card takes at rest on a page [height] tall unless it is
+ * full: 3/5 of the page, or [minHeight], which a card needs to be of use.
  */
-internal fun lookupLimit(bottom: Int, height: Int, minHeight: Int): Int =
-    (height - bottom).coerceAtMost(height * 3 / 5).coerceAtLeast(minHeight).coerceAtMost(height)
+internal fun lookupLimit(height: Int, minHeight: Int): Int = maxOf(height * 3 / 5, minHeight).coerceAtMost(height)
+
+/** Where the surface comes to rest. */
+internal enum class LookupRest { Closed, Normal, Full }
 
 /** The surface's height in pixels: at rest, under the finger and on the way between its two heights. */
 @Stable
@@ -85,6 +92,22 @@ internal class LookupHeight(full: Boolean) {
 
     /** The normal height, last or, once it is kept, so far. */
     private var normal = 0
+
+    /** Where the content stops the surface from getting lower; 0 while that isn't known. */
+    private var stop = 0
+
+    /** Whether it goes on down past [stop], sliding off the page: under the finger, not on the way from full to normal. */
+    private var sinks = false
+
+    /** The height it is dragged or moves to, which can be less than what it shows. */
+    val now: Float get() = moving ?: shown.toFloat()
+
+    /** How far it is slid down off the page. */
+    val sunk: Int
+        get() {
+            val moving = moving
+            return if (moving == null || !sinks) 0 else (stop - moving.roundToInt()).coerceAtLeast(0)
+        }
 
     /**
      * What the surface may take of [room], where its normal height stops at
@@ -110,34 +133,106 @@ internal class LookupHeight(full: Boolean) {
     /** The height its content took of the [range]. */
     fun measured(height: Int) {
         shown = height
+        val moving = moving
         if (!full && moving == null) normal = if (keeps) maxOf(normal, height) else height
+        stop = when {
+            moving == null -> if (full) 0 else height
+            height > moving.roundToInt() -> height
+            height < stop -> 0
+            else -> stop
+        }
     }
 
     /** Follows a finger that moved the inner edge [by] pixels away from the edge it sits at. */
     fun drag(by: Float) {
-        moving = ((moving ?: shown.toFloat()) + by).coerceIn(0f, room.toFloat())
+        // On its way to normal the target runs ahead of the content; the finger is where the edge shows.
+        val from = if (sinks) now else maxOf(now, stop.toFloat())
+        sinks = true
+        moving = (from + by).coerceIn(0f, room.toFloat())
     }
 
-    /** Whether a drag let go at [velocity] pixels a second goes on to the full height. */
-    fun endsFull(velocity: Float, fling: Float): Boolean =
-        if (abs(velocity) >= fling) velocity > 0 else (moving ?: shown.toFloat()) > (limit + room) / 2f
+    /** Where a drag let go at [velocity] pixels a second goes on to; a flick goes one step. */
+    fun ends(velocity: Float, fling: Float): LookupRest = when {
+        velocity >= fling -> if (sunk > 0) LookupRest.Normal else LookupRest.Full
+        velocity <= -fling -> if (sunk > 0 && !full) LookupRest.Closed else LookupRest.Normal
+        now > (limit + room) / 2f -> LookupRest.Full
+        now < stop / 2f -> LookupRest.Closed
+        else -> LookupRest.Normal
+    }
 
-    /** Moves to a height; the normal one is wherever the content stops the way down. */
-    suspend fun settle(full: Boolean, durationMs: Int) {
-        target = full
-        val from = moving ?: shown.toFloat()
-        if (durationMs > 0) {
-            animate(from, if (full) room.toFloat() else least().toFloat(), animationSpec = tween(durationMs)) { value, _ -> moving = value }
+    /** Moves to where it rests; the normal height is wherever the content stops the way down. */
+    suspend fun settle(rest: LookupRest, durationMs: Int) {
+        val from = now
+        val to = when (rest) {
+            LookupRest.Full -> room
+            LookupRest.Closed -> 0
+            LookupRest.Normal -> if (sunk > 0) stop else least().also { sinks = false }
         }
-        this.full = full
+        if (rest != LookupRest.Closed) target = rest == LookupRest.Full
+        if (durationMs > 0) {
+            animate(from, to.toFloat(), animationSpec = tween(durationMs)) { value, _ -> moving = value }
+        }
+        if (rest == LookupRest.Closed) {
+            // Stays out of sight until the reader's state drops it.
+            moving = 0f
+            return
+        }
+        full = rest == LookupRest.Full
         moving = null
+        sinks = false
+    }
+}
+
+/**
+ * Lets a drag on the scrolling body move the surface once the body is at its
+ * top. Until the finger is back where that began, the body doesn't scroll.
+ */
+private class LookupPull(
+    private val height: LookupHeight,
+    private val onStart: () -> Unit,
+    /** The finger is back at the start: the surface rests again. */
+    private val onReturn: () -> Unit,
+    /** Let go at this many pixels a second, downwards. */
+    private val onStop: (Float) -> Unit,
+) : NestedScrollConnection {
+    /** The height the pull began at; null without one. */
+    private var start: Float? = null
+
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        val start = start
+        if (start == null || source != NestedScrollSource.UserInput || available.y >= 0) return Offset.Zero
+        val left = (start - height.now).coerceAtLeast(0f)
+        val used = (-available.y).coerceAtMost(left)
+        height.drag(used)
+        if (used == left) {
+            this.start = null
+            onReturn()
+        }
+        return Offset(0f, -used)
+    }
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (source != NestedScrollSource.UserInput || available.y <= 0) return Offset.Zero
+        if (start == null) {
+            onStart()
+            start = height.now
+        }
+        height.drag(-available.y)
+        return Offset(0f, available.y)
+    }
+
+    override suspend fun onPreFling(available: Velocity): Velocity {
+        if (start == null) return Velocity.Zero
+        start = null
+        onStop(available.y)
+        return available
     }
 }
 
 /**
  * The surface: [top] stays above the scrolling [body] and [bottom] under it, at
- * both heights. The handle is on the top edge, and a drag anywhere outside the
- * body moves that edge too.
+ * both heights. The handle is on the top edge, and a drag anywhere moves that
+ * edge too; on the body, only a drag down once it is scrolled to its top.
  */
 @Composable
 internal fun LookupSurface(
@@ -148,6 +243,7 @@ internal fun LookupSurface(
     full: Boolean,
     keepsHeight: Boolean,
     onFull: (Boolean) -> Unit,
+    onClose: () -> Unit,
     top: @Composable () -> Unit,
     body: @Composable () -> Unit,
     bottom: @Composable () -> Unit,
@@ -159,17 +255,38 @@ internal fun LookupSurface(
     val height = remember { LookupHeight(full) }
     var move by remember { mutableStateOf<Job?>(null) }
     val latestFull by rememberUpdatedState(full)
-    fun settle(to: Boolean) {
+    val latestOnFull by rememberUpdatedState(onFull)
+    val latestOnClose by rememberUpdatedState(onClose)
+    val latestDuration by rememberUpdatedState(durationMs)
+    fun settle(to: LookupRest) {
         move?.cancel()
-        move = scope.launch { height.settle(to, durationMs) }
+        move = scope.launch {
+            height.settle(to, latestDuration)
+            if (to == LookupRest.Closed) latestOnClose()
+        }
     }
-    LaunchedEffect(full) { if (height.target != full) settle(full) }
+    LaunchedEffect(full) { if (height.target != full) settle(if (full) LookupRest.Full else LookupRest.Normal) }
     val fling = with(density) { 400.dp.toPx() }
+    fun release(velocity: Float) {
+        val to = height.ends(-velocity, fling)
+        settle(to)
+        val toFull = to == LookupRest.Full
+        if (to != LookupRest.Closed && toFull != latestFull) latestOnFull(toFull)
+    }
+    val pull = remember(fling) {
+        LookupPull(
+            height,
+            onStart = { move?.cancel() },
+            onReturn = { settle(if (latestFull) LookupRest.Full else LookupRest.Normal) },
+            onStop = ::release,
+        )
+    }
     val ime = WindowInsets.ime
     Box(Modifier.fillMaxSize().imePadding()) {
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .offset { IntOffset(0, height.sunk) }
                 .widthIn(max = 640.dp)
                 .fillMaxWidth()
                 .semantics { paneTitle = title }
@@ -178,11 +295,7 @@ internal fun LookupSurface(
                     state = rememberDraggableState { height.drag(-it) },
                     orientation = Orientation.Vertical,
                     onDragStarted = { move?.cancel() },
-                    onDragStopped = { velocity ->
-                        val to = height.endsFull(-velocity, fling)
-                        settle(to)
-                        if (to != latestFull) onFull(to)
-                    },
+                    onDragStopped = { velocity -> release(velocity) },
                 ),
             shape = RoundedCornerShape(topStart = Sizes.cardCorner, topEnd = Sizes.cardCorner),
             color = MaterialTheme.colorScheme.surface,
@@ -194,7 +307,7 @@ internal fun LookupSurface(
                 contents = listOf(
                     { LookupHandle(full, onFull) },
                     top,
-                    { Box(Modifier.padding(horizontal = 16.dp), propagateMinConstraints = true) { body() } },
+                    { Box(Modifier.nestedScroll(pull).padding(horizontal = 16.dp), propagateMinConstraints = true) { body() } },
                     { Column(Modifier.padding(horizontal = 16.dp)) { bottom() } },
                 ),
                 modifier = Modifier.padding(
