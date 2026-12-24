@@ -48,7 +48,7 @@ class VisualFoundationsTest {
                     result.complete(backgrounds)
                 }
             }
-            val light = Color(0xFFF7F9FF)
+            val light = Color(0xFFFFFFFF)
             val sepia = Color(0xFFF6ECD9)
             val expected = Palette.entries.flatMap {
                 val surface = if (it == Palette.Modern) light else Color.Black

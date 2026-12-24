@@ -72,7 +72,7 @@ object Layout {
 
 private data class Colors(val base: Color, val ink: Color, val accent: Color, val dye: Color, val shade: Color)
 
-private val modern = Colors(Color(0xFFF7F9FF), Color(0xFF111935), Color(0xFF2148BC), Color(0xFFE2EAFF), Color(0xFF515973))
+private val modern = Colors(Color(0xFFFFFFFF), Color(0xFF111935), Color(0xFF2148BC), Color(0xFFE2EAFF), Color(0xFF515973))
 private val warm = Colors(Color(0xFFFCF5E6), Color(0xFF382519), Color(0xFF913819), Color(0xFFF5DFC4), Color(0xFF745641))
 private val modernDark = Colors(Color(0xFF141926), Color(0xFFF0F4FF), Color(0xFFABC3FF), Color(0xFF273352), Color(0xFFB7BFD6))
 private val warmDark = Colors(Color(0xFF261B17), Color(0xFFFFF5E8), Color(0xFFFFBB94), Color(0xFF48302A), Color(0xFFD9C2AE))
