@@ -403,9 +403,9 @@ class LibraryCoverTest {
                                     positions[key] = position
                                     history += key to position
                                 },
-                                onBrowseSwipe = {
-                                    seen += "swipe ${it.name}"
-                                    state = top(it)
+                                onBrowseSwipe = { _, to ->
+                                    seen += "swipe ${to.name}"
+                                    state = top(to)
                                 },
                             )
                         }

@@ -1495,7 +1495,9 @@ class LibraryViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf(fiction.key), model.state.value.paths[LibraryBrowse.Folders]?.map { it.key })
 
-        model.setBrowse(LibraryBrowse.Folders, restorePath = false)
+        model.swipeBrowse(from = LibraryBrowse.AllBooks, to = LibraryBrowse.Series)
+        assertEquals(LibraryBrowse.Authors, model.state.value.browse, "a late swipe doesn't undo a tap")
+        model.swipeBrowse(from = LibraryBrowse.Authors, to = LibraryBrowse.Folders)
         assertTrue(model.state.value.path.isEmpty())
         assertTrue(model.state.value.paths[LibraryBrowse.Folders].orEmpty().isEmpty())
         assertEquals(listOf(fiction.key), model.state.value.groups.map { it.key })

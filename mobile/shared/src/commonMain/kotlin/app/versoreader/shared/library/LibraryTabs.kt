@@ -1,6 +1,8 @@
 package app.versoreader.shared.library
 
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -32,6 +35,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
@@ -105,6 +112,38 @@ internal fun tabScrollTarget(
     return min(target, start).roundToInt().coerceIn(0, maxScroll)
 }
 
+/**
+ * Taps on a row that is still moving, or easing back from its end. Whatever scrolls (the row, or
+ * the pager around it) takes such a touch to stop itself, so the chips never see it as a tap.
+ * [onTap] gets its place in the row.
+ */
+@Composable
+private fun Modifier.tapsWhileMoving(onTap: (Float) -> Unit): Modifier {
+    val latestOnTap by rememberUpdatedState(onTap)
+    val row = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    return onPlaced { row[0] = it }.pointerInput(Unit) {
+        // The row follows the finger, so how far that went is measured on the screen.
+        fun onScreen(at: Offset): Offset = row[0]?.takeIf { it.isAttached }?.localToRoot(at) ?: at
+        awaitEachGesture {
+            // The first pass: only what is around the row can have used the touch by then.
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (!down.isConsumed) return@awaitEachGesture
+            val start = onScreen(down.position)
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.singleOrNull()?.takeIf { it.id == down.id } ?: break
+                if ((onScreen(change.position) - start).getDistance() > viewConfiguration.touchSlop) break
+                if (change.changedToUpIgnoreConsumed()) {
+                    // The scroller uses the up as well. A cancelled touch ends with a made-up one,
+                    // which repeats the last event's time.
+                    if (change.uptimeMillis != change.previousUptimeMillis) latestOnTap(down.position.x)
+                    break
+                }
+            }
+        }
+    }
+}
+
 /** Library's tab chips, with one highlight that slides between them and follows a swipe. */
 @Composable
 internal fun LibraryTabs(
@@ -165,6 +204,11 @@ internal fun LibraryTabs(
     Row(
         modifier = Modifier.fillMaxWidth().nestedScroll(scrollBlocker).horizontalScroll(scroll)
             .padding(horizontal = gutter)
+            .tapsWhileMoving { x ->
+                tabs.getOrNull(tabs.indices.indexOfFirst { index ->
+                    bounds[index]?.let { x >= it.left && x < it.left + it.width } == true
+                })?.let(onBrowseChange)
+            }
             .selectableGroup()
             .drawBehind {
                 if (bounds.size < tabs.size) return@drawBehind

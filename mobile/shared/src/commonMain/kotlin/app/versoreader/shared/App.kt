@@ -1649,7 +1649,7 @@ private fun TabContent(
                 savedPosition = { viewKey -> library.savedPosition(viewKey) },
                 onPositionChange = { viewKey, position -> library.rememberPosition(viewKey, position) },
                 canSwipe = canSwipeLibrary,
-                onBrowseSwipe = { library.setBrowse(it, restorePath = false) },
+                onBrowseSwipe = library::swipeBrowse,
             )
         }
         Tab.Notes -> NotesScreen(

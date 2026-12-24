@@ -63,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -178,7 +179,8 @@ fun LibraryScreen(
     savedPosition: (String) -> LibraryPosition = { LibraryPosition() },
     onPositionChange: (String, LibraryPosition) -> Unit = { _, _ -> },
     canSwipe: Boolean = true,
-    onBrowseSwipe: (LibraryBrowse) -> Unit = onBrowseChange,
+    /** A swipe from one tab came to rest on another. */
+    onBrowseSwipe: (from: LibraryBrowse, to: LibraryBrowse) -> Unit = { _, to -> onBrowseChange(to) },
 ) {
     Scaffold(
         modifier = Modifier.imePadding(),
@@ -274,12 +276,28 @@ fun LibraryScreen(
                         )
                     } else {
                         if (pagerState != null) {
+                            val reduced = LocalReducedMotion.current
+                            val scope = rememberCoroutineScope()
                             LibraryTabs(
                                 selected = shown.browse,
                                 pagerState = pagerState,
                                 gutter = gutter,
                                 label = { tr(browseLabelId(it)) },
-                                onBrowseChange = onBrowseChange,
+                                onBrowseChange = { tab ->
+                                    // Tapped while a swipe leaves it: nothing else would bring the pager back.
+                                    if (tab == state.browse &&
+                                        (pagerState.currentPage != tab.ordinal || pagerState.currentPageOffsetFraction != 0f)
+                                    ) {
+                                        scope.launch {
+                                            if (reduced) {
+                                                pagerState.scrollToPage(tab.ordinal)
+                                            } else {
+                                                pagerState.animateScrollToPage(tab.ordinal, animationSpec = tween(STANDARD_MS))
+                                            }
+                                        }
+                                    }
+                                    onBrowseChange(tab)
+                                },
                             )
                         }
                     }
@@ -391,7 +409,7 @@ private fun LibraryTabPager(
     coverSettled: Boolean,
     hidden: Boolean,
     userScrollEnabled: Boolean,
-    onBrowseSettled: (LibraryBrowse) -> Unit,
+    onBrowseSettled: (from: LibraryBrowse, to: LibraryBrowse) -> Unit,
     modifier: Modifier = Modifier,
     pageContent: @Composable (LibraryBrowse, LibraryFill.Page) -> Unit,
 ) {
@@ -475,7 +493,7 @@ private fun LibraryTabPager(
                 if (!state.isScrollInProgress) {
                     val next = coordinator.onPagerState(state.settledPage, false)
                     if (next != null && next != latestBrowse.ordinal) {
-                        latestOnBrowseSettled(LibraryBrowse.entries[next])
+                        latestOnBrowseSettled(latestBrowse, LibraryBrowse.entries[next])
                     }
                 }
             }
@@ -499,7 +517,7 @@ private fun LibraryTabPager(
                 if (latestCovered) return@collect
                 val next = coordinator.onPagerState(settledPage, scrolling)
                 if (next != null && next != latestBrowse.ordinal) {
-                    latestOnBrowseSettled(LibraryBrowse.entries[next])
+                    latestOnBrowseSettled(latestBrowse, LibraryBrowse.entries[next])
                 }
             }
     }

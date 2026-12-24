@@ -92,6 +92,25 @@ class TabSwipeTest {
         awaitSelected("Home")
     }
 
+    @Test
+    fun aTapOnATabCountsWhileTheRowOrThePagesMove() = app(reduced = false) {
+        goToBooks()
+        val (folders, y) = center("Folders")
+        val (books, _) = center("Books")
+
+        // The swipe is still leaving Books.
+        flick(toRight = false)
+        tap(books, y)
+        awaitSelected("Books")
+
+        // Genres is at the row's edge, so choosing it slides the row.
+        tap(center("Genres").first, y)
+        SystemClock.sleep(50)
+        tap(folders, y)
+        SystemClock.sleep(SETTLE_MS)
+        check(!selected("Genres")) { "the tap on the moving row was lost" }
+    }
+
     private fun goToBooks() {
         flick(toRight = false)
         awaitSelected("Library")
@@ -172,6 +191,19 @@ class TabSwipeTest {
 
     private fun left(text: String): Int =
         Rect().also { nodes().first { it.text?.toString() == text }.getBoundsInScreen(it) }.left
+
+    private fun center(text: String): Pair<Float, Float> = Rect()
+        .also { nodes().first { node -> node.text?.toString() == text }.getBoundsInScreen(it) }
+        .let { it.exactCenterX() to it.exactCenterY() }
+
+    private fun tap(x: Float, y: Float) {
+        val downTime = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)
+            instrumentation.sendPointerSync(event)
+            event.recycle()
+        }
+    }
 
     private fun longClickABook(): Boolean = nodes()
         .first { it.isLongClickable && it.isVisibleToUser }.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)

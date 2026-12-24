@@ -622,6 +622,14 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         }
     }
 
+    /**
+     * A swipe that left [from] came to rest on [to]. A tab tapped since then wins: the pager can
+     * report its rest before the screen has shown that tab.
+     */
+    fun swipeBrowse(from: LibraryBrowse, to: LibraryBrowse) {
+        if (_state.value.browse == from) setBrowse(to, restorePath = false)
+    }
+
     private fun setPath(path: List<LibrarySegment>) {
         showPath(path)
         refreshListing()
