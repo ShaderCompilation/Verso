@@ -10,6 +10,7 @@ import app.versoreader.shared.core.AreaPixels
 import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.core.VersoLog
+import app.versoreader.shared.traced
 import java.nio.ByteBuffer
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.min
@@ -29,10 +30,10 @@ class AndroidPageDecoder(context: Context) : PageDecoder {
         (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     override suspend fun decodePage(pixels: PagePixels): PageBitmap? =
-        decode(pixels.width, pixels.height, pixels.rgba, "page")
+        decode(pixels.width, pixels.height, pixels.rgba, "page", "verso.picture.decode")
 
     override suspend fun decodeImage(image: ReaderImage): PageBitmap? =
-        decode(image.width, image.height, image.rgba, "image")
+        decode(image.width, image.height, image.rgba, "image", "verso.picture.image")
 
     private val _memoryLow = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     override val memoryLow: Flow<Unit> = _memoryLow
@@ -69,15 +70,17 @@ class AndroidPageDecoder(context: Context) : PageDecoder {
             }
         }
 
-    private suspend fun decode(width: Int, height: Int, rgba: ByteArray, what: String): PageBitmap? =
+    private suspend fun decode(width: Int, height: Int, rgba: ByteArray, what: String, trace: String): PageBitmap? =
         withContext(Dispatchers.Default) {
             try {
                 if (width <= 0 || height <= 0) return@withContext null
                 val bytes = width.toLong() * height.toLong() * 4
                 if (bytes > Int.MAX_VALUE || rgba.size < bytes.toInt()) return@withContext null
-                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
-                PageBitmap(bitmap.asImageBitmap())
+                traced(trace) {
+                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                    bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
+                    PageBitmap(bitmap.asImageBitmap())
+                }
             } catch (t: Throwable) {
                 VersoLog.e("Reader", "decoding a $what failed: $t")
                 null

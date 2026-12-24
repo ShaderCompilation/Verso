@@ -91,6 +91,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.versoreader.shared.LibrarySwipeHandover
 import app.versoreader.shared.LocalOuterPagerFling
+import app.versoreader.shared.TracedComposition
+import app.versoreader.shared.tracedMeasure
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.PagerCoordinator
 import app.versoreader.shared.STANDARD_MS
@@ -283,25 +285,30 @@ fun LibraryScreen(
                     modifier = Modifier.padding(horizontal = gutter),
                 )
                 val pageContent: @Composable (LibraryUiState, Boolean) -> Unit = { pageState, onScreen ->
-                    LibraryContent(
-                        state = pageState,
-                        onScreen = onScreen,
-                        imageLoader = imageLoader,
-                        gutter = gutter,
-                        wide = wide,
-                        collectionPreviews = collectionPreviews,
-                        showSeriesBadges = showSeriesBadges,
-                        showFormatBadges = showFormatBadges,
-                        savedPosition = savedPosition,
-                        onPositionChange = onPositionChange,
-                        onOpenGroup = onOpenGroup,
-                        onOpenBook = onOpenBook,
-                        onBookActions = onBookActions,
-                        onGroupActions = onGroupActions,
-                        onToggleSelectBook = onToggleSelectBook,
-                        onToggleSelectGroup = onToggleSelectGroup,
-                        onImport = onImport,
-                    )
+                    val trace = pageTrace(pageState)
+                    Box(Modifier.tracedMeasure(trace.measure), propagateMinConstraints = true) {
+                        TracedComposition(trace.compose) {
+                            LibraryContent(
+                                state = pageState,
+                                onScreen = onScreen,
+                                imageLoader = imageLoader,
+                                gutter = gutter,
+                                wide = wide,
+                                collectionPreviews = collectionPreviews,
+                                showSeriesBadges = showSeriesBadges,
+                                showFormatBadges = showFormatBadges,
+                                savedPosition = savedPosition,
+                                onPositionChange = onPositionChange,
+                                onOpenGroup = onOpenGroup,
+                                onOpenBook = onOpenBook,
+                                onBookActions = onBookActions,
+                                onGroupActions = onGroupActions,
+                                onToggleSelectBook = onToggleSelectBook,
+                                onToggleSelectGroup = onToggleSelectGroup,
+                                onImport = onImport,
+                            )
+                        }
+                    }
                 }
                 val surface = librarySurface(state)
                 VersoSwap(target = surface, modifier = Modifier.weight(1f).fillMaxWidth()) { target ->
@@ -329,6 +336,21 @@ fun LibraryScreen(
 }
 
 private enum class TitleKind { Browse, Search, Selection }
+
+private class PageTrace(name: String) {
+    val compose = "verso.$name"
+    val measure = "verso.$name.measure"
+}
+
+private val tabTraces = LibraryBrowse.entries.map { PageTrace("page.${it.name}") }
+private val groupTraces = LibraryBrowse.entries.map { PageTrace("group.${it.name}") }
+private val searchTrace = PageTrace("search")
+
+private fun pageTrace(state: LibraryUiState): PageTrace = when {
+    state.searchActive -> searchTrace
+    state.path.isEmpty() -> tabTraces[state.browse.ordinal]
+    else -> groupTraces[state.browse.ordinal]
+}
 
 /** [value] while this surface is the current one, and then the last it had. */
 @Composable

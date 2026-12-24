@@ -2,6 +2,7 @@ package app.versoreader.shared.core
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
+import app.versoreader.shared.traced
 import com.sun.jna.Pointer
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CompletableDeferred
@@ -153,7 +154,9 @@ internal class AndroidReaderSession(
         ask("neighbour", null) { it.neighbour(forward)?.toModel() }
 
     override suspend fun pixels(page: ReaderPage): PagePixels? = ask("pixels", null) {
-        it.pixels(page.generation.toULong(), page.page.toUInt(), page.part.toUInt())?.toModel()
+        traced("verso.picture.pixels") {
+            it.pixels(page.generation.toULong(), page.page.toUInt(), page.part.toUInt())?.toModel()
+        }
     }
 
     override fun goToPage(page: Int) = run("go_to_page") { it.goToPage(page.coerceAtLeast(0).toUInt()) }

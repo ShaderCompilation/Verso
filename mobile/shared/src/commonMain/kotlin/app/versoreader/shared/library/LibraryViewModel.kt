@@ -19,6 +19,7 @@ import app.versoreader.shared.core.LinkedFileChange
 import app.versoreader.shared.core.LinkedFileEdit
 import app.versoreader.shared.core.LinkedFileTarget
 import app.versoreader.shared.core.VersoCore
+import app.versoreader.shared.traced
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -414,43 +415,45 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         listingJob = viewModelScope.launch {
             val listing = core.library.libraryListing(query, LibraryQuerySource.Library) ?: return@launch
             if (sequence != listingSequence) return@launch
-            val visible = listing.books.filterNot { it.id in pendingDeletes }
-            val visibleBookIds = visible.mapTo(HashSet()) { it.id }
-            val visibleGroupKeys = listing.groups.mapTo(HashSet()) { it.key }
-            val tabListing = LibraryTabListing(
-                books = visible,
-                groups = listing.groups,
-                seriesOrder = listing.seriesOrder,
-                currentFolder = listing.folder,
-            )
-            val cacheTopLevel = !requestSearch && requestPath.isEmpty()
             var applied = false
-            _state.update { current ->
-                if (current.browse != requestBrowse || current.searchActive != requestSearch ||
-                    // A collection's display name may have arrived while this listing was loading.
-                    current.path.map { it.key } != requestPath.map { it.key } || current.sort != requestSort ||
-                    current.groupSort != requestGroupSort || current.searchAll != requestSearchAll
-                ) {
-                    return@update current
-                }
-                applied = true
-                // A nested group's listing contains its series sub-folders, not the group itself.
-                val prunedBooks = current.selectedBookIds.filterTo(LinkedHashSet()) { it in visibleBookIds }
-                val prunedGroups = current.selectedGroupKeys.filterTo(LinkedHashSet()) { it in visibleGroupKeys }
-                current.copy(
+            val cacheTopLevel = !requestSearch && requestPath.isEmpty()
+            traced("verso.listing.apply") {
+                val visible = listing.books.filterNot { it.id in pendingDeletes }
+                val visibleBookIds = visible.mapTo(HashSet()) { it.id }
+                val visibleGroupKeys = listing.groups.mapTo(HashSet()) { it.key }
+                val tabListing = LibraryTabListing(
                     books = visible,
                     groups = listing.groups,
-                    listingRevision = current.listingRevision + 1,
                     seriesOrder = listing.seriesOrder,
                     currentFolder = listing.folder,
-                    tabListings = if (cacheTopLevel) {
-                        current.tabListings + (requestBrowse to tabListing)
-                    } else {
-                        current.tabListings
-                    },
-                    selectedBookIds = prunedBooks,
-                    selectedGroupKeys = prunedGroups,
                 )
+                _state.update { current ->
+                    if (current.browse != requestBrowse || current.searchActive != requestSearch ||
+                        // A collection's display name may have arrived while this listing was loading.
+                        current.path.map { it.key } != requestPath.map { it.key } || current.sort != requestSort ||
+                        current.groupSort != requestGroupSort || current.searchAll != requestSearchAll
+                    ) {
+                        return@update current
+                    }
+                    applied = true
+                    // A nested group's listing contains its series sub-folders, not the group itself.
+                    val prunedBooks = current.selectedBookIds.filterTo(LinkedHashSet()) { it in visibleBookIds }
+                    val prunedGroups = current.selectedGroupKeys.filterTo(LinkedHashSet()) { it in visibleGroupKeys }
+                    current.copy(
+                        books = visible,
+                        groups = listing.groups,
+                        listingRevision = current.listingRevision + 1,
+                        seriesOrder = listing.seriesOrder,
+                        currentFolder = listing.folder,
+                        tabListings = if (cacheTopLevel) {
+                            current.tabListings + (requestBrowse to tabListing)
+                        } else {
+                            current.tabListings
+                        },
+                        selectedBookIds = prunedBooks,
+                        selectedGroupKeys = prunedGroups,
+                    )
+                }
             }
             if (applied && cacheTopLevel) {
                 staleTabs.remove(requestBrowse)
@@ -492,7 +495,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         sort: LibrarySort,
         groupSort: LibraryGroupSort,
         listing: app.versoreader.shared.core.LibraryListing,
-    ) {
+    ) = traced("verso.listing.apply") {
         val visible = listing.books.filterNot { it.id in pendingDeletes }
         val tabListing = LibraryTabListing(
             books = visible,

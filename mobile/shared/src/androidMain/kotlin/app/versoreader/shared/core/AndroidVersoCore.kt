@@ -1,6 +1,7 @@
 package app.versoreader.shared.core
 
 import android.content.res.AssetManager
+import app.versoreader.shared.traced
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
@@ -407,9 +408,10 @@ class AndroidVersoCore(
 private class RustStringsAdapter(private val strings: RustStrings) : Strings {
     override val code: String get() = strings.code()
     override val name: String get() = strings.name()
-    override fun t(id: String): String = strings.t(id)
-    override fun fmt(id: String, args: Map<String, String>): String = strings.fmt(id, args)
-    override fun count(id: String, count: Long): String = strings.count(id, count.coerceAtLeast(0L).toULong())
+    override fun t(id: String): String = traced("verso.text.t") { strings.t(id) }
+    override fun fmt(id: String, args: Map<String, String>): String = traced("verso.text.fmt") { strings.fmt(id, args) }
+    override fun count(id: String, count: Long): String =
+        traced("verso.text.count") { strings.count(id, count.coerceAtLeast(0L).toULong()) }
 }
 
 private fun RustBookFont.toModel() = BookFont(name = name, file = file, index = index.toInt())

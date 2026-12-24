@@ -1,6 +1,7 @@
 package app.versoreader.shared.core
 
 import android.os.ParcelFileDescriptor
+import app.versoreader.shared.traced
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.flow.Flow
@@ -155,7 +156,9 @@ internal class AndroidLibrary(
                     if (it.isActive) it.resume(event.next.toModel())
                 }
             }
-            is RustLibraryEvent.Listing -> pendingListings.answer(event.requestId.toLong(), event.listing.toModel())
+            is RustLibraryEvent.Listing -> traced("verso.listing.reply") {
+                pendingListings.answer(event.requestId.toLong(), event.listing.toModel())
+            }
             is RustLibraryEvent.ScopeBooks -> {
                 pendingScopeBooks.remove(event.requestId.toLong())?.let {
                     if (it.isActive) it.resume(event.books.map { book -> book.toModel() })
@@ -327,7 +330,7 @@ internal class AndroidLibrary(
 
     override suspend fun libraryListing(query: LibraryQuery, source: LibraryQuerySource): LibraryListing? =
         pendingListings.latest(source, "request_listing", retry = true) {
-            library?.requestListing(query.toRust(), source.toRust())
+            traced("verso.listing.call") { library?.requestListing(query.toRust(), source.toRust()) }
         }
 
     override suspend fun scopeBooks(query: LibraryQuery): List<BookItem>? =
