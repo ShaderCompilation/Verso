@@ -43,6 +43,7 @@ import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.fadeOver
+import app.versoreader.shared.design.firstTurnMillis
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.library.fillsAtOnce
 import app.versoreader.shared.settings.SettingsPage
@@ -112,6 +113,11 @@ data class NavTarget(
         destination.depth > next.destination.depth -> Motion.Pop
         else -> Motion.Push
     }
+
+    /** Library's screen swaps its own content for Search's, so the whole page must not fade as well. */
+    internal fun swapsItself(next: NavTarget): Boolean =
+        tab == Tab.Library && next.tab == Tab.Library &&
+            (destination == Destination.Search) != (next.destination == Destination.Search)
 }
 
 fun navTarget(
@@ -687,12 +693,15 @@ fun NavigationSurface(
     val motion = remember(target, reduced) { previous.target.motionTo(target, reduced) }
     // Between tab destinations only the page area moves (push/pop inside a tab). The tab bar stays put.
     val pageOnly = remember(target) { previous.target.tab != null && target.tab != null }
+    val swapsItself = remember(target) { previous.target.swapsItself(target) }
     SideEffect {
         previous.target = target
     }
     val progress = remember(target, reduced) { Animatable(if (motion == Motion.None) 1f else 0f) }
     LaunchedEffect(progress) {
-        if (progress.value < 1f) progress.animateTo(1f, tween(motion.duration))
+        // The old content is still in the page until its half of the swap is over; only then the page slides.
+        val wait = if (swapsItself) firstTurnMillis(STANDARD_MS) else 0
+        if (progress.value < 1f) progress.animateTo(1f, tween(motion.duration - wait, delayMillis = wait))
     }
     // Both holders start again with a new target, so a motion cut short can't leave this at moving.
     val moving = rememberUpdatedState(
@@ -707,8 +716,9 @@ fun NavigationSurface(
         fun remaining() = if (entering) 1f - progress.value else 0f
         fun gesture() = if (leaving && !reduced) preview.floatValue else 0f
         return graphicsLayer {
-            translationX = direction * size.width * (motion.offset * remaining() + .08f * gesture())
-        }.fadeOver(behind) { (1f - remaining()) * (1f - gesture() * .15f) }
+            val slide = remaining().takeUnless { swapsItself && it == 1f } ?: 0f
+            translationX = direction * size.width * (motion.offset * slide + .08f * gesture())
+        }.fadeOver(behind) { (if (swapsItself) 1f else 1f - remaining()) * (1f - gesture() * .15f) }
     }
     val page = Modifier.travel(entering = pageOnly, leaving = target.tab != null)
     CompositionLocalProvider(LocalSurfaceMoving provides isMoving) {

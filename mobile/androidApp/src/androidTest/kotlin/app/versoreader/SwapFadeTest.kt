@@ -41,6 +41,9 @@ class SwapFadeTest {
     private val target = mutableStateOf(RED)
     private val screen = mutableStateOf(navTarget(Destination.Home))
 
+    /** Where a frame is looked at, from the left edge (0) to the right one. */
+    private var probe = 0.5f
+
     /** The surfaces that are composed now. */
     private val live = mutableSetOf<Color>()
 
@@ -93,6 +96,28 @@ class SwapFadeTest {
         assertEquals("blue is whole", 1f, frames.last().blue, 0.02f)
     }
 
+    /** Library and Search: the page itself neither fades nor moves while the old surface is still there. */
+    @Test
+    fun aScreenThatSwapsItselfKeepsTheLeavingSurfaceInPlace() = swap(durationMs = 220) { view ->
+        // Near the edge a page that slides uncovers first.
+        for ((next, edge) in listOf(Destination.Search to 0.02f, Destination.Library to 0.98f)) {
+            instrumentation.runOnMainSync {
+                probe = edge
+                screen.value = navTarget(if (next == Destination.Search) Destination.Library else Destination.Search)
+                target.value = RED
+            }
+            SystemClock.sleep(800)
+            val frames = framesUntil(view, {
+                screen.value = navTarget(next)
+                target.value = BLUE
+            }) { it.live == setOf(BLUE) && it.blue > 0.98f }
+            val red = frames.map { it.red }
+            assertTrue("whole at first, to $next: $red", red.first() > 0.9f)
+            assertTrue("red fades in place, to $next: $red", red.count { it > 0.02f && it < 0.98f } >= 2)
+            assertEquals("red only fades out, to $next", red.sortedDescending(), red)
+        }
+    }
+
     /** An arriving screen shows nothing in its first frame, which once cost what was inside it. */
     @Test
     fun theLeavingSurfaceIsOnScreenWhileItsScreenArrives() = swap { view ->
@@ -111,7 +136,7 @@ class SwapFadeTest {
         assertTrue("red shows: $red", red > 0.3f)
     }
 
-    private fun swap(reduced: Boolean = false, test: (View) -> Unit) {
+    private fun swap(reduced: Boolean = false, durationMs: Int = 2000, test: (View) -> Unit) {
         ActivityScenario.launch(GalleryActivity::class.java).use { scenario ->
             lateinit var view: View
             scenario.onActivity { activity ->
@@ -120,8 +145,8 @@ class SwapFadeTest {
                         CompositionLocalProvider(LocalReducedMotion provides reduced) {
                             // As in the reader's sheets: the paper is the book's, what they stand on the app's.
                             ReadingPaper(Theme.Sepia) {
-                                NavigationSurface(screen.value, modal = false, onBack = {}) {
-                                    VersoSwap(target.value, Modifier.fillMaxSize().background(Color.White), durationMs = 2000) { color ->
+                                NavigationSurface(screen.value, modal = false, onBack = {}) { page ->
+                                    VersoSwap(target.value, page.fillMaxSize().background(Color.White), durationMs = durationMs) { color ->
                                         DisposableEffect(Unit) {
                                             live += color
                                             onDispose { live -= color }
@@ -143,7 +168,7 @@ class SwapFadeTest {
 
     private fun frame(view: View): Frame {
         val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-        Canvas(bitmap).apply { translate(-view.width / 2f, -view.height / 2f) }.also(view::draw)
+        Canvas(bitmap).apply { translate(-view.width * probe, -view.height / 2f) }.also(view::draw)
         val color = bitmap.getPixel(0, 0)
         val (r, g, b) = listOf(android.graphics.Color.red(color), android.graphics.Color.green(color), android.graphics.Color.blue(color))
         val tilt = (r - b) / 255f

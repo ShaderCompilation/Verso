@@ -117,6 +117,9 @@ internal fun Modifier.fadeOver(behind: Color, shown: () -> Float): Modifier =
  */
 internal fun inTurn(fade: Float): Float = (2f * fade - 1f).coerceAtLeast(0f)
 
+/** When the leaving surface of a swap of [durationMs] is gone: `tween`'s easing is halfway at 35% of its time. */
+internal fun firstTurnMillis(durationMs: Int): Int = durationMs * 35 / 100
+
 /**
  * A surface the swap is leaving stops taking input, focus and TalkBack at
  * once, like a pager page that is no longer the one in view.

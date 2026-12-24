@@ -227,6 +227,20 @@ class NavigationTest {
     }
 
     @Test
+    fun onlySearchOverLibrarySwapsItself() {
+        val (library, group, search) = listOf(Destination.Library, Destination.Group, Destination.Search).map(::navTarget)
+        for (under in listOf(library, group)) {
+            assertTrue(under.swapsItself(search))
+            assertTrue(search.swapsItself(under))
+        }
+        val others = listOf(
+            library to group, search to search, search to navTarget(Destination.Details),
+            navTarget(Destination.Home) to navTarget(Destination.HomeSearch), navTarget(Destination.Home) to search,
+        )
+        for ((a, b) in others) assertFalse(a.swapsItself(b), "$a to $b")
+    }
+
+    @Test
     fun interruptedSwipeHasNoSideEffectsAndSettledSwipeReportsOnce() {
         val coordinator = TabPagerCoordinator(Tab.Home)
         coordinator.onUserDragStart()
