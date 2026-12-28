@@ -348,11 +348,9 @@ impl Backend for StoreBackend {
             self.store.record_finished(&[(finish, self.stats.title().cloned())]);
         }
         drop(lock);
-        self.cached = Some((state, generation));
         // Home and Library show the new label on return.
-        if let Some((state, _)) = &self.cached {
-            self.store.sync_home(&self.id, state);
-        }
+        self.store.sync_home(&self.id, &state);
+        self.cached = Some((state, generation));
         Ok(())
     }
     fn stats(&mut self, sittings: &[Sitting]) -> Result<()> {

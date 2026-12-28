@@ -140,7 +140,8 @@ impl StatsSummary {
     }
 }
 
-/// Serializes read-modify-write of the statistics files across threads.
+/// Serializes read-modify-write of the statistics files across threads. Taken
+/// after `Store::lock_books` when both are held, never before it.
 static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn lock() -> std::sync::MutexGuard<'static, ()> {
@@ -948,6 +949,32 @@ mod tests {
         sync_books(&store, &index, &|| false).unwrap();
         let books = read_books(root);
         assert_eq!((books.books["1"].title.as_str(), books.books.contains_key("3")), ("Emma", false));
+    }
+
+    #[test]
+    fn a_book_finished_while_the_library_adds_finished_books_counts_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let store = crate::store::Store::at(root.into());
+        store.save_book("1", &BookState::default()).unwrap();
+        std::thread::scope(|scope| {
+            // Runs just before the pass reads the book: the finish reaches its
+            // state, but its date has to wait for the statistics.
+            let finish_now = || {
+                let _stats = lock();
+                scope.spawn(|| store.set_finished(&["1".into()], true, store.book_saves(), &|_| None));
+                let started = std::time::Instant::now();
+                while !store.book("1").finished {
+                    assert!(started.elapsed().as_secs() < 10, "the finish wasn't saved");
+                    std::thread::yield_now();
+                }
+                false
+            };
+            sync_books(&store, &Default::default(), &finish_now).unwrap();
+        });
+        let books = read_books(root);
+        assert!(books.seeded);
+        assert_eq!(books.books["1"].finished_dates.len(), 1);
     }
 
     #[test]
