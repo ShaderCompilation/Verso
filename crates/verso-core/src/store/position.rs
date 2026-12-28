@@ -342,13 +342,16 @@ impl Backend for StoreBackend {
             return Ok(());
         }
         let finish = Finish::between(&self.id, &old, &state, self.stats.zone());
-        self.write(state, generation, lock)?;
+        self.store.write_book(&lock, &self.id, &state)?;
+        // Under the lock, so statistics seeding never sees the finish without its date.
+        if let Some(finish) = finish {
+            self.store.record_finished(&[(finish, self.stats.title().cloned())]);
+        }
+        drop(lock);
+        self.cached = Some((state, generation));
         // Home and Library show the new label on return.
         if let Some((state, _)) = &self.cached {
             self.store.sync_home(&self.id, state);
-        }
-        if let Some(finish) = finish {
-            self.store.record_finished(&[(finish, self.stats.title().cloned())]);
         }
         Ok(())
     }

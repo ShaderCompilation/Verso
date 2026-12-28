@@ -394,6 +394,10 @@ pub fn sync_books(
                 finished.push((id, Day::finished_at(state.status_at, crate::clock::utc_offset)));
             }
         }
+        // Book writers record a finish before they let go of the book lock,
+        // so under it a finished state without a record has none coming.
+        // Book lock first, as the writers take them.
+        let _books = store.lock_books();
         guard = lock();
         books = read_to_edit(&path)?.unwrap_or_default();
         if !books.seeded {

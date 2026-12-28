@@ -753,8 +753,9 @@ impl Store {
         if !changed.is_empty() {
             self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         }
-        drop(lock);
+        // Under the lock, so statistics seeding never sees a finish without its date.
         self.record_finished(&finishes.into_iter().flatten().collect::<Vec<_>>());
+        drop(lock);
         let shown = if staged.is_empty() {
             self.update_shown_after_saves(&changed)
         } else {

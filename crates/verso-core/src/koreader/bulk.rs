@@ -327,7 +327,6 @@ pub fn import(
         .collect();
     let (written, error) =
         store.write_books(&lock, &states, &mut |done, total| progress(ImportPhase::Progress, done, total));
-    drop(lock);
     // The statistics keep the finished dates of the books written (a prefix).
     let written_ids: std::collections::HashSet<&str> = states[..written].iter().map(|(id, _)| id.as_str()).collect();
     let titles: std::collections::HashMap<&str, &crate::library::Book> =
@@ -340,7 +339,9 @@ pub fn import(
             (f, title)
         })
         .collect();
+    // Under the lock, so statistics seeding never sees a finish without its date.
     store.record_finished(&finishes);
+    drop(lock);
     let books_ms = started.elapsed().as_millis();
     let annotations_started = Instant::now();
     let (highlights_written, records_written, changed, highlights_error) =
