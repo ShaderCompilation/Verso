@@ -188,7 +188,7 @@ fn management_edits_sets_languages_order_and_flags_and_returns_from_folders() {
             ("Default", Some("Fallback for books without an assigned set")),
             ("", None),
             ("Word forms", Some("English")),
-            ("Lookup card", Some("Always at the bottom")),
+            ("Lookup card", Some("Opens away from the word")),
         ]
     );
     // Get dictionaries is the primary top button.
@@ -199,7 +199,7 @@ fn management_edits_sets_languages_order_and_flags_and_returns_from_folders() {
     row(&mut s, 3, &t);
     assert!(matches!(s.view, View::Card));
     row(&mut s, 0, &t);
-    assert!(!store.settings().dictionary_at_bottom);
+    assert!(store.settings().dictionary_at_bottom);
     // Its text size, too.
     let [_, more, automatic] = s.size_row.targets().map(|r| r.center());
     tap(&mut s, more, &t);
@@ -208,7 +208,7 @@ fn management_edits_sets_languages_order_and_flags_and_returns_from_folders() {
     assert_eq!(store.settings().dictionary_size_pt, None);
     s.back(&t);
     assert!(matches!(s.view, View::Sets));
-    assert_eq!(s.list.rows[3].sub.as_deref(), Some("Opens away from the word"));
+    assert_eq!(s.list.rows[3].sub.as_deref(), Some("Always at the bottom"));
     // Word forms opens its sub-view; Rescan updates both the sub-view and the summary.
     row(&mut s, 2, &t);
     assert!(matches!(s.view, View::WordForms));

@@ -92,9 +92,10 @@ fn the_dictionary_card_acts_on_the_book_selection_and_yields_handles_beside_it()
         Overlay::Lookup(lookup) => lookup.action_point(i),
         _ => panic!("no lookup"),
     };
-    // By default the card opens at full height at the bottom.
+    // By default the card opens compact and away from the word.
+    let compact = (800 * 45 / 100).max(theme.mm(72.0)).min(800 * 60 / 100);
     let card = open(&mut r);
-    assert_eq!(card, Rect::new(0, 800 - 800 * 4 / 5, 600, 800 * 4 / 5));
+    assert_eq!(card, Rect::new(0, 800 - compact, 600, compact));
     assert!(card.intersect(&word).is_none());
     // Highlight can't save before annotations are ready: the card stays.
     let p = action(&r, 0);
@@ -136,13 +137,21 @@ fn the_dictionary_card_acts_on_the_book_selection_and_yields_handles_beside_it()
     tap(&mut r, Point::new(500, 120));
     assert!(matches!(r.overlay, Overlay::None));
     assert!(r.selection.selected.is_none());
-    // With both settings off, a compact card stands away from the word.
-    // ⤡ collapses the card, and the next one opens compact.
+    // A lower-half word opens the compact card at the top by default.
+    let low = Rect::new(100, 600, 120, 30);
+    let card = open_at(&mut r, low);
+    assert!(card.y == 0 && card.h == compact && card.intersect(&low).is_none(), "{card:?}");
+    // ⤢ expands the card and persists it; ⤡ collapses it back.
     open(&mut r);
-    let p = match &r.overlay {
+    let expand = |r: &Reader| match &r.overlay {
         Overlay::Lookup(lookup) => lookup.expand_point(),
         _ => panic!("no lookup"),
     };
+    let p = expand(&r);
+    tap(&mut r, p);
+    assert!(r.store.settings().dictionary_expanded);
+    assert_eq!(open(&mut r), Rect::new(0, 800 - 800 * 4 / 5, 600, 800 * 4 / 5));
+    let p = expand(&r);
     tap(&mut r, p);
     assert!(!r.store.settings().dictionary_expanded);
     assert_eq!(open(&mut r).bottom(), 800);
@@ -166,13 +175,12 @@ fn the_dictionary_card_acts_on_the_book_selection_and_yields_handles_beside_it()
     r.store.update_settings(|s| s.dictionary_size_pt = None).unwrap();
     test_cx(&theme, |cx| r.on_return(cx));
     assert_eq!(size(&r).0, (r.settings.typography.companion_pt()));
-    // Not kept at the bottom, a compact card stands away from the word.
+    // Kept at the bottom, a lower-half word's compact card stays at the bottom.
     let mut settings = r.store.settings();
-    settings.dictionary_at_bottom = false;
+    settings.dictionary_at_bottom = true;
     r.store.save_settings(&settings).unwrap();
-    let low = Rect::new(100, 600, 120, 30);
     let card = open_at(&mut r, low);
-    assert!(card.y == 0 && card.intersect(&low).is_none(), "{card:?}");
+    assert_eq!(card.bottom(), 800, "{card:?}");
 }
 
 #[test]

@@ -20,7 +20,7 @@ fn translate_waits_for_a_language_and_translates_between_the_chosen_ones() {
     let mut text = TextRenderer::new();
     // First use: the choice is in the body, and nothing is sent until it's made.
     let mut lookup = translate_card("renard", &server, &link, None, &t, screen);
-    let compact = 1696 * 54 / 100;
+    let compact = (1696 * 45 / 100).max(t.mm(72.0));
     draw_hints(&mut lookup, &t, screen, &mut text);
     assert!(!lookup.busy() && lookup.rect(&t).h == 1696 * 4 / 5);
     submit(&mut lookup, "un renard", &t, screen);

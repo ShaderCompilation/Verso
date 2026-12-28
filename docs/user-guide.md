@@ -1118,9 +1118,11 @@ open **Manage dictionaries**; Back returns to the card. In portrait, `⤢`
 expands the card. **Tap any word in a definition** to look that word up too, up to 24 levels
 deep; `←` steps back.
 
-The card first opens expanded. After that, it opens at the size you last chose
-with `⤢`. The small card stays at the bottom of the screen (on the right in
-landscape). To have it open away from the word you looked up instead, turn off
+The card opens compact and away from the word you looked up: at the bottom for
+words in the upper half of the page, and at the top for words in the lower half
+(on the opposite side in landscape). When you resize it with `⤢`, Verso
+remembers that size for the next lookup. To keep the small card at the bottom
+(or on the right in landscape) instead, turn on
 **Dictionaries → Lookup card → Always at the bottom**.
 
 To change the size of the card's text, tap `Aa` in its header, then `−` or

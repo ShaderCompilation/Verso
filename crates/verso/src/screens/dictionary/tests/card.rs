@@ -42,10 +42,10 @@ fn a_russian_miss_offers_word_forms_while_the_pack_is_offered() {
 fn the_compact_card_stands_away_from_the_word_and_expands_on_demand() {
     let root = std::env::temp_dir().join(format!("verso-lookup-geometry-{}", std::process::id()));
     let worker = Rc::new(Worker::new(verso_core::store::Store::at(root.clone()), Waker::new(|| {})));
-    for (w, h, dpi) in [(1272, 1696, 300), (1072, 1448, 300), (600, 800, 167)] {
+    for (w, h, dpi) in [(1860, 2480, 300), (1272, 1696, 300), (1072, 1448, 300), (600, 800, 167)] {
         let t = Theme::for_dpi(dpi);
         let screen = Rect::new(0, 0, w, h);
-        let compact = (h * 54 / 100).max(t.mm(72.0)).min(h * 60 / 100);
+        let compact = (h * 45 / 100).max(t.mm(72.0)).min(h * 60 / 100);
         let upper = Rect::new(w / 3, h / 4, t.mm(15.0), t.mm(4.0));
         let lower = Rect::new(w / 3, h * 3 / 4, t.mm(15.0), t.mm(4.0));
         for (word, top) in [(None, false), (Some(upper), false), (Some(lower), true)] {
@@ -116,7 +116,7 @@ fn the_compact_card_stands_away_from_the_word_and_expands_on_demand() {
     // Landscape: a side panel away from the word, already full height.
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1696, 1272);
-    let width = (1696 * 52 / 100).max(t.mm(72.0));
+    let width = (1696 * 46 / 100).max(t.mm(72.0));
     for (x, right) in [(200, true), (1300, false)] {
         let word = Rect::new(x, 600, 150, 50);
         let lookup = Lookup::new(
@@ -137,6 +137,71 @@ fn the_compact_card_stands_away_from_the_word_and_expands_on_demand() {
         assert!(lookup.actions.iter().all(|b| b.rect().w >= t.mm(17.0)));
         assert!(lookup.actions[0].rect().x >= card.x && lookup.actions[3].rect().right() <= card.right());
     }
+    // Near the vertical center, the compact card stands on the opposite half
+    // and shrinks to keep handle clearance around the word.
+    for (w, h, dpi) in [(1860, 2480, 300), (1272, 1696, 300)] {
+        let t = Theme::for_dpi(dpi);
+        let screen = Rect::new(0, 0, w, h);
+        let clearance = t.mm(4.5);
+        let above = Rect::new(w / 3, h / 2 - 41, t.mm(15.0), 40);
+        let below = Rect::new(w / 3, h / 2, t.mm(15.0), 40);
+        for (word, expect_top) in [(above, false), (below, true)] {
+            let lookup = Lookup::new(
+                "word",
+                worker.clone(),
+                &t,
+                screen,
+                Some(word),
+                Default::default(),
+                Tabs::offline(Tab::Dictionary),
+            );
+            let card = lookup.rect(&t);
+            if expect_top {
+                assert_eq!(card.y, 0, "{w}×{h} {word:?}");
+                assert!(card.bottom() + clearance <= word.y, "{w}×{h}: {card:?} vs {word:?}");
+            } else {
+                assert_eq!(card.bottom(), h, "{w}×{h} {word:?}");
+                assert!(word.bottom() + clearance <= card.y, "{w}×{h}: {card:?} vs {word:?}");
+            }
+            assert!(card.intersect(&word).is_none(), "{w}×{h}: {card:?} overlaps {word:?}");
+        }
+    }
+    // A tall selection near center on Scribe shrinks the compact card while
+    // keeping its 67 mm floor and handle clearance.
+    let scribe_t = Theme::for_dpi(300);
+    let scribe = Rect::new(0, 0, 1860, 2480);
+    let clearance = scribe_t.mm(4.5);
+    let tall_sel = Rect::new(400, 1000, 400, 520);
+    let lookup = Lookup::new(
+        "word",
+        worker.clone(),
+        &scribe_t,
+        scribe,
+        Some(tall_sel),
+        Default::default(),
+        Tabs::offline(Tab::Dictionary),
+    );
+    let card = lookup.rect(&scribe_t);
+    assert_eq!(card.y, 0);
+    assert_eq!(card.h, tall_sel.y - clearance);
+    assert!(card.h >= scribe_t.mm(67.0));
+    assert!(card.intersect(&tall_sel).is_none());
+    // Scribe landscape: a selection near horizontal center stays uncovered.
+    let scribe_land = Rect::new(0, 0, 2480, 1860);
+    let wide_sel = Rect::new(1000, 600, 520, 50);
+    let lookup = Lookup::new(
+        "word",
+        worker.clone(),
+        &scribe_t,
+        scribe_land,
+        Some(wide_sel),
+        Default::default(),
+        Tabs::offline(Tab::Dictionary),
+    );
+    let card = lookup.rect(&scribe_t);
+    assert_eq!(card.x, 0);
+    assert_eq!(card.w, wide_sel.x - clearance);
+    assert!(card.intersect(&wide_sel).is_none());
     drop(worker);
     let _ = fs::remove_dir_all(root);
 }

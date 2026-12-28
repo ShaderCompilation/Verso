@@ -225,7 +225,7 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
     wait(&mut lookup, &t, screen);
     lookup.place(&t);
     assert!(lookup.body_full.h > depth0_body + t.mm(8.0), "the hidden action strip gives the entry its room");
-    assert_eq!(lookup.rect(&t).h, (1696 * 54 / 100).max(t.mm(72.0)), "the card stays compact");
+    assert_eq!(lookup.rect(&t).h, (1696 * 45 / 100).max(t.mm(72.0)), "the card stays compact");
     // Back with the reply kept: shown at once, same dictionary and page.
     let request = lookup.request;
     let back = lookup.back.rect().center();

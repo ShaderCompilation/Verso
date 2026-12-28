@@ -12,19 +12,45 @@ impl Lookup {
         let tab = if self.on_wikipedia() { !self.folded } else { self.expanded };
         tab || self.picking() || self.tabs.needs_target() || self.keyboard.visible
     }
-    /// Portrait: compact (~54%) or 80%, at the edge away from the word in
-    /// every state, so the tabs stay under the finger. Landscape: a
-    /// full-height side panel.
+    /// Portrait: compact (~45%, capped to keep `word` and its handles clear
+    /// when room permits) or 80%, at the edge away from the word in every
+    /// state, so the tabs stay under the finger. Landscape: a full-height
+    /// side panel (~46%, capped to clear `word` when room permits).
     pub(super) fn frame(&self, t: &Theme) -> Rect {
         let s = self.screen;
+        let clearance = t.mm(4.5);
         if self.landscape() {
             let right = self.word.is_none_or(|w| w.center().x < s.center().x);
-            let width = (s.w * 52 / 100).max(t.mm(72.0)).min(s.w);
+            let min_w = t.mm(72.0).min(s.w);
+            let desired = (s.w * 46 / 100).max(min_w).min(s.w);
+            let width = match self.word {
+                Some(w) => {
+                    let available = if right { s.right() - (w.right() + clearance) } else { w.x - clearance - s.x };
+                    desired.min(available.max(min_w))
+                }
+                None => desired,
+            };
             return if right { s.split_right(width).0 } else { s.split_left(width).0 };
         }
         let top = self.word.is_some_and(|w| w.center().y >= s.center().y);
         let height = if !self.tall() {
-            (s.h * 54 / 100).max(t.mm(72.0)).min(s.h * 60 / 100)
+            let max_h = s.h * 60 / 100;
+            let base_min = t.mm(72.0).min(max_h);
+            let desired = (s.h * 45 / 100).max(base_min).min(max_h);
+            match self.word {
+                Some(w) => {
+                    let available = if top { w.y - clearance - s.y } else { s.bottom() - (w.bottom() + clearance) };
+                    // Extra field/button rows need 72 mm; otherwise 67 mm keeps
+                    // `body_paged` roomy without jumping on reply arrival.
+                    let tight_min = if self.edit_row() || self.retry_shown() || self.another_language_shown() {
+                        base_min
+                    } else {
+                        t.mm(67.0).min(max_h)
+                    };
+                    desired.min(available.max(tight_min))
+                }
+                None => desired,
+            }
         } else if top && self.keyboard.visible {
             // At the top, the card ends where the keyboard starts.
             self.keyboard.rect().y - s.y
