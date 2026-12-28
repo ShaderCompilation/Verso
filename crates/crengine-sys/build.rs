@@ -1655,13 +1655,68 @@ lUInt32 lStr_crc32( lUInt32 prevValue, const void * buf, int size )
         "                        buf->Draw( img, xx, yy, word->width, word->o.height );",
         "                        int inset = getObjectFitInset( node, word->width, word->o.height );\n                        buf->Draw( img, xx + inset, yy, word->width - 2*inset, word->o.height );",
     ),
+    // epub.css indents every <p>, which beat an indent the book set on a block
+    // around it and meant its paragraphs to inherit: a title's text sat off
+    // center in its box (GitHub #162). That default now yields to the book's
+    // inherited indent. A cr_hint bit, inherited along with text-indent, says
+    // the book set it. "text-indent: 0" on html or body doesn't count: it's a
+    // common reset, and paragraphs would lose the only thing that sets them
+    // apart (epub.css has no gap between them).
+    (
+        "crengine/include/cssdef.h",
+        "#define CSS_CR_HINT_TOC_LEVEL1              0x00000100 // -cr-hint: toc-level1",
+        "// Verso: text-indent comes from the book, not from our stylesheet (see build.rs)\n#define CSS_CR_HINT_BOOK_INDENT             0x00000080\n\n#define CSS_CR_HINT_TOC_LEVEL1              0x00000100 // -cr-hint: toc-level1",
+    ),
+    (
+        "crengine/include/lvtinydom.h",
+        "    inline void applyStyle( ldomNode * element, css_style_rec_t * pstyle)\n    {",
+        "    // Verso: ua_indent gets the user-agent text-indent, and pstyle->text_indent\n    // stays at (css_val_inherited, -2) when the book doesn't set one.\n    inline void applyStyle( ldomNode * element, css_style_rec_t * pstyle, css_length_t & ua_indent )\n    {",
+    ),
+    (
+        "crengine/include/lvtinydom.h",
+        "        _ua_stylesheet.apply( element, pstyle );\n        _stylesheet.apply( element, pstyle );",
+        "        _ua_stylesheet.apply( element, pstyle );\n        ua_indent = pstyle->text_indent;\n        if ( !pstyle->isImportant(imp_bit_text_indent) )\n            pstyle->text_indent = css_length_t(css_val_inherited, -2);\n        _stylesheet.apply( element, pstyle );",
+    ),
+    (
+        "crengine/src/lvrend.cpp",
+        "    doc->applyStyle( enode, pstyle );",
+        "    css_length_t ua_indent;\n    doc->applyStyle( enode, pstyle, ua_indent );",
+    ),
+    (
+        "crengine/src/lvrend.cpp",
+        "            if ( decl.parse( s, false, doc ) ) {\n                decl.apply( pstyle );\n            }\n        }\n    }\n",
+        r#"            if ( decl.parse( s, false, doc ) ) {
+                decl.apply( pstyle );
+            }
+        }
+    }
+
+    // Verso: a <p>'s default indent yields to one inherited from the book
+    bool book_indent = parent_style->cr_hint.value & CSS_CR_HINT_BOOK_INDENT;
+    if ( pstyle->text_indent == css_length_t(css_val_inherited, -2) ) { // not set by the book
+        pstyle->text_indent = ua_indent;
+        if ( ua_indent.type != css_val_inherited ) {
+            if ( book_indent && nodeElementId == el_p )
+                pstyle->text_indent = css_length_t(css_val_inherited, 0);
+            else
+                book_indent = false;
+        }
+    }
+    else if ( pstyle->text_indent.type != css_val_inherited ) {
+        book_indent = pstyle->text_indent.value != 0 || (nodeElementId != el_html && nodeElementId != el_body);
+    }
+    if ( book_indent )
+        pstyle->cr_hint.value |= CSS_CR_HINT_BOOK_INDENT;
+"#,
+    ),
     // Bump the formatting version when a fix changes layout, so cached .cr3
     // layouts invalidate cleanly (0x0037: FriBidi; 0x0038: no indent on
     // centered paragraphs; 0x0039: non-linear-combining test; 0x003A: small
     // caps synthesized outside full shaping; 0x003B: object-fit; 0x003C:
     // crengine 5c7c6e02, whose own layout changes didn't bump it; 0x003D:
-    // bounded justification moves cached inline boxes, 0x003E: per-line CJK exemption).
-    ("crengine/src/lvtinydom.cpp", "#define FORMATTING_VERSION_ID 0x0036", "#define FORMATTING_VERSION_ID 0x003E"),
+    // bounded justification moves cached inline boxes, 0x003E: per-line CJK exemption;
+    // 0x003F: the book's inherited indent, and box widths without a dropped one).
+    ("crengine/src/lvtinydom.cpp", "#define FORMATTING_VERSION_ID 0x0036", "#define FORMATTING_VERSION_ID 0x003F"),
     // HarfBuzz light and FreeType shaping draw the original codepoints, so a
     // font's own 'smcp' never applies there and font-variant: small-caps came
     // out as plain lowercase. Synthesize small caps unless shaping is full.
@@ -1724,18 +1779,35 @@ lUInt32 lStr_crc32( lUInt32 prevValue, const void * buf, int size )
     // A first-line indent on a centered or end-aligned paragraph only pushes
     // it off its axis: chapter numbers and scene breaks drift right when a
     // book or the Paragraphs setting indents every <p>. Hanging and negative
-    // indents stay.
+    // indents stay. A shrink-to-fit box is measured without it too, or the box
+    // comes out too wide for its text.
+    (
+        "crengine/src/lvrend.cpp",
+        "#define DUMMY_IMAGE_SIZE 16\n",
+        r#"// Verso: whether a first-line indent would only push the line off its axis
+static bool isIndentDropped( css_style_ref_t style, bool is_rtl ) {
+    if ( style->text_indent.value <= 0 || (style->text_indent.value & 0x00000001) )
+        return false;
+    css_text_align_t align = style->text_align;
+    return align == css_ta_center || align == css_ta_html_align_center || align == css_ta_end
+        || (!is_rtl && (align == css_ta_right || align == css_ta_html_align_right))
+        || (is_rtl && (align == css_ta_left || align == css_ta_html_align_left));
+}
+
+#define DUMMY_IMAGE_SIZE 16
+"#,
+    ),
+    (
+        "crengine/src/lvrend.cpp",
+        "                indent = lengthToPx(node, style->text_indent, em);",
+        "                indent = isIndentDropped(style, direction == REND_DIRECTION_RTL) ? 0 : lengthToPx(node, style->text_indent, em);",
+    ),
     (
         "crengine/src/lvrend.cpp",
         "            indent = lengthToPx(enode, style->text_indent, width);\n            if ( STYLE_HAS_CR_HINT(style, CJK_TAILORED) && indent != 0 ) {",
         r#"            indent = lengthToPx(enode, style->text_indent, width);
-            if ( indent > 0 && !(style->text_indent.value & 0x00000001)
-                 && ( style->text_align == css_ta_center || style->text_align == css_ta_html_align_center
-                      || style->text_align == css_ta_end
-                      || (!is_rtl && (style->text_align == css_ta_right || style->text_align == css_ta_html_align_right))
-                      || (is_rtl && (style->text_align == css_ta_left || style->text_align == css_ta_html_align_left)) ) ) {
+            if ( isIndentDropped(style, is_rtl) )
                 indent = 0;
-            }
             if ( STYLE_HAS_CR_HINT(style, CJK_TAILORED) && indent != 0 ) {"#,
     ),
     // DOC_FLAG_VERSO_ALIGN_JUSTIFY justifies start-side paragraphs. It lives here,

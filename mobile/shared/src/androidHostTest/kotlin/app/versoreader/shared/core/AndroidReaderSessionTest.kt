@@ -125,7 +125,11 @@ class AndroidReaderSessionTest {
 
             val late = FakePixels()
             rust.lend = { late }
+            // The bridge waits until the ask has suspended: answered before that, it would just return.
+            val suspended = CountDownLatch(1)
+            dispatcher.post { suspended.await() }
             val waiting = launch(start = CoroutineStart.UNDISPATCHED) { error("it went on with ${ask()}") }
+            suspended.countDown()
             bridgeRan()
             assertEquals(0, late.closes.get(), what)
             waiting.cancel()

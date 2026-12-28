@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.yield
 import uniffi.verso_mobile.BookmarkToggle as RustBookmarkToggle
 import uniffi.verso_mobile.CueGeometry as RustCueGeometry
 import uniffi.verso_mobile.ExclusionChange as RustExclusionChange
@@ -529,6 +530,9 @@ internal class ReaderOpenings(
     suspend fun open(openNow: () -> OpenReaderResult): OpenReaderResult {
         // An opening cancelled a moment ago may still run there: only then is its session known.
         dispatcher.call {}
+        // Its session is abandoned on this caller's dispatcher, where its answer may wait in line;
+        // a call answered before it suspended doesn't wait behind that.
+        yield()
         abandoned?.close()
         return suspendCancellableCoroutine { continuation ->
             val posted = dispatcher.post {

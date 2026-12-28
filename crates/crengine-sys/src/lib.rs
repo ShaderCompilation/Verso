@@ -1053,6 +1053,77 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// epub.css's indent on every `<p>` yields to one the book set on a block
+    /// around it, except a reset on `body` (GitHub #162), and a centered line's
+    /// box isn't widened by the indent the line doesn't get.
+    #[test]
+    fn default_indent_yields_to_the_books_inherited_one() {
+        let _guard = CRE_LOCK.lock().unwrap();
+        init_cre();
+
+        let (w, h, margin, px) = (400, 600, 20, 20);
+        let css =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../third_party/crengine/cr3gui/data/epub.css");
+        let css = CString::new(css.to_str().unwrap()).unwrap();
+        let dir = CString::new(std::env::temp_dir().to_str().unwrap()).unwrap();
+        let (name, lang) = (CString::new("indent.xhtml").unwrap(), CString::new("en").unwrap());
+        // Backgrounds measure the boxes; a paragraph's inline span shows where
+        // its text starts.
+        let (plain, title, title_text) = ([220, 40, 40], [40, 180, 40], [40, 80, 220]);
+        let (flush, indented) = ([200, 150, 20], [150, 40, 200]);
+        let default_indent = px * 12 / 10;
+        for (body, indent) in [("", default_indent), ("text-indent: 0", default_indent), ("text-indent: 3em", 3 * px)] {
+            let rgb = |c: [u8; 3]| format!("background-color: rgb({}, {}, {})", c[0], c[1], c[2]);
+            let html = format!(
+                "<html><head><style>body {{ margin: 0; {body} }} .t {{ text-indent: 0 }}\
+                 .box {{ display: inline-block; padding: 5px }} .c {{ text-align: center }}</style></head><body>\
+                 <p><span style=\"{}\">plain</span></p>\
+                 <div class=\"t\"><div class=\"box\" style=\"{}\"><p><span style=\"{}\">title</span></p></div></div>\
+                 <div class=\"t c\"><div class=\"box\" style=\"{}\"><p>center</p></div></div>\
+                 <div class=\"t c\"><div class=\"box\" style=\"{}\"><p style=\"text-indent: 3em\">center</p></div></div>\
+                 </body></html>",
+                rgb(plain),
+                rgb(title),
+                rgb(title_text),
+                rgb(flush),
+                rgb(indented),
+            );
+            let mut rgba = vec![0u8; (w * h * 4) as usize];
+            unsafe {
+                let doc = verso_cre_new(w, h, 96);
+                assert!(!doc.is_null());
+                assert_eq!(verso_cre_set_stylesheet_file(doc, css.as_ptr()), 0);
+                verso_cre_set_font_size(doc, px);
+                verso_cre_set_margins(doc, margin, 10, margin, 10);
+                let loaded = verso_cre_load_html(
+                    doc,
+                    html.as_ptr().cast(),
+                    html.len() as c_int,
+                    dir.as_ptr(),
+                    name.as_ptr(),
+                    lang.as_ptr(),
+                );
+                assert_eq!(loaded, 0);
+                assert_eq!(verso_cre_draw_rgba(doc, rgba.as_mut_ptr(), w, h, w * 4, 0), 0);
+                verso_cre_free(doc);
+            }
+            // The first and last column with the color.
+            let columns = |c: [u8; 3]| {
+                let xs = (0..w * h).filter(|i| {
+                    let p = &rgba[(i * 4) as usize..];
+                    (0..3).all(|k| p[k].abs_diff(c[k]) <= 4)
+                });
+                xs.fold((w, -1), |(lo, hi), i| (lo.min(i % w), hi.max(i % w)))
+            };
+            // Within a pixel: 1.2em rounds down.
+            assert!((columns(plain).0 - margin - indent).abs() <= 1, "a plain paragraph's indent (body {body:?})");
+            assert_eq!(columns(title).0, margin, "the title's box (body {body:?})");
+            let padding = columns(title_text).0 - margin;
+            assert!((5..10).contains(&padding), "only padding before the title's text: {padding} (body {body:?})");
+            assert_eq!(columns(indented), columns(flush), "centered boxes match (body {body:?})");
+        }
+    }
+
     /// With the book's line spacing off, a paragraph with its own line height
     /// is spaced like one without. Each starts with a swatch to measure.
     #[test]
