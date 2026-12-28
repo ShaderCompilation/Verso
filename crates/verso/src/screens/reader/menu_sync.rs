@@ -318,6 +318,7 @@ impl Reader {
         // doesn't wait on it forever.
         self.panel_pending = None;
         self.image_pending = None;
+        self.reading_mark.cancel_pending();
         // A short debounce makes several quick taps one layout.
         self.annotations.invalidate_import(verso_core::reader::annotations::ImportError::TextChanged);
         self.cache.reset(self.cache.generation + 1);

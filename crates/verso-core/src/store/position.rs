@@ -2038,11 +2038,13 @@ mod tests {
                 side: super::super::MarginSide::Left,
                 y_bp: 5000,
                 page_position: Position("page-1".into()),
+                anchor: None,
             }),
             Some(ReadingMark {
                 side: super::super::MarginSide::Right,
                 y_bp: 2500,
                 page_position: Position("page-2".into()),
+                anchor: None,
             }),
         ])
         .map(Shape::ReadingMark);
