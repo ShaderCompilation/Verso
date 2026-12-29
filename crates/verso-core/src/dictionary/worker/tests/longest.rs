@@ -217,10 +217,44 @@ fn japanese_long_press_and_standalone_deinflection() {
     assert_eq!(definition(&reply), (vec!["話した"], None));
     assert_eq!(matched(&reply), vec![("話した", Some(0..3))]);
 
-    // Dragged/typed lookup without context: 貸さなかった -> 貸す.
+    // Dragged/typed lookup without context: 貸さなかった -> 貸す, including with
+    // trailing/surrounding punctuation (貸さなかった。, 「飲んで」).
     let reply = lookup_book(&f, "貸さなかった", None, "ja");
     assert_eq!(definition(&reply), (vec!["貸す"], Some(1)));
     assert_eq!(matched(&reply), vec![("貸さなかった", None)]);
+
+    let reply = lookup_book(&f, "貸さなかった。", None, "ja");
+    assert_eq!(definition(&reply), (vec!["貸す"], Some(1)));
+    assert_eq!(matched(&reply), vec![("貸さなかった", None)]);
+
+    let reply = lookup_book(&f, "「飲んで」", None, "ja");
+    assert_eq!(definition(&reply), (vec!["飲む"], Some(1)));
+    assert_eq!(matched(&reply), vec![("飲んで", None)]);
+}
+
+#[test]
+fn edge_punctuation_fallback_preserves_exact_punctuated_headwords() {
+    let f = Fixture::new();
+    install_entries(
+        &f.join("dictionaries/en.ifo"),
+        "English",
+        &[("cat", "feline"), ("Mr.", "mister"), ("Mr", "no-dot"), ("コーヒー", "coffee")],
+        &[],
+    );
+    // Exact punctuated headword wins before trimming.
+    let reply = lookup_book(&f, "Mr.", None, "en");
+    assert_eq!(definition(&reply), (vec!["Mr."], None));
+    assert_eq!(matched(&reply), vec![("Mr.", None)]);
+
+    // Trailing punctuation on an inflected English word falls back to trimmed base forms.
+    let reply = lookup_book(&f, "cats.", None, "en");
+    assert_eq!(definition(&reply), (vec!["cat"], Some(1)));
+    assert_eq!(matched(&reply), vec![("cats", None)]);
+
+    // Prolonged sound mark ー (U+30FC) is not stripped as punctuation.
+    let reply = lookup_book(&f, "コーヒー。", None, "ja");
+    assert_eq!(definition(&reply), (vec!["コーヒー"], None));
+    assert_eq!(matched(&reply), vec![("コーヒー", None)]);
 }
 
 #[test]

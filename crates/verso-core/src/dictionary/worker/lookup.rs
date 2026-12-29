@@ -13,6 +13,40 @@ use crate::device::Waker;
 #[cfg(test)]
 use std::sync::{Arc, Condvar, Mutex, atomic::AtomicU64};
 
+/// Punctuation and whitespace that can cling to the edges of a dragged
+/// selection (ASCII, general Unicode, CJK horizontal/vertical, fullwidth).
+/// Preserves letters, digits, combining marks, `々` (U+3005), and `ー` (U+30FC).
+fn is_edge_punctuation(c: char) -> bool {
+    c.is_whitespace()
+        || c.is_ascii_punctuation()
+        || matches!(
+            c,
+            '\u{00A1}'
+                | '\u{00AB}'
+                | '\u{00B7}'
+                | '\u{00BB}'
+                | '\u{00BF}'
+                | '\u{2010}'..='\u{2027}'
+                | '\u{2030}'..='\u{205E}'
+                | '\u{3001}'..='\u{3003}'
+                | '\u{3008}'..='\u{301F}'
+                | '\u{3030}'
+                | '\u{30A0}'
+                | '\u{30FB}'
+                | '\u{FE10}'..='\u{FE19}'
+                | '\u{FE30}'..='\u{FE4F}'
+                | '\u{FE50}'..='\u{FE6B}'
+                | '\u{FF01}'..='\u{FF0F}'
+                | '\u{FF1A}'..='\u{FF20}'
+                | '\u{FF3B}'..='\u{FF40}'
+                | '\u{FF5B}'..='\u{FF65}'
+        )
+}
+
+fn trim_edge_punctuation(s: &str) -> &str {
+    s.trim_matches(is_edge_punctuation)
+}
+
 impl Inner {
     /// Search every enabled index in set order, keeping only compact index
     /// hits; opening another dictionary later never repeats the search.
@@ -96,6 +130,7 @@ impl Inner {
         // Generated on the first miss, once per query, so a pack opens only
         // when a dictionary lacks the exact word.
         let mut forms: Option<Option<forms::Candidates>> = None;
+        let mut cleaned_forms: Option<Option<forms::Candidates>> = None;
         let japanese = languages.iter().any(|l| l == "ja");
         let mut span_forms: std::collections::HashMap<String, Option<forms::Candidates>> = Default::default();
         // Compound parts run as a second pass, only after every dictionary
@@ -104,10 +139,13 @@ impl Inner {
         // than a later dictionary's whole word or base form.
         let compound = forms::compound::language(&languages).map(|l| [l.to_owned()]);
         let mut heads: std::collections::HashMap<String, Option<forms::Candidates>> = Default::default();
+        let trimmed = trim_edge_punctuation(query);
+        let cleaned = (!trimmed.is_empty() && trimmed != query).then_some(trimmed);
+        let form_query = cleaned.unwrap_or(query);
         // Readable dictionaries that missed in the first pass.
         let mut missed = Vec::new();
         let any_match = || request.mailbox.session.lock().unwrap().as_ref().is_some_and(|s| !s.matches.is_empty());
-        if verso_dict::query_fits(query) {
+        if verso_dict::query_fits(query) || cleaned.is_some_and(verso_dict::query_fits) {
             for parts in [false, true] {
                 let pass = if !parts {
                     ids.clone()
@@ -126,7 +164,7 @@ impl Inner {
                         let probe = self.probes.get_mut(&id).expect("opened above");
                         let none = Hits { records: vec![], forms: None, parts: false };
                         if !probe.displayable() {
-                            return Ok((none, None));
+                            return Ok((none, None, false));
                         }
                         if parts {
                             let language = compound.as_ref().expect("parts pass for a compound language");
@@ -138,9 +176,9 @@ impl Inner {
                                     .or_insert_with(|| word_forms.loaded_candidates(language, head))
                                     .clone()
                             };
-                            let hits = probe.find_parts(query, &language[0], &mut lemmas, &progress);
+                            let hits = probe.find_parts(form_query, &language[0], &mut lemmas, &progress);
                             log::debug!("dictionary compound parts checked: {:?}", splitting.elapsed());
-                            return Ok((hits?, None));
+                            return Ok((hits?, None, cleaned.is_some()));
                         }
                         let mut memo: std::collections::HashMap<std::ops::Range<usize>, bool> = Default::default();
                         let mut split = (std::time::Duration::ZERO, 0);
@@ -151,11 +189,11 @@ impl Inner {
                             log::debug!("dictionary split checked: {:?}, {} probes", split.0, split.1);
                         }
                         if let Some((span, hits)) = span_match {
-                            return Ok((hits, Some(span)));
+                            return Ok((hits, Some(span), false));
                         }
                         let hits = probe.find(query, &progress)?;
                         if !hits.records.is_empty() {
-                            return Ok((hits, None));
+                            return Ok((hits, None, false));
                         }
                         let forms = forms.get_or_insert_with(|| {
                             let generating = Instant::now();
@@ -177,9 +215,30 @@ impl Inner {
                             let checking = Instant::now();
                             let hits = probe.find_forms(forms, &progress)?;
                             log::debug!("dictionary base forms checked: {:?}", checking.elapsed());
-                            return Ok((hits, None));
+                            if !hits.records.is_empty() {
+                                return Ok((hits, None, false));
+                            }
                         }
-                        Ok((hits, None))
+                        if let Some(cleaned) = cleaned {
+                            let hits = probe.find(cleaned, &progress)?;
+                            if !hits.records.is_empty() {
+                                return Ok((hits, None, true));
+                            }
+                            let forms = cleaned_forms.get_or_insert_with(|| {
+                                if snapshot.borrow().selected.is_some() {
+                                    self.word_forms.loaded_candidates(&languages, cleaned)
+                                } else {
+                                    self.word_forms.candidates(&languages, cleaned)
+                                }
+                            });
+                            if let Some(forms) = forms {
+                                let hits = probe.find_forms(forms, &progress)?;
+                                if !hits.records.is_empty() {
+                                    return Ok((hits, None, true));
+                                }
+                            }
+                        }
+                        Ok((hits, None, false))
                     });
                     snapshot.borrow_mut().preparing = None;
                     if !current() {
@@ -187,7 +246,7 @@ impl Inner {
                     }
                     let mut first_definition = false;
                     match outcome {
-                        Ok((hits, span)) => {
+                        Ok((hits, span, used_cleaned)) => {
                             // A readable index clears an earlier failure, as before
                             // sessions; an unreadable entry below records it again.
                             self.clear_error(&id);
@@ -201,7 +260,10 @@ impl Inner {
                                         context.and_then(|c| c.text(span.clone())).unwrap_or(query).to_owned(),
                                         Some(span),
                                     ),
-                                    None => (query.to_owned(), selected_unit.clone()),
+                                    None => (
+                                        if used_cleaned { form_query } else { query }.to_owned(),
+                                        selected_unit.clone(),
+                                    ),
                                 };
                                 let matched = Match { dictionary: id.clone(), hits, query, units };
                                 // Only the first usable definition is rendered during search.
