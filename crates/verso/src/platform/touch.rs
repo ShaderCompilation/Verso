@@ -262,13 +262,17 @@ impl Decoder {
             slot.changed = false;
             // A finger lifted, or replaced by another in the same batch.
             if slot.reported_id >= 0 && slot.reported_id != s.id {
-                out.push_back(touch(slot.reported_id, TouchPhase::Up, slot.reported, now));
+                // A pen whose type came only with its lift taps nothing.
+                let pen = s.tool == MT_TOOL_PEN && s.id < 0;
+                let phase = if pen { TouchPhase::Cancel } else { TouchPhase::Up };
+                out.push_back(touch(slot.reported_id, phase, slot.reported, now));
                 slot.reported_id = -1;
             }
             if s.tool == MT_TOOL_PEN && s.id >= 0 {
-                // The type came in a later batch than the Down: end that touch.
+                // The type came in a later batch than the Down: cancel that
+                // touch, since an Up would make a short one a tap.
                 if slot.reported_id >= 0 {
-                    out.push_back(touch(slot.reported_id, TouchPhase::Up, slot.reported, now));
+                    out.push_back(touch(slot.reported_id, TouchPhase::Cancel, slot.reported, now));
                     slot.reported_id = -1;
                 }
                 slot.ignored_id = s.id;
@@ -498,7 +502,7 @@ impl WakeTrace {
                 let at = t.time.saturating_duration_since(self.since);
                 self.first_down.get_or_insert((at, self.contacts));
             }
-            TouchPhase::Up => self.ups += 1,
+            TouchPhase::Up | TouchPhase::Cancel => self.ups += 1,
             TouchPhase::Move => {}
         }
     }
@@ -852,8 +856,11 @@ mod tests {
         assert_eq!(feed(&mut d, &[(EV_ABS, ID, 4), SYN, (EV_ABS, ID, -1), SYN]), []);
         // A finger in the pen's slot counts again.
         assert_eq!(feed(&mut d, &[(EV_ABS, ID, 5), (EV_ABS, TOOL, 0), SYN]), [(5, Down, 50, 200)]);
-        // A type that comes after the Down ends that touch.
-        assert_eq!(feed(&mut d, &[(EV_ABS, TOOL, 1), SYN, (EV_ABS, X, 60), SYN]), [(5, Up, 50, 200)]);
+        // A type that comes after the Down cancels that touch.
+        assert_eq!(feed(&mut d, &[(EV_ABS, TOOL, 1), SYN, (EV_ABS, X, 60), SYN]), [(5, Cancel, 50, 200)]);
+        // So does one that comes with the lift.
+        assert_eq!(feed(&mut d, &[(EV_ABS, ID, 6), (EV_ABS, TOOL, 0), SYN]), [(6, Down, 60, 200)]);
+        assert_eq!(feed(&mut d, &[(EV_ABS, TOOL, 1), (EV_ABS, ID, -1), SYN]), [(6, Cancel, 60, 200)]);
         // Without the filter (every other model) the type changes nothing.
         let mut d = decoder(Protocol::MtB);
         let tap = [&finger(1, 100, 200)[..], &[(EV_ABS, TOOL, 1), SYN]].concat();

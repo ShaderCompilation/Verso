@@ -460,9 +460,16 @@ type LibraryStamp = Option<(u64, Option<std::time::SystemTime>)>;
 /// Caches the set of Storyteller-sourced book IDs from `library.json`, keyed by
 /// the file's `(len, modified)` metadata so `skip_book` doesn't re-read and
 /// parse `library.json` on every call.
+pub(super) fn storyteller_owned(book: &crate::library::Book, active_server_id: Option<&str>) -> bool {
+    let Some(server_id) = active_server_id else {
+        return false;
+    };
+    book.storyteller.as_ref().is_some_and(|s| s.server_id == server_id && crate::storyteller::is_uuid(&s.book_uuid))
+}
+
 struct StorytellerBookCache {
     store: crate::store::Store,
-    state: Mutex<Option<(LibraryStamp, HashSet<String>)>>,
+    state: Mutex<Option<(LibraryStamp, String, HashSet<String>)>>,
 }
 
 impl StorytellerBookCache {
@@ -471,24 +478,31 @@ impl StorytellerBookCache {
     }
 
     fn contains(&self, id: &str) -> bool {
-        if !self.store.config().storyteller_sync {
+        let Some(server_id) = self.store.config().storyteller_sync.clone() else {
             return false;
-        }
+        };
         let stamp =
             std::fs::metadata(self.store.root().join("library.json")).ok().map(|m| (m.len(), m.modified().ok()));
         let mut guard = lock(&self.state);
-        if let Some((cached_stamp, ids)) = guard.as_ref()
+        if let Some((cached_stamp, cached_server, ids)) = guard.as_ref()
             && *cached_stamp == stamp
+            && *cached_server == server_id
         {
             return ids.contains(id);
         }
         let ids: HashSet<String> = if stamp.is_some() {
-            self.store.library().books.into_iter().filter(|b| b.storyteller.is_some()).map(|b| b.id).collect()
+            self.store
+                .library()
+                .books
+                .into_iter()
+                .filter(|b| storyteller_owned(b, Some(&server_id)))
+                .map(|b| b.id)
+                .collect()
         } else {
             HashSet::new()
         };
         let found = ids.contains(id);
-        *guard = Some((stamp, ids));
+        *guard = Some((stamp, server_id, ids));
         found
     }
 }
@@ -981,7 +995,7 @@ pub(crate) fn opened_books(store: &crate::store::Store) -> Option<Vec<OpenedBook
     if library.books.is_empty() {
         return None;
     }
-    let skip_storyteller = store.config().storyteller_sync;
+    let active_storyteller = store.config().storyteller_sync.clone();
     let saved = store.book_state_ids();
     let mut seen_ids = HashSet::new();
     let mut opened = Vec::new();
@@ -989,7 +1003,7 @@ pub(crate) fn opened_books(store: &crate::store::Store) -> Option<Vec<OpenedBook
         if !book.available
             || book.audio.is_some()
             || book.id.is_empty()
-            || (skip_storyteller && book.storyteller.is_some())
+            || storyteller_owned(&book, active_storyteller.as_deref())
             || !crate::sync::config::syncable(&book.path)
         {
             continue;
@@ -1116,11 +1130,16 @@ impl Worker {
     }
 
     /// The saved records that stopped a send still do, as before the restart.
-    /// Where the newest position wins, `refused` holds every unanswered record.
+    /// Where the newest position wins, `refused` holds every unanswered record,
+    /// so only `stopped` is restored. Elsewhere `refused` is also restored for
+    /// states saved before `stopped` existed.
     fn stopped_before(&self) {
-        if !self.hooks.newest {
-            let ids = self.state.refused.keys().map(|id| (id.clone(), None));
-            lock(&self.shared).stopped.extend(ids);
+        let mut shared = lock(&self.shared);
+        if self.hooks.newest {
+            shared.stopped.extend(self.state.stopped.iter().map(|id| (id.clone(), None)));
+        } else {
+            let ids = self.state.refused.keys().chain(self.state.stopped.iter()).map(|id| (id.clone(), None));
+            shared.stopped.extend(ids);
         }
     }
 
@@ -1539,6 +1558,9 @@ impl Worker {
             self.backoff.succeed();
         }
         self.last_login = Some(login.clone());
+        if self.state.login != fingerprint {
+            lock(&self.shared).stopped.clear();
+        }
         if self.state.for_login(&fingerprint) {
             self.save();
         }
@@ -1604,6 +1626,9 @@ impl Worker {
         match self.state.key(id, path, &stamp, config.matching, || server.book_key(path)) {
             Ok((key, changed)) => {
                 if changed {
+                    if !self.state.stopped.contains(id) && !self.state.refused.contains_key(id) {
+                        lock(&self.shared).stopped.remove(id);
+                    }
                     self.highlights_renamed(id, &key);
                 }
                 Some((key, changed))
@@ -1698,6 +1723,7 @@ impl Worker {
         });
         let has = !self.state.pending.contains_key(&book.id)
             && !self.state.refused.contains_key(&book.id)
+            && !self.state.stopped.contains(&book.id)
             && seen.is_none_or(|seen| seen.timestamp <= *pushed);
         if has {
             self.last_page = Some(book.id.clone());
@@ -1722,10 +1748,11 @@ impl Worker {
     /// book or it can't be named.
     fn queue(&mut self, config: &Config, book: &Book, local: Local) -> bool {
         if !self.takes_book(config, &book.id, &book.path) {
-            let pending = self.state.pending.remove(&book.id).is_some();
-            let details = self.state.details.remove(&book.id).is_some();
+            let dropped = self.state.drop_pending(&book.id);
             let refused = self.state.refused.remove(&book.id).is_some();
-            if pending || details || refused {
+            let stopped = self.state.stopped.remove(&book.id);
+            lock(&self.shared).stopped.remove(&book.id);
+            if dropped || refused || stopped {
                 self.save();
             }
             return false;
@@ -1738,6 +1765,7 @@ impl Worker {
         self.state.from_backfill.remove(&book.id);
         self.state.details.insert(book.id.clone(), book.details.clone());
         self.weigh_again(config, &book.id);
+        self.state.stopped.remove(&book.id);
         lock(&self.shared).stopped.remove(&book.id);
         self.save();
         true
@@ -1772,8 +1800,7 @@ impl Worker {
             return;
         }
         for id in &drop {
-            self.state.pending.remove(id);
-            self.state.details.remove(id);
+            self.state.drop_pending(id);
             log::info!("sync: book {id}: dropping a position the server doesn't take");
         }
         self.save();
@@ -1799,6 +1826,13 @@ impl Worker {
             if matches!(result, Err(SyncError::Conflict(_))) {
                 self.outcome(config, result.clone());
             }
+        }
+        // Nothing to send or ask about would call a wrong login or a dead
+        // server a success. (Where the newest position wins, `start_round`
+        // checks when its round has nothing to ask about either.)
+        if !self.hooks.newest && result.is_ok() && !self.answered {
+            result = self.server(config).check();
+            self.outcome(config, result.clone());
         }
         result
     }
@@ -1847,8 +1881,7 @@ impl Worker {
             });
             let Some(key) = key else {
                 log::warn!("sync: book {id} can't be named; dropping its position");
-                self.state.pending.remove(&id);
-                self.state.details.remove(&id);
+                self.state.drop_pending(&id);
                 unsaved += 1;
                 if unsaved >= SAVE_BATCH {
                     self.save();
@@ -2061,11 +2094,13 @@ impl Worker {
                 }
             }
         };
-        self.state.pending.remove(id);
-        self.state.from_backfill.remove(id);
-        self.state.details.remove(id);
+        self.state.drop_pending(id);
         if let SendOutcome::Refused(newer) = &outcome {
+            self.state.stopped.insert(id.to_owned());
             lock(&self.shared).stopped.insert(id.to_owned(), Some(newer.clone()));
+        } else {
+            self.state.stopped.remove(id);
+            lock(&self.shared).stopped.remove(id);
         }
         Ok(outcome)
     }
@@ -2076,11 +2111,16 @@ impl Worker {
         if !config.preset.forward_only() || self.state.from_backfill.contains(id) {
             return false;
         }
-        let order = remote
-            .position
-            .as_ref()
-            .zip(self.state.cached_path(id))
-            .and_then(|(theirs, path)| crate::library::epub::offsets::order(path, &theirs.0, &local.position.0));
+        let order = remote.position.as_ref().and_then(|theirs| {
+            if let (Some((their_page, _)), Some((our_page, _))) =
+                (crate::document::pdf::parse_position(theirs), crate::document::pdf::parse_position(&local.position))
+            {
+                Some(their_page.cmp(&our_page))
+            } else {
+                let path = self.state.cached_path(id)?;
+                crate::library::epub::offsets::order(path, &theirs.0, &local.position.0)
+            }
+        });
         let passes = match order {
             Some(order) => order.is_le(),
             None => remote.percent.is_some_and(|theirs| theirs + PASS_MARGIN < f64::from(local.progress) / 10_000.0),

@@ -4,7 +4,8 @@
 //! away). Once the finger has moved further than a tap allows, each movement
 //! produces `Move` (for dragging a slider). The touch then ends with exactly
 //! one of `Tap`, `Swipe` or `Cancel`, or with `LongPress` while the finger is
-//! still down followed by `End` when it lifts.
+//! still down followed by `End` when it lifts (`Cancel` if it turns out to be
+//! a pen).
 //! Only one finger is tracked; extra fingers are ignored until pinch is added.
 
 use std::time::{Duration, Instant};
@@ -26,14 +27,15 @@ pub enum Gesture {
     /// The finger moved after crossing tap slop, or after a long press.
     Move(Point),
     Tap(Point),
-    /// The finger has been held still; it's still down. `End` follows.
+    /// The finger has been held still; it's still down. `End` or `Cancel` follows.
     LongPress(Point),
     Swipe {
         dir: Direction,
         from: Point,
         to: Point,
     },
-    /// The touch ended without forming a gesture (e.g. a slow drag), here.
+    /// The touch ended without forming a gesture (e.g. a slow drag, or a
+    /// touch that turned out to be a pen), here.
     Cancel(Point),
     /// The finger lifted after a long-press, here.
     End(Point),
@@ -137,6 +139,14 @@ impl GestureDetector {
                 let c = self.contact.take_if(|c| c.id == t.id)?;
                 Some(self.classify(&c, t.pos, t.time))
             }
+            // Never a tap or a swipe, nor `End` after a long press: buttons
+            // act on that.
+            TouchPhase::Cancel => {
+                if self.held.take_if(|id| *id == t.id).is_none() {
+                    self.contact.take_if(|c| c.id == t.id)?;
+                }
+                Some(Gesture::Cancel(t.pos))
+            }
         }
     }
 
@@ -215,6 +225,10 @@ mod tests {
         assert_eq!(s.touch(1, Move, 110, 105, 50), None);
         assert_eq!(s.touch(1, Up, 110, 105, 120), Some(Gesture::Tap(Point::new(100, 100))));
         assert_eq!(s.g.next_deadline(), None);
+        // The same touch, cancelled (a pen), taps nothing.
+        s.touch(2, Down, 100, 100, 200);
+        assert_eq!(s.touch(2, Cancel, 110, 105, 320), Some(Gesture::Cancel(Point::new(110, 105))));
+        assert_eq!(s.g.next_deadline(), None);
     }
 
     #[test]
@@ -231,6 +245,11 @@ mod tests {
         // The next touch works normally again.
         s.touch(2, Down, 5, 5, 1000);
         assert_eq!(s.touch(2, Up, 5, 5, 1050), Some(Gesture::Tap(Point::new(5, 5))));
+        // A held touch that is cancelled (a pen) doesn't end like a lift.
+        s.touch(3, Down, 5, 5, 2000);
+        s.g.on_tick(s.at(2500));
+        assert_eq!(s.touch(3, Cancel, 5, 5, 2600), Some(Gesture::Cancel(Point::new(5, 5))));
+        assert_eq!(s.touch(4, Down, 5, 5, 2700), Some(Gesture::Down(Point::new(5, 5))));
     }
 
     #[test]

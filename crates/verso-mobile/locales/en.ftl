@@ -1885,6 +1885,7 @@ sync-send-details-hint = Sends each book’s title, author, language and file na
 sync-send-highlights = Send highlights
 sync-send-highlights-hint = Sends your highlights and their notes to the server. Nothing comes back, and the server may pass them on to services connected there.
 sync-send-highlights-hint-readest = Sends your highlights to Readest. Notes, colors and edits don’t carry over.
+sync-send-highlights-hint-unsupported = This server doesn’t take highlights.
 sync-match = Match books by
 sync-match-contents = File contents
 sync-match-filename = File name

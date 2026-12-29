@@ -146,8 +146,12 @@ class SyncSettingsViewModel(private val core: VersoCore) : ViewModel() {
         _address.value = null
         _username.value = null
         forgetTest()
+        val cancelSignIn = _readestSheet.value || core.sync.status.value.readest.isSignInActive()
         _readestSheet.value = false
-        change { core.sync.setServer(server) }
+        change {
+            if (cancelSignIn) core.sync.cancelReadestSignIn()
+            core.sync.setServer(server)
+        }
     }
 
     fun setMatching(matching: SyncMatching) = change { core.sync.setMatching(matching) }
@@ -360,4 +364,13 @@ class SyncSettingsViewModel(private val core: VersoCore) : ViewModel() {
         noticeCounter += 1
         _notice.value = SyncNotice(noticeCounter, message)
     }
+}
+
+private fun ReadestSignIn.isSignInActive(): Boolean = when (this) {
+    ReadestSignIn.Asking, is ReadestSignIn.Code, is ReadestSignIn.Failed -> true
+    ReadestSignIn.SignedOut,
+    ReadestSignIn.SignedIn,
+    ReadestSignIn.SigningOut,
+    is ReadestSignIn.SignOutFailed,
+    -> false
 }

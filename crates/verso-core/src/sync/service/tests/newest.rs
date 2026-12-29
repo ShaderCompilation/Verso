@@ -556,7 +556,9 @@ fn a_connection_is_tested_before_sync_is_switched_on() {
 }
 
 /// What a check keeps to offer stopped no send: *Sync now* reports nothing,
-/// after a restart either.
+/// after a restart either. A send that was refused stays `stopped` across a
+/// restart until the reader takes the offer, queues a new page, or switches
+/// logins.
 #[test]
 fn an_offer_kept_over_a_restart_is_no_failure() {
     let t = phone(Preset::BookOrbit);
@@ -569,4 +571,36 @@ fn an_offer_kept_over_a_restart_is_no_failure() {
     let t = restarted(t);
     assert_eq!(t.offers().len(), 1);
     assert_eq!((t.sync_now(), t.service.stopped("b")), (Ok(()), false));
+
+    // A refused push on `a` is persisted in `stopped` and restored on restart,
+    // unlike `b`'s check-only offer.
+    t.kindle("a.epub", 0);
+    t.queue(0);
+    t.flush();
+    assert!(t.service.stopped("a") && t.state().stopped.contains("a"));
+    let t = restarted(t);
+    assert!(t.service.stopped("a"), "restored after restart");
+    assert!(!t.service.stopped("b"), "check-only offer stays unstopped");
+
+    // Choosing "Stay here" (`taken: false`) keeps `stopped` even across another
+    // restart so the reader re-sends on close; "Go there" (`taken: true`) clears it.
+    let seen = Seen::of(&t.state().refused["a"]);
+    t.service.send(Job::Settled { book: "a".into(), seen: seen.clone(), taken: false });
+    t.service.wait_idle();
+    let t = restarted(t);
+    assert!(t.service.stopped("a"), "stay here keeps stopped across restart");
+    t.service.send(Job::Settled { book: "a".into(), seen, taken: true });
+    t.service.wait_idle();
+    assert!(!t.service.stopped("a") && !t.state().stopped.contains("a"));
+    let t = restarted(t);
+    assert!(!t.service.stopped("a"), "taken clears stopped persistently");
+
+    // Switching logins clears `Shared::stopped` as well as persisted `stopped`.
+    t.kindle("a.epub", 0);
+    t.queue(0);
+    t.flush();
+    assert!(t.service.stopped("a"));
+    lock(&t.config).username = "other".into();
+    t.flush();
+    assert!(!t.service.stopped("a") && t.state().stopped.is_empty());
 }

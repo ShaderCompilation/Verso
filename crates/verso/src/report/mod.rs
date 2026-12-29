@@ -247,7 +247,8 @@ mod tests {
                 "progress_sync": {"on": true, "check": "manual", "send": "automatic", "check_on_open": true, "send_every": 15, "wifi": "battery_10", "preset": "readest", "readest": {"username": "readest-account@example.com", "key": "fedcba9876543210fedcba9876543210", "key_id": "abcdef01-2345-6789-abcd-ef0123456789"}, "address": "http://sync.example.lan:3000", "username": "shelf}owner", "key": "0123456789abcdef0123456789abcdef", "matching": "filename", "send_details": {"book_orbit": false, "koreader": false, "crosspoint": true, "readest": true, "other": true}},
                 "calibre": {"address": "calibre-host.lan:9090", "password": "calibre}secret", "folder": "/mnt/us/Secret Shelf/Calibre"},
                 "orientation": "portrait",
-                "sleep_show": "pictures"
+                "sleep_show": "pictures",
+                "sleep_picture": "/mnt/us/verso/sleep/Holiday  Beach.jpg"
             }"#,
         )
         .unwrap();
@@ -552,6 +553,8 @@ mod tests {
         assert!(!text.contains("Holiday"), "{text}");
         assert!(text.contains("translate_provider: \"deepl\""));
         assert!(text.contains("deepl_api_key: <redacted>"));
+        // Printed values collapse spaces, so the upload redactor couldn't match the name.
+        assert!(text.contains("sleep_picture: <redacted>"), "{text}");
         assert!(
             text.contains(
                 r#"progress_sync: {"on": true, "check": "manual", "send": "automatic", "send_every": 15, "wifi": "battery_10", "preset": "readest", "matching": "filename", "send_details": true} (address, username and key redacted)"#

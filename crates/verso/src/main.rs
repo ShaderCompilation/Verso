@@ -748,7 +748,7 @@ fn run() -> Result<i32> {
                 }
                 Some(Event::Touch(t)) => {
                     log::trace!("{t:?}");
-                    if t.phase == platform::TouchPhase::Up {
+                    if matches!(t.phase, platform::TouchPhase::Up | platform::TouchPhase::Cancel) {
                         last_release = Some(t.time);
                     }
                     if let Some(what) = watch.touch(t.phase, t.time) {

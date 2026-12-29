@@ -1,7 +1,7 @@
 //! The Progress sync and Server pages: the directions save and survive
-//! Off, the password saves only as its MD5, switching servers keeps the
-//! login, and Test connection and Sync now answer on their pages, Sync now
-//! checking the book the reader has open.
+//! Off, the password saves only as its MD5, switching servers or changing
+//! the address clears the password hash, and Test connection and Sync now
+//! answer on their pages, Sync now checking the book the reader has open.
 use super::server::{Field, halves};
 use super::*;
 use crate::app_store::Store;
@@ -12,7 +12,7 @@ use crate::screens::settings::screen::SettingsPage;
 use crate::screens::settings::screen::tests::{back, draw, env, settle, tap, with_cx};
 use crate::ui::widgets::Toast;
 use std::time::Duration;
-use verso_core::net::test_server::{Reply as NetReply, Server};
+use verso_core::net::test_server::{Gate, Reply as NetReply, Server};
 use verso_core::sync::config::{Config, Direction, ReadestLogin, WifiRule};
 use verso_core::sync::service::tests::{Setup, setup_with};
 use verso_core::sync::service::{Reply, SignInStep};
@@ -133,15 +133,18 @@ fn off_hides_the_other_rows_and_keeps_the_directions() {
 }
 
 #[test]
-fn switching_presets_keeps_the_login() {
+fn switching_presets_clears_the_password_and_keeps_per_preset_options() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().join("data"));
+    let readest =
+        ReadestLogin { username: "reader@example.com".into(), key: "readest-key".into(), key_id: KEY_ID.into() };
     let login = Config {
         on: true,
         preset: Preset::BookOrbit,
         address: "https://books.example".into(),
         username: "reader".into(),
         key: "5f4dcc3b5aa765d61d8327deb882cf99".into(),
+        readest: readest.clone(),
         ..Config::default()
     };
     store.update_settings(|s| s.progress_sync = login.clone()).unwrap();
@@ -149,15 +152,37 @@ fn switching_presets_keeps_the_login() {
     assert_eq!(PageId::SyncServer.summary(&store), "BookOrbit");
     assert!(!page.row_ids().contains(&"send_details"));
     assert!(!page.row_ids().contains(&"send_highlights"), "no highlights for BookOrbit");
+
+    // Tapping the already-selected preset keeps the saved password hash.
+    let presets = page.control("preset").columns(PRESETS.len(), 0);
+    tap(&mut page, &t, screen, presets[0]);
+    assert_eq!(store.settings().progress_sync, login);
+
+    // Switching to another preset clears `key` so the old server's hash is
+    // never sent there, while keeping username, address and Readest's login.
+    draw(&mut page, &t, screen);
     let presets = page.control("preset").columns(PRESETS.len(), 0);
     tap(&mut page, &t, screen, presets[1]);
-    assert_eq!(store.settings().progress_sync, Config { preset: Preset::Koreader, ..login.clone() });
+    let cleared = Config { key: String::new(), ..login.clone() };
+    assert_eq!(store.settings().progress_sync, Config { preset: Preset::Koreader, ..cleared.clone() });
+    assert!(!store.settings().progress_sync.has_login());
+    assert_eq!(PageId::SyncServer.summary(&store), "KOReader · login not set");
     draw(&mut page, &t, screen);
+    assert!(!page.page.test.enabled, "cannot test without a password for the new server");
     assert!(!page.row_ids().contains(&"address"), "KOReader's server has its own address");
     assert!(!page.row_ids().contains(&"send_details"));
     assert!(!page.row_ids().contains(&"send_highlights"), "no highlights for KOReader");
+
+    // Switching through Readest clears a shared key and keeps Readest's login.
+    store.update_settings(|s| s.progress_sync.key = login.key.clone()).unwrap();
+    tap(&mut page, &t, screen, presets[3]);
+    assert!(store.settings().progress_sync.key.is_empty(), "leaving a server for Readest clears the shared key");
+    assert_eq!(store.settings().progress_sync.readest, readest, "Readest's own login stays");
+    assert!(store.settings().progress_sync.has_login(), "Readest uses its own login");
+    draw(&mut page, &t, screen);
+    let presets = page.control("preset").columns(PRESETS.len(), 0);
     tap(&mut page, &t, screen, presets[4]);
-    assert_eq!(store.settings().progress_sync, Config { preset: Preset::Other, ..login });
+    assert_eq!(store.settings().progress_sync, Config { preset: Preset::Other, ..cleared });
     draw(&mut page, &t, screen);
     assert!(page.row_ids().contains(&"address"));
     assert!(page.row_ids().contains(&"send_highlights"), "highlights for Other");
@@ -174,6 +199,71 @@ fn switching_presets_keeps_the_login() {
     draw(&mut page, &t, screen);
     tap(&mut page, &t, screen, presets[4]);
     assert!(store.settings().progress_sync.send_details());
+}
+
+#[test]
+fn changing_the_server_address_clears_the_password() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    let key = "5f4dcc3b5aa765d61d8327deb882cf99";
+    store
+        .update_settings(|s| {
+            s.progress_sync = Config {
+                on: true,
+                preset: Preset::BookOrbit,
+                address: "https://books.example".into(),
+                username: "reader".into(),
+                key: key.into(),
+                ..Config::default()
+            };
+        })
+        .unwrap();
+    let (t, screen, mut page) = server_page(&store);
+    assert!(page.page.test.enabled);
+
+    // Resaving the same address (modulo whitespace) keeps the password hash.
+    let address = page.control("address");
+    tap(&mut page, &t, screen, address);
+    type_and_save(&mut page, &t, screen, " https://books.example ");
+    assert_eq!(store.settings().progress_sync.key, key);
+
+    // Changing the address (including a plain-HTTP downgrade) clears `key` so
+    // it cannot be sent to the new server, while keeping the username.
+    draw(&mut page, &t, screen);
+    let address = page.control("address");
+    tap(&mut page, &t, screen, address);
+    type_and_save(&mut page, &t, screen, "http://books.example");
+    let sync = store.settings().progress_sync;
+    assert_eq!(sync.address, "http://books.example");
+    assert_eq!(sync.username, "reader");
+    assert!(sync.key.is_empty());
+    assert!(!sync.has_login());
+    draw(&mut page, &t, screen);
+    assert!(!page.page.test.enabled);
+
+    // Clearing a saved address also clears `key`, so a later address cannot
+    // inherit it.
+    store.update_settings(|s| s.progress_sync.key = key.into()).unwrap();
+    draw(&mut page, &t, screen);
+    let address = page.control("address");
+    tap(&mut page, &t, screen, address);
+    type_and_save(&mut page, &t, screen, "");
+    assert!(store.settings().progress_sync.address.is_empty());
+    assert!(store.settings().progress_sync.key.is_empty());
+
+    // Entering a password before the first address keeps it once the address is
+    // filled in.
+    draw(&mut page, &t, screen);
+    let password = halves(page.control("login"), &t).1;
+    tap(&mut page, &t, screen, password);
+    type_and_save(&mut page, &t, screen, "hunter2");
+    let expected = store.settings().progress_sync.key;
+    assert!(!expected.is_empty());
+    draw(&mut page, &t, screen);
+    let address = page.control("address");
+    tap(&mut page, &t, screen, address);
+    type_and_save(&mut page, &t, screen, "https://fresh.example");
+    assert_eq!(store.settings().progress_sync.key, expected);
 }
 
 #[test]
@@ -791,8 +881,15 @@ fn readest_rebuild_keeps_the_code_while_leaving_or_switching_cancels() {
 
 #[test]
 fn readest_failed_sign_out_offers_sign_out_anyway() {
-    let server = Server::answering(|r| match (r.method.as_str(), r.path.as_str()) {
-        ("DELETE", _) => NetReply::Status(500),
+    // The 500 waits on the gate, so the sign-out is still running when the
+    // test looks for SigningOut.
+    let gate = Gate::new();
+    let held = gate.clone();
+    let server = Server::answering(move |r| match (r.method.as_str(), r.path.as_str()) {
+        ("DELETE", _) => {
+            held.wait();
+            NetReply::Status(500)
+        }
         _ => NetReply::Status(404),
     });
     let login = ReadestLogin { username: "reader@example.com".into(), key: "saved-key".into(), key_id: KEY_ID.into() };
@@ -803,6 +900,7 @@ fn readest_failed_sign_out_offers_sign_out_anyway() {
     let sign_out = page.control("sign_out");
     tap(&mut page, &theme, screen, sign_out);
     assert_eq!(t.service.sign_in_step(), SignInStep::SigningOut);
+    gate.open();
     t.service.wait_idle();
     assert_eq!(
         t.service.sign_in_step(),

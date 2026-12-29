@@ -318,6 +318,22 @@ impl Library {
             // Asked before its results are taken, so the last of them come
             // before `WorkerGone`.
             let core_stopped = self.worker.is_stopped();
+            // Before the snapshot: the jobs publish a change before they report
+            // it, so the index left here holds every change these events report.
+            let reported = self.bridge.drain();
+            // At once: a later unwind would drop these notices, and a dead
+            // worker restarts only once its death is reported.
+            for event in &reported {
+                match event {
+                    LibraryEvent::WorkerGone { worker: LibraryWorker::Job } => {
+                        // Here, not at the restart: the request that restarts it may be a cover's.
+                        self.covers.lock_unpoisoned().clear();
+                        self.jobs.reported();
+                    }
+                    LibraryEvent::WorkerGone { worker: LibraryWorker::Import } => self.import_jobs.reported(),
+                    _ => {}
+                }
+            }
             let mut events = Vec::new();
             {
                 let mut state = self.state.lock_unpoisoned();
@@ -368,19 +384,10 @@ impl Library {
             if let Some(home) = self.ready_home.lock_unpoisoned().take() {
                 events.push(LibraryEvent::Home { home });
             }
-            events.extend(self.bridge.drain());
-            for event in &events {
-                match event {
-                    LibraryEvent::WorkerGone { worker: LibraryWorker::Job } => {
-                        // Here, not at the restart: the request that restarts it may be a cover's.
-                        self.covers.lock_unpoisoned().clear();
-                        self.jobs.reported();
-                    }
-                    LibraryEvent::WorkerGone { worker: LibraryWorker::Import } => self.import_jobs.reported(),
-                    // Whoever has the book open or listed looks again.
-                    LibraryEvent::Deleted { .. } => self.waker.wake(dirty::ALL),
-                    _ => {}
-                }
+            events.extend(reported);
+            // Whoever has the book open or listed looks again.
+            if events.iter().any(|event| matches!(event, LibraryEvent::Deleted { .. })) {
+                self.waker.wake(dirty::ALL);
             }
             if while_reading {
                 for event in &mut events {

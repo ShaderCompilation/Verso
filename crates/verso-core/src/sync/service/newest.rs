@@ -248,6 +248,7 @@ impl Worker {
         self.state.pending.insert(book.id.clone(), local);
         self.last_page = Some(book.id.clone());
         self.state.from_backfill.remove(&book.id);
+        self.state.stopped.remove(&book.id);
         lock(&self.shared).stopped.remove(&book.id);
         if same {
             self.weigh_again(config, &book.id);
@@ -276,6 +277,7 @@ impl Worker {
         if self.hooks.newest {
             self.settled.insert(id.clone(), seen);
         }
+        let stopped = taken && self.state.stopped.remove(&id);
         if taken {
             // The page that was refused is given up.
             lock(&self.shared).stopped.remove(&id);
@@ -286,11 +288,8 @@ impl Worker {
         if answered {
             self.state.refused.remove(&id);
         }
-        let outdated = taken && self.state.pending.remove(&id).is_some();
-        if outdated {
-            self.state.details.remove(&id);
-        }
-        if answered || outdated {
+        let outdated = taken && self.state.drop_pending(&id);
+        if answered || outdated || stopped {
             self.save();
         }
     }

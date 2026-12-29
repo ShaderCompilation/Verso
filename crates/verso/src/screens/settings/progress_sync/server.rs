@@ -238,7 +238,13 @@ impl SyncServerPage {
         let store = &self.env.store;
         let saved = match field {
             Field::Address => match parse_address(&typed) {
-                Ok(address) => save(store, cx, "settings-what-sync-address", |s| s.progress_sync.address = address),
+                Ok(address) => save(store, cx, "settings-what-sync-address", |s| {
+                    // A different server must not receive the saved key.
+                    if !s.progress_sync.address.is_empty() && s.progress_sync.address != address {
+                        s.progress_sync.key.clear();
+                    }
+                    s.progress_sync.address = address;
+                }),
                 Err(why) => return cx.toast(format::sync_address_error(why, cx.l10n), None),
             },
             Field::Username => {
@@ -574,10 +580,18 @@ impl Page for SyncServerPage {
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         match (id, event) {
-            // Only the kind of server changes: the login stays for switching back.
+            // A different server must not receive the saved password hash:
+            // clear `key`, while keeping the username, address and Readest's
+            // own login.
             ("preset", RowEvent::Choose(i)) => {
-                let changed = self.env.store.settings().progress_sync.preset != PRESETS[i];
-                if save(&self.env.store, cx, "settings-what-sync-server", |s| s.progress_sync.preset = PRESETS[i]) {
+                let preset = PRESETS[i];
+                let changed = self.env.store.settings().progress_sync.preset != preset;
+                if save(&self.env.store, cx, "settings-what-sync-server", |s| {
+                    if s.progress_sync.preset != preset {
+                        s.progress_sync.key.clear();
+                    }
+                    s.progress_sync.preset = preset;
+                }) {
                     if changed {
                         self.cancel_sign_in();
                     }

@@ -240,6 +240,9 @@ pub enum TouchPhase {
     Down,
     Move,
     Up,
+    /// The contact ended without a lift to act on: it turned out to be a pen.
+    #[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
+    Cancel,
 }
 
 /// One finger's raw touch report, in screen pixels.

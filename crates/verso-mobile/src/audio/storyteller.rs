@@ -11,7 +11,7 @@ use verso_core::stats::tracker::Moment;
 use verso_core::storyteller::StorytellerSource;
 use verso_core::storyteller::sync::{
     OpenBookSync, ReadiumLocations, ReadiumLocator, SpineMap, StorytellerPosition, SyncEvent as CoreSyncEvent,
-    SyncJob as CoreSyncJob,
+    SyncJob as CoreSyncJob, css_id_selector,
 };
 
 use super::types::{AudioEvent, AudioPoint, AudioSyncOffer};
@@ -430,7 +430,7 @@ fn smil_locator_at(
         title: None,
         locations: Some(ReadiumLocations {
             fragments: has_id.then(|| vec![cue.id.clone()]),
-            css_selector: has_id.then(|| format!("#{}", cue.id)),
+            css_selector: css_id_selector(&cue.id),
             total_progression,
             progression: None,
             position: None,
@@ -529,6 +529,28 @@ mod tests {
                     .map(|cue| timeline.cues.iter().position(|c| std::ptr::eq(c, cue)).unwrap());
                 assert_eq!(found, scan(&timeline.cues, track, at), "{clips:?} track {track} at {at}");
             }
+        }
+    }
+
+    #[test]
+    fn smil_locator_escapes_element_ids_and_round_trips() {
+        for (id, expected_selector) in [
+            ("p1", "#p1"),
+            ("123", r"#\31 23"),
+            ("ch1.p2", r"#ch1\.p2"),
+            ("p:1", r"#p\:1"),
+            ("-1", r"#-\31 "),
+            ("-", r"#\-"),
+        ] {
+            let mut timeline = SmilTimeline::default();
+            timeline.cues = vec![Cue { spine: 0, id: id.into(), track: 0, begin_ms: 12_000, end_ms: Some(20_000) }];
+            let map = ReadaloudMap::new(timeline, SpineMap::new(vec!["one.xhtml".into()]));
+            let mut locator = smil_locator_at(&map, 0, 15_000, Some(0.5)).unwrap();
+            let locations = locator.locations.as_mut().unwrap();
+            assert_eq!(locations.css_selector.as_deref(), Some(expected_selector), "id={id}");
+            // Parse purely via cssSelector (without fragments) to prove escaping round-trips.
+            locations.fragments = None;
+            assert_eq!(locator.element_id().as_deref(), Some(id), "id={id}");
         }
     }
 }

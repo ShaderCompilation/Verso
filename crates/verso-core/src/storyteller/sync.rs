@@ -27,10 +27,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
-use super::StorytellerSource;
-use super::client::{Client, Error as ClientHttpError, Login, is_uuid};
+use super::client::{Client, Error as ClientHttpError, Login, MAX_CATALOG_BYTES};
+use super::{StorytellerSource, is_uuid};
 use crate::device::Waker;
 use crate::document::{CreDocument, Document, Position};
 use crate::lock::MutexExt;
@@ -173,6 +174,44 @@ pub struct StorytellerPosition {
     pub locator: ReadiumLocator,
     /// UTC Unix timestamp in milliseconds.
     pub timestamp: u64,
+}
+
+/// Formats an HTML element ID as a CSS `#id` selector, escaping characters per
+/// CSSOM `CSS.escape()` ("serialize an identifier") so `querySelector` and
+/// [`extract_css_id`] round-trip IDs starting with digits or containing `.`,
+/// `:`, whitespace, control characters, etc. Returns `None` for an empty ID.
+pub fn css_id_selector(id: &str) -> Option<String> {
+    use std::fmt::Write;
+    if id.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(id.len() + 1);
+    out.push('#');
+    let mut chars = id.chars().enumerate().peekable();
+    let mut first = None;
+    while let Some((i, ch)) = chars.next() {
+        if i == 0 {
+            first = Some(ch);
+        }
+        let code = ch as u32;
+        if code == 0 {
+            out.push('\u{FFFD}');
+        } else if (0x01..=0x1f).contains(&code)
+            || code == 0x7f
+            || (i == 0 && ch.is_ascii_digit())
+            || (i == 1 && ch.is_ascii_digit() && first == Some('-'))
+        {
+            let _ = write!(out, "\\{code:x} ");
+        } else if i == 0 && ch == '-' && chars.peek().is_none() {
+            out.push_str("\\-");
+        } else if code >= 0x80 || ch == '-' || ch == '_' || ch.is_ascii_alphanumeric() {
+            out.push(ch);
+        } else {
+            out.push('\\');
+            out.push(ch);
+        }
+    }
+    Some(out)
 }
 
 /// Extracts the last `#id` identifier from a CSS selector (e.g. `"#s1"`,
@@ -416,7 +455,7 @@ pub fn to_readium_locator(
         title,
         locations: Some(ReadiumLocations {
             fragments: has_id.then(|| vec![id.clone()]),
-            css_selector: has_id.then(|| format!("#{id}")),
+            css_selector: css_id_selector(&id),
             total_progression: progression,
             progression: None,
             position: None,
@@ -601,6 +640,23 @@ impl Client {
             404 => Err(PositionSyncError::NotFound),
             401 => Err(PositionSyncError::Unauthorized),
             403 => Err(PositionSyncError::Forbidden),
+            429 => Err(PositionSyncError::TooManyRequests { retry_after: answer.retry_after }),
+            status => Err(PositionSyncError::Status(status)),
+        }
+    }
+
+    /// Lightweight authenticated check (`GET /api/v2/books?limit=1`) used by
+    /// manual sync when there are no pending pushes and no open book to pull.
+    fn check_connection(&self) -> Result<(), PositionSyncError> {
+        let answer = self.get_answer("/api/v2/books?limit=1", MAX_CATALOG_BYTES)?;
+        match answer.status {
+            200 => {
+                serde_json::from_slice::<Vec<IgnoredAny>>(&answer.body).map_err(|_| PositionSyncError::Malformed)?;
+                Ok(())
+            }
+            401 => Err(PositionSyncError::Unauthorized),
+            403 => Err(PositionSyncError::Forbidden),
+            404 => Err(PositionSyncError::NotFound),
             429 => Err(PositionSyncError::TooManyRequests { retry_after: answer.retry_after }),
             status => Err(PositionSyncError::Status(status)),
         }
@@ -1344,22 +1400,24 @@ impl Worker {
         if !creds.enabled {
             return Err(PositionSyncError::Off);
         }
-        if let Some(open) = &open
-            && open.source.server_id == creds.server_id
-            && is_uuid(&open.source.book_uuid)
+        let matching_open = open.filter(|o| o.source.server_id == creds.server_id && is_uuid(&o.source.book_uuid));
+        if let Some(open) = &matching_open
             && let Some(local) = &open.local
         {
             self.queue_push(open.book_id.clone(), open.source.clone(), local.clone());
         }
-        let open_gen = open.as_ref().map(|o| (o.book_id.as_str(), o.generation));
-        let conflicted = self.flush_pending(&creds, true, open_gen)?;
-        if let Some(open) = open
-            && open.source.server_id == creds.server_id
-            && is_uuid(&open.source.book_uuid)
+        let open_gen = matching_open.as_ref().map(|o| (o.book_id.as_str(), o.generation));
+        let (conflicted, flushed_any) = self.flush_pending(&creds, true, open_gen)?;
+        let mut reached_server = flushed_any;
+        if let Some(open) = matching_open
             && !conflicted.contains(&open.book_id)
         {
             let local_ts = open.local.as_ref().map(|p| p.timestamp);
             self.pull_book(&creds, &open.book_id, &open.source.book_uuid, local_ts, Some(open.generation), true)?;
+            reached_server = true;
+        }
+        if !reached_server {
+            self.check_connection(&creds, true)?;
         }
         Ok(())
     }
@@ -1369,10 +1427,10 @@ impl Worker {
         creds: &SyncCredentials,
         manual: bool,
         open_gen: Option<(&str, u64)>,
-    ) -> Result<HashSet<String>, PositionSyncError> {
+    ) -> Result<(HashSet<String>, bool), PositionSyncError> {
         let mut conflicted = HashSet::new();
         if self.state.pending.is_empty() {
-            return Ok(conflicted);
+            return Ok((conflicted, false));
         }
         let _hold = match network::reach(&*self.hooks.network, "Storyteller sync", CONNECT_WAIT, &|| false) {
             Ok(hold) => hold,
@@ -1442,7 +1500,29 @@ impl Worker {
             self.record_error(&e, manual);
             return Err(e);
         }
-        Ok(conflicted)
+        Ok((conflicted, succeeded))
+    }
+
+    fn check_connection(&mut self, creds: &SyncCredentials, manual: bool) -> Result<(), PositionSyncError> {
+        let _hold = match network::reach(&*self.hooks.network, "Storyteller sync", CONNECT_WAIT, &|| false) {
+            Ok(hold) => hold,
+            Err(unreached) => {
+                let err = PositionSyncError::Network(format!("{unreached:?}"));
+                self.record_error(&err, manual);
+                return Err(err);
+            }
+        };
+        let client = Client::new(&creds.login);
+        match client.check_connection() {
+            Ok(()) => {
+                self.record_success();
+                Ok(())
+            }
+            Err(e) => {
+                self.record_error(&e, manual);
+                Err(e)
+            }
+        }
     }
 
     fn pull_book(

@@ -87,10 +87,10 @@ impl Hooks {
 }
 
 fn library_books(store: &crate::store::Store) -> Option<HashMap<String, LibraryBook>> {
-    let skip_storyteller = store.config().storyteller_sync;
+    let active_storyteller = store.config().storyteller_sync.clone();
     let mut books = HashMap::new();
     for book in store.library().books {
-        if skip_storyteller && book.storyteller.is_some() {
+        if super::storyteller_owned(&book, active_storyteller.as_deref()) {
             continue;
         }
         if book.id.is_empty() || books.get(&book.id).is_some_and(|b: &LibraryBook| b.available || !book.available) {

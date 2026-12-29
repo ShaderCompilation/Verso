@@ -86,6 +86,9 @@ impl ProgressSync {
         if let Err(e) = self.store.update_settings(|settings| {
             let sync = &mut settings.progress_sync;
             if let Some(address) = address {
+                if key.is_none() && sync.address != address {
+                    sync.key.clear();
+                }
                 sync.address = address;
             }
             if let Some(username) = username {

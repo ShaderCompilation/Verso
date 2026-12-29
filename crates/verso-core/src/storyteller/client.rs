@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use serde::de::{Deserializer as _, IgnoredAny, SeqAccess, Visitor};
 use serde_json::Value;
 
-use super::Edition;
+use super::{Edition, is_uuid};
 use crate::net::{Answer, Client as Http, FetchError, SaveError};
 use crate::opds::client::{ClientError, Origin, is_plain_http};
 use crate::opds::url::resolve;
@@ -133,16 +133,6 @@ pub fn parse_token(typed: &str) -> Option<String> {
     let token = typed.trim();
     let fits = !token.is_empty() && token.len() <= MAX_TOKEN_BYTES && token.bytes().all(|b| b.is_ascii_graphic());
     fits.then(|| token.to_owned())
-}
-
-/// Whether `uuid` has a UUID's form, so it can't add a path, a query or
-/// anything else to an address it is put in.
-pub fn is_uuid(uuid: &str) -> bool {
-    uuid.len() == 36
-        && uuid.bytes().enumerate().all(|(i, b)| match i {
-            8 | 13 | 18 | 23 => b == b'-',
-            _ => b.is_ascii_hexdigit(),
-        })
 }
 
 /// A server and the token for it. No `Debug`, so it can't reach a log.

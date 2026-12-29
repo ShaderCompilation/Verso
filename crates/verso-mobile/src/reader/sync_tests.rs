@@ -696,3 +696,137 @@ fn a_page_sync_now_sent_does_not_go_again() {
         assert!(!world.asked().contains(&"PUT".to_owned()), "{case}");
     }
 }
+
+#[test]
+fn a_percentage_fallback_offer_lands_without_failing() {
+    for (case, auto, expected_form) in [("card", false, SyncOfferForm::Card), ("auto", true, SyncOfferForm::Moved)] {
+        let world = world(SyncServer::BookOrbit, auto);
+        let at = verso_core::clock::unix_now();
+        *world.record.lock_unpoisoned() = Some(format!(
+            r#"{{"progress": "/body/DocFragment[999]/body/p[999]", "percentage": 0.5, "device": "Kindle", "device_id": "OTHER", "timestamp": {at}}}"#
+        ));
+        let (session, first, gate) = world.opened();
+        world.answers(&gate);
+        let events = if auto {
+            wait(&session, |event| matches!(event, ReaderEvent::Page { page } if page.page > first.page))
+        } else {
+            assert_eq!(told(&session).map(|offer| offer.form), Some(expected_form), "{case}");
+            assert!(session.accept_sync_offer().unwrap(), "{case}");
+            wait(&session, |event| matches!(event, ReaderEvent::Page { page } if page.page > first.page))
+        };
+        if auto {
+            assert_eq!(last_told(&events).flatten().map(|offer| offer.form), Some(expected_form), "{case}");
+        }
+        assert!(
+            !events.iter().any(|event| matches!(event, ReaderEvent::Failed { .. })),
+            "{case}: fallback offer failed: {events:?}"
+        );
+        let target = events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                ReaderEvent::Page { page } if page.page > first.page => Some(page.clone()),
+                _ => None,
+            })
+            .expect("fallback target page");
+        assert!(present(&session, &target), "{case}");
+        let tail = settled(&session);
+        assert!(
+            !tail.iter().any(|event| matches!(event, ReaderEvent::Failed { .. })),
+            "{case}: unexpected failure after present: {tail:?}"
+        );
+        assert!(world.seen(&session), "{case}: sync_seen should be saved");
+        session.close_book().unwrap();
+        closed(&session);
+
+        // Reopening must not offer the settled fallback record again.
+        let reopened = world.shelf.open(BOOK);
+        let (_, opened) = laid_out(&reopened);
+        assert!(present(&reopened, &opened), "{case}");
+        world.idle();
+        assert_eq!(last_told(&settled(&reopened)), None, "{case}: offer repeated after landing");
+        reopened.close_book().unwrap();
+        closed(&reopened);
+    }
+}
+
+#[test]
+fn leaving_reconnecting_or_presenting_while_landing_never_sends_the_old_page() {
+    for case in ["background", "reconnect", "close"] {
+        // Plain KOSync does not refuse pushes by server clock, so any push or
+        // flush sent while landing would immediately PUT over the accepted offer.
+        let world = world(SyncServer::Other, false);
+        *world.record.lock_unpoisoned() = record(0.8, verso_core::clock::unix_now());
+        let (session, first, gate) = world.opened();
+        // Move locally so `sync.moved` is true when the offer arrives as a pill.
+        let moved_page = turned(&session, first.page);
+        if case != "reconnect" {
+            // Also queue an older pending push so `sync_leaves` sending `Flush`
+            // while landing would overwrite the server.
+            let id = session.book_id();
+            let path = world.shelf.dir.path().join("files/books").join(BOOK);
+            let book = Book { id, path, seen: None, last_read: 0, details: Details::default() };
+            let earlier = Local { position: Position("/body/earlier".into()), progress: 9_000, at: 1 };
+            world.shelf.app.store.sync().send(SyncJob::Queue { book, local: earlier });
+        }
+        world.answers(&gate);
+        assert_eq!(told(&session).map(|offer| offer.form), Some(SyncOfferForm::Pill), "{case}");
+
+        // Accept the offer, but do NOT present the landing page yet.
+        assert!(session.accept_sync_offer().unwrap(), "{case}");
+        let events = wait(&session, |event| matches!(event, ReaderEvent::Page { page } if page.page > moved_page.page));
+        let target = events
+            .into_iter()
+            .rev()
+            .find_map(|event| match event {
+                ReaderEvent::Page { page } if page.page > moved_page.page => Some(page),
+                _ => None,
+            })
+            .expect("accepted target page");
+        world.asked();
+
+        // Re-presenting the old page after the reading interval must not push it.
+        {
+            let mut s = session.state.lock_unpoisoned();
+            let future = verso_core::stats::tracker::Moment {
+                mono: Instant::now() + Duration::from_secs(60 * 60),
+                unix: verso_core::clock::unix_now() + 3600,
+            };
+            s.sync_presented(false, false, false, future);
+        }
+        assert!(!world.asked().contains(&"PUT".to_owned()), "{case}: reading timer pushed old page while landing");
+
+        match case {
+            "background" => {
+                session.background().unwrap();
+                assert!(!world.asked().contains(&"PUT".to_owned()), "background pushed/flushed while landing");
+                session.foreground(true).unwrap();
+                assert!(world.asked().is_empty(), "return pulled/flushed before landing");
+                assert!(present(&session, &target));
+                assert!(world.asked().contains(&"GET".to_owned()), "deferred wake pull runs after landing");
+                assert!(!world.asked().contains(&"PUT".to_owned()));
+                assert!(world.seen(&session));
+                session.close_book().unwrap();
+                closed(&session);
+            }
+            "reconnect" => {
+                world.shelf.app.set_network_link(NetworkLink::Off).unwrap();
+                world.shelf.app.set_network_link(NetworkLink::Connected).unwrap();
+                assert!(!world.asked().contains(&"PUT".to_owned()), "reconnect pushed old page while landing");
+                assert!(present(&session, &target));
+                assert!(world.asked().contains(&"GET".to_owned()), "deferred joined pull runs after landing");
+                assert!(!world.asked().contains(&"PUT".to_owned()));
+                assert!(world.seen(&session));
+                session.close_book().unwrap();
+                closed(&session);
+            }
+            "close" => {
+                session.close_book().unwrap();
+                closed(&session);
+                assert!(!world.asked().contains(&"PUT".to_owned()), "close pushed/flushed while landing");
+                assert!(!world.shelf.saved(&session).is_some_and(|saved| saved.sync_seen.is_some()));
+            }
+            _ => unreachable!(),
+        }
+    }
+}

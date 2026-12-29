@@ -198,10 +198,22 @@ fn a_redirect_is_a_status_and_not_followed() {
 #[test]
 fn presets_choose_the_root() {
     let server = Server::answering(|_| json(200, r#"{"authorized":"OK"}"#));
-    // BookOrbit serves kosync under its address, with or without a slash.
+    // BookOrbit serves kosync under its address, with or without a slash or
+    // a pasted `/api/v1/koreader` suffix (in any letter case).
     let bookorbit = Kosync::new(&config(Preset::BookOrbit, &format!(" {}/ ", server.base)), "KINDLE");
     assert_eq!(bookorbit.check(), Ok(()));
     assert_eq!(server.paths(), ["/api/v1/koreader/users/auth"]);
+    for pasted in [
+        "https://books.example/api/v1/koreader",
+        "https://books.example/api/v1/koreader/",
+        "https://books.example/API/V1/KOReader//",
+    ] {
+        assert_eq!(base(&config(Preset::BookOrbit, pasted)), "https://books.example/api/v1/koreader", "{pasted}");
+    }
+    assert_eq!(
+        base(&config(Preset::BookOrbit, "https://books.example/sub/api/v1/koreader/")),
+        "https://books.example/sub/api/v1/koreader"
+    );
     assert_eq!(base(&config(Preset::Koreader, "https://ignored.example")), "https://sync.koreader.rocks");
     assert_eq!(base(&config(Preset::Readest, "https://ignored.example")), "https://web.readest.com/api/crosspoint");
     assert_eq!(base(&config(Preset::Other, "https://sync.example/kosync/")), "https://sync.example/kosync");

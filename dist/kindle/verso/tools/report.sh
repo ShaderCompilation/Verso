@@ -922,7 +922,8 @@ last_session_version() {
 }
 
 # Prints a safe summary of settings.json with library_folders, library_folder,
-# catalog_folder and hostname omitted.
+# catalog_folder and hostname omitted, and deepl_api_key and sleep_picture
+# shown only as set.
 settings_summary() {
     if [ ! -r "${SETTINGS}" ]; then
         printf '%s\n' '[no settings.json found]'
@@ -989,7 +990,9 @@ settings_summary() {
             val = substr(content, val_start, i - val_start)
             gsub(/[ \t\r\n]+/, " ", val)
             sub(/^ /, "", val); sub(/ $/, "", val)
-            if (key == "deepl_api_key") {
+            # sleep_picture is a private file name, and the spaces collapsed
+            # above would keep the upload redactor from matching it.
+            if (key == "deepl_api_key" || key == "sleep_picture") {
                 if (val != "null" && val != "\"\"") {
                     printf "  %s: <redacted>\n", key
                     printed++

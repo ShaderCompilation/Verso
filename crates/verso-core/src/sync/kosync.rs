@@ -40,12 +40,21 @@ const MAX_REPLY: u64 = 64 * 1024;
 pub fn base(config: &Config) -> String {
     let address = config.address.trim().trim_end_matches('/');
     match config.preset {
-        Preset::BookOrbit => format!("{address}{BOOKORBIT_PATH}"),
+        Preset::BookOrbit => {
+            let root = strip_suffix_ignore_ascii_case(address, BOOKORBIT_PATH).unwrap_or(address).trim_end_matches('/');
+            format!("{root}{BOOKORBIT_PATH}")
+        }
         Preset::Koreader => KOREADER_SERVER.to_owned(),
         Preset::CrossPoint => CROSSPOINT_SERVER.to_owned(),
         Preset::Readest => READEST_SERVER.to_owned(),
         Preset::Other => address.to_owned(),
     }
+}
+
+fn strip_suffix_ignore_ascii_case<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
+    let head_len = s.len().checked_sub(suffix.len())?;
+    let (head, tail) = s.split_at_checked(head_len)?;
+    tail.eq_ignore_ascii_case(suffix).then_some(head)
 }
 
 /// Whether `url` is plain HTTP, which only the sync client allows.

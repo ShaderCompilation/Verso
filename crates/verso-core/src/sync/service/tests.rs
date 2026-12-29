@@ -1262,7 +1262,7 @@ fn sync_now_backfills_once_per_login_skips_unreadable_and_respects_may_push() {
     assert_eq!(t.sync_now(), Err(SyncError::Conflict(phone_at_90("d"))));
     *lock(&t.stored) = t.state().refused.get("d").map(Seen::of);
     assert_eq!(t.sync_now(), Ok(()));
-    assert_eq!(t.fake.requests().len(), after_first);
+    assert_eq!(t.fake.requests()[after_first..], ["check"]);
 }
 
 /// Offline Sync now does not run backfill or mark `backfilled`; an empty
@@ -1284,25 +1284,51 @@ fn offline_and_empty_library_sync_now_do_not_mark_backfilled() {
     assert!(!t.state().backfilled);
     assert!(t.state().pending.is_empty());
 
-    // Online with an empty library index (`None`): does not set `backfilled`.
+    // Online with an empty library index (`None`): does not set `backfilled`,
+    // and still verifies the connection.
     *lock(&offline) = false;
     *lock(&t.opened) = None;
     assert_eq!(t.sync_now(), Ok(()));
     assert!(!t.state().backfilled);
-    assert!(t.fake.requests().is_empty());
+    assert_eq!(t.fake.requests(), ["check"]);
 
     // Once the library is scanned, the next Sync now backfills.
     *lock(&t.opened) = Some(vec![opened("b", b_path, "/body/p[1]", 10)]);
     assert_eq!(t.sync_now(), Ok(()));
     assert!(t.state().backfilled);
-    assert_eq!(t.fake.requests(), ["GET b.epub", "PUT b.epub /body/p[1]", "GET b.epub"]);
+    assert_eq!(t.fake.requests(), ["check", "GET b.epub", "PUT b.epub /body/p[1]", "GET b.epub"]);
 
     // Non-empty library with zero opened syncable books sets `backfilled = true`.
     let t2 = setup(Some(Direction::Manual));
     *lock(&t2.opened) = Some(vec![]);
     assert_eq!(t2.sync_now(), Ok(()));
     assert!(t2.state().backfilled);
-    assert!(t2.fake.requests().is_empty());
+    assert_eq!(t2.fake.requests(), ["check"]);
+}
+
+/// With nothing pending and no taken open book, *Sync now* still checks the
+/// server so a bad login or dead server is not reported as "Synced".
+#[test]
+fn idle_sync_now_checks_the_server_when_nothing_is_pending_or_taken() {
+    for open_untaken in [false, true] {
+        let t = setup(Some(Direction::Manual));
+        *lock(&t.opened) = Some(Vec::new());
+        if open_untaken {
+            t.use_readest();
+            let pdf =
+                Book { id: "p".into(), path: t.file("p.pdf"), seen: None, last_read: 0, details: Details::default() };
+            t.service.set_open(pdf, 1);
+        }
+        assert_eq!(t.sync_now(), Ok(()));
+        assert_eq!(t.fake.requests(), ["check"], "open_untaken={open_untaken}");
+
+        *lock(&t.fake.error) = Some(SyncError::Unauthorized);
+        assert_eq!(t.sync_now(), Err(SyncError::Unauthorized), "open_untaken={open_untaken}");
+        assert!(t.service.status().stopped_for(&lock(&t.config)), "open_untaken={open_untaken}");
+
+        *lock(&t.fake.error) = Some(SyncError::Network("no route".into()));
+        assert_eq!(t.sync_now(), Err(SyncError::Network("no route".into())), "open_untaken={open_untaken}");
+    }
 }
 
 /// Mid-backfill network error / 429 stops the flush, persists completed books,
@@ -1844,13 +1870,13 @@ fn pending_pdf_and_comic_are_dropped_under_readest_without_error_or_hold() {
     let state = t.state();
     assert!(state.pending.is_empty() && state.details.is_empty());
 
-    // Sync now: no error, and the pending book is gone.
+    // Sync now: no error, the pending book is gone, and only the connection is checked.
     lock(&t.config).preset = Preset::Other;
     lock(&t.config).send = Direction::Manual;
     queue("b", pdf_path);
     t.use_readest();
     assert_eq!(t.sync_now(), Ok(()));
-    assert!(t.fake.requests().is_empty());
+    assert_eq!(t.fake.requests(), ["check"]);
     let state = t.state();
     assert!(state.pending.is_empty() && state.details.is_empty() && state.refused.is_empty());
 }
@@ -2128,6 +2154,87 @@ fn a_server_that_only_moves_forward_takes_a_page_clearly_further_on() {
         assert!(!put("b.epub") && t.state().refused.contains_key("b"), "{preset:?}: the backfill's");
         assert!(t.state().from_backfill.is_empty());
     }
+    // PDF/comic pages compare page numbers directly, even when the percentage
+    // delta is smaller than PASS_MARGIN (0.01).
+    for (preset, ours, sent) in [
+        (Preset::CrossPoint, "pdf:12.1", true),
+        (Preset::CrossPoint, "pdf:10", true),
+        (Preset::CrossPoint, "pdf:9", false),
+        (Preset::Koreader, "pdf:12", false),
+    ] {
+        let t = setup(Some(Direction::Automatic));
+        lock(&t.config).preset = preset;
+        let pdf = Book { id: "p".into(), path: t.file("p.pdf"), seen: None, last_read: 0, details: Details::default() };
+        t.record_for("p.pdf", "PHONE", 500);
+        {
+            let mut records = lock(&t.fake.records);
+            let record = records.get_mut("p.pdf").unwrap();
+            (record.position, record.percent) = (Some(Position("pdf:10".into())), Some(0.010));
+        }
+        let local = Local { position: Position(ours.into()), progress: 120, at: 1 };
+        t.service.send(Job::Push { book: pdf, local, trigger: Trigger::Close, battery: None });
+        t.service.wait_idle();
+        let pushed = t.fake.requests().iter().any(|r| r.starts_with("PUT p.pdf"));
+        assert_eq!(pushed, sent, "{preset:?}, ours={ours}");
+    }
+}
+
+/// Dropping a backfilled book without sending it clears `from_backfill` too
+/// (`drop_untaken`, `queue` of an untaken book, unnameable in `flush`, and
+/// `settle` with `taken = true`).
+#[test]
+fn dropping_a_backfilled_pending_book_clears_from_backfill() {
+    let backfill_pdf = |t: &Setup| {
+        let pdf = t.file("p.pdf");
+        *lock(&t.opened) = Some(vec![opened("p", pdf.clone(), "pdf:2", 20)]);
+        *lock(&t.fake.error) = Some(SyncError::Network("off".into()));
+        let _ = t.sync_now();
+        *lock(&t.fake.error) = None;
+        assert!(t.state().pending.contains_key("p") && t.state().from_backfill.contains("p"));
+        pdf
+    };
+
+    // 1. drop_untaken (switching to Readest drops pending PDFs).
+    let t = setup(Some(Direction::Manual));
+    backfill_pdf(&t);
+    t.use_readest();
+    t.service.send(Job::Flush { trigger: Trigger::Wake, battery: None });
+    t.service.wait_idle();
+    assert!(t.state().pending.is_empty() && t.state().from_backfill.is_empty(), "drop_untaken");
+
+    // 2. queue on an untaken book (when `drop_untaken` kept it because it had no known path).
+    let t = setup(Some(Direction::Manual));
+    let pdf = t.file("p.pdf");
+    {
+        let mut state = t.state();
+        state.pending.insert("p".into(), Local { position: Position("pdf:2".into()), progress: 2000, at: 20 });
+        state.from_backfill.insert("p".into());
+        state.save(&State::path(&t.data)).unwrap();
+    }
+    let mut t = t;
+    t.restart(false);
+    t.use_readest();
+    let book = Book { id: "p".into(), path: pdf, seen: None, last_read: 0, details: Details::default() };
+    let local = Local { position: Position("pdf:3".into()), progress: 3000, at: 30 };
+    t.service.send(Job::Queue { book, local });
+    t.service.wait_idle();
+    assert!(t.state().pending.is_empty() && t.state().from_backfill.is_empty(), "queue untaken");
+
+    // 3. flush dropping an unnameable book (file removed, filename matching with no cached key for it).
+    let t = setup(Some(Direction::Manual));
+    let pdf = backfill_pdf(&t);
+    std::fs::remove_file(&pdf).unwrap();
+    lock(&t.config).matching = Matching::Filename;
+    *lock(&t.opened) = Some(Vec::new());
+    assert_eq!(t.sync_now(), Ok(()));
+    assert!(t.state().pending.is_empty() && t.state().from_backfill.is_empty(), "flush unnameable");
+
+    // 4. settle(taken = true) drops a backfilled pending entry.
+    let t = setup(Some(Direction::Manual));
+    backfill_pdf(&t);
+    t.service.send(Job::Settled { book: "p".into(), seen: Seen::default(), taken: true });
+    t.service.wait_idle();
+    assert!(t.state().pending.is_empty() && t.state().from_backfill.is_empty(), "settle taken");
 }
 
 /// Switching logins and back keeps Readest's `pushed`, so our own older
@@ -2217,8 +2324,10 @@ fn storyteller_sync_skips_storyteller_books_in_kosync_and_readest() -> anyhow::R
     let dir = tempfile::tempdir()?;
     let store = crate::store::Store::at(dir.path().to_path_buf());
     let st_path = dir.path().join("st.epub");
+    let other_st_path = dir.path().join("st-other.epub");
     let local_path = dir.path().join("local.epub");
     std::fs::write(&st_path, b"st")?;
+    std::fs::write(&other_st_path, b"st-other")?;
     std::fs::write(&local_path, b"local")?;
     let make_book =
         |id: &str, path: PathBuf, storyteller: Option<crate::storyteller::StorytellerSource>| crate::library::Book {
@@ -2244,35 +2353,53 @@ fn storyteller_sync_skips_storyteller_books_in_kosync_and_readest() -> anyhow::R
         book_uuid: "0b9f2a51-6c1e-4b7e-9d0a-3f1c2e4d5a6b".into(),
         edition: crate::storyteller::Edition::Readaloud,
     };
+    let other_st_source = crate::storyteller::StorytellerSource {
+        server_id: "srv-2".into(),
+        book_uuid: "1c8e3b62-7d2f-4c8f-8e1b-4a2d3f5e6b7c".into(),
+        edition: crate::storyteller::Edition::Ebook,
+    };
     store.save_library(&crate::library::LibraryIndex {
-        books: vec![make_book("st", st_path, Some(st_source)), make_book("local", local_path, None)],
+        books: vec![
+            make_book("st", st_path, Some(st_source)),
+            make_book("st-other", other_st_path, Some(other_st_source)),
+            make_book("local", local_path, None),
+        ],
         ..Default::default()
     })?;
-    for id in ["st", "local"] {
+    for id in ["st", "st-other", "local"] {
         store.save_book(
             id,
             &crate::store::BookState { position: Position("/body/p[1]".into()), progress: 1000, ..Default::default() },
         )?;
     }
 
-    // Storyteller sync off -> both books included.
+    // Storyteller sync off -> all books included.
     let ids: Vec<String> = opened_books(&store).unwrap().into_iter().map(|b| b.id).collect();
-    assert_eq!(ids, vec!["st", "local"]);
+    assert_eq!(ids, vec!["st", "st-other", "local"]);
     let cache = StorytellerBookCache::new(store.clone());
     assert!(!cache.contains("st"), "skip_book is false when storyteller_sync is off");
+    assert!(!cache.contains("st-other"));
     assert!(!cache.contains("local"));
 
-    // Storyteller sync on -> only the non-Storyteller book is included; cache hits without re-reading.
-    store.edit_config(|cfg| cfg.storyteller_sync = true);
+    // Storyteller sync on for srv-1 -> only srv-1's Storyteller book is skipped; srv-2's stays syncable.
+    store.edit_config(|cfg| cfg.storyteller_sync = Some("srv-1".into()));
     let ids: Vec<String> = opened_books(&store).unwrap().into_iter().map(|b| b.id).collect();
-    assert_eq!(ids, vec!["local"]);
+    assert_eq!(ids, vec!["st-other", "local"]);
     assert!(cache.contains("st"));
+    assert!(!cache.contains("st-other"));
     assert!(!cache.contains("local"));
-    // Clippings library_books also skips Storyteller books when storyteller_sync is active.
+    // Clippings library_books skips only the active Storyteller server's books.
     let clip_hooks = super::clippings::Hooks::new(&store);
     let clip_books = (clip_hooks.library)().unwrap();
     assert!(clip_books.contains_key("local"));
+    assert!(clip_books.contains_key("st-other"));
     assert!(!clip_books.contains_key("st"));
+
+    // Switching Storyteller server_id invalidates StorytellerBookCache even without a library rewrite.
+    store.edit_config(|cfg| cfg.storyteller_sync = Some("srv-2".into()));
+    assert!(!cache.contains("st"));
+    assert!(cache.contains("st-other"));
+    assert!(!cache.contains("local"));
 
     // 3. `Service::offers()` hides Storyteller books while skipped, and reveals them once unskipped.
     let offers_setup = setup(Some(Direction::Automatic));
@@ -2537,10 +2664,10 @@ fn returning_to_an_account_sends_what_changed_since() {
             if older_build { &["PUT a.epub /first", "PUT b.epub /second"] } else { &["PUT b.epub /second"] };
         assert_eq!(sent, expected, "{preset:?}, older build {older_build}");
         assert!(t.state().refused.contains_key("c"), "{preset:?}: read further there");
-        // Once: nothing is queued again.
+        // Once: nothing is queued again (only the connection check runs).
         *lock(&t.stored) = t.state().refused.get("c").map(Seen::of);
         let before = t.fake.requests().len();
         assert_eq!(t.sync_now(), Ok(()));
-        assert_eq!(t.fake.requests().len(), before);
+        assert_eq!(t.fake.requests()[before..], ["check"]);
     }
 }

@@ -190,25 +190,31 @@ fn for_login_scopes_pushed_refused_and_backfilled_while_keeping_keys_and_pending
     state.pending.insert("b1".into(), Local { position: Position("/p".into()), progress: 100, at: 1 });
     state.pushed.insert("b1".into(), 50);
     state.refuse("b2", remote(200, "PHONE", Some("/a"), None), "login-a");
+    state.stopped.insert("b2".into());
     state.backfilled = true;
     assert!(!state.for_login("login-a"));
     assert_eq!(state.pushed.len(), 1);
     assert_eq!(state.refused.len(), 1);
+    assert!(state.stopped.contains("b2"));
     assert!(state.backfilled);
 
-    // Changing login clears pushed, refused, and backfilled, while keeping keys and pending.
+    // Changing login clears pushed, refused, stopped, and backfilled, while keeping keys and pending.
     assert!(state.for_login("login-b"));
     assert_eq!(state.login, "login-b");
     assert!(state.pushed.is_empty());
     assert!(state.refused.is_empty());
+    assert!(state.stopped.is_empty());
     assert!(!state.backfilled);
     assert_eq!(state.known_key("b1", Matching::Contents), Some(Key("k1".into())));
     assert!(state.pending.contains_key("b1"));
 
-    // Returns true even when only `backfilled` was set.
+    // Returns true even when only `backfilled` or `stopped` was set.
     state.backfilled = true;
     assert!(state.for_login("login-c"));
     assert!(!state.backfilled);
+    state.stopped.insert("b2".into());
+    assert!(state.for_login("login-c2"));
+    assert!(state.stopped.is_empty());
     // And false when everything login-scoped is empty again.
     assert!(!state.for_login("login-d"));
 

@@ -1563,25 +1563,29 @@ private fun syncServerRows(sync: SyncPageData): List<SettingRow> {
             id = SettingIds.SyncHighlights,
             name = key("sync-send-highlights"),
             checked = setup.sendHighlights == true,
-            hint = key(if (readest) "sync-send-highlights-hint-readest" else "sync-send-highlights-hint"),
+            hint = key(
+                when {
+                    sync.status.highlightsUnsupported -> "sync-send-highlights-hint-unsupported"
+                    readest -> "sync-send-highlights-hint-readest"
+                    else -> "sync-send-highlights-hint"
+                },
+            ),
             icon = SettingIcon.Highlighter,
             words = "settings-words-sync-highlights",
         )
     }
-    if (!readest) {
-        rows += SettingHeading("sync-heading-matching", key("sync-heading-matching"))
-        rows += SettingChoice(
-            id = SettingIds.SyncMatch,
-            name = key("sync-match"),
-            options = listOf(
-                SettingChoiceOption(SyncMatching.Contents.settingValue(), key("sync-match-contents")),
-                SettingChoiceOption(SyncMatching.FileName.settingValue(), key("sync-match-filename")),
-            ),
-            selected = setup.matching.settingValue(),
-            words = "settings-words-sync-match",
-        )
-        rows += SettingNote("sync-match-note", key("sync-match-note"))
-    }
+    rows += SettingHeading("sync-heading-matching", key("sync-heading-matching"))
+    rows += SettingChoice(
+        id = SettingIds.SyncMatch,
+        name = key("sync-match"),
+        options = listOf(
+            SettingChoiceOption(SyncMatching.Contents.settingValue(), key("sync-match-contents")),
+            SettingChoiceOption(SyncMatching.FileName.settingValue(), key("sync-match-filename")),
+        ),
+        selected = setup.matching.settingValue(),
+        words = "settings-words-sync-match",
+    )
+    rows += SettingNote("sync-match-note", key("sync-match-note"))
     return rows
 }
 

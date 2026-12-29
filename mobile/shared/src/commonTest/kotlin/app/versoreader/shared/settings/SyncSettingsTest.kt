@@ -74,7 +74,7 @@ class SyncSettingsTest {
             assertEquals(server.hasAddress, ids.contains(SettingIds.SyncAddress), "$server address")
             assertEquals(!readest, ids.contains(SettingIds.SyncUsername), "$server username")
             assertEquals(!readest, ids.contains(SettingIds.SyncPassword), "$server password")
-            assertEquals(!readest, ids.contains(SettingIds.SyncMatch), "$server matching")
+            assertTrue(ids.contains(SettingIds.SyncMatch), "$server matching")
             assertFalse(ids.contains(SettingIds.SyncReadestSignIn), "$server is signed in")
             assertEquals(takesMore, ids.contains(SettingIds.SyncDetails), "$server details")
             assertEquals(takesMore, ids.contains(SettingIds.SyncHighlights), "$server highlights")
@@ -115,6 +115,25 @@ class SyncSettingsTest {
         assertEquals("sync-auto-hint-asks", hint(SyncServer.CrossPoint))
         assertEquals("sync-auto-hint-asks", hint(SyncServer.Readest))
         assertEquals("sync-auto-hint-asks", hint(SyncServer.Other))
+    }
+
+    @Test
+    fun highlightsRowSaysWhenTheServerDoesNotTakeHighlights() {
+        fun hint(server: SyncServer, unsupported: Boolean): String =
+            (rows(
+                SettingsPage.SyncServer,
+                SyncPageData(
+                    setup = setupFor(server),
+                    status = SyncStatus(highlightsUnsupported = unsupported),
+                ),
+            ).filterIsInstance<SettingSwitch>().single { it.id == SettingIds.SyncHighlights }.hint as SettingText.Key).id
+
+        assertEquals("sync-send-highlights-hint", hint(SyncServer.CrossPoint, unsupported = false))
+        assertEquals("sync-send-highlights-hint-readest", hint(SyncServer.Readest, unsupported = false))
+        assertEquals("sync-send-highlights-hint", hint(SyncServer.Other, unsupported = false))
+        for (server in listOf(SyncServer.CrossPoint, SyncServer.Readest, SyncServer.Other)) {
+            assertEquals("sync-send-highlights-hint-unsupported", hint(server, unsupported = true), "$server unsupported")
+        }
     }
 
     @Test
@@ -393,6 +412,51 @@ class SyncSettingsTest {
         assertFalse(viewModel.state.value.readestSheet, "approval closes the sheet")
         assertTrue(sync.calls.contains("testConnection"), "approval checks the new login")
         assertTrue(viewModel.state.value.setup!!.on, "the first good test turns sync on")
+    }
+
+    @Test
+    fun switchingServerCancelsAnInFlightReadestSignInOnlyWhenOneIsActive() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val sync = core.sync
+        sync.setup.value = setupFor(SyncServer.Readest, username = null)
+        val viewModel = SyncSettingsViewModel(core)
+        advanceUntilIdle()
+
+        // Active via the open sheet (even before status reflects Asking): cancel runs after signInReadest and before setServer.
+        viewModel.signInReadest()
+        viewModel.setServer(SyncServer.Other)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.readestSheet)
+        assertEquals(listOf("signInReadest", "cancelReadestSignIn", "setServer Other"), sync.calls)
+
+        // Active in status without the sheet open (Asking, Code, Failed): still cancels.
+        for (step in listOf(
+            ReadestSignIn.Asking,
+            ReadestSignIn.Code("ABCD-1234", "https://web.readest.com/link", 9999),
+            ReadestSignIn.Failed(SyncProblem.Expired),
+        )) {
+            sync.calls.clear()
+            sync.setup.value = setupFor(SyncServer.Readest, username = null)
+            sync.status.value = SyncStatus(readest = step)
+            viewModel.setServer(SyncServer.BookOrbit)
+            advanceUntilIdle()
+            assertEquals(listOf("cancelReadestSignIn", "setServer BookOrbit"), sync.calls, "$step")
+        }
+
+        // Idle, signed in, or signing out: must not send a spurious cancel (which would disrupt sign-out).
+        for (step in listOf(
+            ReadestSignIn.SignedOut,
+            ReadestSignIn.SignedIn,
+            ReadestSignIn.SigningOut,
+            ReadestSignIn.SignOutFailed(SyncProblem.Offline),
+        )) {
+            sync.calls.clear()
+            sync.setup.value = setupFor(SyncServer.Readest)
+            sync.status.value = SyncStatus(readest = step)
+            viewModel.setServer(SyncServer.BookOrbit)
+            advanceUntilIdle()
+            assertEquals(listOf("setServer BookOrbit"), sync.calls, "$step")
+        }
     }
 
     @Test

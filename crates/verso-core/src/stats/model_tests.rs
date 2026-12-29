@@ -368,6 +368,9 @@ fn recorder_replay_and_reopen_never_double_count() {
             }
         }
     })
+    // Every write is flushed to the disk, which can exceed the time limits on CI's Windows.
+    .slow_case_ms(if cfg!(windows) { None } else { Some(2000) })
+    .total_generation_timeout_ms(if cfg!(windows) { None } else { Some(30_000) })
     .check();
 }
 
@@ -429,6 +432,9 @@ fn failed_second_year_is_remembered_and_retry_does_not_double_count() {
         prop_assert_eq!(stats.sessions, 2, "replayed batch added a session");
         prop_assert_eq!(read_year(&root, 2026).sessions.len(), 1, "replay split year 1");
     })
+    // Every write is flushed to the disk, which can exceed the time limits on CI's Windows.
+    .slow_case_ms(if cfg!(windows) { None } else { Some(2000) })
+    .total_generation_timeout_ms(if cfg!(windows) { None } else { Some(30_000) })
     .check();
 }
 

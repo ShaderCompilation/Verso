@@ -2,14 +2,15 @@
 //! id, each book's key by library stamp and [`Matching`], the server's timestamp of our last
 //! push per book and the place it was for, the positions still to send with each book's details, and the server records that
 //! stopped one of our sends (`refused`, answered from memory when an open or
-//! wake doesn't reach the server; `service` drops them). `pushed`, `refused`
+//! wake doesn't reach the server; `service` drops them) plus which books' last
+//! send was stopped (`stopped`). `pushed`, `refused`, `stopped`
 //! and `backfilled` (the first *Sync now*'s backfill ran) belong to `login`;
-//! when it changes ([`State::for_login`]), `refused` and `backfilled` clear
+//! when it changes ([`State::for_login`]), `refused`, `stopped` and `backfilled` clear
 //! while `pushed` and `places` are parked under the old login's fingerprint and given back
 //! when that login returns (the last [`MAX_PARKED_PUSHED`] other logins are
 //! kept), so switching servers or accounts keeps our own records ours. The
 //! keys and `pending` stay, as they don't depend on the account. A book's
-//! `pushed` and `refused` are also cleared when its key changes: they were
+//! `pushed`, `refused` and `stopped` are also cleared when its key changes: they were
 //! the old key's; its parked `pushed` entries go too. Everything here can be
 //! rebuilt, so a missing or broken file loads empty (a broken one set aside
 //! as `.bad`) with a new device id; load it once and keep it. One that can't
@@ -71,6 +72,11 @@ pub struct State {
     /// dropped instead of failing the whole file.
     #[serde(deserialize_with = "read_refused")]
     pub refused: BTreeMap<String, Remote>,
+    /// Books whose last send a newer record stopped (kept apart from
+    /// `refused`, which where the newest position wins also holds offers
+    /// from checks that stopped no send). Cleared with the login.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub stopped: BTreeSet<String>,
     /// The [`crate::sync::config::Login::fingerprint`] that `pushed`, `refused`, and
     /// `backfilled` belong to.
     #[serde(alias = "refused_login")]
@@ -165,6 +171,14 @@ impl State {
             _ => self.pushed.get(id).copied().unwrap_or(0),
         }
     }
+    /// Removes a book's queued position along with its backfill flag and
+    /// details. Returns whether any of them was present.
+    pub fn drop_pending(&mut self, id: &str) -> bool {
+        let pending = self.pending.remove(id).is_some();
+        let from_backfill = self.from_backfill.remove(id);
+        let details = self.details.remove(id).is_some();
+        pending || from_backfill || details
+    }
     /// Remembers the record that stopped a send of book `id`, unless a newer
     /// one is remembered (undated ones can share a number: the last read
     /// stays) or it is over [`MAX_REFUSED_BYTES`], dropping the
@@ -213,9 +227,10 @@ impl State {
         if let Some(parked) = restored {
             (self.pushed, self.places) = (parked.pushed, parked.places);
         }
-        changed |= !self.refused.is_empty() || self.backfilled;
+        changed |= !self.refused.is_empty() || !self.stopped.is_empty() || self.backfilled;
         self.sent.clear();
         self.refused.clear();
+        self.stopped.clear();
         self.clock = None;
         self.backfilled = false;
         self.returned = returned;
@@ -280,6 +295,7 @@ impl State {
                 self.sent.remove(id);
                 self.last_sent.remove(id);
                 self.refused.remove(id);
+                self.stopped.remove(id);
             }
             // A rename can first show up on the switch to Contents, when
             // the old filename's timestamp has just been parked.

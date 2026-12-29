@@ -250,6 +250,9 @@ impl Session {
                         return self.open_failed(ReaderFailure::Damaged, message);
                     }
                     self.target_announced();
+                    if self.jump == 0 {
+                        self.sync_landing_lost();
+                    }
                     self.events.push(ReaderEvent::PageFailed { page: number as u32, detail: message });
                 }
             }
