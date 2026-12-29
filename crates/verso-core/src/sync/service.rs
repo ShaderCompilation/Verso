@@ -340,6 +340,16 @@ pub struct OpenedBook {
     pub reading: bool,
 }
 
+/// What the library knows of its available books, by id.
+pub(crate) type LibraryBooks = HashMap<String, LibraryBook>;
+
+/// A library book's file and title (empty when it has none).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LibraryBook {
+    pub path: PathBuf,
+    pub title: String,
+}
+
 /// Saves Readest's login where the app keeps it, or clears it when the login
 /// is empty; the next read of the configuration has it. Called on
 /// `verso-sync` with no sync lock held. False when it couldn't be saved.
@@ -358,9 +368,10 @@ pub(crate) struct Hooks {
     /// Previously opened syncable books from `library.json` and
     /// `books/<id>.json`. `None` when the library index is empty.
     pub opened_books: Box<dyn Fn() -> Option<Vec<OpenedBook>> + Send>,
-    /// Each available library book's file by id, to name again a pending
-    /// book whose key no longer holds.
-    pub book_paths: Box<dyn Fn() -> HashMap<String, PathBuf> + Send>,
+    /// Each available library book by id, to name again a pending book whose
+    /// key no longer holds, and for the title in a message. Reads
+    /// `library.json`: ask once for a whole round, not for each book.
+    pub library_books: Box<dyn Fn() -> LibraryBooks + Send>,
     pub save_readest: Box<SaveReadest>,
     /// Readest's API root; tests point it at a local server.
     pub readest_base: Box<dyn Fn() -> String + Send>,
@@ -525,7 +536,7 @@ impl Service {
         let path = State::path(&store.root());
         let books = store.clone();
         let library = store.clone();
-        let paths = store.clone();
+        let titled = store.clone();
         let skip_store = store.clone();
         let skip_cache = StorytellerBookCache::new(skip_store);
         let highlights = clippings::Hooks::new(&store);
@@ -540,7 +551,7 @@ impl Service {
             reach: Box::new(move |trigger, battery, rule| reach(&*network, CONNECT_WAIT, trigger, battery, rule)),
             seen: Box::new(move |id| books.book(id).sync_seen),
             opened_books: Box::new(move || opened_books(&library)),
-            book_paths: Box::new(move || book_paths(&paths)),
+            library_books: Box::new(move || library_books(&titled)),
             save_readest,
             readest_base: Box::new(|| super::kosync::READEST_SERVER.to_owned()),
             clock: Box::new(Instant::now),
@@ -975,16 +986,15 @@ fn answer(shared: &Mutex<Shared>, reply: Reply) {
     }
 }
 
-/// The files of the library's available books, by id (the first of a
-/// duplicate id).
-pub(crate) fn book_paths(store: &crate::store::Store) -> HashMap<String, PathBuf> {
-    let mut paths = HashMap::new();
+/// The library's available books, by id (the first of a duplicate id).
+pub(crate) fn library_books(store: &crate::store::Store) -> LibraryBooks {
+    let mut books = HashMap::new();
     for book in store.library().books {
         if book.available && !book.id.is_empty() {
-            paths.entry(book.id).or_insert(book.path);
+            books.entry(book.id).or_insert(LibraryBook { path: book.path, title: book.metadata.title });
         }
     }
-    paths
+    books
 }
 
 /// Reads previously opened syncable books from `library.json` and
@@ -1774,7 +1784,7 @@ impl Worker {
     /// Drops pending positions of books the server doesn't take (Readest:
     /// anything but EPUB), with their details, and saves when anything went.
     fn drop_untaken(&mut self, config: &Config) {
-        let mut paths: Option<HashMap<String, PathBuf>> = None;
+        let mut library: Option<LibraryBooks> = None;
         let drop: Vec<String> = self
             .state
             .pending
@@ -1789,8 +1799,8 @@ impl Worker {
                     // Last, as it reads library.json and this runs before
                     // every job. Unknown format: keep it for the flush to
                     // name again.
-                    None => (paths.get_or_insert_with(|| (self.hooks.book_paths)()).get(*id))
-                        .is_none_or(|path| config.takes(path)),
+                    None => (library.get_or_insert_with(|| (self.hooks.library_books)()).get(*id))
+                        .is_none_or(|book| config.takes(&book.path)),
                 };
                 !taken
             })
@@ -1865,15 +1875,16 @@ impl Worker {
         let mut last_rejected: Option<SyncError> = None;
         let mut unreadable: Option<SyncError> = None;
         let (mut attempted, mut not_kept) = (0usize, 0usize);
-        // Read once, only when a book needs naming again.
-        let mut paths: Option<HashMap<String, PathBuf>> = None;
+        // Read once, only when a book needs naming again or its title.
+        let mut library: Option<LibraryBooks> = None;
         for id in ids {
             // After the matching changed or a file name key's file was
             // renamed, the book is named again from its file now.
             let key = self.state.known_key(&id, config.matching).or_else(|| {
                 let path = match open.filter(|book| book.id == id) {
                     Some(book) => Some(book.path.clone()),
-                    None => paths.get_or_insert_with(|| (self.hooks.book_paths)()).get(&id).cloned(),
+                    None => (library.get_or_insert_with(|| (self.hooks.library_books)()).get(&id))
+                        .map(|book| book.path.clone()),
                 };
                 path.and_then(|path| self.ensure_key(config, &id, &path))
                     .map(|(key, _)| key)
@@ -1894,7 +1905,7 @@ impl Worker {
                 None => (self.hooks.seen)(&id),
             };
             attempted += 1;
-            match self.send_one(config, &id, &key, seen.as_ref()) {
+            match self.send_one(config, &id, &key, seen.as_ref(), &mut library) {
                 Ok(outcome) => {
                     match outcome {
                         SendOutcome::Done => {
@@ -1968,6 +1979,7 @@ impl Worker {
         id: &str,
         key: &Key,
         seen: Option<&Seen>,
+        library: &mut Option<LibraryBooks>,
     ) -> Result<SendOutcome, SyncError> {
         let Some(local) = self.state.pending.get(id).cloned() else { return Ok(SendOutcome::Done) };
         let device_id = self.state.device_id.clone();
@@ -1989,7 +2001,7 @@ impl Worker {
                     "sync: book {id} has a newer position on another device; not sending: {}",
                     compared(&remote, &local, pushed)
                 );
-                let newer = self.newer(id, &remote);
+                let newer = self.newer(id, &remote, library);
                 remote.newest = self.is_newest(config, id, &remote, 0);
                 self.state.refuse(id, remote, &fingerprint);
                 SendOutcome::Refused(newer)
@@ -2065,7 +2077,7 @@ impl Worker {
                                     return Err(SyncError::NotKept);
                                 }
                                 log::info!("sync: book {id}: the server kept a position read further; not sent");
-                                let newer = self.newer(id, &r);
+                                let newer = self.newer(id, &r, library);
                                 self.state.refuse(id, r, &fingerprint);
                                 SendOutcome::Refused(newer)
                             }
@@ -2132,13 +2144,20 @@ impl Worker {
     }
 
     /// What the message about `remote`, which stops book `id`'s send, says.
-    fn newer(&self, id: &str, remote: &Remote) -> Newer {
-        self.newer_in(id, remote, self.state.details.get(id))
+    /// A book opened before the scan read it was queued without a title: the
+    /// `library`, read then if it wasn't yet, may have it by now.
+    fn newer(&self, id: &str, remote: &Remote, library: &mut Option<LibraryBooks>) -> Newer {
+        let queued = self.state.details.get(id).map_or("", |details| details.title.trim());
+        if !queued.is_empty() {
+            return self.newer_titled(id, remote, queued);
+        }
+        let library = library.get_or_insert_with(|| (self.hooks.library_books)());
+        self.newer_titled(id, remote, library.get(id).map_or("", |book| &book.title))
     }
 
-    fn newer_in(&self, id: &str, remote: &Remote, details: Option<&Details>) -> Newer {
-        let title = details.map(|d| d.title.trim().to_owned()).filter(|title| !title.is_empty());
-        let book = title.or_else(|| {
+    fn newer_titled(&self, id: &str, remote: &Remote, title: &str) -> Newer {
+        let title = crate::opds::feed::cap_bytes(title.trim(), Details::FIELD_BYTES);
+        let book = Some(title.to_owned()).filter(|title| !title.is_empty()).or_else(|| {
             let stem = self.state.cached_path(id)?.file_stem()?;
             Some(stem.to_string_lossy().into_owned())
         });
@@ -2167,15 +2186,18 @@ impl Worker {
             })
             .collect();
         waiting.sort_by_key(|(_, remote, _)| std::cmp::Reverse(remote.timestamp));
-        // From before a restart: its title is the library's. A book that is
-        // gone from there can't be opened to answer, so it isn't named.
-        let mut library = None;
-        waiting.into_iter().find_map(|(id, remote, newer)| {
-            newer.or_else(|| {
-                let books = library.get_or_insert_with(|| (self.hooks.opened_books)().unwrap_or_default());
-                let book = books.iter().find(|book| book.id == id)?;
-                Some(self.newer_in(&id, remote, Some(&book.details)))
-            })
+        if waiting.is_empty() {
+            return None;
+        }
+        // The library may have the title only since the send stopped. After a
+        // restart, a book that is gone from there can't be opened to answer,
+        // so it isn't named.
+        let library = (self.hooks.library_books)();
+        waiting.into_iter().find_map(|(id, remote, newer)| match library.get(&id) {
+            Some(book) if newer.is_none() || !book.title.trim().is_empty() => {
+                Some(self.newer_titled(&id, remote, &book.title))
+            }
+            _ => newer,
         })
     }
 
