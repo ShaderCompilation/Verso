@@ -187,7 +187,7 @@ fn management_edits_sets_languages_order_and_flags_and_returns_from_folders() {
         [
             ("Default", Some("Fallback for books without an assigned set")),
             ("", None),
-            ("Word forms", Some("English")),
+            ("Word forms", Some("English, Japanese")),
             ("Lookup card", Some("Always at the bottom")),
         ]
     );
@@ -213,8 +213,15 @@ fn management_edits_sets_languages_order_and_flags_and_returns_from_folders() {
     row(&mut s, 2, &t);
     assert!(matches!(s.view, View::WordForms));
     let forms_rows: Vec<_> = s.list.rows.iter().map(|r| (r.label.as_str(), r.sub.as_deref())).collect();
-    assert_eq!(forms_rows, [("English word forms", Some("Built-in")), ("Russian word forms", Some("Not installed"))]);
-    row(&mut s, 1, &t);
+    assert_eq!(
+        forms_rows,
+        [
+            ("English word forms", Some("Built-in")),
+            ("Japanese word forms", Some("Built-in")),
+            ("Russian word forms", Some("Not installed")),
+        ]
+    );
+    row(&mut s, 2, &t);
     assert!(s.details.is_some(), "the row opens its details");
     assert!(matches!(s.view, View::WordForms));
     s.details = None;
@@ -222,10 +229,10 @@ fn management_edits_sets_languages_order_and_flags_and_returns_from_folders() {
     let rescan = s.rescan.rect().center();
     tap(&mut s, rescan, &t);
     wait(&mut s, &t);
-    assert_eq!(s.list.rows[1].sub.as_deref(), Some("Test pack, 2026-11-17"), "Rescan reopens the pack");
+    assert_eq!(s.list.rows[2].sub.as_deref(), Some("Test pack, 2026-11-17"), "Rescan reopens the pack");
     s.back(&t);
     assert!(matches!(s.view, View::Sets));
-    assert_eq!(s.list.rows[2].sub.as_deref(), Some("English, Russian"));
+    assert_eq!(s.list.rows[2].sub.as_deref(), Some("English, Japanese, Russian"));
     let new = s.toolbar[1].rect().center();
     tap(&mut s, new, &t);
     submit(&mut s, "English and Russian", &t);
@@ -589,12 +596,12 @@ fn offered_russian_forms_replace_the_missing_pack_row_and_open_the_install_sheet
     let screen = Rect::new(0, 0, 1272, 1696);
     let mut s = Dictionaries::new(&t, screen, store, Waker::new(|| {}), None);
     wait(&mut s, &t);
-    assert_eq!(s.list.rows[2].sub.as_deref(), Some("English"));
+    assert_eq!(s.list.rows[2].sub.as_deref(), Some("English, Japanese"));
     row(&mut s, 2, &t);
     assert!(matches!(s.view, View::WordForms));
-    let russian = |s: &Dictionaries| s.list.rows[1].sub.clone().unwrap();
+    let russian = |s: &Dictionaries| s.list.rows[2].sub.clone().unwrap();
     assert_eq!(russian(&s), "Not installed", "not offered here: no launcher");
-    row(&mut s, 1, &t);
+    row(&mut s, 2, &t);
     assert!(s.details.is_some() && s.install.is_none(), "details say where to find it");
     s.details = None;
     let set = |languages: &[&str]| Set {
@@ -624,11 +631,11 @@ fn offered_russian_forms_replace_the_missing_pack_row_and_open_the_install_sheet
     };
     s.offer = Some(module);
     s.back(&t);
-    assert_eq!(s.list.rows[2].sub.as_deref(), Some("English · Russian available"));
+    assert_eq!(s.list.rows[2].sub.as_deref(), Some("English, Japanese · Russian available"));
     row(&mut s, 2, &t);
     assert_eq!(russian(&s), "Not installed · A 2.8 MB download");
-    assert_eq!(s.list.rows[1].label, "Russian word forms");
-    row(&mut s, 1, &t);
+    assert_eq!(s.list.rows[2].label, "Russian word forms");
+    row(&mut s, 2, &t);
     assert!(s.install.is_some() && s.details.is_none(), "the row opens the install sheet, not details");
     assert!(matches!(tap(&mut s, Point::new(2, 2), &t), Action::None));
     assert!(s.install.is_none(), "a tap outside closes the sheet and stays here");
@@ -651,7 +658,7 @@ fn hunspell_languages_get_rows_with_their_files_and_errors() {
     let screen = Rect::new(0, 0, 1272, 1696);
     let mut s = Dictionaries::new(&t, screen, store.clone(), Waker::new(|| {}), None);
     wait(&mut s, &t);
-    assert_eq!(s.list.rows[2].sub.as_deref(), Some("English, German · 2 need attention"));
+    assert_eq!(s.list.rows[2].sub.as_deref(), Some("English, German, Japanese · 2 need attention"));
     row(&mut s, 2, &t);
     assert!(matches!(s.view, View::WordForms));
     let rows: Vec<_> = s.list.rows.iter().map(|r| (r.label.as_str(), r.sub.as_deref().unwrap_or(""))).collect();
@@ -662,6 +669,7 @@ fn hunspell_languages_get_rows_with_their_files_and_errors() {
             ("French word forms", "Unsupported encoding KOI8-R · use a UTF-8 copy"),
             ("German word forms", "Hunspell de_DE"),
             ("Italian word forms", "Couldn’t be read · Tap for details"),
+            ("Japanese word forms", "Built-in"),
             ("Russian word forms", "Not installed"),
         ]
     );

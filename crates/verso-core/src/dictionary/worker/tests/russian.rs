@@ -87,7 +87,7 @@ fn the_book_language_breaks_ties_within_a_script() {
         assert_eq!(definition(&reply), (vec![expected], Some(1)), "{language:?}");
     }
     let languages: Vec<_> = f.catalog().word_forms.into_iter().map(|s| s.language).collect();
-    assert_eq!(languages, ["en", "ru", "uk"]);
+    assert_eq!(languages, ["en", "ja", "ru", "uk"]);
 }
 
 #[test]

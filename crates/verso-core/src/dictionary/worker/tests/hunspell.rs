@@ -66,6 +66,7 @@ fn hunspell_gives_book_language_forms_and_english_and_russian_keep_theirs() {
         [
             ("en".to_owned(), vec!["en_GB.aff".to_owned()]),
             ("de".to_owned(), vec![]),
+            ("ja".to_owned(), vec![]),
             ("ru".to_owned(), vec!["ru_RU.aff".to_owned()])
         ]
     );

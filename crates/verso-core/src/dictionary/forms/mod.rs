@@ -1,12 +1,13 @@
 //! Base forms for words a dictionary has no entry for: one analyzer per
 //! language turns a word into candidate lemmas, and the lookup checks them
-//! against real headwords. English is built in; other languages read a
-//! word-form pack (`<lang>.vwf`) from the word-forms folder, and any other
-//! language a Hunspell dictionary the user installed. Compound words split
-//! into known parts in `compound`.
+//! against real headwords. English and Japanese are built in; other languages
+//! read a word-form pack (`<lang>.vwf`) from the word-forms folder, and any
+//! other language a Hunspell dictionary the user installed. Compound words
+//! split into known parts in `compound`.
 pub(super) mod compound;
 mod english;
 mod hunspell;
+mod japanese;
 mod table;
 
 use crate::dictionary::languages::language_name;
@@ -14,8 +15,14 @@ use english::English;
 #[cfg(test)]
 pub(super) use english::candidates;
 use hunspell::Problem;
+use japanese::Japanese;
 use std::path::PathBuf;
 use table::Table;
+
+/// Languages with built-in analyzers: never use a `.vwf` pack or Hunspell.
+fn is_built_in(language: &str) -> bool {
+    matches!(language, "en" | "ja")
+}
 
 /// Packs Verso ships, shown in Settings even when the file is missing.
 const BUNDLED: &[&str] = &["ru"];
@@ -109,6 +116,7 @@ struct HunspellLanguage {
 /// The analyzer for one language.
 enum Analyzers<'a> {
     English,
+    Japanese,
     Table(&'a Table),
     Hunspell(&'a hunspell::Dictionary),
 }
@@ -116,6 +124,7 @@ impl Analyzers<'_> {
     fn candidates(&self, word: &str) -> anyhow::Result<Option<Candidates>> {
         match self {
             Analyzers::English => English.candidates(word),
+            Analyzers::Japanese => Japanese.candidates(word),
             Analyzers::Table(table) => table.candidates(word),
             Analyzers::Hunspell(dictionary) => dictionary.candidates(word),
         }
@@ -234,7 +243,12 @@ impl WordForms {
             files: Vec::new(),
             unused: unused_all(&english),
         }];
-        let mut others = Vec::new();
+        let mut others = vec![WordFormsStatus {
+            language: "ja".into(),
+            source: WordFormsSource::BuiltIn,
+            files: Vec::new(),
+            unused: unused_all(&hunspell_found(self, "ja")),
+        }];
         let packs: Vec<_> = self.tables().iter().map(|(language, _)| language.clone()).collect();
         for language in &packs {
             self.table(language);
@@ -249,7 +263,7 @@ impl WordForms {
         }
         let open = self.open.as_ref().map(|(language, _)| language.clone());
         for entry in self.hunspell_languages() {
-            if entry.language == "en" || packs.contains(&entry.language) {
+            if is_built_in(&entry.language) || packs.contains(&entry.language) {
                 continue;
             }
             let first = &entry.found[0];
@@ -278,11 +292,13 @@ impl WordForms {
     }
 
     /// The analyzer for `language`, opening its pack or Hunspell dictionary
-    /// if needed; `None` when it has none or it can't be opened. English and
+    /// if needed; `None` when it has none or it can't be opened. Built-in and
     /// pack languages never use Hunspell.
     fn analyzer(&mut self, language: &str) -> Option<Analyzers<'_>> {
-        if language == "en" {
-            return Some(Analyzers::English);
+        match language {
+            "en" => return Some(Analyzers::English),
+            "ja" => return Some(Analyzers::Japanese),
+            _ => {}
         }
         if self.tables().iter().any(|(l, _)| l == language) {
             return self.table(language).map(Analyzers::Table);
@@ -292,7 +308,7 @@ impl WordForms {
 
     /// Whether `analyzer` would load a Hunspell dictionary for `language`.
     fn would_load(&mut self, language: &str) -> bool {
-        language != "en"
+        !is_built_in(language)
             && !self.tables().iter().any(|(l, _)| l == language)
             && self.open.as_ref().is_none_or(|(open, _)| open != language)
             && self.hunspell_languages().iter().any(|h| h.language == language && !matches!(h.state, Some(Err(_))))
@@ -307,10 +323,10 @@ impl WordForms {
                 for entry in entries.flatten() {
                     let name = entry.file_name();
                     let Some(language) = name.to_str().and_then(|n| n.strip_suffix(".vwf")) else { continue };
-                    // English is built in; a pack can't replace it.
+                    // Built-in languages can't be replaced by a pack.
                     if (2..=8).contains(&language.len())
                         && language.bytes().all(|b| b.is_ascii_lowercase())
-                        && language != "en"
+                        && !is_built_in(language)
                         && !languages.iter().any(|l| l == language)
                     {
                         languages.push(language.to_owned());

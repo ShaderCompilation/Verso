@@ -89,7 +89,7 @@ fn the_first_language_with_an_analyzer_decides() {
 }
 
 #[test]
-fn status_lists_english_bundled_and_found_packs() {
+fn status_lists_built_in_bundled_and_found_packs() {
     let dir = Dir::new();
     let mut forms = WordForms::new(dir.0.join("missing"), dir.0.join("missing"));
     let status = forms.status();
@@ -97,21 +97,35 @@ fn status_lists_english_bundled_and_found_packs() {
         status[0],
         WordFormsStatus { language: "en".into(), source: WordFormsSource::BuiltIn, files: vec![], unused: vec![] }
     );
-    assert_eq!(status[1].language, "ru");
-    assert_eq!(status[1].source, WordFormsSource::NotInstalled);
-    assert_eq!(status.len(), 2);
+    assert_eq!(
+        status[1],
+        WordFormsStatus { language: "ja".into(), source: WordFormsSource::BuiltIn, files: vec![], unused: vec![] }
+    );
+    assert_eq!(status[2].language, "ru");
+    assert_eq!(status[2].source, WordFormsSource::NotInstalled);
+    assert_eq!(status.len(), 3);
 
     dir.pack("ru", RUSSIAN);
     dir.pack("uk", &[("кошки", &["кішка"])]);
-    // A pack can't replace built-in English; other files are ignored.
+    // Packs can't replace built-in English or Japanese; other files are ignored.
     dir.pack("en", &[("dogs", &["cat"])]);
+    dir.pack("ja", &[("飲んで", &["食べる"])]);
     fs::write(dir.0.join("notes.txt"), "").unwrap();
     fs::write(dir.0.join("Bad.vwf"), "").unwrap();
     let mut forms = WordForms::new(dir.0.clone(), dir.0.join("hunspell"));
     let status: Vec<_> = forms.status().into_iter().map(|s| (s.language, s.source)).collect();
     let pack = || WordFormsSource::Pack("Test pack, 2026-11-17".into());
-    assert_eq!(status, [("en".into(), WordFormsSource::BuiltIn), ("ru".into(), pack()), ("uk".into(), pack())]);
+    assert_eq!(
+        status,
+        [
+            ("en".into(), WordFormsSource::BuiltIn),
+            ("ja".into(), WordFormsSource::BuiltIn),
+            ("ru".into(), pack()),
+            ("uk".into(), pack()),
+        ]
+    );
     assert_eq!(forms.candidates(&languages(&["en"]), "dogs").unwrap().rules, ["dog"]);
+    assert!(forms.candidates(&languages(&["ja"]), "飲んで").unwrap().rules.contains(&"飲む".to_owned()));
 }
 
 #[test]
@@ -142,18 +156,21 @@ fn broken_packs_report_errors_and_reset_retries_them() {
         forms.reset();
         assert_eq!(lemmas(&mut forms, &["ru"], "кошки"), None);
         let status = forms.status();
-        assert!(matches!(&status[1].source, WordFormsSource::Error(e) if e.contains(error)), "{status:?}");
+        assert!(
+            matches!(&source(&mut forms, "ru").source, WordFormsSource::Error(e) if e.contains(error)),
+            "{status:?}"
+        );
     }
     // A pack for another language is refused.
     write_pack(&path, "uk", RUSSIAN);
     forms.reset();
-    assert!(matches!(&forms.status()[1].source, WordFormsSource::Error(e) if e.contains("not “ru”")));
+    assert!(matches!(&source(&mut forms, "ru").source, WordFormsSource::Error(e) if e.contains("not “ru”")));
     // The error stays until a reset, then the repaired pack works.
     dir.pack("ru", RUSSIAN);
     assert_eq!(lemmas(&mut forms, &["ru"], "кошки"), None);
     forms.reset();
     assert_eq!(lemmas(&mut forms, &["ru"], "кошки").unwrap(), ["кошка"]);
-    assert_eq!(forms.status()[1].source, WordFormsSource::Pack("Test pack, 2026-11-17".into()));
+    assert_eq!(source(&mut forms, "ru").source, WordFormsSource::Pack("Test pack, 2026-11-17".into()));
 }
 
 #[test]
@@ -169,10 +186,13 @@ fn a_pack_corrupt_after_its_header_fails_on_read() {
     bytes[values_offset..values_end].fill(0xff);
     fs::write(&path, bytes).unwrap();
     let mut forms = WordForms::new(dir.0.clone(), dir.0.join("hunspell"));
-    assert!(matches!(forms.status()[1].source, WordFormsSource::Pack(_)), "the header is fine");
+    assert!(matches!(source(&mut forms, "ru").source, WordFormsSource::Pack(_)), "the header is fine");
     assert_eq!(lemmas(&mut forms, &["ru"], "кошки"), None);
     let status = forms.status();
-    assert!(matches!(&status[1].source, WordFormsSource::Error(e) if e.contains("word-form")), "{status:?}");
+    assert!(
+        matches!(&source(&mut forms, "ru").source, WordFormsSource::Error(e) if e.contains("word-form")),
+        "{status:?}"
+    );
 }
 
 impl Dir {
@@ -231,28 +251,37 @@ fn hunspell_gives_lemmas_for_languages_without_their_own_forms() {
         "{status:?}"
     );
     assert_eq!(status[2].files, ["dict-de/de_DE.aff", "dict-de/de_DE.dic"].map(native));
-    assert_eq!(status[3].language, "ru");
+    assert_eq!(status[3].language, "ja");
+    assert_eq!(status[4].language, "ru");
     forms.release();
     assert_eq!(forms.open_language(), None);
     assert!(matches!(source(&mut forms, "de").source, WordFormsSource::Hunspell { loaded: false, .. }));
 }
 
 #[test]
-fn english_and_packs_beat_hunspell_for_their_languages() {
+fn built_in_and_packs_beat_hunspell_for_their_languages() {
     let dir = Dir::new();
     dir.pack("ru", RUSSIAN);
     write_hunspell(&dir.hunspell(), "en_US", ODD_AFF, "1\ndo/A\n");
+    write_hunspell(&dir.hunspell(), "ja_JP", ODD_AFF, "1\n飲/A\n");
     write_hunspell(&dir.hunspell(), "ru_RU", ODD_AFF, "1\nкошк/A\n");
     let mut forms = dir.forms();
     let english = forms.candidates(&languages(&["en"]), "dogs").unwrap();
     assert_eq!((english.exceptions, english.rules), (vec![], vec!["dog".to_owned()]));
+    let japanese = forms.candidates(&languages(&["ja"]), "飲んで").unwrap();
+    assert!(japanese.exceptions.is_empty() && japanese.rules.contains(&"飲む".to_owned()));
+    let loaded = forms.loaded_candidates(&languages(&["ja"]), "飲んで").unwrap();
+    assert!(loaded.rules.contains(&"飲む".to_owned()));
+    forms.warm(&languages(&["ja"]));
     assert_eq!(lemmas(&mut forms, &["ru"], "кошки").unwrap(), ["кошка"]);
-    assert_eq!(forms.open_language(), None, "Hunspell never loads for English or a pack language");
+    assert_eq!(forms.open_language(), None, "Hunspell never loads for built-in or pack languages");
     let status = forms.status();
     assert_eq!((&status[0].source, &status[0].unused[..]), (&WordFormsSource::BuiltIn, &["en_US.aff".to_owned()][..]));
-    assert_eq!(status[1].language, "ru");
-    assert_eq!(status[1].unused, ["ru_RU.aff"]);
-    assert_eq!(status.len(), 2);
+    assert_eq!(status[1].language, "ja");
+    assert_eq!((&status[1].source, &status[1].unused[..]), (&WordFormsSource::BuiltIn, &["ja_JP.aff".to_owned()][..]));
+    assert_eq!(status[2].language, "ru");
+    assert_eq!(status[2].unused, ["ru_RU.aff"]);
+    assert_eq!(status.len(), 3);
     // Even with the pack missing: Russian shows it isn't installed, and gets
     // no Hunspell forms.
     fs::remove_file(dir.0.join("ru.vwf")).unwrap();
@@ -284,7 +313,14 @@ fn hunspell_discovery_takes_the_language_from_the_name_and_the_first_by_name() {
     let austria = native("austria/de_AT.aff");
     assert_eq!(
         found,
-        [("en", None), ("fr", Some("fr_FR.aff")), ("de", Some(&*austria)), ("pt", Some("pt-BR.aff")), ("ru", None)]
+        [
+            ("en", None),
+            ("fr", Some("fr_FR.aff")),
+            ("de", Some(&*austria)),
+            ("ja", None),
+            ("pt", Some("pt-BR.aff")),
+            ("ru", None),
+        ]
     );
     assert_eq!(status[2].unused, ["de_DE.aff"]);
     assert_eq!(lemmas(&mut forms, &["de"], "Häuser").unwrap(), ["Haus"]);
@@ -337,6 +373,7 @@ fn warm_opens_what_the_first_language_with_an_analyzer_uses() {
     install_hunspell_fixture(&dir.hunspell(), "fr_FR");
     let mut forms = dir.forms();
     forms.warm(&languages(&["en", "de"]));
+    forms.warm(&languages(&["ja", "de"]));
     forms.warm(&languages(&["ru", "de"]));
     forms.warm(&languages(&["it"]));
     assert_eq!(forms.open_language(), None);
