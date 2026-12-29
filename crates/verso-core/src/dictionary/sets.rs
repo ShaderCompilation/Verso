@@ -410,15 +410,29 @@ impl Set {
     /// lookup uses the first one with an analyzer. The set's own languages,
     /// or for a set without any (Default) the book's language and then the
     /// usual language of the word's script (Latin → English, Cyrillic →
-    /// Russian). Only languages written in the word's script are kept: the
-    /// script decides, since book language tags are often missing or wrong,
-    /// and the book language only breaks ties within a script.
+    /// Russian, CJK with kana → Japanese). Only languages written in the
+    /// word's script are kept: the script decides, since book language tags
+    /// are often missing or wrong, and the book language only breaks ties
+    /// within a script.
     pub fn form_languages(&self, book_language: &str, query: &str) -> Vec<String> {
+        self.form_languages_with_context(book_language, query, None)
+    }
+
+    /// As `form_languages`, also inspecting a valid long-press `context`
+    /// text for kana so a lone tapped Han unit in Japanese text still infers
+    /// `"ja"` in `Default`.
+    pub(crate) fn form_languages_with_context(
+        &self,
+        book_language: &str,
+        query: &str,
+        context: Option<&str>,
+    ) -> Vec<String> {
         let Some(script) = word_script(query) else { return Vec::new() };
         let candidates = if self.languages.is_empty() {
             let usual = match script {
                 Script::Latin => Some("en"),
                 Script::Cyrillic => Some("ru"),
+                Script::Cjk if has_kana(query) || context.is_some_and(has_kana) => Some("ja"),
                 _ => None,
             };
             std::iter::once(normalize_language(book_language)).chain(usual.map(str::to_owned)).collect()
@@ -440,6 +454,12 @@ impl Set {
         }
     }
 }
+/// Whether `text` contains a Hiragana or Katakana letter (excluding the
+/// middle dot `・` U+30FB and double hyphen `゠` U+30A0).
+fn has_kana(text: &str) -> bool {
+    text.chars().any(|c| matches!(c, '\u{3041}'..='\u{3096}' | '\u{30A1}'..='\u{30FA}'))
+}
+
 fn clean_languages(languages: &[String]) -> Result<Vec<String>, EditError> {
     let mut result = Vec::new();
     for language in languages {
@@ -568,6 +588,7 @@ mod tests {
         let mut p = Preferences::default();
         language_set(&mut p, "russian", &["ru"]);
         language_set(&mut p, "slavic", &["uk", "be", "en"]);
+        language_set(&mut p, "chinese", &["zh"]);
         language_set(&mut p, "unknown", &["zz"]);
         for (set, book, word, expected) in [
             // Default: the book's language, then the script's usual language.
@@ -578,6 +599,17 @@ mod tests {
             (DEFAULT, "uk-UA", "кошки", vec!["uk", "ru"]),
             (DEFAULT, "fra", "chats", vec!["fr", "en"]),
             (DEFAULT, "rus", "кошки", vec!["ru"]),
+            // CJK: kana infers Japanese in Default; all-Han and punctuation
+            // (・ U+30FB, ゠ U+30A0) never do, and explicit sets win.
+            (DEFAULT, "", "飲んで", vec!["ja"]),
+            (DEFAULT, "en", "コピーした", vec!["ja"]),
+            (DEFAULT, "ja", "飲", vec!["ja"]),
+            (DEFAULT, "", "中国", vec![]),
+            (DEFAULT, "en", "中国", vec![]),
+            (DEFAULT, "", "中・国", vec![]),
+            (DEFAULT, "", "中゠国", vec![]),
+            ("chinese", "", "飲んで", vec!["zh"]),
+            ("chinese", "ja", "飲んで", vec!["zh"]),
             // A set's languages replace both, in their order, within the script.
             ("russian", "uk", "кошки", vec!["ru"]),
             ("russian", "en", "thunders", vec![]),
@@ -592,6 +624,13 @@ mod tests {
         ] {
             assert_eq!(p.set(set).form_languages(book, word), expected, "{set} {book} {word}");
         }
+        // Valid long-press context with kana infers "ja" for a lone Han unit
+        // in Default, but not for all-Han context or an explicit Chinese set.
+        assert_eq!(p.set(DEFAULT).form_languages_with_context("", "飲", Some("飲んで")), vec!["ja"]);
+        assert_eq!(p.set(DEFAULT).form_languages_with_context("en", "飲", Some("飲んで")), vec!["ja"]);
+        assert_eq!(p.set(DEFAULT).form_languages_with_context("", "中", Some("中国人")), Vec::<String>::new());
+        assert_eq!(p.set(DEFAULT).form_languages_with_context("", "中", Some("中・国゠人")), Vec::<String>::new());
+        assert_eq!(p.set("chinese").form_languages_with_context("", "飲", Some("飲んで")), vec!["zh"]);
     }
     #[test]
     fn enabled_dictionaries_stay_first_in_lookup_order() {

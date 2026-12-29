@@ -41,9 +41,14 @@ impl Inner {
     ) -> bool {
         use std::{cell::RefCell, time::Instant};
         let started = Instant::now();
-        let languages = self.preferences.set(&self.active_set).form_languages(book_language, query);
-        // A context for another word (the query was edited) is ignored.
+        // A context for another word (the query was edited) is ignored before
+        // checking it for kana so stale context never infers Japanese.
         let context = context.filter(|c| c.selected() == Some(query));
+        let languages = self.preferences.set(&self.active_set).form_languages_with_context(
+            book_language,
+            query,
+            context.map(|c| c.text.as_str()),
+        );
         // Vietnamese writes a space between syllables, so its words may
         // start before the tapped syllable, like those of unspaced scripts.
         // The book's language counts too: a set may list English first.
@@ -90,6 +95,8 @@ impl Inner {
         // Generated on the first miss, once per query, so a pack opens only
         // when a dictionary lacks the exact word.
         let mut forms: Option<Option<forms::Candidates>> = None;
+        let japanese = languages.iter().any(|l| l == "ja");
+        let mut span_forms: std::collections::HashMap<String, Option<forms::Candidates>> = Default::default();
         // Compound parts run as a second pass, only after every dictionary
         // missed the exact word and its base forms, with each head's base
         // forms generated once per query. Why: parts are a much weaker match
@@ -136,7 +143,9 @@ impl Inner {
                         }
                         let mut memo: std::collections::HashMap<std::ops::Range<usize>, bool> = Default::default();
                         let mut split = (std::time::Duration::ZERO, 0);
-                        let span_match = probe.find_span(context, &spans, &mut memo, &progress, &mut split)?;
+                        let deinflect = (japanese && context.is_some_and(|c| !c.han_only())).then_some(&mut span_forms);
+                        let span_match =
+                            probe.find_span(context, &spans, &mut memo, deinflect, &progress, &mut split)?;
                         if context.is_some_and(|c| c.han_only()) {
                             log::debug!("dictionary split checked: {:?}, {} probes", split.0, split.1);
                         }

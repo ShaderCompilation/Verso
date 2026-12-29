@@ -301,6 +301,10 @@ fn open_definitions(path: &Path) -> Result<Definitions> {
     Definitions::open(&data_path, compressed)
 }
 
+/// Maximum deinflected index probes per dictionary during Japanese span lookup,
+/// bounding misses against non-Japanese dictionaries in a mixed set.
+const MAX_DEINFLECT_PROBES: usize = 48;
+
 /// What a search needs from one dictionary: its validated index cache and
 /// field types. It holds one file handle and no word list, and never opens
 /// the definitions file except to build a missing index.
@@ -321,15 +325,21 @@ impl Probe {
     /// The first span this dictionary has, trying an all-Han window's split
     /// word first (the split knows it is a word; one more probe fetches its
     /// hits), then `spans` (`ContextWindow::spans`), answered from the
-    /// same `memo` where the split already probed them. Each probe checks
-    /// `current()` once. Returns the matched units and its hits. `split`
-    /// reports the split's own time and the probes it made (the `is_word`
-    /// closure's calls into `Index::contains`), for the caller's debug line.
+    /// same `memo` where the split already probed them. When `deinflect` is
+    /// `Some` (Japanese active on a non-all-Han window), spans strictly longer
+    /// than any exact match are also deinflected — prioritizing `start == anchor`
+    /// before `start < anchor` — using the per-lookup candidate cache, a
+    /// per-dictionary probed-string set, and the `MAX_DEINFLECT_PROBES` cap.
+    /// Each probe checks `current()` once. Returns the matched units and its
+    /// hits. `split` reports the split's own time and the probes it made (the
+    /// `is_word` closure's calls into `Index::contains`), for the caller's
+    /// debug line.
     fn find_span(
         &mut self,
         context: Option<&ContextWindow>,
         spans: &[(std::ops::Range<usize>, &str)],
         memo: &mut std::collections::HashMap<std::ops::Range<usize>, bool>,
+        deinflect: Option<&mut std::collections::HashMap<String, Option<forms::Candidates>>>,
         current: &impl Fn() -> bool,
         split: &mut (std::time::Duration, usize),
     ) -> Result<Option<(std::ops::Range<usize>, Hits)>> {
@@ -354,6 +364,7 @@ impl Probe {
                 }
             }
         }
+        let mut exact = None;
         for (span, text) in spans {
             if let Some(&known) = memo.get(span) {
                 if !known {
@@ -362,7 +373,8 @@ impl Probe {
                 ensure!(current(), "Lookup cancelled");
                 let hits = self.find(text, current)?;
                 if !hits.records.is_empty() {
-                    return Ok(Some((span.clone(), hits)));
+                    exact = Some((span.clone(), hits));
+                    break;
                 }
                 continue;
             }
@@ -371,10 +383,46 @@ impl Probe {
             let known = !hits.records.is_empty();
             memo.insert(span.clone(), known);
             if known {
-                return Ok(Some((span.clone(), hits)));
+                exact = Some((span.clone(), hits));
+                break;
             }
         }
-        Ok(None)
+        if let (Some(context), Some(cache)) = (context, deinflect)
+            && !context.han_only()
+        {
+            let anchor = context.anchor;
+            let min_len = exact.as_ref().map_or(0, |(span, _)| span.len());
+            let mut probed: std::collections::HashSet<String> = Default::default();
+            let mut probes = 0usize;
+            let ordered = spans
+                .iter()
+                .filter(|(s, _)| s.start == anchor && s.len() > min_len)
+                .chain(spans.iter().filter(|(s, _)| s.start < anchor && s.len() > min_len));
+            'deinflect: for (span, text) in ordered {
+                if probes >= MAX_DEINFLECT_PROBES {
+                    break;
+                }
+                if !cache.contains_key(*text) {
+                    cache.insert((*text).to_owned(), forms::japanese::candidates(text));
+                }
+                let Some(candidates) = cache.get(*text).and_then(Option::as_ref) else { continue };
+                for candidate in &candidates.rules {
+                    if !probed.insert(candidate.clone()) {
+                        continue;
+                    }
+                    if probes >= MAX_DEINFLECT_PROBES {
+                        break 'deinflect;
+                    }
+                    ensure!(current(), "Lookup cancelled");
+                    probes += 1;
+                    let records = self.index.find(candidate, current)?;
+                    if !records.is_empty() {
+                        return Ok(Some((span.clone(), Hits { records, forms: Some(1), parts: false })));
+                    }
+                }
+            }
+        }
+        Ok(exact)
     }
     fn displayable(&self) -> bool {
         self.types.is_empty() || self.types.bytes().any(|k| matches!(k, b'm' | b't' | b'y' | b'h' | b'x' | b'g'))

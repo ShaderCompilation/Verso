@@ -159,3 +159,104 @@ fn a_lookup_without_context_or_for_another_word_matches_the_query_alone() {
     };
     assert_eq!(matched(&reply), vec![("In", None)]);
 }
+
+#[test]
+fn japanese_long_press_and_standalone_deinflection() {
+    let f = Fixture::new();
+    install_entries(
+        &f.join("dictionaries/ja.ifo"),
+        "JMdict",
+        &[
+            ("飲む", "to drink"),
+            ("貸す", "to lend"),
+            ("取り戻す", "to take back"),
+            ("休む", "to rest"),
+            ("休み", "rest; holiday"),
+            ("話す", "to speak"),
+            ("話した", "exact headword entry"),
+        ],
+        &[],
+    );
+    // Basic long-press on 飲 in 飲んで -> 飲む (units 0..3, forms: Some(1)).
+    let reply = lookup_window(&f, window(&["飲", "ん", "で"], "", 0), "ja");
+    assert_eq!(definition(&reply), (vec!["飲む"], Some(1)));
+    assert_eq!(matched(&reply), vec![("飲んで", Some(0..3))]);
+
+    // Mid-sentence tap: 水を飲んでいたよ tapping 飲 (anchor 2) -> 飲む (2..7),
+    // prioritizing start == anchor so prefixed spans don't starve it.
+    let sentence = ["水", "を", "飲", "ん", "で", "い", "た", "よ"];
+    let reply = lookup_window(&f, window(&sentence, "", 2), "ja");
+    assert_eq!(definition(&reply), (vec!["飲む"], Some(1)));
+    assert_eq!(matched(&reply), vec![("飲んでいた", Some(2..7))]);
+
+    // Compound verb tap after start: 取り戻した tapping 戻 (anchor 2) -> 取り戻す (0..5).
+    let compound = ["取", "り", "戻", "し", "た"];
+    let reply = lookup_window(&f, window(&compound, "", 2), "ja");
+    assert_eq!(definition(&reply), (vec!["取り戻す"], Some(1)));
+    assert_eq!(matched(&reply), vec![("取り戻した", Some(0..5))]);
+
+    // Longer deinflected verb beats shorter exact prefix noun: 休みました -> 休む over 休み.
+    let polite = ["休", "み", "ま", "し", "た"];
+    let reply = lookup_window(&f, window(&polite, "", 0), "ja");
+    assert_eq!(definition(&reply), (vec!["休む"], Some(1)));
+    assert_eq!(matched(&reply), vec![("休みました", Some(0..5))]);
+
+    // Exact match beats deinflection at equal length: 話した exact beats 話す.
+    let exact = ["話", "し", "た"];
+    let reply = lookup_window(&f, window(&exact, "", 0), "ja");
+    assert_eq!(definition(&reply), (vec!["話した"], None));
+    assert_eq!(matched(&reply), vec![("話した", Some(0..3))]);
+
+    // Dragged/typed lookup without context: 貸さなかった -> 貸す.
+    let reply = lookup_book(&f, "貸さなかった", None, "ja");
+    assert_eq!(definition(&reply), (vec!["貸す"], Some(1)));
+    assert_eq!(matched(&reply), vec![("貸さなかった", None)]);
+}
+
+#[test]
+fn japanese_kana_fallback_respects_all_han_explicit_sets_and_stale_context() {
+    let f = Fixture::new();
+    install_entries(
+        &f.join("dictionaries/cjk.ifo"),
+        "CJK",
+        &[("飲む", "to drink"), ("貸す", "to lend"), ("研究", "research"), ("研究生", "graduate"), ("生命", "life")],
+        &[],
+    );
+    // Untagged and non-CJK ("en") books with kana resolve as Japanese, both
+    // via long-press context and standalone query.
+    for lang in ["", "en"] {
+        let reply = lookup_window(&f, window(&["飲", "ん", "で"], "", 0), lang);
+        assert_eq!(definition(&reply), (vec!["飲む"], Some(1)), "lang={lang:?}");
+        assert_eq!(matched(&reply), vec![("飲んで", Some(0..3))], "lang={lang:?}");
+
+        let reply = lookup_book(&f, "貸さなかった", None, lang);
+        assert_eq!(definition(&reply), (vec!["貸す"], Some(1)), "lang={lang:?}");
+    }
+    // All-Han Chinese windows stay on the Han split path even in untagged books.
+    let reply = lookup_window(&f, window(&["研", "究", "生", "命"], "", 2), "");
+    assert_eq!(definition(&reply), (vec!["生命"], None));
+    assert_eq!(matched(&reply), vec![("生命", Some(2..4))]);
+
+    // Explicit ["zh"] set stays Chinese and does not deinflect Japanese spans.
+    set(&f.worker, "zh", "zh", "cjk.ifo");
+    let zh = Selection { book_set: Some("zh".into()), language: "".into(), ..Default::default() };
+    let reply = lookup_window_in(&f, window(&["飲", "ん", "で"], "", 0), zh.clone());
+    assert_eq!(reply.state, Some(State::NoResult));
+    let reply = lookup_book(&f, "貸さなかった", Some("zh"), "");
+    assert_eq!(reply.state, Some(State::NoResult));
+
+    // Edited query with stale kana context does not infer "ja".
+    let mut inner = inner(&f);
+    let mailbox = Arc::new(Mailbox {
+        result: Mutex::new(None),
+        ready: Condvar::new(),
+        session: Mutex::new(None),
+        latest: AtomicU64::new(0),
+        waker: Waker::new(|| {}),
+    });
+    let request = Request { id: 1, mailbox: mailbox.clone(), revision: 0 };
+    let stale = window(&["飲", "ん", "で"], "", 0);
+    inner.lookup_session(&request, "研", "", Some(&stale), false, &|| true);
+    let session = mailbox.session.lock().unwrap();
+    assert!(session.as_ref().unwrap().form_languages.is_empty(), "stale kana context must not infer ja");
+}

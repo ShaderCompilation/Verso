@@ -7,7 +7,7 @@
 pub(super) mod compound;
 mod english;
 mod hunspell;
-mod japanese;
+pub(super) mod japanese;
 mod table;
 
 use crate::dictionary::languages::language_name;

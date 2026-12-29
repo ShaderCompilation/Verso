@@ -1072,3 +1072,66 @@ fn split_window_with_kana_returns_none_without_probing() {
     assert_eq!(span, None);
     assert!(probed.is_empty(), "{probed:?}");
 }
+
+#[test]
+fn span_deinflection_is_capped_and_cancels_mid_search() -> Result<()> {
+    use std::cell::Cell;
+    let f = Fixture::new();
+    // A non-Japanese dictionary: every Japanese span and deinflection misses.
+    f.install(false, false)?;
+    let mut backend = f.backend()?;
+    // Rich conjugated window whose covering spans (3 starts x multiple
+    // inflectional endings) generate > MAX_DEINFLECT_PROBES unique candidates.
+    let units = ["あ", "せ", "ん", "だ", "ん", "だ", "ん", "だ", "ん", "だ"];
+    let window = han_window(&units, 2);
+    let spans = window.spans(false);
+
+    // Sanity check: the unfiltered unique candidates exceed the probe cap.
+    let mut unique = std::collections::HashSet::new();
+    for (_, text) in &spans {
+        if let Some(cands) = forms::japanese::candidates(text) {
+            unique.extend(cands.rules);
+        }
+    }
+    assert!(unique.len() > MAX_DEINFLECT_PROBES, "expected > {MAX_DEINFLECT_PROBES} candidates, got {}", unique.len());
+
+    // Probe cap bounds total index probes to exact spans + MAX_DEINFLECT_PROBES.
+    let checks = Cell::new(0usize);
+    let mut memo = std::collections::HashMap::new();
+    let mut cache = std::collections::HashMap::new();
+    let mut split = (std::time::Duration::ZERO, 0);
+    let hit = backend.probe.find_span(
+        Some(&window),
+        &spans,
+        &mut memo,
+        Some(&mut cache),
+        &|| {
+            checks.set(checks.get() + 1);
+            true
+        },
+        &mut split,
+    )?;
+    assert!(hit.is_none());
+    assert_eq!(checks.get(), spans.len() + MAX_DEINFLECT_PROBES);
+
+    // Cancellation mid-deinflection stops immediately inside find_span.
+    let cancel_at = spans.len() + 2;
+    let checks = Cell::new(0usize);
+    let mut memo = std::collections::HashMap::new();
+    let mut split = (std::time::Duration::ZERO, 0);
+    let result = backend.probe.find_span(
+        Some(&window),
+        &spans,
+        &mut memo,
+        Some(&mut cache),
+        &|| {
+            let n = checks.get();
+            checks.set(n + 1);
+            n < cancel_at
+        },
+        &mut split,
+    );
+    assert!(result.is_err());
+    assert_eq!(checks.get(), cancel_at + 1);
+    Ok(())
+}
