@@ -1,4 +1,5 @@
 use super::*;
+use crate::disk::testing::native;
 use std::{
     fs,
     sync::atomic::{AtomicU64, Ordering},
@@ -229,7 +230,7 @@ fn hunspell_gives_lemmas_for_languages_without_their_own_forms() {
         [("fr", hunspell("fr_FR", "ISO8859-1", false)), ("de", hunspell("de_DE", "UTF-8", true))],
         "{status:?}"
     );
-    assert_eq!(status[2].files, ["dict-de/de_DE.aff", "dict-de/de_DE.dic"]);
+    assert_eq!(status[2].files, ["dict-de/de_DE.aff", "dict-de/de_DE.dic"].map(native));
     assert_eq!(status[3].language, "ru");
     forms.release();
     assert_eq!(forms.open_language(), None);
@@ -280,15 +281,10 @@ fn hunspell_discovery_takes_the_language_from_the_name_and_the_first_by_name() {
     let mut forms = dir.forms();
     let status = forms.status();
     let found: Vec<_> = status.iter().map(|s| (s.language.as_str(), s.files.first().map(String::as_str))).collect();
+    let austria = native("austria/de_AT.aff");
     assert_eq!(
         found,
-        [
-            ("en", None),
-            ("fr", Some("fr_FR.aff")),
-            ("de", Some("austria/de_AT.aff")),
-            ("pt", Some("pt-BR.aff")),
-            ("ru", None)
-        ]
+        [("en", None), ("fr", Some("fr_FR.aff")), ("de", Some(&*austria)), ("pt", Some("pt-BR.aff")), ("ru", None)]
     );
     assert_eq!(status[2].unused, ["de_DE.aff"]);
     assert_eq!(lemmas(&mut forms, &["de"], "Häuser").unwrap(), ["Haus"]);

@@ -1215,7 +1215,7 @@ impl Store {
             stretch_covers: false,
             catalog_folder: None,
             progress_sync: Default::default(),
-            storyteller_sync: false,
+            storyteller_sync: None,
             online: Default::default(),
         };
         Self::new(std::sync::Arc::new(paths), SharedConfig::new(config), Some(std::sync::Arc::new(NoApp)))

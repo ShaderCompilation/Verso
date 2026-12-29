@@ -83,6 +83,7 @@ pub mod source;
 pub mod text;
 pub mod worker;
 
+use crate::disk;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -362,7 +363,7 @@ impl LibraryIndex {
 
     pub fn move_path(&mut self, from: &std::path::Path, to: &std::path::Path) {
         // A destination receiving a book or folder is no longer empty.
-        self.empty_folders.retain(|p| !to.starts_with(p));
+        self.empty_folders.retain(|p| !disk::within(to, p));
         for book in &mut self.books {
             rewrite_path(&mut book.path, from, to);
         }
@@ -371,12 +372,12 @@ impl LibraryIndex {
         }
     }
     pub fn remove_path(&mut self, path: &std::path::Path) {
-        self.books.retain(|b| !b.path.starts_with(path));
-        self.empty_folders.retain(|p| !p.starts_with(path));
+        self.books.retain(|b| !disk::within(&b.path, path));
+        self.empty_folders.retain(|p| !disk::within(p, path));
     }
     pub fn add_empty_folder(&mut self, path: PathBuf) {
         // A new child means its parent is no longer literally empty.
-        self.empty_folders.retain(|p| !path.starts_with(p));
+        self.empty_folders.retain(|p| !disk::within(&path, p));
         if !self.empty_folders.contains(&path) {
             self.empty_folders.push(path);
             self.empty_folders.sort();
@@ -399,7 +400,7 @@ impl LibraryIndex {
             book.fingerprint_attempted = true;
         }
         // A destination receiving a book is no longer empty.
-        self.empty_folders.retain(|p| !book.path.starts_with(p));
+        self.empty_folders.retain(|p| !disk::within(&book.path, p));
         fn annotation_identity(o: &Book) -> &str {
             if o.annotation_id.is_empty() { o.id.as_str() } else { o.annotation_id.as_str() }
         }
@@ -645,7 +646,7 @@ impl Default for LibraryIndex {
 }
 
 pub(crate) fn rewrite_path(path: &mut PathBuf, from: &std::path::Path, to: &std::path::Path) {
-    if let Ok(tail) = path.strip_prefix(from) {
+    if let Some(tail) = disk::tail(path, from) {
         *path = if tail.as_os_str().is_empty() { to.to_owned() } else { to.join(tail) };
     }
 }
@@ -682,7 +683,7 @@ impl PathChange {
     /// Whether this deletes `book`.
     pub(crate) fn removes(&self, book: &Book) -> bool {
         match self {
-            Self::Remove(path) => book.path.starts_with(path),
+            Self::Remove(path) => disk::within(&book.path, path),
             Self::RemoveAudiobook { folder, tracks } => {
                 (book.audio.is_some() && book.path == *folder)
                     || (book.path.parent() == Some(folder)
@@ -724,11 +725,11 @@ impl PathChange {
     pub fn apply_home(&self, home: &mut home::Summary, roots: &[PathBuf], text_files: &format::TextFiles) {
         let is_top_child = |path: &std::path::Path| {
             let path = collections::normalize_cow(path);
-            roots.iter().any(|r| path.parent() == Some(collections::normalize_cow(r).as_ref()))
+            path.parent().is_some_and(|parent| roots.iter().any(|r| disk::same(parent, &collections::normalize_cow(r))))
         };
         let in_roots = |path: &std::path::Path| {
             let path = collections::normalize_cow(path);
-            roots.iter().any(|r| path.starts_with(collections::normalize_cow(r).as_ref()))
+            roots.iter().any(|r| disk::within(&path, &collections::normalize_cow(r)))
         };
         let is_book = |path: &std::path::Path| format::BookFormat::is_book(path);
         match self {
@@ -750,7 +751,7 @@ impl PathChange {
                 }
             }
             Self::Remove(path) => {
-                home.books.retain(|e| !e.book.path.starts_with(path));
+                home.books.retain(|e| !disk::within(&e.book.path, path));
                 if is_book(path) {
                     if in_roots(path) && format::BookFormat::listed(path, text_files, || None) {
                         home.library_books = home.library_books.saturating_sub(1);

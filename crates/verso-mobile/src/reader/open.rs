@@ -716,6 +716,7 @@ impl Session {
         let page = self.effective_page_layout();
         self.layout_two_pages = page.two_pages;
         self.send(Command::Open {
+            storyteller: self.book.storyteller.is_some(),
             readaloud: self.narration.attached().cloned(),
             generation: self.cache.generation,
             path: self.book.path.clone(),

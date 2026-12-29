@@ -2,15 +2,16 @@
 //! and compact controls for the bars (2-up), progress line (`Chapter marks`
 //! beside the heading), and 3-column margins with `Reset` and the
 //! `Two pages in landscape` switch in their header and `Extend text to the
-//! footer` below them. It edits a copy of
-//! the layout; the reader applies it when the screen closes, so the book is
+//! footer` below them. Full screen, a `1 | 2` selector in the top bar
+//! chooses which of the two page layouts it shows and edits. It edits a copy
+//! of both; the reader applies them when the screen closes, so the book is
 //! laid out at most once per visit.
 //!
 //! First-time setup shows the same editor [embedded](LayoutView::embedded)
 //! in its own page: no top bar, only the bar rows (margins need the real
 //! page; Reader Menu → Layout has them), with [sample values](sample_data).
 use super::bars::{self, BarStyle};
-use crate::app_store::MIN_MARGIN_MM;
+use crate::app_store::{LayoutSlot, MIN_MARGIN_MM, PageLayouts};
 use crate::gfx::{HAlign, Weight};
 use crate::i18n::L10n;
 use crate::platform::RefreshMode;
@@ -38,6 +39,8 @@ fn bar_labels(l10n: L10n) -> [Cow<'static, str>; 2] {
 fn margin_labels(l10n: L10n) -> [Cow<'static, str>; 3] {
     [l10n.t("layout-margin-side"), l10n.t("layout-margin-top"), l10n.t("layout-margin-bottom")]
 }
+/// The layouts in the selector's order.
+const SLOTS: [LayoutSlot; 2] = [LayoutSlot::First, LayoutSlot::Second];
 const LINES: [ProgressLine; 3] = [ProgressLine::Off, ProgressLine::Top, ProgressLine::Bottom];
 /// Page left showing past the bar and the progress line in each sketch piece.
 const SKETCH_SPARE_MM: f32 = 2.0;
@@ -102,10 +105,27 @@ struct Picker {
     menu: PopupMenu,
 }
 
+/// What the editor shows, to redraw only when it changed.
+pub(crate) type LayoutVisual = (
+    Option<(usize, usize, Option<usize>)>,
+    bool,
+    Option<(usize, usize)>,
+    bool,
+    LayoutSlot,
+    PageLayout,
+    Vec<Option<Step>>,
+);
+
 pub(crate) struct LayoutView {
     l10n: L10n,
-    /// The layout being edited.
+    /// Both layouts, with the edits so far.
+    layouts: PageLayouts,
+    /// The layout shown and edited.
+    slot: LayoutSlot,
+    /// That layout, as `layouts` has it: `edit` changes both.
     pub layout: PageLayout,
+    /// `1 | 2` in the top bar. None when embedded.
+    selector: Option<Segmented>,
     /// The page the sketch shows.
     screen: Rect,
     /// Where the view draws: below the top bar, or setup's page body.
@@ -180,37 +200,53 @@ pub(crate) struct LayoutView {
 
 impl LayoutView {
     /// The Page layout screen over the whole of `screen`.
-    pub fn new(t: &Theme, screen: Rect, layout: &PageLayout, typography: &Typography, l10n: L10n) -> Self {
-        Self::full_screen(t, screen, layout, typography, false, l10n)
+    pub fn new(
+        t: &Theme,
+        screen: Rect,
+        layouts: &PageLayouts,
+        slot: LayoutSlot,
+        typography: &Typography,
+        l10n: L10n,
+    ) -> Self {
+        Self::full_screen(t, screen, layouts, slot, typography, false, l10n)
     }
 
     /// The Page layout screen for a PDF or comic: hides text margins and
     /// sketches fixed-page bar geometry.
-    pub fn for_fixed_page(t: &Theme, screen: Rect, layout: &PageLayout, typography: &Typography, l10n: L10n) -> Self {
-        Self::full_screen(t, screen, layout, typography, true, l10n)
+    pub fn for_fixed_page(
+        t: &Theme,
+        screen: Rect,
+        layouts: &PageLayouts,
+        slot: LayoutSlot,
+        typography: &Typography,
+        l10n: L10n,
+    ) -> Self {
+        Self::full_screen(t, screen, layouts, slot, typography, true, l10n)
     }
 
     fn full_screen(
         t: &Theme,
         screen: Rect,
-        layout: &PageLayout,
+        layouts: &PageLayouts,
+        slot: LayoutSlot,
         typography: &Typography,
         fixed_page: bool,
         l10n: L10n,
     ) -> Self {
         let mut top_bar = TopBar::new(l10n.t("layout-title"), true);
         top_bar.place(screen, t);
+        let mut selector = Segmented::texts(&["1", "2"], slot_index(slot));
+        let (w, h) = (2 * t.target, t.target);
+        let bar = top_bar.rect();
+        selector.place(Rect::new(bar.right() - t.margin - w, bar.center().y - h / 2, w, h));
+        top_bar.trailing = w + t.mm(2.0);
+        // Bulgarian's title is too long beside the selector on a 6" screen.
+        top_bar.short_title = Some(l10n.t("settings-page-page-layout").into());
         let body_y = top_bar.rect().bottom();
         let frame = Rect::new(screen.x, body_y, screen.w, screen.bottom() - body_y);
-        Self::build(t, screen, frame, Some(top_bar), layout, typography, fixed_page, l10n)
-    }
-
-    /// Shows the battery icon in the top bar (for Settings → Reading → Page layout).
-    pub fn with_battery(mut self) -> Self {
-        if let Some(bar) = &mut self.top_bar {
-            bar.show_battery = true;
-        }
-        self
+        let mut view = Self::build(t, screen, frame, Some(top_bar), layouts, slot, typography, fixed_page, l10n);
+        view.selector = Some(selector);
+        view
     }
 
     /// Sketches the progress line right-to-left for RTL books.
@@ -236,16 +272,18 @@ impl LayoutView {
     }
 
     /// The editor inside `frame` (already clear of the screen's margins),
-    /// with no top bar and only the bar rows: setup's Your page.
+    /// with no top bar and only the bar rows: setup's Your page. It edits
+    /// the layout in `slot`, without a selector.
     pub fn embedded(
         t: &Theme,
         screen: Rect,
         frame: Rect,
-        layout: &PageLayout,
+        layouts: &PageLayouts,
+        slot: LayoutSlot,
         typography: &Typography,
         l10n: L10n,
     ) -> Self {
-        Self::build(t, screen, frame, None, layout, typography, false, l10n)
+        Self::build(t, screen, frame, None, layouts, slot, typography, false, l10n)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -254,11 +292,13 @@ impl LayoutView {
         screen: Rect,
         frame: Rect,
         top_bar: Option<TopBar>,
-        layout: &PageLayout,
+        layouts: &PageLayouts,
+        slot: LayoutSlot,
         typography: &Typography,
         fixed_page: bool,
         l10n: L10n,
     ) -> Self {
+        let layout = layouts.get(slot);
         let full = top_bar.is_some();
         let show_margins = full && !fixed_page;
         let wide = screen.w > screen.h;
@@ -409,7 +449,10 @@ impl LayoutView {
         let font_px = typography.font_px(t.dpi);
         let mut view = Self {
             l10n,
-            layout: layout.clone(),
+            layouts: layouts.clone(),
+            slot,
+            layout,
+            selector: None,
             screen,
             frame,
             line_pitch: font_px as f32 * 1.2 * spacing,
@@ -464,17 +507,42 @@ impl LayoutView {
         !self.margins.is_empty() && self.layout.margins != Margins::default()
     }
 
-    fn margin(&mut self, k: usize) -> &mut u32 {
-        let m = &mut self.layout.margins;
-        [&mut m.sides, &mut m.top, &mut m.bottom].into_iter().nth(k).expect("three margins")
+    /// Changes the layout shown. Only a real change makes Layout 2 one of
+    /// its own instead of following Layout 1.
+    pub(super) fn edit(&mut self, change: impl FnOnce(&mut PageLayout)) {
+        let mut layout = self.layout.clone();
+        change(&mut layout);
+        if layout != self.layout {
+            self.layouts.set(self.slot, layout.clone());
+            self.layout = layout;
+        }
+        self.sync();
     }
 
-    fn bar(&mut self, k: usize) -> &mut Bar {
-        if k == 0 { &mut self.layout.top } else { &mut self.layout.bottom }
+    /// Shows the layout in `slot`, to edit it.
+    fn select(&mut self, slot: LayoutSlot) {
+        self.slot = slot;
+        self.layout = self.layouts.get(slot);
+        self.sync();
+    }
+
+    pub fn editing(&self) -> LayoutSlot {
+        self.slot
+    }
+
+    pub fn layouts(&self) -> &PageLayouts {
+        &self.layouts
+    }
+
+    pub(super) fn into_parts(self) -> (PageLayouts, LayoutSlot) {
+        (self.layouts, self.slot)
     }
 
     /// Brings the controls in line with the layout.
     fn sync(&mut self) {
+        if let Some(selector) = &mut self.selector {
+            selector.selected = slot_index(self.slot);
+        }
         self.bars[0].on = self.layout.top.on;
         self.bars[1].on = self.layout.bottom.on;
         self.marks.on = self.layout.chapter_marks;
@@ -484,9 +552,8 @@ impl LayoutView {
         self.footer_toggle.enabled = self.layout.has_footer();
         self.progress.selected = line_index(self.layout.progress);
         let show_unit = self.show_unit;
-        for k in 0..self.margins.len() {
-            let value = *self.margin(k);
-            let stepper = &mut self.margins[k];
+        let m = &self.layout.margins;
+        for (stepper, value) in self.margins.iter_mut().zip([m.sides, m.top, m.bottom]) {
             stepper.value = if show_unit {
                 self.l10n.fmt("layout-margin-mm", &[("value", value.into())])
             } else {
@@ -498,20 +565,21 @@ impl LayoutView {
     }
 
     fn step(&mut self, k: usize, step: Step) {
-        let m = self.margin(k);
-        *m = if step == Step::Less { m.saturating_sub(1) } else { *m + 1 }.clamp(MIN_MARGIN_MM, MAX_MARGIN_MM);
-        self.sync();
+        self.edit(|layout| {
+            let margins = &mut layout.margins;
+            let m =
+                [&mut margins.sides, &mut margins.top, &mut margins.bottom].into_iter().nth(k).expect("three margins");
+            *m = if step == Step::Less { m.saturating_sub(1) } else { *m + 1 }.clamp(MIN_MARGIN_MM, MAX_MARGIN_MM);
+        });
     }
 
     /// Bars and the progress line are independent: a line whose bar is off
     /// gets a thin strip of its own.
     fn set_bar(&mut self, k: usize, on: bool) {
-        self.bar(k).on = on;
-        self.sync();
+        self.edit(|layout| bar_mut(layout, k).on = on);
     }
     fn set_line(&mut self, line: ProgressLine) {
-        self.layout.progress = line;
-        self.sync();
+        self.edit(|layout| layout.progress = line);
     }
 
     /// The top and bottom pieces of the sketch.
@@ -589,31 +657,29 @@ impl LayoutView {
             (None, label)
         }));
         let mut menu = PopupMenu::open(items, anchor, self.screen, t);
-        let current = self.bar(bar).slots[slot];
+        let current = if bar == 0 { &self.layout.top } else { &self.layout.bottom }.slots[slot];
         menu.set_checked(Some(current.and_then(|c| BarItem::ALL.iter().position(|&i| i == c)).map_or(0, |i| i + 1)));
         self.picker = Some(Picker { bar, slot, menu });
     }
 
-    /// Shows `layout` (setup couldn't save a change).
-    pub fn reset(&mut self, layout: &PageLayout) {
-        self.layout = layout.clone();
-        self.sync();
+    /// Shows `layouts` instead of the edits (a change couldn't be saved, or
+    /// another screen saved one).
+    pub fn reset(&mut self, layouts: PageLayouts) {
+        self.layouts = layouts;
+        self.select(self.slot);
     }
 
     pub fn picker_open(&self) -> bool {
         self.picker.is_some()
     }
 
-    #[allow(clippy::type_complexity)]
-    pub fn visual_state(
-        &self,
-    ) -> (Option<(usize, usize, Option<usize>)>, bool, Option<(usize, usize)>, bool, PageLayout, Vec<Option<Step>>)
-    {
+    pub fn visual_state(&self) -> LayoutVisual {
         (
             self.picker.as_ref().map(|p| (p.bar, p.slot, p.menu.is_pressed())),
             self.top_bar.as_ref().is_some_and(TopBar::is_pressed),
             self.pressed,
             self.can_reset() && self.reset_press.is_down(),
+            self.slot,
             self.layout.clone(),
             self.margins.iter().map(Stepper::pressed).collect(),
         )
@@ -625,7 +691,9 @@ impl LayoutView {
                 Some(MenuEvent::Chosen(i)) => {
                     let (bar, slot) = (picker.bar, picker.slot);
                     self.picker = None;
-                    self.bar(bar).slots[slot] = i.checked_sub(1).map(|k| BarItem::ALL[k]);
+                    self.edit(|layout| {
+                        bar_mut(layout, bar).slots[slot] = i.checked_sub(1).map(|k| BarItem::ALL[k]);
+                    });
                 }
                 Some(MenuEvent::Dismissed) => self.picker = None,
                 Some(MenuEvent::Switched(_) | MenuEvent::Paged) | None => {}
@@ -636,6 +704,11 @@ impl LayoutView {
             && top_bar.on_gesture(g)
         {
             return Some(LayoutEvent::Close);
+        }
+        // The gesture goes on to the controls: a stepper still repeating
+        // stops with it.
+        if let Some(i) = self.selector.as_mut().and_then(|s| s.on_gesture(g)) {
+            self.select(SLOTS[i.min(1)]);
         }
         let slots = self.slot_rects(t.dpi);
         if let Gesture::Down(p) = *g {
@@ -666,8 +739,7 @@ impl LayoutView {
                 self.marks_press.on_gesture(g, self.marks_hit),
                 Some(PressEvent::Tap | PressEvent::LongPressEnd)
             ) {
-                self.layout.chapter_marks = !self.layout.chapter_marks;
-                self.sync();
+                self.edit(|layout| layout.chapter_marks = !layout.chapter_marks);
             }
         } else {
             self.marks_press = Press::default();
@@ -677,8 +749,7 @@ impl LayoutView {
         }
         if self.show_two_pages {
             if matches!(self.two_press.on_gesture(g, self.two_hit), Some(PressEvent::Tap | PressEvent::LongPressEnd)) {
-                self.layout.two_pages = !self.layout.two_pages;
-                self.sync();
+                self.edit(|layout| layout.two_pages = !layout.two_pages);
             }
         } else {
             self.two_press = Press::default();
@@ -688,8 +759,7 @@ impl LayoutView {
                 self.footer_press.on_gesture(g, self.footer_row),
                 Some(PressEvent::Tap | PressEvent::LongPressEnd)
             ) {
-                self.layout.text_to_footer = !self.layout.text_to_footer;
-                self.sync();
+                self.edit(|layout| layout.text_to_footer = !layout.text_to_footer);
             }
         } else {
             self.footer_press = Press::default();
@@ -699,8 +769,7 @@ impl LayoutView {
                 self.reset_press.on_gesture(g, self.reset_hit),
                 Some(PressEvent::Tap | PressEvent::LongPressEnd)
             ) {
-                self.layout.margins = Margins::default();
-                self.sync();
+                self.edit(|layout| layout.margins = Margins::default());
             }
         } else {
             self.reset_press = Press::default();
@@ -734,6 +803,9 @@ impl LayoutView {
         cx.fill(if self.top_bar.is_some() { self.screen } else { self.frame }, PAPER);
         if let Some(top_bar) = &self.top_bar {
             top_bar.draw(cx);
+        }
+        if let Some(selector) = &self.selector {
+            selector.draw(cx);
         }
         self.draw_sketch(cx, data);
 
@@ -980,10 +1052,15 @@ impl LayoutView {
     pub(crate) fn reset_rect(&self) -> Rect {
         self.reset_pill
     }
+    /// The selector's segment for `slot`; None when it isn't shown.
+    pub(crate) fn selector_rect(&self, slot: LayoutSlot) -> Option<Rect> {
+        self.selector.as_ref()?.segments().nth(slot_index(slot))
+    }
 }
 
-/// The slot picker on the bottom bar's centre: each item's name fits its
-/// row (the value after it may be cut short), for `screens/fit_tests.rs`.
+/// The title beside the `1 | 2` selector, and the slot picker on the bottom
+/// bar's centre: each item's name fits its row (the value after it may be cut
+/// short), for `screens/fit_tests.rs`.
 #[cfg(test)]
 pub(super) fn fit_samples(
     t: &Theme,
@@ -994,19 +1071,31 @@ pub(super) fn fit_samples(
     use crate::ui::fit::Parts;
     let toc = sample_toc();
     let data = sample_data(&toc, l10n);
-    let mut view = LayoutView::new(t, screen, &PageLayout::default(), &Typography::default(), l10n);
+    let mut view = LayoutView::new(t, screen, &PageLayouts::default(), LayoutSlot::First, &Typography::default(), l10n);
+    let top_bar = view.top_bar.as_ref().unwrap();
+    let room = top_bar.title_rect(t, false);
+    let title = top_bar.title_for(text, t.title, room);
+    let title_w = text.width(title, t.title).ceil() as i32;
+    let top = Parts::new("Page layout top bar", top_bar.rect(), view.selector.as_ref().unwrap().segments())
+        .title(room, title_w);
     let (_, _, centre) = view.slot_rects(t.dpi).into_iter().find(|s| (s.0, s.1) == (1, 1)).unwrap();
     view.open_picker(1, 1, centre.center(), t, &data);
     let menu = &view.picker.as_ref().unwrap().menu;
     let names =
         std::iter::once(l10n.t("layout-picker-nothing")).chain(BarItem::ALL.iter().map(|&i| bar_item_label(i, l10n)));
-    names
-        .enumerate()
-        .map(|(k, name)| {
-            let needed = text.width(&name, t.body).ceil() as i32;
-            Parts::new("Page layout picker item", menu.rect(), []).title(menu.text_rect(k, t), needed)
-        })
-        .collect()
+    let items = names.enumerate().map(|(k, name)| {
+        let needed = text.width(&name, t.body).ceil() as i32;
+        Parts::new("Page layout picker item", menu.rect(), []).title(menu.text_rect(k, t), needed)
+    });
+    std::iter::once(top).chain(items).collect()
+}
+
+fn slot_index(slot: LayoutSlot) -> usize {
+    SLOTS.iter().position(|&s| s == slot).unwrap_or(0)
+}
+
+fn bar_mut(layout: &mut PageLayout, k: usize) -> &mut Bar {
+    if k == 0 { &mut layout.top } else { &mut layout.bottom }
 }
 
 fn line_index(line: ProgressLine) -> usize {
@@ -1057,12 +1146,55 @@ mod tests {
     /// A full view, or with `embedded_like` an embedded one in setup's body.
     fn like(embedded_like: Option<&LayoutView>, t: &Theme, screen: Rect, layout: &PageLayout) -> LayoutView {
         let l10n = L10n::default();
+        let layouts = &one(layout);
         match embedded_like {
-            None => LayoutView::new(t, screen, layout, &Typography::default(), l10n),
+            None => LayoutView::new(t, screen, layouts, LayoutSlot::First, &Typography::default(), l10n),
             Some(_) => {
                 let body = crate::screens::setup::body_rect(t, screen);
-                LayoutView::embedded(t, screen, body, layout, &Typography::default(), l10n)
+                LayoutView::embedded(t, screen, body, layouts, LayoutSlot::First, &Typography::default(), l10n)
             }
+        }
+    }
+    fn one(layout: &PageLayout) -> PageLayouts {
+        PageLayouts { first: layout.clone(), second: None }
+    }
+
+    #[test]
+    fn the_selector_edits_one_layout_and_an_unedited_second_follows_the_first() {
+        use LayoutSlot::{First, Second};
+        let d = data(&[]);
+        for (t, mut view) in views() {
+            if view.top_bar.is_none() {
+                assert!(view.selector_rect(First).is_none(), "setup has no selector");
+                continue;
+            }
+            let select = |view: &mut LayoutView, slot| {
+                let p = view.selector_rect(slot).unwrap().center();
+                assert!(tap(view, p, &t, &d).is_none());
+                assert_eq!(view.editing(), slot);
+            };
+            // Layout 1's edit shows in Layout 2 at once, and looking isn't editing.
+            view.set_bar(0, true);
+            view.step(0, Step::More);
+            let first = view.layout.clone();
+            select(&mut view, Second);
+            assert!(!view.layout.top.on && !view.bars[0].on && view.progress.selected == 0);
+            assert_eq!(view.layout.margins, first.margins);
+            view.set_bar(1, false);
+            assert_eq!(view.layouts(), &one(&first), "it was off already");
+            // Its own edit stays its own.
+            view.step(0, Step::More);
+            let second = view.layout.clone();
+            assert_eq!(view.layouts(), &PageLayouts { first: first.clone(), second: Some(second.clone()) });
+            select(&mut view, First);
+            assert_eq!(view.layout, first);
+            view.step(1, Step::More);
+            assert_eq!(view.layouts().second, Some(second));
+            // Two equal layouts still redraw the selector.
+            view.reset(PageLayouts { first: first.clone(), second: Some(first.clone()) });
+            let before = view.visual_state();
+            select(&mut view, Second);
+            assert_ne!(view.visual_state(), before);
         }
     }
 
@@ -1392,7 +1524,14 @@ mod tests {
         let screen = Rect::new(0, 0, 1272, 1696);
         let t = Theme::for_dpi(300);
         let layout = PageLayout { margins: Margins { sides: 18, top: 18, bottom: 18 }, ..Default::default() };
-        let view = LayoutView::for_fixed_page(&t, screen, &layout, &Typography::default(), L10n::default());
+        let view = LayoutView::for_fixed_page(
+            &t,
+            screen,
+            &one(&layout),
+            LayoutSlot::First,
+            &Typography::default(),
+            L10n::default(),
+        );
         assert!(view.top_bar.is_some());
         assert!(view.margins_hdr.is_none());
         assert!(view.margins.is_empty());
@@ -1407,7 +1546,7 @@ mod tests {
         let on = PageLayout { two_pages: true, ..PageLayout::default() };
         let landscape = Rect::new(0, 0, 1696, 1272);
         let view = |screen: Rect, layout: &PageLayout, typography: &Typography| {
-            LayoutView::new(&t, screen, layout, typography, L10n::default())
+            LayoutView::new(&t, screen, &one(layout), LayoutSlot::First, typography, L10n::default())
         };
         // Landscape, switch on: two columns at the side margins, split by the gutter.
         let v = view(landscape, &on, &Typography::default());
@@ -1427,7 +1566,14 @@ mod tests {
         );
         let huge = Typography { size_pt: 48.0, ..Typography::default() };
         assert_eq!(view(landscape, &on, &huge).sketch_columns(side).len(), 1, "a font over 20 em");
-        let fixed = LayoutView::for_fixed_page(&t, landscape, &on, &Typography::default(), L10n::default());
+        let fixed = LayoutView::for_fixed_page(
+            &t,
+            landscape,
+            &one(&on),
+            LayoutSlot::First,
+            &Typography::default(),
+            L10n::default(),
+        );
         assert_eq!(fixed.sketch_columns(side).len(), 1, "fixed pages");
         // The book's own direction bars two pages; flip-page-turns does not.
         let rtl_book = view(landscape, &on, &Typography::default()).with_book_rtl(true);

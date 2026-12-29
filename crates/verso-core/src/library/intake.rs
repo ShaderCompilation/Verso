@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 
 use super::collections::{self, Collections};
 use super::{Book, Cover, LibraryIndex, Metadata};
+use crate::disk;
 use crate::library::format::{BookFormat, TextFiles};
 use crate::lock::MutexExt;
 use crate::store::{Store, book_id_with_size};
@@ -353,7 +354,7 @@ fn parts() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
 /// unless one of this process's receives is writing it.
 pub fn remove_stale_part(path: &Path) -> io::Result<bool> {
     let parts = parts();
-    if std::fs::canonicalize(path).is_ok_and(|real| parts.contains(&real)) {
+    if disk::real(path).is_ok_and(|real| parts.contains(&real)) {
         return Ok(false);
     }
     std::fs::remove_file(path)?;
@@ -436,7 +437,7 @@ impl PartFile {
     pub fn create(path: PathBuf) -> io::Result<Self> {
         let mut parts = parts();
         let file = File::options().write(true).create_new(true).open(&path)?;
-        let live = std::fs::canonicalize(&path).ok();
+        let live = disk::real(&path).ok();
         parts.extend(live.clone());
         Ok(Self { path, file: Some(file), live })
     }
@@ -483,10 +484,20 @@ impl PartFile {
         }
     }
 
+    /// [`Self::sync`] before a rename. Not every Windows file system renames
+    /// an open file, so there it is closed as well.
+    fn settle(&mut self) -> io::Result<()> {
+        self.sync()?;
+        if cfg!(windows) {
+            self.file = None;
+        }
+        Ok(())
+    }
+
     /// Flushes the file to storage and renames it to `to`.
     pub fn finish(mut self, to: &Path) -> io::Result<()> {
-        self.sync()?;
-        std::fs::rename(&self.path, to)?;
+        self.settle()?;
+        disk::replace(&self.path, to)?;
         self.renamed()
     }
 
@@ -494,7 +505,7 @@ impl PartFile {
     /// the part file path so a caller can retry on `AlreadyExists` or let Drop
     /// delete it.
     pub fn try_finish_noreplace(&mut self, to: &Path) -> io::Result<()> {
-        self.sync()?;
+        self.settle()?;
         rename_noreplace(&self.path, to)?;
         self.renamed()
     }
@@ -529,7 +540,8 @@ impl Drop for PartFile {
 pub fn sanitize_book_name(raw: &str) -> Result<String, Error> {
     let trimmed = raw.trim();
     check_book_name(trimmed)?;
-    let cleaned: String = trimmed.chars().map(|c| if WINDOWS_UNSAFE.contains(&c) { '_' } else { c }).collect();
+    let cleaned = trimmed.chars().map(|c| if WINDOWS_UNSAFE.contains(&c) { '_' } else { c }).collect();
+    let cleaned = disk::not_a_device(cleaned);
     if cleaned.len() > MAX_FILENAME_BYTES {
         return Err(Error::Name(NameProblem::TooLong));
     }
@@ -567,6 +579,7 @@ pub fn fit_folder_name(raw: &str) -> String {
     if name.starts_with('.') {
         name.replace_range(..1, "_");
     }
+    name = disk::not_a_device(name);
     name.truncate(name.floor_char_boundary(MAX_FILENAME_BYTES));
     // FAT drops these from the end.
     name.truncate(name.trim_end_matches(['.', ' ']).len());
@@ -601,7 +614,7 @@ pub fn validate_destination(
     if !raw.is_absolute() || raw.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(Error::DestinationOutside);
     }
-    let canon = match std::fs::canonicalize(raw) {
+    let canon = match disk::real(raw) {
         Ok(c) => c,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             return Err(Error::DestinationNotFound);
@@ -617,14 +630,14 @@ pub fn validate_destination(
     }
     let roots = collections::distinct_roots(roots);
     for root in &roots {
-        let Ok(canon_root) = std::fs::canonicalize(root) else { continue };
-        let Ok(rel) = canon.strip_prefix(&canon_root) else { continue };
+        let Ok(canon_root) = disk::real(root) else { continue };
+        let Some(rel) = disk::tail(&canon, &canon_root) else { continue };
         if has_hidden_or_sidecar(rel) {
             return Err(Error::DestinationHidden);
         }
         // Also check the lexical components under the root so a hidden symlink
         // pointing at a visible folder is refused too.
-        let raw_rel = collections::normalize(raw).strip_prefix(root).ok().map(Path::to_path_buf);
+        let raw_rel = disk::tail(&collections::normalize(raw), root).map(Path::to_path_buf);
         if raw_rel.as_deref().is_some_and(has_hidden_or_sidecar) {
             return Err(Error::DestinationHidden);
         }
@@ -987,7 +1000,7 @@ mod tests {
             assert!(matches!(refused, Err(Error::DestinationAlias)), "{folder}");
         }
         // A link spelled as listed still leads to the unlisted spelling.
-        std::os::unix::fs::symlink(library_dir.join("HIDDEN~1"), library_dir.join("Shelf")).unwrap();
+        disk::testing::symlink(library_dir.join("HIDDEN~1"), library_dir.join("Shelf")).unwrap();
         let shelf = library_dir.join("Shelf");
         assert!(matches!(
             validate_destination(shelf.to_str().unwrap(), &roots, fat_listing),
@@ -1064,5 +1077,8 @@ mod tests {
         assert_eq!(sanitize_book_name("Saga: 1?.CBZ").unwrap(), "Saga_ 1_.CBZ");
         assert_eq!(sanitize_book_name("Tale: 2?.fb2.zip").unwrap(), "Tale_ 2_.fb2.zip");
         assert!(sanitize_book_name("Saga.cbr").is_err(), "RAR comics aren't supported");
+        // On Windows these would open a device.
+        let (book, folder) = if cfg!(windows) { ("_nul.epub", "_Aux") } else { ("nul.epub", "Aux") };
+        assert_eq!((&*sanitize_book_name("nul.epub").unwrap(), &*fit_folder_name("Aux")), (book, folder));
     }
 }

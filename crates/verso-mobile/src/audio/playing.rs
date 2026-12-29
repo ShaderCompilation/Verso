@@ -137,7 +137,7 @@ impl Session {
             self.hear(heard, now.unix);
         }
         self.stopped(now, listened);
-        self.storyteller_push_or_flush(now, false);
+        self.storyteller_push_or_flush(false);
         self.flush(request_id, true);
     }
 
@@ -187,7 +187,7 @@ impl Session {
             let status = self.status.played(Played::Out, &self.book.id, now.unix);
             self.change_status(status);
         }
-        self.storyteller_push_or_flush(now, false);
+        self.storyteller_push_or_flush(false);
         self.flush(request_id, true);
     }
 
@@ -197,7 +197,7 @@ impl Session {
         }
         self.save(now);
         self.write_stats(now);
-        self.storyteller_push_or_flush(now, false);
+        self.storyteller_push_or_flush(false);
         self.flush(request_id, true);
     }
 

@@ -8,6 +8,12 @@ pub use verso_core::reader::{
     BOOKMARK_CORNER_MM, ChapterName, PageCache, TapZones, TextMap, Turning, Zone, book_percent, bookmark_corner,
     bookmark_mark, chapter, chapter_name, chapter_title, shows, step_between, tap_zone,
 };
+/// The height of the bottom edge strip that switches page layouts when
+/// `Settings::footer_layout_tap` is on: about the default footer, and the same
+/// on both layouts, whatever their margins and bars, so the same spot
+/// switches back.
+pub const FOOTER_TAP_MM: f32 = 7.0;
+
 /// Turns closer together than this are rapid flipping: a periodic flash
 /// due then waits (see [`Refresh::turn`]).
 pub const RAPID_TURN: Duration = Duration::from_millis(400);

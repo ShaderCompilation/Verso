@@ -1,14 +1,16 @@
 //! The Progress sync and Server pages: the directions save and survive
-//! Off, the password saves only as its MD5, switching servers keeps the
-//! login, and Test connection and Sync now answer on their pages, Sync now
-//! checking the book the reader has open.
+//! Off, the password saves only as its MD5, switching servers or changing
+//! the address clears the password hash, and Test connection and Sync now
+//! answer on their pages, Sync now checking the book the reader has open.
 use super::server::{Field, halves};
 use super::*;
 use crate::app_store::Store;
 use crate::platform::TextInput;
 use crate::screens::Screen;
+use crate::screens::settings::model::Kind;
 use crate::screens::settings::screen::SettingsPage;
 use crate::screens::settings::screen::tests::{back, draw, env, settle, tap, with_cx};
+use crate::ui::widgets::Toast;
 use std::time::Duration;
 use verso_core::net::test_server::{Reply as NetReply, Server};
 use verso_core::sync::config::{Config, Direction, ReadestLogin, WifiRule};
@@ -131,15 +133,18 @@ fn off_hides_the_other_rows_and_keeps_the_directions() {
 }
 
 #[test]
-fn switching_presets_keeps_the_login() {
+fn switching_presets_clears_the_password_and_keeps_per_preset_options() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().join("data"));
+    let readest =
+        ReadestLogin { username: "reader@example.com".into(), key: "readest-key".into(), key_id: KEY_ID.into() };
     let login = Config {
         on: true,
         preset: Preset::BookOrbit,
         address: "https://books.example".into(),
         username: "reader".into(),
         key: "5f4dcc3b5aa765d61d8327deb882cf99".into(),
+        readest: readest.clone(),
         ..Config::default()
     };
     store.update_settings(|s| s.progress_sync = login.clone()).unwrap();
@@ -147,15 +152,37 @@ fn switching_presets_keeps_the_login() {
     assert_eq!(PageId::SyncServer.summary(&store), "BookOrbit");
     assert!(!page.row_ids().contains(&"send_details"));
     assert!(!page.row_ids().contains(&"send_highlights"), "no highlights for BookOrbit");
+
+    // Tapping the already-selected preset keeps the saved password hash.
+    let presets = page.control("preset").columns(PRESETS.len(), 0);
+    tap(&mut page, &t, screen, presets[0]);
+    assert_eq!(store.settings().progress_sync, login);
+
+    // Switching to another preset clears `key` so the old server's hash is
+    // never sent there, while keeping username, address and Readest's login.
+    draw(&mut page, &t, screen);
     let presets = page.control("preset").columns(PRESETS.len(), 0);
     tap(&mut page, &t, screen, presets[1]);
-    assert_eq!(store.settings().progress_sync, Config { preset: Preset::Koreader, ..login.clone() });
+    let cleared = Config { key: String::new(), ..login.clone() };
+    assert_eq!(store.settings().progress_sync, Config { preset: Preset::Koreader, ..cleared.clone() });
+    assert!(!store.settings().progress_sync.has_login());
+    assert_eq!(PageId::SyncServer.summary(&store), "KOReader · login not set");
     draw(&mut page, &t, screen);
+    assert!(!page.page.test.enabled, "cannot test without a password for the new server");
     assert!(!page.row_ids().contains(&"address"), "KOReader's server has its own address");
     assert!(!page.row_ids().contains(&"send_details"));
     assert!(!page.row_ids().contains(&"send_highlights"), "no highlights for KOReader");
+
+    // Switching through Readest clears a shared key and keeps Readest's login.
+    store.update_settings(|s| s.progress_sync.key = login.key.clone()).unwrap();
+    tap(&mut page, &t, screen, presets[3]);
+    assert!(store.settings().progress_sync.key.is_empty(), "leaving a server for Readest clears the shared key");
+    assert_eq!(store.settings().progress_sync.readest, readest, "Readest's own login stays");
+    assert!(store.settings().progress_sync.has_login(), "Readest uses its own login");
+    draw(&mut page, &t, screen);
+    let presets = page.control("preset").columns(PRESETS.len(), 0);
     tap(&mut page, &t, screen, presets[4]);
-    assert_eq!(store.settings().progress_sync, Config { preset: Preset::Other, ..login });
+    assert_eq!(store.settings().progress_sync, Config { preset: Preset::Other, ..cleared });
     draw(&mut page, &t, screen);
     assert!(page.row_ids().contains(&"address"));
     assert!(page.row_ids().contains(&"send_highlights"), "highlights for Other");
@@ -172,6 +199,71 @@ fn switching_presets_keeps_the_login() {
     draw(&mut page, &t, screen);
     tap(&mut page, &t, screen, presets[4]);
     assert!(store.settings().progress_sync.send_details());
+}
+
+#[test]
+fn changing_the_server_address_clears_the_password() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    let key = "5f4dcc3b5aa765d61d8327deb882cf99";
+    store
+        .update_settings(|s| {
+            s.progress_sync = Config {
+                on: true,
+                preset: Preset::BookOrbit,
+                address: "https://books.example".into(),
+                username: "reader".into(),
+                key: key.into(),
+                ..Config::default()
+            };
+        })
+        .unwrap();
+    let (t, screen, mut page) = server_page(&store);
+    assert!(page.page.test.enabled);
+
+    // Resaving the same address (modulo whitespace) keeps the password hash.
+    let address = page.control("address");
+    tap(&mut page, &t, screen, address);
+    type_and_save(&mut page, &t, screen, " https://books.example ");
+    assert_eq!(store.settings().progress_sync.key, key);
+
+    // Changing the address (including a plain-HTTP downgrade) clears `key` so
+    // it cannot be sent to the new server, while keeping the username.
+    draw(&mut page, &t, screen);
+    let address = page.control("address");
+    tap(&mut page, &t, screen, address);
+    type_and_save(&mut page, &t, screen, "http://books.example");
+    let sync = store.settings().progress_sync;
+    assert_eq!(sync.address, "http://books.example");
+    assert_eq!(sync.username, "reader");
+    assert!(sync.key.is_empty());
+    assert!(!sync.has_login());
+    draw(&mut page, &t, screen);
+    assert!(!page.page.test.enabled);
+
+    // Clearing a saved address also clears `key`, so a later address cannot
+    // inherit it.
+    store.update_settings(|s| s.progress_sync.key = key.into()).unwrap();
+    draw(&mut page, &t, screen);
+    let address = page.control("address");
+    tap(&mut page, &t, screen, address);
+    type_and_save(&mut page, &t, screen, "");
+    assert!(store.settings().progress_sync.address.is_empty());
+    assert!(store.settings().progress_sync.key.is_empty());
+
+    // Entering a password before the first address keeps it once the address is
+    // filled in.
+    draw(&mut page, &t, screen);
+    let password = halves(page.control("login"), &t).1;
+    tap(&mut page, &t, screen, password);
+    type_and_save(&mut page, &t, screen, "hunter2");
+    let expected = store.settings().progress_sync.key;
+    assert!(!expected.is_empty());
+    draw(&mut page, &t, screen);
+    let address = page.control("address");
+    tap(&mut page, &t, screen, address);
+    type_and_save(&mut page, &t, screen, "https://fresh.example");
+    assert_eq!(store.settings().progress_sync.key, expected);
 }
 
 #[test]
@@ -327,6 +419,35 @@ fn the_stopped_note_shows_while_either_direction_is_automatic() {
         status_note(Some(&net_status), &sync, 110, L10n::default()),
         "Couldn't reach the server. Tried just now."
     );
+    // A stopped send names what it knows of the book, the device and the place.
+    for (book, device, percent, expected) in [
+        ("Dune", "Readest", Some(64), "Readest has a newer position (64%): Dune"),
+        ("Dune", "", None, "Another device has a newer position: Dune"),
+        ("", "Readest", Some(64), "Another device has a newer position"),
+    ] {
+        let newer = verso_core::sync::Newer { book: book.into(), device: device.into(), percent };
+        let conflict = verso_core::sync::SyncError::Conflict(newer);
+        assert_eq!(format::sync_error_for(&conflict, sync.preset, L10n::default()), expected);
+    }
+    // However long the device's name, a toast on the smallest screen has room
+    // for it, the place and the start of the title ("…" where it is cut).
+    let (t, screen) = (Theme::for_dpi(167), Rect::new(0, 0, 600, 800));
+    let room = Toast::new("", None, Instant::now()).rect(screen.w, screen, screen.h, &t).w - t.mm(12.0);
+    let mut text = crate::gfx::TextRenderer::new();
+    for &l10n in crate::i18n::locales() {
+        for device in ["", "Living Room Tablet", "SAMSUNG GALAXY TAB", "Большой планшет", "客厅里的大平板电脑", "📚🛋️"]
+        {
+            for percent in [None, Some(100)] {
+                let device = device.repeat(9);
+                let newer = verso_core::sync::Newer { book: "…".into(), device: device.clone(), percent };
+                let toast = format::sync_error_for(&verso_core::sync::SyncError::Conflict(newer), sync.preset, l10n);
+                let needed = text.width(&toast, t.body).ceil() as i32;
+                assert!(needed <= room, "{}: {toast:?} needs {needed} px of {room}", l10n.code());
+                let start: String = device.chars().take(3).collect();
+                assert!(toast.contains(&start), "{}: {toast:?} names the device", l10n.code());
+            }
+        }
+    }
 }
 
 /// Each option row saves its field, and the link's summary reflects changes.
@@ -924,4 +1045,97 @@ fn a_401_under_readest_says_readest_signed_this_device_out() {
     let expected = format!("Readest signed this {device} out.");
     assert_eq!(note(&page, "test").as_deref(), Some(expected.as_str()));
     let _ = (t, screen);
+}
+
+/// The labels cut off on the drawn `page`: a choice's above its segments, and
+/// a link's beside its value, which takes at most half the row.
+fn cut_labels<P: Page>(page: &SettingsPage<P>, t: &Theme, l10n: L10n) -> Vec<String> {
+    let mut text = crate::gfx::TextRenderer::new();
+    let mut width = |s: &str, style| text.width(s, style).ceil() as i32;
+    let sections = page.page.sections();
+    let rows = sections.iter().flat_map(|s| &s.rows).filter_map(|row| {
+        let (needed, room) = match &row.kind {
+            Kind::Choice { .. } => (width(&l10n.upper(&row.label), t.section), page.control(row.id).w),
+            Kind::Link { value: Some(value), .. } => {
+                let w = page.control(row.id).w;
+                let value_w = width(value, t.body).min(w / 2);
+                (width(&row.label, t.body), w - t.icon_small - t.mm(1.0) - value_w - t.mm(3.0))
+            }
+            _ => return None,
+        };
+        (needed > room).then(|| format!("{:?} needs {needed} px, it has {room}", row.label))
+    });
+    rows.collect()
+}
+
+/// The pages in their fullest states on every screen: the note names a long
+/// device and title, the options' summary is long, and the Server page has
+/// every row, before a test and with each answer to one.
+#[test]
+fn the_longest_notes_fit_every_screen() {
+    use verso_core::sync::{Newer, SyncError};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    let config = |preset| Config {
+        on: true,
+        preset,
+        address: "http://192.168.100.200:3000".into(),
+        username: "a-long-user-name@example.com".into(),
+        key: "5f4dcc3b5aa765d61d8327deb882cf99".into(),
+        check_on_open: false,
+        check_on_wake: false,
+        ..Config::default()
+    };
+    let newer =
+        Newer { book: "A Long Title, ".repeat(30), device: "Living Room Tablet ".repeat(20), percent: Some(64) };
+    let answers = [
+        Ok(()),
+        Err(SyncError::Unauthorized),
+        Err(SyncError::Forbidden),
+        Err(SyncError::TooManyRequests { retry_after: None }),
+        Err(SyncError::Status(500)),
+        Err(SyncError::Network(String::new())),
+        Err(SyncError::Unreadable),
+        Err(SyncError::NotSyncServer),
+        Err(SyncError::NotKept),
+        Err(SyncError::Storage),
+    ];
+    let mut errors = Vec::new();
+    for &l10n in crate::i18n::locales() {
+        store.update_settings(|s| s.language = l10n.code().into()).unwrap();
+        for (w, h, dpi) in crate::ui::fit::SCREENS {
+            let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
+            let mut check = |what: &str, found: Vec<String>| {
+                errors.extend(found.into_iter().map(|e| format!("{} {what}: {e}", l10n.code())));
+            };
+            store.update_settings(|s| s.progress_sync = config(Preset::Other)).unwrap();
+            store.sync().set_status(Status {
+                last: Some((0, Err(SyncError::Conflict(newer.clone())))),
+                last_login: Some(config(Preset::Other).login()),
+                ..Default::default()
+            });
+            let mut page = SettingsPage::new(&t, screen, store.clone(), ProgressSyncPage::new(env(&store)));
+            check("conflict", page.fit_errors(&t, screen));
+            draw(&mut page, &t, screen);
+            check("sync", cut_labels(&page, &t, l10n));
+            let mut options = SettingsPage::new(&t, screen, store.clone(), SyncOptionsPage::new(store.clone()));
+            check("options", options.fit_errors(&t, screen));
+            draw(&mut options, &t, screen);
+            check("options", cut_labels(&options, &t, l10n));
+            for (preset, highlights) in [(Preset::CrossPoint, false), (Preset::Other, false), (Preset::Other, true)] {
+                let mut sync = config(preset);
+                sync.set_send_highlights(highlights);
+                store.update_settings(|s| s.progress_sync = sync.clone()).unwrap();
+                for tested in std::iter::once(None).chain(answers.iter().cloned().map(Some)) {
+                    let mut server = SyncServerPage::new(screen, env(&store));
+                    let what = format!("{preset:?}, highlights {highlights}, {tested:?}");
+                    if let Some(tested) = tested {
+                        server.set_tested(tested);
+                    }
+                    check(&what, SettingsPage::new(&t, screen, store.clone(), server).fit_errors(&t, screen));
+                }
+            }
+        }
+    }
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
 }

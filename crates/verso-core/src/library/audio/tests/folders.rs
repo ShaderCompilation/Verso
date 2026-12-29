@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use super::id3_tags::{frame, mpeg, tag};
 use super::*;
 use crate::device::Waker;
+use crate::disk::testing::{lock, sparse_file, symlink};
 use crate::library::audiobook::{MAX_BYTES, MAX_TRACKS};
 use crate::library::collections::Collections;
 use crate::library::worker::{Scan, Worker, scan_roots};
@@ -27,7 +28,7 @@ struct Library {
 impl Library {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap().join("Library");
+        let root = crate::disk::real(dir.path()).unwrap().join("Library");
         std::fs::create_dir_all(&root).unwrap();
         Self { dir, root, imports: None, index: LibraryIndex::default(), _audio: AudioBooks::register() }
     }
@@ -58,7 +59,7 @@ impl Library {
     fn shown(&self) -> Vec<String> {
         let shown = self.index.books.iter().filter(|b| b.available);
         let mut shown: Vec<_> =
-            shown.map(|b| b.path.strip_prefix(&self.root).unwrap().to_string_lossy().into_owned()).collect();
+            shown.map(|b| b.path.strip_prefix(&self.root).unwrap().to_string_lossy().replace('\\', "/")).collect();
         shown.sort();
         shown
     }
@@ -315,8 +316,8 @@ fn folders_beyond_the_limits_are_separate_files() {
         library.write(&format!("Many/{i}.mp3"), b"");
     }
     for name in ["1.mp3", "2.mp3"] {
-        library.write(&format!("Large/{name}"), b"");
-        let file = std::fs::File::options().write(true).open(library.root.join("Large").join(name)).unwrap();
+        std::fs::create_dir_all(library.root.join("Large")).unwrap();
+        let file = sparse_file(&library.root.join("Large").join(name));
         file.set_len(MAX_BYTES / 2 + 1).unwrap();
     }
     library.scan();
@@ -324,29 +325,26 @@ fn folders_beyond_the_limits_are_separate_files() {
     assert_eq!(library.index.books.len(), MAX_TRACKS + 3);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_folder_that_cant_be_read_keeps_its_book() {
-    use std::os::unix::fs::PermissionsExt;
     let mut library = Library::new();
     library.mp3("Book/1.mp3", LONG, &[]);
     library.scan();
     library.mp3("Book/2.mp3", LONG, &[]);
     library.scan();
     let folder = library.root.join("Book");
-    let mode = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
     // Neither listed nor, with the names alone, inspected.
-    for locked in [0o000, 0o444] {
-        mode(locked);
+    for mode in [0o000, 0o444] {
+        let locked = lock(&folder, mode);
         library.scan();
-        mode(0o755);
-        assert_eq!(library.shown(), ["Book"], "{locked:o}");
+        drop(locked);
+        assert_eq!(library.shown(), ["Book"], "{mode:o}");
     }
     let track = folder.join("2.mp3");
     library.mp3("Book/2.mp3", LONG + 1, &[]);
-    std::fs::set_permissions(&track, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let locked = lock(&track, 0o000);
     let scan = library.scan();
-    std::fs::set_permissions(&track, std::fs::Permissions::from_mode(0o644)).unwrap();
+    drop(locked);
     assert_eq!((library.shown().len(), scan.errors.len()), (1, 1));
     assert_eq!(library.scan().metadata_reads, 1, "read when it can be");
 }
@@ -378,10 +376,8 @@ fn a_folder_book_is_shown_in_its_parent_or_with_the_books_beside_its_tracks() {
     assert!(files::move_book(&alone, &mixed, None).is_err());
 }
 
-#[cfg(unix)]
 #[test]
 fn deleting_a_folder_book_removes_only_its_tracks() {
-    use std::os::unix::fs::PermissionsExt;
     let mut library = Library::new();
     library.mp3("Book/1.mp3", LONG, &[]);
     library.scan();
@@ -399,9 +395,9 @@ fn deleting_a_folder_book_removes_only_its_tracks() {
     let text = library.book("Book/Text.epub").id.clone();
 
     // Refused partway or for a track that leads elsewhere, it keeps its state.
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let locked = lock(&if cfg!(windows) { folder.join("1.mp3") } else { folder.clone() }, 0o555);
     let failed = files::delete_selection(&[files::DeleteItem::book(&book)], &library.index, &store);
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    drop(locked);
     assert_eq!((failed.deleted, failed.errors.len(), failed.changes.len()), (0, 1, 0));
     let mut damaged = book.clone();
     damaged.audio.as_mut().unwrap().tracks[1].file.name = "../Book/Text.epub".into();
@@ -415,7 +411,7 @@ fn deleting_a_folder_book_removes_only_its_tracks() {
     // A link that took a track's name stays, and so does what it leads to.
     let outside = library.dir.path().join("outside.mp3");
     std::fs::rename(folder.join("2.mp3"), &outside).unwrap();
-    std::os::unix::fs::symlink(&outside, folder.join("2.mp3")).unwrap();
+    symlink(&outside, folder.join("2.mp3")).unwrap();
     let mut summary = home::Summary::default();
     summary.set_library_counts((1, 1, 3));
     let deletion = files::delete_book(&book, &store).unwrap();
@@ -503,7 +499,7 @@ fn a_folders_picture_is_its_square_cover_and_no_part_of_the_book() {
     std::fs::remove_file(library.root.join("Book/FOLDER.JPG")).unwrap();
     let outside = library.dir.path().join("outside.jpg");
     std::fs::write(&outside, picture(300, 300, [9, 9, 9])).unwrap();
-    std::os::unix::fs::symlink(&outside, library.root.join("Book/cover.jpg")).unwrap();
+    symlink(&outside, library.root.join("Book/cover.jpg")).unwrap();
     let gone = scanned();
     assert!(matches!(gone.cover, Cover::Unavailable(_)) && gone.cover_seed.is_none(), "{:?}", gone.cover);
     assert_eq!((&gone.id, &gone.fingerprint), (&bare.id, &bare.fingerprint));

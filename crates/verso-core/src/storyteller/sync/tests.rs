@@ -29,7 +29,7 @@ fn pos(href: &str, id: Option<&str>, total_progression: Option<f64>, timestamp: 
             title: None,
             locations: Some(ReadiumLocations {
                 fragments: id.map(|s| vec![s.into()]),
-                css_selector: id.map(|s| format!("#{s}")),
+                css_selector: id.and_then(css_id_selector),
                 total_progression,
                 progression: None,
                 position: None,
@@ -74,6 +74,48 @@ fn css_selector_and_locator_helpers() {
     assert_eq!(extract_css_id("body > p:nth-child(2)"), None);
     assert_eq!(extract_css_id("#"), None);
 
+    // Outgoing CSS.escape() ID selector formatting and round-trip with extract_css_id.
+    assert_eq!(css_id_selector(""), None);
+    for (id, expected) in [
+        ("s1", "#s1"),
+        ("para-42", "#para-42"),
+        ("_priv", "#_priv"),
+        ("--custom", "#--custom"),
+        ("0", r"#\30 "),
+        ("123", r"#\31 23"),
+        ("1a", r"#\31 a"),
+        ("-0", r"#-\30 "),
+        ("-123", r"#-\31 23"),
+        ("-", r"#\-"),
+        ("-a", "#-a"),
+        ("-.", r"#-\."),
+        ("ch1.p2", r"#ch1\.p2"),
+        ("p:1", r"#p\:1"),
+        ("a b", r"#a\ b"),
+        ("1 a", r"#\31 \ a"),
+        ("a#b", r"#a\#b"),
+        (r"a\b", r"#a\\b"),
+        (r#"a/b[0]"c'd"#, r##"#a\/b\[0\]\"c\'d"##),
+        ("a\x010", r"#a\1 0"),
+        ("a\tb\nc\rd\x1fe\x7ff", r"#a\9 b\a c\d d\1f e\7f f"),
+        ("café1", "#café1"),
+        ("第1章", "#第1章"),
+    ] {
+        let sel = css_id_selector(id).unwrap();
+        assert_eq!(sel, expected, "css_id_selector({id:?})");
+        assert_eq!(extract_css_id(&sel).as_deref(), Some(id), "round-trip({id:?}) via {sel}");
+        let loc = ReadiumLocator {
+            href: "ch1.xhtml".into(),
+            media_type: "application/xhtml+xml".into(),
+            title: None,
+            locations: Some(ReadiumLocations { css_selector: Some(sel), ..Default::default() }),
+        };
+        assert_eq!(loc.element_id().as_deref(), Some(id), "locator.element_id({id:?})");
+    }
+    // CSSOM replaces NUL with U+FFFD.
+    assert_eq!(css_id_selector("a\0b").as_deref(), Some("#a\u{FFFD}b"));
+    assert_eq!(extract_css_id("#a\u{FFFD}b").as_deref(), Some("a\u{FFFD}b"));
+
     // Media fragments (t=..., char=...) are not element IDs.
     let audio = ReadiumLocator {
         href: "audio/track1.mp3".into(),
@@ -105,6 +147,12 @@ fn css_selector_and_locator_helpers() {
         ..Default::default()
     };
     assert!(!bad.sanitize());
+    let prefix = "a".repeat(MAX_TITLE_BYTES - 1);
+    let mut locator = ReadiumLocator::default();
+    locator.set_title(&format!("{prefix}é"));
+    assert_eq!(locator.title.as_deref(), Some(prefix.as_str()));
+    locator.set_title("");
+    assert!(locator.title.is_none());
     let mut nan = ReadiumLocator {
         href: "ch1.xhtml".into(),
         media_type: "application/xhtml+xml".into(),
@@ -268,6 +316,52 @@ fn last_update_wins_conflict_resolution_and_http_protocol() {
 }
 
 #[test]
+fn moves_before_the_first_snapshot_and_during_a_stalled_push_advance_the_saved_clock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = SyncState::path(dir.path());
+    let mut saved = SyncState::default();
+    saved.record_seen("book".into(), 4000);
+    saved.save(&path, false);
+    // Hold the receiver until after the bridge has opened, moved, and closed.
+    let (tx, rx) = mpsc::channel();
+    let service = SyncService { tx: Mutex::new(Some(tx)), handle: Mutex::default(), shared: Arc::default() };
+    let reopen = || service.high_water("book");
+    let push = |timestamp| {
+        assert!(service.send(SyncJob::Push {
+            book_id: "book".into(),
+            source: source(),
+            position: pos("ch.xhtml", None, None, timestamp),
+        }))
+    };
+    let first = service.moved_at("book", reopen(), 1);
+    push(first);
+    let hooks = Hooks {
+        credentials: Box::new(|| None),
+        network: ToggleNetwork::new(false),
+        is_frozen: Box::new(|| true),
+        clock: Box::new(Instant::now),
+        asleep: Box::new(|| Duration::ZERO),
+        backoff: DEFAULT_BACKOFF.to_vec(),
+        waker: Waker::new(|| {}),
+    };
+    let mut worker = Worker::new(path, hooks, service.shared.clone(), rx);
+    let Message::Job(job) = worker.rx.recv().unwrap() else { panic!() };
+    let SyncJob::Push { book_id, source, position } = *job else { panic!() };
+    worker.queue_push(book_id, source, position);
+    assert_eq!(worker.state.pending["book"].position.timestamp, 4001);
+    // Delay publication as an in-flight POST would, then close and reopen again.
+    let second = service.moved_at("book", reopen(), 1);
+    assert_eq!(second, 4002);
+    push(second);
+    assert_eq!(reopen(), 4002);
+    worker.publish();
+    assert_eq!(reopen(), 4002);
+    service.send(SyncJob::Settled { book_id: "book".into(), timestamp_ms: 5000, taken: false });
+    assert_eq!(reopen(), 5000);
+    assert_eq!(service.moved_at("book", second, 1), 5001);
+}
+
+#[test]
 fn offline_pending_queue_persists_backs_off_and_flushes_on_reconnect() {
     let posts = Arc::new(AtomicUsize::new(0));
     let last_body: Arc<Mutex<Option<StorytellerPosition>>> = Arc::new(Mutex::new(None));
@@ -336,6 +430,7 @@ fn offline_pending_queue_persists_backs_off_and_flushes_on_reconnect() {
         vec![Duration::from_secs(60)],
     );
     service2.drain();
+    assert_eq!(service2.high_water("book-1"), 2000);
     let before_reconnect = wakes2.load(Ordering::SeqCst);
     assert_eq!(service2.status().pending_count, 1);
     service2.send(SyncJob::Reconnected);
@@ -344,6 +439,18 @@ fn offline_pending_queue_persists_backs_off_and_flushes_on_reconnect() {
     assert_eq!(service2.status().pending_count, 0);
     assert_eq!(last_body.lock_unpoisoned().as_ref().map(|p| p.timestamp), Some(2000));
     assert!(wakes2.load(Ordering::SeqCst) > before_reconnect, "flush status clear must wake bridge");
+    service2.send(SyncJob::Settled { book_id: "book-1".into(), timestamp_ms: 3000, taken: false });
+    service2.drain();
+    assert_eq!(service2.high_water("book-1"), 3000);
+    let before_push = wakes2.load(Ordering::SeqCst);
+    service2.send(SyncJob::Push {
+        book_id: "book-1".into(),
+        source: source(),
+        position: pos("ch2.xhtml", None, Some(0.6), 4000),
+    });
+    service2.drain();
+    assert_eq!(service2.high_water("book-1"), 4000);
+    assert_eq!(wakes2.load(Ordering::SeqCst), before_push);
     service2.quit();
 }
 
@@ -424,17 +531,18 @@ fn unauthorized_401_pauses_auto_sync_until_credentials_change() {
 }
 
 #[test]
-fn rejected_book_400_or_422_drops_only_that_book_and_flushes_rest() {
-    let bad_uuid = "11111111-1111-1111-1111-111111111111";
-    let good_posts = Arc::new(AtomicUsize::new(0));
-    let good_srv = good_posts.clone();
-    let server = Server::answering(move |r| match (r.method.as_str(), r.path.as_str()) {
-        ("POST", p) if p == format!("/api/v2/books/{bad_uuid}/positions") => Reply::Status(422),
-        ("POST", p) if p == format!("/api/v2/books/{UUID}/positions") => {
-            good_srv.fetch_add(1, Ordering::SeqCst);
-            Reply::Status(204)
+fn rejected_books_drop_and_unreadable_books_stay_queued_without_blocking_later_books() {
+    let server = Server::answering(move |r| {
+        let id = r.path.split('/').nth(4).unwrap();
+        match (&id[..1], r.method.as_str()) {
+            ("1", _) => Reply::Status(422),
+            ("2", _) => Reply::Status(413),
+            ("3" | "4", "POST") => Reply::Status(409),
+            ("3", "GET") => Reply::Ok(b"invalid".to_vec()),
+            ("4", "GET") | ("5", "POST") => Reply::Ok(vec![b' '; MAX_POSITION_BYTES as usize + 1]),
+            ("6", "POST") => Reply::Status(204),
+            _ => Reply::Status(500),
         }
-        _ => Reply::Status(404),
     });
 
     let dir = tempfile::tempdir().unwrap();
@@ -451,25 +559,38 @@ fn rejected_book_400_or_422_drops_only_that_book_and_flushes_rest() {
         vec![Duration::from_secs(60)],
     );
 
-    // Queue a book that sorts first and gets 422, followed by a good book.
-    service.send(SyncJob::Push {
-        book_id: "a-bad".into(),
-        source: StorytellerSource { server_id: SERVER_ID.into(), book_uuid: bad_uuid.into(), edition: Edition::Ebook },
-        position: pos("ch1.xhtml", None, Some(0.1), 1000),
-    });
-    service.send(SyncJob::Push {
-        book_id: "b-good".into(),
-        source: source(),
-        position: pos("ch1.xhtml", Some("s1"), Some(0.2), 2000),
-    });
+    for id in 1..=6 {
+        service.send(SyncJob::Push {
+            book_id: id.to_string(),
+            source: StorytellerSource { book_uuid: format!("{id}1111111-1111-1111-1111-111111111111"), ..source() },
+            position: pos("ch1.xhtml", None, Some(0.1), 1000),
+        });
+    }
     service.drain();
-    assert_eq!(service.status().pending_count, 2);
+    assert_eq!(service.status().pending_count, 6);
 
     net.set(true);
-    service.send(SyncJob::Reconnected);
+    service.send(SyncJob::SyncNow { request_id: 1, open: None });
     service.drain();
-    assert_eq!(good_posts.load(Ordering::SeqCst), 1);
-    assert_eq!(service.status().pending_count, 0);
+    let state = SyncState::load(&SyncState::path(dir.path()));
+    assert_eq!(state.pending.keys().map(String::as_str).collect::<Vec<_>>(), ["3", "4", "5"]);
+    assert_eq!(state.pushed["6"], 1000);
+    assert_eq!(service.take_events(), [SyncEvent::SyncNowDone { request_id: 1, result: Ok(()) }]);
+
+    // Only unreadable books remain. Report the last error without scheduling a retry.
+    service.send(SyncJob::SyncNow { request_id: 2, open: None });
+    service.drain();
+    assert_eq!(
+        service.take_events(),
+        [SyncEvent::SyncNowDone { request_id: 2, result: Err(PositionSyncError::TooLarge) }]
+    );
+    service.send(SyncJob::Push {
+        book_id: "6".into(),
+        source: StorytellerSource { book_uuid: "61111111-1111-1111-1111-111111111111".into(), ..source() },
+        position: pos("ch2.xhtml", None, Some(0.2), 2000),
+    });
+    service.drain();
+    assert_eq!(SyncState::load(&SyncState::path(dir.path())).pushed["6"], 2000);
     service.quit();
 }
 
@@ -551,6 +672,10 @@ fn sync_now_skips_double_get_on_409_conflict_and_persists_settled_and_sign_out()
     }));
     assert!(events.contains(&SyncEvent::SyncNowDone { request_id: 7, result: Ok(()) }));
 
+    service.send(SyncJob::Settled { book_id: "book-1".into(), timestamp_ms: 4_000, taken: true });
+    service.drain();
+    assert_eq!(service.offers()[0].position, remote);
+
     // Settling the offer persists `seen` across restart so pulling the same remote doesn't re-offer it.
     service.send(SyncJob::Settled { book_id: "book-1".into(), timestamp_ms: 5_000, taken: false });
     service.drain();
@@ -578,6 +703,7 @@ fn sync_now_skips_double_get_on_409_conflict_and_persists_settled_and_sign_out()
     // SignOut clears persisted state across restart.
     service2.send(SyncJob::SignOut);
     service2.drain();
+    assert_eq!(service2.high_water("book-1"), 0);
     service2.quit();
 
     let reloaded = SyncState::load(&state_path);
@@ -585,6 +711,42 @@ fn sync_now_skips_double_get_on_409_conflict_and_persists_settled_and_sign_out()
     assert!(reloaded.offers.is_empty());
     assert!(reloaded.pending.is_empty());
     assert!(reloaded.server_key.is_empty());
+}
+
+#[test]
+fn reconnect_preserves_server_backoff_and_retry_after_respects_the_current_step() {
+    use PositionSyncError::*;
+    let dir = tempfile::tempdir().unwrap();
+    let now = Instant::now();
+    let hooks = Hooks {
+        credentials: Box::new(|| None),
+        network: ToggleNetwork::new(false),
+        is_frozen: Box::new(|| true),
+        clock: Box::new(move || now),
+        asleep: Box::new(|| Duration::ZERO),
+        backoff: DEFAULT_BACKOFF.to_vec(),
+        waker: Waker::new(|| {}),
+    };
+    let mut worker = Worker::new(SyncState::path(dir.path()), hooks, Arc::default(), mpsc::channel().1);
+    worker.queue_push("book".into(), source(), pos("ch.xhtml", None, None, 1000));
+    for (error, delay) in [
+        (TooManyRequests { retry_after: Some(0) }, DEFAULT_BACKOFF[0]),
+        (TooManyRequests { retry_after: Some(0) }, DEFAULT_BACKOFF[1]),
+        (TooManyRequests { retry_after: None }, DEFAULT_BACKOFF[2]),
+        (TooManyRequests { retry_after: Some(u64::MAX) }, MAX_RETRY_AFTER),
+        (Status(503), DEFAULT_BACKOFF[2]),
+        (Forbidden, DEFAULT_BACKOFF[2]),
+        (NotSecure, DEFAULT_BACKOFF[2]),
+        (Elsewhere, DEFAULT_BACKOFF[2]),
+        (Status(405), DEFAULT_BACKOFF[2]),
+    ] {
+        worker.record_error(&error, false);
+        worker.handle(SyncJob::Reconnected);
+        assert_eq!(worker.wait_duration(), Some(delay), "{error:?}");
+    }
+    worker.record_error(&Network("offline".into()), false);
+    worker.handle(SyncJob::Reconnected);
+    assert_eq!(worker.wait_duration(), None);
 }
 
 #[test]
@@ -685,4 +847,104 @@ fn sync_state_load_rejects_oversized_file_and_bounds_maps() {
     }
     assert_eq!(state.pending.len(), MAX_PENDING);
     assert!(!state.pending.contains_key("b0"), "oldest pending push evicted");
+}
+
+#[test]
+fn sync_now_without_pending_or_open_book_checks_network_and_auth() {
+    let check_hits = Arc::new(AtomicUsize::new(0));
+    let next_check_reply: Arc<Mutex<Reply>> = Arc::new(Mutex::new(Reply::Status(401)));
+    let check_hits_srv = check_hits.clone();
+    let reply_srv = next_check_reply.clone();
+    let server = Server::answering(move |r| match (r.method.as_str(), r.path.as_str()) {
+        ("GET", "/api/v2/books?limit=1") => {
+            check_hits_srv.fetch_add(1, Ordering::SeqCst);
+            reply_srv.lock_unpoisoned().clone()
+        }
+        ("GET", p) if p == format!("/api/v2/books/{UUID}/positions") => Reply::Status(404),
+        _ => Reply::Status(404),
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let net = ToggleNetwork::new(false);
+    let creds = SyncCredentials {
+        login: Login { address: server.base.clone(), token: "tok".into() },
+        server_id: SERVER_ID.into(),
+        enabled: true,
+    };
+    let service = SyncService::with_hooks(
+        SyncState::path(dir.path()),
+        net.clone(),
+        Waker::new(|| {}),
+        Box::new(move || Some(creds.clone())),
+        Box::new(Instant::now),
+        Box::new(|| Duration::ZERO),
+        vec![Duration::from_secs(60)],
+    );
+
+    // 1. Offline with nothing pending and no open book must report a network error, not Ok.
+    service.send(SyncJob::SyncNow { request_id: 1, open: None });
+    service.drain();
+    let events = service.take_events();
+    assert!(
+        matches!(
+            events.as_slice(),
+            [SyncEvent::SyncNowDone { request_id: 1, result: Err(PositionSyncError::Network(_)) }]
+        ),
+        "expected network error offline, got {events:?}"
+    );
+    assert_eq!(check_hits.load(Ordering::SeqCst), 0);
+
+    // 2. Online with 401 pauses auto-sync and reports Unauthorized.
+    net.set(true);
+    service.send(SyncJob::SyncNow { request_id: 2, open: None });
+    service.drain();
+    assert_eq!(check_hits.load(Ordering::SeqCst), 1);
+    assert!(service.status().auth_paused);
+    assert_eq!(
+        service.take_events(),
+        vec![
+            SyncEvent::AuthPaused,
+            SyncEvent::SyncNowDone { request_id: 2, result: Err(PositionSyncError::Unauthorized) },
+        ]
+    );
+
+    // 3. Repeating SyncNow while auth_paused still checks the server (and does not re-emit AuthPaused).
+    service.send(SyncJob::SyncNow { request_id: 3, open: None });
+    service.drain();
+    assert_eq!(check_hits.load(Ordering::SeqCst), 2);
+    assert!(service.status().auth_paused);
+    assert_eq!(
+        service.take_events(),
+        vec![SyncEvent::SyncNowDone { request_id: 3, result: Err(PositionSyncError::Unauthorized) }]
+    );
+
+    // 4. Once the server accepts the token again, SyncNow clears auth_paused and last_error.
+    *next_check_reply.lock_unpoisoned() = Reply::Ok(b"[]".to_vec());
+    service.send(SyncJob::SyncNow { request_id: 4, open: None });
+    service.drain();
+    assert_eq!(check_hits.load(Ordering::SeqCst), 3);
+    assert!(!service.status().auth_paused);
+    assert_eq!(service.status().last_error, None);
+    assert_eq!(service.take_events(), vec![SyncEvent::SyncNowDone { request_id: 4, result: Ok(()) }]);
+
+    // 5. Non-JSON 200 (e.g. captive portal) fails as Malformed.
+    *next_check_reply.lock_unpoisoned() = Reply::Ok(b"<html>login</html>".to_vec());
+    service.send(SyncJob::SyncNow { request_id: 5, open: None });
+    service.drain();
+    assert_eq!(check_hits.load(Ordering::SeqCst), 4);
+    assert_eq!(
+        service.take_events(),
+        vec![SyncEvent::SyncNowDone { request_id: 5, result: Err(PositionSyncError::Malformed) }]
+    );
+
+    // 6. When an open Storyteller book is pulled, no extra /books?limit=1 check is made.
+    service.send(SyncJob::SyncNow {
+        request_id: 6,
+        open: Some(OpenBookSync { book_id: "book-1".into(), source: source(), generation: 1, local: None }),
+    });
+    service.drain();
+    assert_eq!(check_hits.load(Ordering::SeqCst), 4);
+    assert_eq!(service.take_events(), vec![SyncEvent::SyncNowDone { request_id: 6, result: Ok(()) }]);
+
+    service.quit();
 }

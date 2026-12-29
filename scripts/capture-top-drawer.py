@@ -12,6 +12,8 @@ import sim
 
 OUT = sim.out_dir('top-drawer')
 
+_PORTRAIT = sim.Screen(1272, 1696, 300)
+_LANDSCAPE = sim.Screen(1696, 1272, 300)
 SMALL = {'VERSO_SIM_SIZE': '600x800', 'VERSO_SIM_DPI': '167'}
 
 # The new-install tiles (7 with Bluetooth, which the simulator has: 4 + 3
@@ -60,8 +62,8 @@ P = {
     'search': ['--tap', '895,77'],
     'drawer_back': ['--tap', '88,70'],
     'drawer_search': ['--tap', '874,70'],
-    'text': ['--tap', '782,1584'],
-    'layout': ['--tap', '1077,1584'],
+    'text': _PORTRAIT.menu_button(2),
+    'layout': _PORTRAIT.menu_button(3),
     'text_next': ['--tap', '1166,1615'],
     'back': ['--tap', '80,77'],
     # The rotation panel's left arrow (to Landscape), on Home/Library and in a book.
@@ -77,8 +79,8 @@ L = {
     'open': ['--tap', '848,1135', '--tap', '165,500'],
     'next_page': ['--swipe', '1300,600,400,600'],
     'menu': ['--tap', '848,636'],
-    'text': ['--tap', '1047,1169'],
-    'layout': ['--tap', '1448,1169'],
+    'text': _LANDSCAPE.menu_button(2),
+    'layout': _LANDSCAPE.menu_button(3),
     # The rotation panel's right arrow in a book (to Portrait).
     'book_to_portrait': ['--tap', '954,387'],
     'tiles': {'wifi': '164,317', 'bluetooth': '392,317', 'dark': '620,317', 'orientation': '848,317',

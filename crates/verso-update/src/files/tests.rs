@@ -1,7 +1,6 @@
 use super::*;
 use crate::{Archive, Component, FORMAT, FileEntry, MODE_FILE, component_hash, sha256_hex, trusted_comment};
 use std::io::Write;
-use std::os::unix::ffi::OsStrExt;
 
 fn v(s: &str) -> Version {
     s.parse().unwrap()
@@ -387,12 +386,18 @@ fn only_regular_utf8_zips_of_the_platform_are_looked_at() {
     d.zip("verso-0.7.0-kobo.zip", &release("0.7.0", "a"), Platform::Kobo);
     d.zip("._verso-0.8.0.zip", &release("0.8.0", "a"), Platform::Kindle);
     fs::create_dir(d.path("verso-0.9.0.zip")).unwrap();
+    // Making one needs a privilege on Windows.
+    #[cfg(unix)]
     std::os::unix::fs::symlink(d.path("verso-0.6.0.zip"), d.path("verso-0.6.1.zip")).unwrap();
     d.zip("notes-0.9.zip", &release("0.9.0", "a"), Platform::Kindle);
     d.zip("verso-beta.zip", &release("0.9.1", "a"), Platform::Kindle);
     d.zip("verso-0.9.4zip", &release("0.9.4", "a"), Platform::Kindle);
-    let odd = std::ffi::OsStr::from_bytes(b"verso-0.9.2-\xff.zip");
-    write_zip(&d.dir.path().join(odd), &embed_entries(&Embed::of(&release("0.9.2", "a"), &d.keys, Platform::Kindle)));
+    // APFS takes no such name, and Windows has its own kind.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    write_zip(
+        &d.dir.path().join(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"verso-0.9.2-\xff.zip")),
+        &embed_entries(&Embed::of(&release("0.9.2", "a"), &d.keys, Platform::Kindle)),
+    );
     // Not recursive.
     fs::create_dir(d.path("sub")).unwrap();
     write_zip(

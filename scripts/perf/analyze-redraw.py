@@ -41,6 +41,9 @@ def summarize(path):
              and start <= float(s[0]) < end]
     for flash in flashes:
         completed = next((w for w in waits if w[6] == flash[6] and float(w[0]) >= float(flash[4])), None)
+        # The wait is issued before the next update, so a flash on the last turn has none yet.
+        if completed is None and flash is sends[-1]:
+            continue
         assert completed is not None and completed[5] == '0', 'Flash lacks successful completion wait'
         following = next((s for s in sends if float(s[0]) > float(flash[0])), None)
         assert following is None or float(completed[4]) < float(following[0]), 'Update overtook a flash'
@@ -165,7 +168,7 @@ def main():
         raw = json.loads(path.read_text())
         key = (raw.get('book_sha256'), run['orientation'], run['page_flash'],
                run['turn_delay_us'], run['font_size_pt'], raw.get('annotation_count'),
-               json.dumps(raw.get('page_layout'), sort_keys=True)) if args.workloads else 'comparison'
+               json.dumps(raw.get('settings'), sort_keys=True), json.dumps(raw.get('page_layout'), sort_keys=True)) if args.workloads else 'comparison'
         groups.setdefault(key, []).append(run)
     for key, group in groups.items():
         dynamic_bar = args.workloads and any(k in (key[-1] or '') for k in ('clock_', 'battery'))

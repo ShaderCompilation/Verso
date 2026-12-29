@@ -250,6 +250,11 @@ pub fn total_stamp<'a>(stamps: impl Iterator<Item = &'a Stamp>) -> Stamp {
 /// Whether `name` is a file name alone. Tracks come from `library.json`, and
 /// joining anything else to the folder could leave it.
 pub fn is_file_name(name: &str) -> bool {
+    // `01.mp3:x` is a stream of another file there, and `01.mp3.` that file.
+    #[cfg(windows)]
+    if !crate::disk::keeps_name(name) {
+        return false;
+    }
     let mut parts = Path::new(name).components();
     matches!((parts.next(), parts.next()), (Some(Component::Normal(part)), None) if part == name)
 }
@@ -338,6 +343,10 @@ mod tests {
         assert!(is_file_name("01 - One.mp3"));
         for name in ["", ".", "..", "../a.mp3", "sub/a.mp3", "/a.mp3", "a.mp3/"] {
             assert!(!is_file_name(name), "{name}");
+        }
+        // There these open another file's stream, another file and a device.
+        for name in ["01.mp3:x", "01.mp3.", "nul.mp3"] {
+            assert_eq!(is_file_name(name), !cfg!(windows), "{name}");
         }
     }
 }

@@ -407,9 +407,9 @@ impl Reader {
     /// comics (ignoring reflowable text margins), reflowable geometry otherwise.
     pub(super) fn page_geometry(&self, dpi: f32) -> verso_core::page_layout::PageGeometry {
         if self.pdf.is_some() {
-            self.settings.page_layout.fixed_geometry(self.screen.w, self.screen.h, dpi)
+            self.active_layout().fixed_geometry(self.screen.w, self.screen.h, dpi)
         } else {
-            self.settings.page_layout.geometry(self.screen.w, self.screen.h, dpi)
+            self.active_layout().geometry(self.screen.w, self.screen.h, dpi)
         }
     }
     /// Where the bookmark mark hangs, for the current margins.

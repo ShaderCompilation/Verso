@@ -1,6 +1,12 @@
 //! Durable, atomic record writes (`<path>.tmp`, sync, rename, sync the
 //! folder) and the reads that go with them. `Store::freeze` stops every
 //! write under a data folder here.
+//!
+//! On Windows the file is closed before the rename, which not every file
+//! system there allows for an open one, and folders aren't synced: there is no
+//! such call, and NTFS logs its renames. A power cut can then bring back the
+//! record before, never a partial one.
+use crate::disk;
 use crate::lock::MutexExt;
 use crate::paths::SyncStorage;
 use anyhow::{Context, Result};
@@ -53,7 +59,7 @@ pub fn set_aside(path: &Path, error: &impl std::fmt::Display) -> Result<()> {
     let mut bad = path.as_os_str().to_owned();
     bad.push(".bad");
     log::warn!("setting aside invalid {}: {error}", path.display());
-    std::fs::rename(path, &bad).with_context(|| format!("setting aside invalid {}", path.display()))
+    disk::replace(path, Path::new(&bad)).with_context(|| format!("setting aside invalid {}", path.display()))
 }
 /// Reads a record that a caller decides a write from, leaving the file as it
 /// is: only a missing file is None. One that can't be read (an `io::Error`
@@ -81,7 +87,7 @@ pub(super) fn freeze(root: PathBuf) {
 /// Whether `path` is in a frozen data folder: its save is skipped.
 pub(super) fn frozen(path: &Path) -> bool {
     let frozen = FROZEN.lock_unpoisoned();
-    if frozen.is_empty() || !frozen.iter().any(|root| path.starts_with(root)) {
+    if frozen.is_empty() || !frozen.iter().any(|root| disk::within(path, root)) {
         return false;
     }
     log::debug!("not saving {}: restarting to apply edits", path.display());
@@ -103,7 +109,7 @@ fn tmp_path(path: &Path) -> PathBuf {
 /// Syncs `parent` so renames inside it are durable, caching whether `parent`
 /// accepts directory fsync (FAT/FUSE on the Kindle may return `EINVAL`/`ENOSYS`).
 fn sync_dir(parent: &Path, known: Option<bool>) -> Result<()> {
-    let syncs = known.unwrap_or(true)
+    let syncs = known.unwrap_or(!cfg!(windows))
         && match std::fs::File::open(parent)?.sync_all() {
             Ok(()) => true,
             Err(e) if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS)) => false,
@@ -173,7 +179,13 @@ pub fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
         let _ = std::fs::remove_file(&tmp);
         return Err(e.into());
     }
-    if let Err(e) = std::fs::rename(&tmp, path) {
+    let f = if cfg!(windows) {
+        drop(f);
+        None
+    } else {
+        Some(f)
+    };
+    if let Err(e) = disk::replace(&tmp, path) {
         drop(f);
         let _ = std::fs::remove_file(&tmp);
         return Err(e.into());
@@ -185,16 +197,18 @@ pub fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     // Android keeps its records on ext4 or F2FS, where the first sync already
     // made the inode's data and size durable and the rename changes only
     // directory entries, which `sync_dir` writes: a second sync is just wear.
-    if !cfg!(target_os = "android") {
+    if !cfg!(target_os = "android")
+        && let Some(f) = f
+    {
         f.sync_all()?;
     }
-    drop(f);
     sync_dir(parent, known)
 }
 
 /// Writes `files` (unique `(filename, bytes)` pairs inside `dir`) with one data
 /// durability barrier before any rename:
-/// 1. Write every `<name>.tmp` without per-file fsync.
+/// 1. Write every `<name>.tmp` without per-file fsync (with one on Windows,
+///    where nothing flushes a whole folder).
 /// 2. Flush data once (`f.sync_all()` for a single file, or `sync_batch_data`
 ///    for multiple files) so no crash can expose a partial final file.
 /// 3. Rename `<name>.tmp` → `<name>` in order, stopping at the first error and
@@ -271,7 +285,7 @@ pub(super) fn atomic_batch_with_progress(
                 return (0, Some((Some(i), e.into())));
             }
         };
-        if let Err(e) = f.write_all(bytes) {
+        if let Err(e) = f.write_all(bytes).and_then(|()| if cfg!(windows) { f.sync_all() } else { Ok(()) }) {
             drop(f);
             let _ = std::fs::remove_file(&tmp);
             for (t, _) in &staged {
@@ -292,7 +306,7 @@ pub(super) fn atomic_batch_with_progress(
     let mut written = 0;
     let mut rename_error = None;
     for (i, (tmp, path)) in staged.iter().enumerate() {
-        if let Err(e) = std::fs::rename(tmp, path) {
+        if let Err(e) = disk::replace(tmp, path) {
             for (leftover, _) in &staged[i..] {
                 let _ = std::fs::remove_file(leftover);
             }

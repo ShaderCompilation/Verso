@@ -14,7 +14,7 @@ impl Reader {
                     verso_core::gfx::ColorMode::Color32 => cx.canvas.set_rgba_opaque(&page.pixels),
                 }
             }
-            let layout = &self.settings.page_layout;
+            let layout = &self.active_layout();
             if layout.top.on || layout.bottom.on || layout.progress != verso_core::page_layout::ProgressLine::Off {
                 let started = Instant::now();
                 let mut data = bar_data(

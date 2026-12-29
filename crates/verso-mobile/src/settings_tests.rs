@@ -581,9 +581,9 @@ fn progress_settings_round_trip() {
     assert!(!fresh.skip_hidden, "new installs walk through left-out pages");
     assert!(!fresh.sync_auto, "new installs never move by themselves");
     assert!(fresh.storyteller_sync, "storyteller position sync is enabled by default");
-    assert!(!saved.config().get().storyteller_sync, "core config keeps storyteller_sync off while signed out");
+    assert_eq!(saved.config().get().storyteller_sync, None, "core config keeps storyteller_sync off while signed out");
 
-    // Signing in to Storyteller with a matching address activates CoreConfig::storyteller_sync.
+    // Signing in to Storyteller with a matching address activates CoreConfig::storyteller_sync with its server_id.
     saved.update(|file| file.storyteller_address = "https://st.example".into()).unwrap();
     saved.set_logins(
         Default::default(),
@@ -593,7 +593,11 @@ fn progress_settings_round_trip() {
             token: "tok".into(),
         },
     );
-    assert!(saved.config().get().storyteller_sync, "core config enables storyteller_sync when signed in and enabled");
+    assert_eq!(
+        saved.config().get().storyteller_sync.as_deref(),
+        Some("srv-1"),
+        "core config carries the active server_id when signed in and enabled"
+    );
 
     saved
         .update(|file| {
@@ -607,11 +611,11 @@ fn progress_settings_round_trip() {
     assert!(!updated.hide_notes && updated.skip_hidden);
     assert!(updated.sync_auto);
     assert!(!updated.storyteller_sync);
-    assert!(!saved.config().get().storyteller_sync);
+    assert_eq!(saved.config().get().storyteller_sync, None);
     // Re-enabling while signed out stays off.
     saved.set_logins(Default::default(), Default::default());
     saved.update(|file| file.storyteller_sync = true).unwrap();
-    assert!(!saved.config().get().storyteller_sync);
+    assert_eq!(saved.config().get().storyteller_sync, None);
     saved.update(|file| file.storyteller_sync = false).unwrap();
     let updated = saved.get();
     let raw: serde_json::Value =

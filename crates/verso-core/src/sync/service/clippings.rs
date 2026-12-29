@@ -87,10 +87,10 @@ impl Hooks {
 }
 
 fn library_books(store: &crate::store::Store) -> Option<HashMap<String, LibraryBook>> {
-    let skip_storyteller = store.config().storyteller_sync;
+    let active_storyteller = store.config().storyteller_sync.clone();
     let mut books = HashMap::new();
     for book in store.library().books {
-        if skip_storyteller && book.storyteller.is_some() {
+        if super::storyteller_owned(&book, active_storyteller.as_deref()) {
             continue;
         }
         if book.id.is_empty() || books.get(&book.id).is_some_and(|b: &LibraryBook| b.available || !book.available) {
@@ -205,14 +205,22 @@ enum Limit {
     SyncNow { sleeps: u64 },
 }
 
+enum Books {
+    /// Wait for the position round before resetting refusals and support.
+    Waiting {
+        open: Option<String>,
+    },
+    Ready(VecDeque<String>),
+}
+
 /// What is left of a *Sync now*'s highlights while other jobs run.
 pub(super) struct Rest {
     /// The one it started with.
     config: Config,
     /// Books not tried yet, the next first.
-    books: VecDeque<String>,
+    books: Books,
     /// `Worker::answered` in its job.
-    answered: bool,
+    pub(super) answered: bool,
     /// `Shared::sleeps` when it was asked for.
     sleeps: u64,
     /// Keeps Wi-Fi on until the rest is sent or dropped.
@@ -234,7 +242,10 @@ fn still_allowed(config: &Config, now: &Config) -> bool {
 /// highlights may follow. One book's record or rejection says nothing
 /// against it.
 pub(super) fn went_through(result: &Result<(), SyncError>) -> bool {
-    matches!(result, Ok(()) | Err(SyncError::Conflict | SyncError::Unreadable | SyncError::Status(404 | 409 | 422)))
+    matches!(
+        result,
+        Ok(()) | Err(SyncError::Conflict(_) | SyncError::Unreadable | SyncError::Status(404 | 409 | 413 | 422))
+    )
 }
 
 impl Worker {
@@ -302,16 +313,16 @@ impl Worker {
             && state.due.iter().any(|id| self.state.pushed.contains_key(id) && !(self.hooks.skip_book)(id))
     }
 
+    /// [`Self::backfill_highlights`] hasn't run for this login and switch-on.
+    pub(super) fn owes_highlights_backfill(&self, config: &Config) -> bool {
+        let highlights = &self.highlights;
+        config.send_highlights() && highlights.loaded && !highlights.state.backfilled && !highlights.state.unsupported
+    }
+
     /// Marks every highlighted library book due, once per login and
     /// switch-on. Not at sleep, which has no time for it.
     pub(super) fn backfill_highlights(&mut self, config: &Config) {
-        let highlights = &self.highlights;
-        if !config.send_highlights()
-            || !highlights.loaded
-            || highlights.state.backfilled
-            || highlights.state.unsupported
-            || self.deadline.is_some()
-        {
+        if !self.owes_highlights_backfill(config) || self.deadline.is_some() {
             return;
         }
         let hooks = &self.hooks.highlights;
@@ -344,18 +355,24 @@ impl Worker {
         self.highlights_rechecked();
     }
 
+    fn prepare_highlights(&mut self, config: &Config, open: Option<&str>) -> VecDeque<String> {
+        self.recheck_highlights();
+        self.retry_refused_highlights();
+        self.backfill_highlights(config);
+        self.due_books(open)
+    }
+
     /// *Sync now*'s last step: like [`Self::send_highlights`], but every due
     /// book, making way for other jobs. `sleeps` is `Shared::sleeps` when
     /// it was asked for.
     pub(super) fn sync_now_highlights(&mut self, config: &Config, open: Option<&str>, sleeps: u64, hold: Option<Hold>) {
-        self.backfill_highlights(config);
-        self.rest = Some(Rest {
-            config: config.clone(),
-            books: self.due_books(open),
-            answered: self.answered,
-            sleeps,
-            _hold: hold,
-        });
+        // A failed round drops rest in outcome(), leaving the saved flags intact.
+        let books = if self.round.is_some() && !self.answered {
+            Books::Waiting { open: open.map(str::to_owned) }
+        } else {
+            Books::Ready(self.prepare_highlights(config, open))
+        };
+        self.rest = Some(Rest { config: config.clone(), books, answered: self.answered, sleeps, _hold: hold });
         // A round answers *Sync now*, so it goes first; the loop comes back.
         if self.round.is_none() {
             self.resume_highlights();
@@ -366,10 +383,22 @@ impl Worker {
     /// way again.
     pub(super) fn resume_highlights(&mut self) {
         let Some(mut rest) = self.rest.take() else { return };
+        let mut limit = Limit::SyncNow { sleeps: rest.sleeps };
+        let mut books = match rest.books {
+            Books::Waiting { open } => {
+                // The round may have ended because sync was switched off
+                // or the login changed, without a job to discard the rest.
+                if matches!(self.halted(&rest.config, &limit), Some(Next::Stop)) {
+                    return;
+                }
+                self.prepare_highlights(&rest.config, open.as_deref())
+            }
+            Books::Ready(books) => books,
+        };
         if self.highlights_due(&rest.config) {
             self.answered = rest.answered;
-            let mut limit = Limit::SyncNow { sleeps: rest.sleeps };
-            if matches!(self.send_books(&rest.config, &mut rest.books, &mut limit), Next::Yield) {
+            if matches!(self.send_books(&rest.config, &mut books, &mut limit), Next::Yield) {
+                rest.books = Books::Ready(books);
                 self.rest = Some(rest);
             }
         }

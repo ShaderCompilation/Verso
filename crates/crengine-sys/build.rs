@@ -30,12 +30,14 @@ const LINK_ORDER: &[&str] = &[
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let tp = manifest.join("../../third_party").canonicalize().expect("third_party/ missing");
+    let tp = compiler_path(manifest.join("../../third_party").canonicalize().expect("third_party/ missing"));
     let config = manifest.join("config");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
     let arm = target_arch == "arm";
-    let arm64 = target_arch == "aarch64";
+    let msvc = msvc();
+    // Picks the NEON sources and flags, which are written for GCC and Clang.
+    let arm64 = target_arch == "aarch64" && !msvc;
 
     println!("cargo:rerun-if-env-changed=VERSO_NATIVE_CACHE");
     println!("cargo:rerun-if-changed=config");
@@ -74,7 +76,8 @@ fn main() {
     fs::create_dir_all(&gen_inc).unwrap();
     fs::copy(tp.join("libpng/scripts/pnglibconf.h.prebuilt"), gen_inc.join("pnglibconf.h")).unwrap();
 
-    let ctx = Ctx { tp: tp.clone(), config: config.clone(), lunasvg: manifest.join("lunasvg"), gen_inc, arm, arm64 };
+    let ctx =
+        Ctx { tp: tp.clone(), config: config.clone(), lunasvg: manifest.join("lunasvg"), gen_inc, arm, arm64, msvc };
     let cre = (!shim_hit || !crengine_hit).then(|| ctx.patched_crengine());
 
     // Order matters for linking: a library must come before the ones it uses.
@@ -123,16 +126,35 @@ fn emit_link_directives(out: &Path, arm: bool) {
 }
 
 /// Links the C++ runtime: Zig's libc++ (linked statically) on the Kindle, the
-/// NDK's static libc++ on Android, the system libstdc++ on the desktop.
+/// NDK's static libc++ on Android, the system libc++ on macOS and libstdc++ on
+/// Linux. MSVC's objects name theirs themselves.
 fn link_cxx_runtime(arm: bool) {
-    let android = env::var("CARGO_CFG_TARGET_OS").unwrap() == "android";
-    let libs: &[&str] = match (android, arm) {
-        (true, _) => &["c++_static", "c++abi"],
-        (false, true) => &["c++"],
-        (false, false) => &["stdc++"],
+    let libs: &[&str] = match (env::var("CARGO_CFG_TARGET_OS").unwrap().as_str(), arm) {
+        ("android", _) => &["c++_static", "c++abi"],
+        ("macos", _) | (_, true) => &["c++"],
+        ("windows", _) => &[],
+        _ => &["stdc++"],
     };
     for lib in libs {
         println!("cargo:rustc-link-lib={lib}");
+    }
+}
+
+fn msvc() -> bool {
+    env::var("CARGO_CFG_TARGET_ENV").unwrap() == "msvc"
+}
+
+/// The file name of a static library.
+fn archive(lib: &str) -> String {
+    if msvc() { format!("{lib}.lib") } else { format!("lib{lib}.a") }
+}
+
+/// `path` without the `\\?\` that canonicalize() puts first on Windows: cl.exe
+/// can't follow `/` and `..` after it.
+fn compiler_path(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        Some(plain) if cfg!(windows) => PathBuf::from(plain),
+        _ => path,
     }
 }
 
@@ -168,7 +190,12 @@ fn native_cache_entry(
         if let Some(name) = compiler.path().file_name() {
             h.field(name.to_string_lossy().as_bytes());
         }
-        let out = compiler.to_command().arg("--version").output().ok()?;
+        let out = if compiler.is_like_msvc() && !compiler.is_like_clang_cl() {
+            // cl.exe has no --version; without arguments it prints it.
+            Command::new(compiler.path()).envs(compiler.get_envs()).output().ok()?
+        } else {
+            compiler.to_command().arg("--version").output().ok()?
+        };
         if !out.status.success() {
             return None;
         }
@@ -202,12 +229,12 @@ fn restore_cached_libs(entry: &Path, out: &Path, libs: &[&str]) -> bool {
         return false;
     }
     for lib in libs {
-        if !entry.join(format!("lib{lib}.a")).is_file() {
+        if !entry.join(archive(lib)).is_file() {
             return false;
         }
     }
     for lib in libs {
-        let name = format!("lib{lib}.a");
+        let name = archive(lib);
         let src = entry.join(&name);
         let dst = out.join(&name);
         let _ = fs::remove_file(&dst);
@@ -224,7 +251,7 @@ fn save_cached_libs(entry: &Path, out: &Path, libs: &[&str]) {
     }
     let pid = std::process::id();
     for lib in libs {
-        let name = format!("lib{lib}.a");
+        let name = archive(lib);
         let tmp = entry.join(format!("{name}.tmp.{pid}"));
         let dst = entry.join(&name);
         if fs::copy(out.join(&name), &tmp).is_err() || fs::rename(&tmp, &dst).is_err() {
@@ -328,6 +355,7 @@ struct Ctx {
     gen_inc: PathBuf,
     arm: bool,
     arm64: bool,
+    msvc: bool,
 }
 
 impl Ctx {
@@ -342,12 +370,19 @@ impl Ctx {
         if self.arm {
             b.flag("-mcpu=cortex-a9");
         }
+        if self.msvc {
+            b.flag("/utf-8"); // else sources are read in the system's code page
+        }
         b
     }
 
     fn cpp(&self) -> cc::Build {
         let mut b = self.c();
         b.cpp(true).cpp_link_stdlib(None).std("c++17");
+        if self.msvc {
+            b.flag("/EHsc").flag("/bigobj").flag("/Zc:__cplusplus");
+            b.flag("/FIiso646.h"); // cl.exe's default mode lacks `not`, `and` and `or`
+        }
         b
     }
 
@@ -369,12 +404,12 @@ impl Ctx {
             "uncompr.c",
             "zutil.c",
         ];
-        self.c()
-            .files(self.files("zlib", &names))
-            .include(self.p("zlib"))
-            .define("_LARGEFILE64_SOURCE", "1")
-            .define("HAVE_UNISTD_H", None)
-            .compile("verso_z");
+        let mut b = self.c();
+        b.files(self.files("zlib", &names)).include(self.p("zlib"));
+        if !self.msvc {
+            b.define("_LARGEFILE64_SOURCE", "1").define("HAVE_UNISTD_H", None);
+        }
+        b.compile("verso_z");
         link.push("verso_z");
     }
 
@@ -448,7 +483,6 @@ impl Ctx {
 
     fn freetype(&self, link: &mut Vec<&'static str>) {
         let names = [
-            "base/ftsystem.c",
             "base/ftinit.c",
             "base/ftdebug.c",
             "base/ftbase.c",
@@ -481,7 +515,10 @@ impl Ctx {
             "gzip/ftgzip.c",
             "lzw/ftlzw.c",
         ];
+        let system =
+            if self.msvc { self.config.join("ftsystem_windows.c") } else { self.p("freetype/src/base/ftsystem.c") };
         self.c()
+            .file(system)
             .files(self.files("freetype/src", &names))
             .include(&self.config) // our ftmodule.h
             .include(self.p("freetype/include"))
@@ -499,10 +536,12 @@ impl Ctx {
             .define("HAVE_FT_GET_VAR_BLEND_COORDINATES", "1")
             .define("HAVE_FT_SET_VAR_BLEND_COORDINATES", "1")
             .define("HAVE_FT_DONE_MM_VAR", "1")
-            .define("HAVE_FT_GET_TRANSFORM", "1")
-            .flag("-fno-exceptions")
-            .flag("-fno-rtti")
-            .flag_if_supported("-fno-threadsafe-statics");
+            .define("HAVE_FT_GET_TRANSFORM", "1");
+        if self.msvc {
+            b.flag("/GR-");
+        } else {
+            b.flag("-fno-exceptions").flag("-fno-rtti").flag_if_supported("-fno-threadsafe-statics");
+        }
         // Features crengine doesn't use (same list as KOReader).
         for d in [
             "HB_DISABLE_DEPRECATED",
@@ -607,6 +646,11 @@ impl Ctx {
             .define("XXH_INLINE_ALL", None) // xxhash is header-only this way
             .flag_if_supported("-ftabstop=4")
             .flag_if_supported("-fvisibility-inlines-hidden");
+        if self.msvc {
+            // Only a hint, but cl.exe makes it part of a function's type, and
+            // crengine doesn't write it in every declaration of one.
+            b.define("__restrict", "");
+        }
         b
     }
 
@@ -673,7 +717,10 @@ impl Ctx {
         }
         for (file, from, to) in CRENGINE_FIXES {
             let path = dst.join(file);
-            let text = fs::read_to_string(&path).unwrap();
+            let mut text = fs::read_to_string(&path).unwrap();
+            if cfg!(windows) {
+                text = text.replace("\r\n", "\n"); // what Git checks out there by default
+            }
             assert!(text.contains(from), "crengine fix no longer applies to {file}: {from:?}");
             fs::write(&path, text.replace(from, to)).unwrap();
         }
@@ -821,7 +868,17 @@ lUInt32 lStr_crc32( lUInt32 prevValue, const void * buf, int size )
     (
         "crengine/include/lvfntman.h",
         "struct LVFontGlyphCacheItem\n{",
-        "static inline void *verso_malloc16(size_t size) {\n    void *p = NULL;\n    return posix_memalign(&p, 16, size) == 0 ? p : NULL;\n}\n\nstruct LVFontGlyphCacheItem\n{",
+        r#"static inline void *verso_malloc16(size_t size) {
+#ifdef _WIN64
+    return malloc(size); // aligned to 16 there, and free() must take it
+#else
+    void *p = NULL;
+    return posix_memalign(&p, 16, size) == 0 ? p : NULL;
+#endif
+}
+
+struct LVFontGlyphCacheItem
+{"#,
     ),
     ("crengine/include/lvfntman.h", "(LVFontGlyphCacheItem *)malloc(", "(LVFontGlyphCacheItem *)verso_malloc16("),
     // The document cache index (`cr3cache.inx`) is rewritten in place. Verso's
@@ -1845,6 +1902,265 @@ static bool isIndentDropped( css_style_ref_t style, bool is_rtl ) {
         "crengine/src/lvdocview.cpp",
         "/// update page numbers for items\nvoid LVDocView::updatePageNumbers(LVTocItem * item) {\n\tif (!item->getXPointer().isNull()) {\n\t\tlvPoint p = item->getXPointer().toPoint();\n\t\tint y = p.y;\n\t\tint h = GetFullHeight();\n\t\tint page = getBookmarkPage(item->_position);\n\t\tif (page >= 0 && page < getPageCount())\n\t\t\titem->_page = page;\n\t\telse\n\t\t\titem->_page = -1;\n\t\tif (y >= 0 && y < h && h > 0)\n\t\t\titem->_percent = (int) ((lInt64) y * 10000 / h); // % * 100\n\t\telse\n\t\t\titem->_percent = -1;\n\t} else {\n\t\t//CRLog::error(\"Page position is not found for path %s\", LCSTR(item->getPath()) );\n\t\t// unknown position\n                // Don't update _page of root toc item, as it carries the alternative TOC flag\n                if (item->_level > 0)\n                    item->_page = -1;\n\t\t// And have its _percent carries the number of visible page numbers\n\t\t// with which toc item pages have been computed\n\t\titem->_percent = - getVisiblePageNumberCount(); // (as a negative number to make sure it's not used as %)\n\t}\n\tfor (int i = 0; i < item->getChildCount(); i++) {\n\t\tupdatePageNumbers(item->getChild(i));\n\t}\n}",
         "/// update page numbers for items\nvoid LVDocView::updatePageNumbers(LVTocItem * item) {\n\tupdatePageNumber(item);\n\tfor (int i = 0; i < item->getChildCount(); i++) {\n\t\tupdatePageNumbers(item->getChild(i));\n\t}\n}\n\n/// Verso: one item's page, without its children. Resolves the item's\n/// position once (getBookmarkPage() resolved it a second time).\nvoid LVDocView::updatePageNumber(LVTocItem * item) {\n\tif (!item->getXPointer().isNull()) {\n\t\tlvPoint p = item->getXPointer().toPoint();\n\t\tint y = p.y;\n\t\tint h = GetFullHeight();\n\t\tint page = y < 0 ? 0 : getExternalPageNumber(m_pages.FindNearestPage(y, 0));\n\t\tif (page >= 0 && page < getPageCount())\n\t\t\titem->_page = page;\n\t\telse\n\t\t\titem->_page = -1;\n\t\tif (y >= 0 && y < h && h > 0)\n\t\t\titem->_percent = (int) ((lInt64) y * 10000 / h); // % * 100\n\t\telse\n\t\t\titem->_percent = -1;\n\t} else {\n\t\t// Don't update _page of root toc item, as it carries the alternative TOC flag\n\t\tif (item->_level > 0)\n\t\t\titem->_page = -1;\n\t\t// And have its _percent carries the number of visible page numbers\n\t\t// with which toc item pages have been computed\n\t\titem->_percent = - getVisiblePageNumberCount(); // (as a negative number to make sure it's not used as %)\n\t}\n}",
+    ),
+    // A file that ended with CR LF, or without a line end, got a 0 added as its
+    // last character. In a style sheet it hid all the CSS appended after it.
+    (
+        "crengine/src/lvxml.cpp",
+        "        lString32 line = reader.ReadLine( 4096, flags );\n",
+        "        lString32 line = reader.ReadLine( 4096, flags );\n        if ( reader.Eof() && !line.empty() && line[line.length()-1] == 0 )\n            line.erase( line.length()-1, 1 );\n",
+    ),
+    // ---- Windows (MSVC). Other systems compile what they did. ----
+    // long is 32-bit there, so crengine typed its 32-bit integers with it. As
+    // int, overloads, formats and symbol names are the same on every system.
+    ("crengine/include/lvtypes.h", "typedef long lInt32; ", "typedef int lInt32; "),
+    ("crengine/include/lvtypes.h", "typedef unsigned long lUInt32; ", "typedef unsigned int lUInt32; "),
+    // This clock jumped back about 7 minutes whenever the low half of the time
+    // wrapped, so a time limit could end late or at once. It also counted from
+    // 1601, not from 1970 as log dates expect.
+    (
+        "crengine/include/lvtypes.h",
+        "        return ((lInt64)ts.dwLowDateTime)/10000 + ((lInt64)ts.dwHighDateTime)*1000;",
+        "        return (lInt64)((((lUInt64)ts.dwHighDateTime) << 32 | ts.dwLowDateTime) / 10000 - 11644473600000ULL);",
+    ),
+    // The log's clock counts from 1601 too.
+    (
+        "crengine/src/lvstring.cpp",
+        "(((lUInt64)ft.dwHighDateTime) << 32)) / 10000;",
+        "(((lUInt64)ft.dwHighDateTime) << 32)) / 10000 - 11644473600000ULL;",
+    ),
+    // Only cl.exe, which doesn't define __SIZEOF_POINTER__, gets to read these.
+    (
+        "crengine/include/lvplatform.h",
+        "defined(__64BIT__)                 \\\n      defined(__EMSCRIPTEN__)",
+        "defined(__64BIT__) ||              \\\n      defined(__EMSCRIPTEN__)",
+    ),
+    (
+        "crengine/qimagescale/qdrawhelper_p.h",
+        "defined(__64BIT__)                 \\\n      defined(__EMSCRIPTEN__)",
+        "defined(__64BIT__) ||              \\\n      defined(__EMSCRIPTEN__)",
+    ),
+    (
+        "crengine/qimagescale/qdrawhelper_p.h",
+        "#elif defined(_MSC_VER)\n",
+        "#elif defined(_MSC_VER)\n#  ifndef __clang__\n#    define __attribute__(x)\n#  endif\n",
+    ),
+    // Only GCC and Clang define __INT64_MAX__.
+    ("crengine/src/lvstring.cpp", "__INT64_MAX__/10", "LLONG_MAX/10"),
+    // The caller frees this with free(), and 64-bit Windows' malloc() already
+    // aligns to 16 bytes.
+    (
+        "crengine/qimagescale/qimagescale.cpp",
+        "#if defined(__ANDROID__) && __ANDROID_API__ < 17",
+        "#if (defined(__ANDROID__) && __ANDROID_API__ < 17) || defined(_WIN64)",
+    ),
+    // The macro is a GNU statement expression.
+    (
+        "crengine/include/lvdrawbuf.h",
+        "#define DIV255(V) ",
+        "#ifdef _MSC_VER\ntemplate <typename T> static inline auto verso_div255(T v) {\n\tauto _v = v + 128;\n\treturn ((_v >> 8U) + _v) >> 8U;\n}\n#define DIV255(V) verso_div255(V)\n#else\n#define DIV255(V) ",
+    ),
+    (
+        "crengine/include/lvdrawbuf.h",
+        "\t(((_v >> 8U) + _v) >> 8U);                                                                       \\\n})\n",
+        "\t(((_v >> 8U) + _v) >> 8U);                                                                       \\\n})\n#endif\n",
+    ),
+    (
+        "crengine/src/lvimg.cpp",
+        "#define ALIGN(x, a) ",
+        "#ifdef _MSC_VER\nstatic inline size_t ALIGN(size_t x, size_t a) { return (x + a - 1) & ~(a - 1); }\n#else\n#define ALIGN(x, a) ",
+    ),
+    (
+        "crengine/src/lvimg.cpp",
+        "\n})\n\nLVPngImageSource::LVPngImageSource(",
+        "\n})\n#endif\n\nLVPngImageSource::LVPngImageSource(",
+    ),
+    // cl.exe has no variable length arrays.
+    (
+        "crengine/src/hyphman.cpp",
+        "    lUInt16 widths[len+2];\n    lUInt8 flags[len+2];\n",
+        r#"#ifdef _MSC_VER
+    LVArray<lUInt16> widths_buf( (int)len+2, 0 );
+    LVArray<lUInt8> flags_buf( (int)len+2, 0 );
+    lUInt16 * widths = widths_buf.get();
+    lUInt8 * flags = flags_buf.get();
+#else
+    lUInt16 widths[len+2];
+    lUInt8 flags[len+2];
+#endif
+"#,
+    ),
+    (
+        "crengine/src/lvtinydom.cpp",
+        "        ldomNode buf[sz];\n        memcpy(buf, list[i], sizeof(buf));",
+        r#"#ifdef _MSC_VER
+        ldomNode buf[TNC_PART_LEN];
+#else
+        ldomNode buf[sz];
+#endif
+        const size_t bytes = sz * sizeof(ldomNode);
+        memcpy(buf, list[i], bytes);"#,
+    ),
+    (
+        "crengine/src/lvtinydom.cpp",
+        "write(type, i, (lUInt8*)buf, sizeof(buf), COMPRESS_NODE_DATA)",
+        "write(type, i, (lUInt8*)buf, bytes, COMPRESS_NODE_DATA)",
+    ),
+    // "Local" strings are paths and names, which Verso passes as UTF-8 on every
+    // system; this read them in the code page.
+    (
+        "crengine/src/lvstring.cpp",
+        "#if !defined(__SYMBIAN32__) && defined(_WIN32)\n\nlString8 UnicodeToLocal(",
+        "#if 0\n\nlString8 UnicodeToLocal(",
+    ),
+    // Windows' own calls take UTF-16; crengine passed them its UTF-32 strings.
+    (
+        "crengine/src/lvstream.cpp",
+        "extern \"C\" {\n#include <windows.h>\n}\n#else\n#include <sys/types.h>",
+        r#"extern "C" {
+#include <windows.h>
+}
+#include <fcntl.h>
+#include <string>
+
+/// Verso: a path as Windows' own calls take it
+static std::wstring versoWidePath( const lString32 & path )
+{
+    std::wstring s;
+    for ( int i=0; i<path.length(); i++ ) {
+        lUInt32 ch = path[i];
+        if ( ch >= 0x10000 ) {
+            ch -= 0x10000;
+            s += (wchar_t)(0xD800 + (ch >> 10));
+            ch = 0xDC00 + (ch & 0x3FF);
+        }
+        s += (wchar_t)ch;
+    }
+    // A longer path than about this opens only in the \\?\ form, which must be
+    // absolute and have only backslashes. Rust's std does the same.
+    if ( s.length() >= 240 && s.compare( 0, 4, L"\\\\?\\" ) != 0 ) {
+        std::wstring full( GetFullPathNameW( s.c_str(), 0, NULL, NULL ), L'\0' );
+        full.resize( GetFullPathNameW( s.c_str(), (DWORD)full.length(), &full[0], NULL ) );
+        if ( full.compare( 0, 2, L"\\\\" ) == 0 )
+            s = L"\\\\?\\UNC" + full.substr( 1 );
+        else if ( !full.empty() )
+            s = L"\\\\?\\" + full;
+    }
+    if ( s.compare( 0, 4, L"\\\\?\\" ) == 0 ) {
+        for ( size_t i=0; i<s.length(); i++ )
+            if ( s[i] == L'/' )
+                s[i] = L'\\';
+    }
+    return s;
+}
+
+/// Verso: opens a file on a drive, shared as POSIX does. A book names its
+/// images, and COM1.png is the serial port, in any folder before Windows 11.
+static HANDLE versoOpenFile( const lString32 & path, DWORD access, DWORD create )
+{
+    HANDLE file = CreateFileW( versoWidePath( path ).c_str(), access, FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                               NULL, create, FILE_ATTRIBUTE_NORMAL, NULL );
+    if ( file != INVALID_HANDLE_VALUE && GetFileType( file ) != FILE_TYPE_DISK ) {
+        CloseHandle( file );
+        SetLastError( ERROR_FILE_NOT_FOUND );
+        return INVALID_HANDLE_VALUE;
+    }
+    return file;
+}
+
+/// Verso: how config/ftsystem_windows.c opens a font
+extern "C" FILE * versoOpenFont( const char * path )
+{
+    HANDLE file = versoOpenFile( Utf8ToUnicode( path ), GENERIC_READ, OPEN_EXISTING );
+    if ( file == INVALID_HANDLE_VALUE )
+        return NULL;
+    int fd = _open_osfhandle( (intptr_t)file, _O_RDONLY|_O_BINARY );
+    if ( fd < 0 ) {
+        CloseHandle( file );
+        return NULL;
+    }
+    FILE * res = _fdopen( fd, "rb" );
+    if ( !res )
+        _close( fd );
+    return res;
+}
+
+/// Verso: rename(), tried again for a moment (190 ms in all) while another
+/// program, such as a virus scanner, has one of the files open
+static bool versoRename( const lString32 & from, const lString32 & to )
+{
+    static const DWORD pauses[] = { 5, 10, 25, 50, 100 };
+    std::wstring wfrom = versoWidePath( from ), wto = versoWidePath( to );
+    for ( int i=0; ; i++ ) {
+        if ( MoveFileExW( wfrom.c_str(), wto.c_str(), MOVEFILE_REPLACE_EXISTING ) )
+            return true;
+        DWORD error = GetLastError();
+        if ( i == 5 || (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION) )
+            return false;
+        Sleep( pauses[i] );
+    }
+}
+
+/// Verso: a file name Windows returned
+static lString32 versoFromWide( const wchar_t * s )
+{
+    lString32 res;
+    for ( ; *s; s++ ) {
+        lChar32 ch = *s;
+        if ( ch >= 0xD800 && ch < 0xDC00 && s[1] >= 0xDC00 && s[1] < 0xE000 )
+            ch = 0x10000 + ((ch - 0xD800) << 10) + (*++s - 0xDC00);
+        res += ch;
+    }
+    return res;
+}
+#else
+#include <sys/types.h>"#,
+    ),
+    // Share as POSIX does. createNew() deletes a book's .cr3 while another open
+    // document may still use it; if that failed, both would write to one file.
+    (
+        "crengine/src/lvstream.cpp",
+        "CreateFileW( fname.c_str(), m, s, NULL, c, FILE_ATTRIBUTE_NORMAL, NULL);",
+        "versoOpenFile( fname, m, c );",
+    ),
+    ("crengine/src/lvstream.cpp", "(lUInt32)m_hFile", "(lUInt32)(size_t)m_hFile"),
+    ("crengine/src/lvstream.cpp", "FindFirstFileW(fn.c_str(),", "FindFirstFileW(versoWidePath( fn ).c_str(),"),
+    (
+        "crengine/src/lvstream.cpp",
+        "if (!lStr_cmp(pfn, L\"..\") || !lStr_cmp(pfn, L\".\"))",
+        "if (!wcscmp(pfn, L\"..\") || !wcscmp(pfn, L\".\"))",
+    ),
+    ("crengine/src/lvstream.cpp", "item->m_name = pfn;", "item->m_name = versoFromWide( pfn );"),
+    (
+        "crengine/src/lvstream.cpp",
+        "CreateDirectoryW( path.c_str(),",
+        "CreateDirectoryW( versoWidePath( path ).c_str(),",
+    ),
+    (
+        "crengine/src/lvstream.cpp",
+        "DeleteFileW( filename.c_str() )",
+        "DeleteFileW( versoWidePath( filename ).c_str() )",
+    ),
+    (
+        "crengine/src/lvstream.cpp",
+        "RemoveDirectoryW( filename.c_str() )",
+        "RemoveDirectoryW( versoWidePath( filename ).c_str() )",
+    ),
+    // rename() replaces an existing file, which the cache index relies on.
+    (
+        "crengine/src/lvstream.cpp",
+        "MoveFileW(Utf8ToUnicode(oldname).c_str(), Utf8ToUnicode(newname).c_str()) != 0",
+        "versoRename( Utf8ToUnicode(oldname), Utf8ToUnicode(newname) )",
+    ),
+    // Paths inside a book use /, also one without a folder: an EPUB with its OPF
+    // at the top had no Contents. Windows takes either.
+    ("crengine/src/lvstream.cpp", "appendEmptyPath ? U\".\\\\\" : U\"\"", "appendEmptyPath ? U\"./\" : U\"\""),
+    ("crengine/src/lvstream.cpp", "        return '\\\\';", "        return '/';"),
+    // Only a flush that asks for it waits for the disk, as elsewhere.
+    (
+        "crengine/src/lvstream.cpp",
+        "if ( m_hFile==INVALID_HANDLE_VALUE || !FlushFileBuffers( m_hFile ) )",
+        "if ( m_hFile==INVALID_HANDLE_VALUE || ( sync && !FlushFileBuffers( m_hFile ) ) )",
     ),
 ];
 

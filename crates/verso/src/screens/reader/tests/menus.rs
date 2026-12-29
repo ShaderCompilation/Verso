@@ -407,7 +407,7 @@ fn hinting_saved_over_the_book_draws_the_page_again_without_a_layout() -> anyhow
     assert_eq!(r.shown.as_ref().unwrap().hinting, own);
     assert!(redraw, "the page on screen is drawn again");
     // The reader never edits hinting, so its pending text save doesn't hold it back.
-    r.settings_save_pending = true;
+    r.unsaved.typography = true;
     settings.font_hinting = verso_core::document::typography::FontHinting::Automatic;
     r.store.save_settings(&settings)?;
     test_cx(&theme, |cx| r.on_background(cx));
@@ -416,7 +416,7 @@ fn hinting_saved_over_the_book_draws_the_page_again_without_a_layout() -> anyhow
             .try_iter()
             .any(|c| matches!(c, Command::Hinting(verso_core::document::typography::FontHinting::Automatic)))
     );
-    r.settings_save_pending = false;
+    r.unsaved = Unsaved::default();
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
     Ok(())
 }
@@ -465,7 +465,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     assert!(sent.iter().any(|c| matches!(c, Command::Contrast(4))));
     assert!(sent.iter().any(|c| matches!(c, Command::Page { .. })));
     // Pending reader-side text/layout saves keep external typography and page_layout edits out.
-    r.settings_save_pending = true;
+    (r.unsaved.typography, r.unsaved.first_layout) = (true, true);
     r.layout = LayoutState::Idle { trying: false };
     settings.typography.size_pt = 26.0;
     settings.typography.contrast = 1;
@@ -477,7 +477,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     assert!(r.settings.page_layout.top.on);
     assert!(r.layout.due().is_none());
     assert!(commands.try_recv().is_err());
-    r.settings_save_pending = false;
+    r.unsaved = Unsaved::default();
     // On a PDF, external typography and margin-only layout saves update stored settings without relayout.
     r.pdf = Some(PdfView::default());
     r.layout = LayoutState::Idle { trying: false };

@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::ffi::{CStr, CString};
+#[cfg(unix)]
 use std::os::fd::IntoRawFd;
 use std::os::raw::{c_char, c_int};
 use std::path::Path;
@@ -176,7 +177,7 @@ pub(super) fn register_fonts(
         let write = || -> Result<()> {
             let temp = list.with_extension(format!("{}.tmp", std::process::id()));
             std::fs::write(&temp, serde_json::to_vec(&new)?)?;
-            std::fs::rename(&temp, list).inspect_err(|_| {
+            crate::disk::replace(&temp, list).inspect_err(|_| {
                 let _ = std::fs::remove_file(&temp);
             })?;
             Ok(())
@@ -516,6 +517,9 @@ impl CreEngine {
             let c_lang = CString::new(language)?;
             match crate::library::source::descriptor(path)? {
                 None => unsafe { sys::verso_cre_load(raw, cstr(path)?.as_ptr(), c_lang.as_ptr()) },
+                #[cfg(windows)]
+                Some(never) => match never {},
+                #[cfg(unix)]
                 Some(fd) => {
                     let name = path.file_name().context("the book has no file name")?;
                     let name = CString::new(name.as_encoded_bytes())?;

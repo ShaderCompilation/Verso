@@ -44,7 +44,7 @@ impl ImageBase {
     fn new(base_dir: Option<&Path>) -> Self {
         match base_dir {
             None => Self::None,
-            Some(dir) => match std::fs::canonicalize(dir) {
+            Some(dir) => match crate::disk::real(dir) {
                 Ok(canon) => Self::Canonical(canon),
                 Err(_) => Self::Failed,
             },

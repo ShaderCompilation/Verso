@@ -21,8 +21,10 @@ const LIBS: &[&str] =
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let mu = manifest.join("../../third_party/mupdf").canonicalize().expect("third_party/mupdf missing");
-    let webp = manifest.join("../../third_party/libwebp").canonicalize().expect("third_party/libwebp missing");
+    let mu = compiler_path(manifest.join("../../third_party/mupdf").canonicalize().expect("third_party/mupdf missing"));
+    let webp =
+        compiler_path(manifest.join("../../third_party/libwebp").canonicalize().expect("third_party/libwebp missing"));
+    let msvc = msvc();
     let arm = env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "arm";
     let shared: Vec<PathBuf> =
         env::split_paths(&env::var_os("DEP_CRENGINE_INCLUDE").expect("crengine-sys exports its include paths"))
@@ -76,6 +78,12 @@ fn main() {
         if arm {
             b.flag("-mcpu=cortex-a9");
         }
+        if msvc {
+            b.flag("/utf-8"); // else sources are read in the system's code page
+            // Its SSE4.1 code (deskewing, unused), which only MSVC's macros
+            // turn on and clang-cl rejects without -msse4.1.
+            b.define("ARCH_HAS_SSE", "0");
+        }
     };
 
     let mupdf_build = || {
@@ -92,6 +100,9 @@ fn main() {
 
     if !shim_hit {
         let mut b = mupdf_build();
+        if msvc {
+            b.std("c11"); // _Static_assert
+        }
         b.file(manifest.join("shim/verso_mupdf.c"));
         b.compile("verso_mupdf_shim");
         if let Some(ref entry) = shim_cache {
@@ -106,9 +117,15 @@ fn main() {
         let fixed = apply_fixes(&mu, &out.join("mupdf-fixes"));
         for (original, _) in &fixed {
             // The copy's own #include "x-imp.h" still finds the original's neighbours.
-            let flag = format!("-iquote{}", original.parent().unwrap().display());
-            b.flag(&flag);
-            draw.flag(&flag);
+            let dir = original.parent().unwrap();
+            if msvc {
+                b.include(dir); // cl.exe has no -iquote
+                draw.include(dir);
+            } else {
+                let flag = format!("-iquote{}", dir.display());
+                b.flag(&flag);
+                draw.flag(&flag);
+            }
         }
         for dir in ["source/fitz", "source/pdf", "source/cbz"] {
             for file in sources(&mu.join(dir), "c") {
@@ -155,7 +172,19 @@ fn main() {
         let mut w = cc::Build::new();
         c(&mut w);
         w.opt_level(2).include(&webp).define("WEBP_USE_THREAD", None);
-        w.files(WEBP.iter().map(|f| webp.join("src").join(f)));
+        // libwebp's cpu.h also turns on its AVX2 code for MSVC.
+        let mut files: Vec<&str> = WEBP.iter().copied().chain(msvc.then_some("dsp/lossless_avx2.c")).collect();
+        // It takes clang-cl for cl.exe, but clang-cl wants those files' instruction
+        // set named, as libwebp's own build does.
+        if w.get_compiler().is_like_clang_cl() && env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "x86_64" {
+            for (suffix, flag) in [("_sse41.c", "-msse4.1"), ("_avx2.c", "-mavx2")] {
+                let mut simd = w.clone();
+                simd.flag(flag).files(files.iter().filter(|f| f.ends_with(suffix)).map(|f| webp.join("src").join(f)));
+                w.objects(simd.compile_intermediates());
+                files.retain(|f| !f.ends_with(suffix));
+            }
+        }
+        w.files(files.iter().map(|f| webp.join("src").join(f)));
         w.compile("verso_mupdf_webp");
 
         if let Some(ref entry) = mupdf_cache {
@@ -172,8 +201,29 @@ fn emit_link_directives(out: &Path) {
         println!("cargo:rustc-link-lib=static={lib}");
     }
     // MuPDF's default error and warning callbacks write to Android's log.
-    if env::var("CARGO_CFG_TARGET_OS").unwrap() == "android" {
-        println!("cargo:rustc-link-lib=log");
+    match env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
+        "android" => println!("cargo:rustc-link-lib=log"),
+        // MuPDF's random seed.
+        "windows" => println!("cargo:rustc-link-lib=advapi32"),
+        _ => {}
+    }
+}
+
+fn msvc() -> bool {
+    env::var("CARGO_CFG_TARGET_ENV").unwrap() == "msvc"
+}
+
+/// The file name of a static library.
+fn archive(lib: &str) -> String {
+    if msvc() { format!("{lib}.lib") } else { format!("lib{lib}.a") }
+}
+
+/// `path` without the `\\?\` that canonicalize() puts first on Windows: cl.exe
+/// can't follow `/` and `..` after it.
+fn compiler_path(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        Some(plain) if cfg!(windows) => PathBuf::from(plain),
+        _ => path,
     }
 }
 
@@ -246,7 +296,9 @@ fn apply_fixes(mu: &Path, dir: &Path) -> Vec<(PathBuf, PathBuf)> {
             Some((_, c)) => fs::read_to_string(c).unwrap(),
             None => {
                 done.push((original.clone(), copy.clone()));
-                fs::read_to_string(&original).unwrap()
+                let text = fs::read_to_string(&original).unwrap();
+                // CRLF is what Git checks out on Windows by default.
+                if cfg!(windows) { text.replace("\r\n", "\n") } else { text }
             }
         };
         assert_eq!(text.matches(from).count(), 1, "MuPDF fix no longer applies to {file}: {from:?}");
@@ -393,7 +445,12 @@ fn native_cache_entry(
     if let Some(name) = compiler.path().file_name() {
         h.field(name.to_string_lossy().as_bytes());
     }
-    let ver = compiler.to_command().arg("--version").output().ok()?;
+    let ver = if compiler.is_like_msvc() && !compiler.is_like_clang_cl() {
+        // cl.exe has no --version; without arguments it prints it.
+        Command::new(compiler.path()).envs(compiler.get_envs()).output().ok()?
+    } else {
+        compiler.to_command().arg("--version").output().ok()?
+    };
     if !ver.status.success() {
         return None;
     }
@@ -424,11 +481,11 @@ fn native_cache_entry(
 }
 
 fn restore_cached_libs(entry: &Path, out: &Path, libs: &[&str]) -> bool {
-    if !entry.join(".complete").is_file() || libs.iter().any(|lib| !entry.join(format!("lib{lib}.a")).is_file()) {
+    if !entry.join(".complete").is_file() || libs.iter().any(|lib| !entry.join(archive(lib)).is_file()) {
         return false;
     }
     libs.iter().all(|lib| {
-        let name = format!("lib{lib}.a");
+        let name = archive(lib);
         let (src, dst) = (entry.join(&name), out.join(&name));
         let _ = fs::remove_file(&dst);
         fs::hard_link(&src, &dst).is_ok() || fs::copy(&src, &dst).is_ok()
@@ -441,7 +498,7 @@ fn save_cached_libs(entry: &Path, out: &Path, libs: &[&str]) {
     }
     let pid = std::process::id();
     for lib in libs {
-        let name = format!("lib{lib}.a");
+        let name = archive(lib);
         let tmp = entry.join(format!("{name}.tmp.{pid}"));
         if fs::copy(out.join(&name), &tmp).is_err() || fs::rename(&tmp, entry.join(&name)).is_err() {
             let _ = fs::remove_file(&tmp);

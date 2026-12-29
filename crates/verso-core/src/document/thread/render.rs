@@ -2,6 +2,25 @@
 //! a page with its highlights (`render`) and decoding a pressed image
 //! (`image_reply`).
 use super::*;
+#[cfg(feature = "audio")]
+use crate::storyteller::sync::{SpineMap, to_readium_locator};
+
+#[cfg(feature = "audio")]
+pub(super) struct Storyteller {
+    path: PathBuf,
+    spine: Option<SpineMap>,
+}
+
+#[cfg(feature = "audio")]
+impl Storyteller {
+    pub(super) fn new(path: PathBuf) -> Self {
+        Self { path, spine: None }
+    }
+
+    pub(super) fn spine(&mut self) -> &SpineMap {
+        self.spine.get_or_insert_with(|| SpineMap::from_epub(&self.path).unwrap_or_default())
+    }
+}
 
 /// Decodes the image `request` asks for; None when it was pressed in
 /// another layout (its page and rectangles are gone).
@@ -53,6 +72,7 @@ impl Book {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render(
     d: &mut Book,
+    #[cfg(feature = "audio")] storyteller: Option<&mut Storyteller>,
     generation: u64,
     at: Option<(usize, usize)>,
     (w, h): (u32, u32),
@@ -133,6 +153,14 @@ pub(super) fn render(
         }
     };
     let page = Page {
+        #[cfg(feature = "audio")]
+        storyteller_locator: storyteller.filter(|_| at.is_some()).and_then(|book| {
+            let doc = d.cre()?;
+            let progress = f64::from(info.progress) / 10_000.0;
+            Some(to_readium_locator(doc, book.spine(), &info.position, progress, None))
+        }),
+        #[cfg(not(feature = "audio"))]
+        storyteller_locator: StorytellerLocator,
         #[cfg(feature = "audio")]
         cue_rects: d.cre().filter(|_| at.is_some()).and_then(|doc| doc.cue_rects(info.page)),
         #[cfg(not(feature = "audio"))]

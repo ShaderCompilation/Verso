@@ -1,5 +1,6 @@
 use super::render::{Lookahead, MAX_FOOTNOTE_EVENTS, MAX_HEADING_PEEK, heading_text, peek_events};
 use super::*;
+use crate::disk::testing::symlink;
 use std::path::PathBuf;
 
 fn fixture_path(name: &str) -> PathBuf {
@@ -145,25 +146,19 @@ fn cover_validation_rejects_traversal_absolute_urls_and_escaping_symlinks() -> R
 
     // Valid relative path inside parent directory.
     assert_eq!(sanitize_relative_cover("./images/ok.png")?, "images/ok.png");
-    assert_eq!(
-        resolve_cover_path(&book_path, "images/ok.png")?,
-        std::fs::canonicalize(book_dir.join("images/ok.png"))?
-    );
+    assert_eq!(resolve_cover_path(&book_path, "images/ok.png")?, crate::disk::real(&book_dir.join("images/ok.png"))?);
     std::fs::write(&book_path, "---\ncover: ./images/ok.png\n---\n# Title\n")?;
     assert_eq!(read_metadata(&book_path)?.cover.as_deref(), Some("images/ok.png"));
 
     // Symlink escaping the parent directory is rejected.
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&outside, book_dir.join("escape.png"))?;
-        assert!(resolve_cover_path(&book_path, "escape.png").is_err());
-        std::fs::write(&book_path, "---\ncover: escape.png\n---\n# Title\n")?;
-        assert_eq!(read_metadata(&book_path)?.cover, None);
+    symlink(&outside, book_dir.join("escape.png"))?;
+    assert!(resolve_cover_path(&book_path, "escape.png").is_err());
+    std::fs::write(&book_path, "---\ncover: escape.png\n---\n# Title\n")?;
+    assert_eq!(read_metadata(&book_path)?.cover, None);
 
-        std::os::unix::fs::symlink(dir.path(), book_dir.join("escape_dir"))?;
-        std::fs::write(&book_path, "---\ncover: escape_dir/secret.png\n---\n# Title\n")?;
-        assert_eq!(read_metadata(&book_path)?.cover, None);
-    }
+    symlink(dir.path(), book_dir.join("escape_dir"))?;
+    std::fs::write(&book_path, "---\ncover: escape_dir/secret.png\n---\n# Title\n")?;
+    assert_eq!(read_metadata(&book_path)?.cover, None);
     Ok(())
 }
 
@@ -177,7 +172,7 @@ fn bom_stripping_and_binary_or_oversize_rejection() -> Result<()> {
     assert_eq!(read(&bom_path)?.title, "BOM Title");
     assert!(render_file(&bom_path)?.xhtml.contains("<p>Hello</p>"));
 
-    let nul_path = dir.path().join("nul.md");
+    let nul_path = dir.path().join("zero.md");
     std::fs::write(&nul_path, b"hello\0world")?;
     assert!(read(&nul_path).is_err());
 
@@ -284,15 +279,12 @@ fn image_src_confinement_rejects_traversal_schemes_and_escaping_symlinks() -> Re
     assert!(ok_html.contains("<img src=\"markdown-cover.png\" alt=\"Root\"/>"));
     assert!(ok_html.contains("<img src=\"sub/img.png\" alt=\"Sub\"/>"));
 
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&outside, book_dir.join("escape.png"))?;
-        std::os::unix::fs::symlink(dir.path(), book_dir.join("escape_dir"))?;
-        std::fs::write(&book_path, "![E1](escape.png)\n\n![E2](escape_dir/secret.png)\n")?;
-        let esc_html = render_file(&book_path)?.xhtml;
-        assert!(esc_html.contains("<img src=\"\" alt=\"E1\"/>"), "{esc_html}");
-        assert!(esc_html.contains("<img src=\"\" alt=\"E2\"/>"), "{esc_html}");
-    }
+    symlink(&outside, book_dir.join("escape.png"))?;
+    symlink(dir.path(), book_dir.join("escape_dir"))?;
+    std::fs::write(&book_path, "![E1](escape.png)\n\n![E2](escape_dir/secret.png)\n")?;
+    let esc_html = render_file(&book_path)?.xhtml;
+    assert!(esc_html.contains("<img src=\"\" alt=\"E1\"/>"), "{esc_html}");
+    assert!(esc_html.contains("<img src=\"\" alt=\"E2\"/>"), "{esc_html}");
     Ok(())
 }
 
@@ -450,14 +442,11 @@ fn images_resolve_against_the_render_base() -> Result<()> {
     assert!(html.contains("<img src=\"\" alt=\"Trav\"/>"), "{html}");
     assert!(html.contains("<img src=\"cover.png\" alt=\"Note\"/>"), "{html}");
 
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&outside, book_dir.join("escape.png"))?;
-        std::fs::write(&book_path, "![Esc](escape.png) ![After](cover.png)\n")?;
-        let html = render_file(&book_path)?.xhtml;
-        assert!(html.contains("<img src=\"\" alt=\"Esc\"/>"), "{html}");
-        assert!(html.contains("<img src=\"cover.png\" alt=\"After\"/>"), "{html}");
-    }
+    symlink(&outside, book_dir.join("escape.png"))?;
+    std::fs::write(&book_path, "![Esc](escape.png) ![After](cover.png)\n")?;
+    let html = render_file(&book_path)?.xhtml;
+    assert!(html.contains("<img src=\"\" alt=\"Esc\"/>"), "{html}");
+    assert!(html.contains("<img src=\"cover.png\" alt=\"After\"/>"), "{html}");
 
     // A base directory that cannot be canonicalized blanks every image,
     // while rendering from a string (no base) keeps clean relative paths.

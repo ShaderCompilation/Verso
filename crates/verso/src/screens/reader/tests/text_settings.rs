@@ -14,7 +14,7 @@ fn text_settings_errors_survive_rendering_and_retry_without_overwriting_other_se
     r.layout = LayoutState::Idle { trying: false };
     r.settings.typography.size_pt += 2.0;
     r.changed();
-    assert!(r.settings_save_pending);
+    assert!(r.unsaved.any());
     test_cx(&Theme::for_dpi(150), |cx| {
         cx.now += Duration::from_secs(1);
         r.on_tick(cx);
@@ -37,7 +37,7 @@ fn text_settings_errors_survive_rendering_and_retry_without_overwriting_other_se
             cx,
         );
         r.receive(Reply::Page(test_page(2, 0)), cx);
-        assert!(r.settings_save_pending, "page display cannot acknowledge a failed settings save");
+        assert!(r.unsaved.any(), "page display cannot acknowledge a failed settings save");
     });
     assert!(r.on_quit().is_err(), "lifecycle save retries and reports a continuing failure");
     std::fs::remove_dir(&path)?;
@@ -45,10 +45,10 @@ fn text_settings_errors_survive_rendering_and_retry_without_overwriting_other_se
         Settings { orientation: crate::platform::Orientation::Landscape, developer: true, ..Default::default() };
     r.store.save_settings(&settings)?;
     r.on_quit()?;
-    assert!(!r.settings_save_pending);
+    assert!(!r.unsaved.any());
     let saved = r.store.settings();
     assert_eq!(saved.typography.size_pt, r.settings.typography.size_pt);
-    assert!(!saved.page_layout.bottom.on);
+    assert_eq!(saved.page_layout, settings.page_layout, "a layout it didn't change isn't written");
     assert_eq!(saved.orientation, settings.orientation);
     assert!(saved.developer);
     drop(r);
@@ -70,7 +70,14 @@ fn open_layout(r: &mut Reader, theme: &Theme) {
 
 fn edit_layout(r: &mut Reader, f: impl FnOnce(&mut PageLayout)) {
     let Overlay::Layout(view) = &mut r.overlay else { panic!("layout screen is not open") };
-    f(&mut view.layout);
+    view.edit(f);
+}
+
+/// Taps the open Page layout screen's `1 | 2` selector.
+fn select_layout(r: &mut Reader, theme: &Theme, slot: LayoutSlot) {
+    let Overlay::Layout(view) = &r.overlay else { panic!("layout screen is not open") };
+    let p = view.selector_rect(slot).unwrap().center();
+    tap_at(r, theme, p);
 }
 
 /// Taps the back arrow, then lets any debounced layout start.
@@ -118,7 +125,7 @@ fn leaving_page_layout_relays_out_once_only_when_the_text_moves() {
     leave_layout_screen(&mut r, &theme);
     assert!(layouts(&commands).is_empty(), "slot picks keep the layout");
     assert_eq!(r.cache.generation, 1);
-    assert!(r.layout.due().is_none() && !r.settings_save_pending);
+    assert!(r.layout.due().is_none() && !r.unsaved.any());
     let saved = r.store.settings().page_layout;
     assert_eq!(saved.bottom.slots[1], Some(verso_core::page_layout::BarItem::Battery));
     assert_eq!(saved, r.settings.page_layout);
@@ -141,6 +148,178 @@ fn leaving_page_layout_relays_out_once_only_when_the_text_moves() {
     assert_eq!(r.cache.generation, 2);
     assert_eq!(r.store.settings().page_layout, sent[0]);
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
+}
+
+#[test]
+fn leaving_on_the_other_layout_switches_this_kind_of_book() -> anyhow::Result<()> {
+    use LayoutSlot::{First, Second};
+    let (mut r, commands) = test_reader("page-layout-switch");
+    let theme = Theme::for_dpi(150);
+    r.layout = LayoutState::Idle { trying: false };
+    r.pages = 20;
+    r.shown = Some(test_page(1, 3));
+    let choices = |r: &Reader| {
+        let l = r.store.settings().layout_for;
+        [l.books, l.pdfs, l.comics]
+    };
+    // Layout 1 has no bars here, so an unedited Layout 2 equals it: nothing
+    // moves, but the choice is saved, and Layout 2 still isn't.
+    open_layout(&mut r, &theme);
+    select_layout(&mut r, &theme, Second);
+    leave_layout_screen(&mut r, &theme);
+    assert!(layouts(&commands).is_empty() && r.layout.due().is_none());
+    assert_eq!((choices(&r), r.store.settings().second_layout), ([Second, First, First], None));
+    // It opens on the layout in use. Edits of both in one visit are saved,
+    // the unused one's too, with one relayout for the one left on.
+    open_layout(&mut r, &theme);
+    edit_layout(&mut r, |l| l.margins.sides = 7);
+    select_layout(&mut r, &theme, First);
+    edit_layout(&mut r, |l| l.margins.sides = 9);
+    leave_layout_screen(&mut r, &theme);
+    let sides = |r: &Reader| {
+        let s = r.store.settings();
+        [s.page_layout, s.second_layout.unwrap()].map(|l| l.margins.sides)
+    };
+    assert_eq!(layouts(&commands).iter().map(|l| l.margins.sides).collect::<Vec<_>>(), [9]);
+    assert_eq!((sides(&r), choices(&r)), ([9, 7], [First; 3]));
+    // Editing only the unused one, and coming back, lays nothing out.
+    r.layout = LayoutState::Idle { trying: false };
+    open_layout(&mut r, &theme);
+    select_layout(&mut r, &theme, Second);
+    edit_layout(&mut r, |l| l.margins.sides = 5);
+    select_layout(&mut r, &theme, First);
+    leave_layout_screen(&mut r, &theme);
+    assert!(layouts(&commands).is_empty() && r.layout.due().is_none());
+    assert_eq!((sides(&r), choices(&r)), ([9, 5], [First; 3]));
+    std::fs::remove_dir_all(settings_path(&r).parent().unwrap())?;
+    Ok(())
+}
+
+#[test]
+fn switching_there_and_back_returns_to_the_same_page() {
+    use LayoutSlot::{First, Second};
+    let (mut r, commands) = test_reader("page-layout-anchor");
+    let theme = Theme::for_dpi(150);
+    r.store.update_settings(|s| s.page_layout.top.on = true).unwrap();
+    test_cx(&theme, |cx| r.on_return(cx));
+    commands.try_iter().for_each(drop);
+    r.layout = LayoutState::Running { trying: false, notice: Notice::Hidden };
+    // The layout under way lands on `number`, whose top is `position`.
+    let land = |r: &mut Reader, number: usize, position: &str| {
+        let generation = r.cache.generation;
+        let opened = Reply::Opened {
+            columns: 1,
+            contents_pending: false,
+            generation,
+            metadata: Metadata::default(),
+            toc: Default::default(),
+            page_map: Default::default(),
+            pages: 20,
+            current: number,
+            part: 0,
+            pdf: None,
+            lost: false,
+            flows: vec![],
+            starts: vec![],
+        };
+        let page = Page { position: Position(position.into()), ..(*test_page(generation, number)).clone() };
+        test_cx(&theme, |cx| {
+            r.receive(opened, cx);
+            r.receive(Reply::Page(Arc::new(page)), cx);
+        });
+        assert_eq!(r.shown.as_ref().unwrap().position.0, position);
+    };
+    // Switches to `slot` with the menu's button, which closes the menu and
+    // saves only the choice, and returns the position the relayout is sent.
+    let switch = |r: &mut Reader, slot| {
+        let mut expected = r.store.settings();
+        expected.layout_for.set(BookGroup::Books, slot);
+        test_cx(&theme, |cx| r.menu(cx));
+        let Overlay::Menu(menu) = &r.overlay else { unreachable!() };
+        let button = menu.button_rects()[4].center();
+        tap_at(r, &theme, button);
+        assert!(matches!(r.overlay, Overlay::None));
+        let json = |s: &Settings| serde_json::to_value(s).unwrap();
+        assert_eq!(json(&r.store.settings()), json(&expected));
+        test_cx(&theme, |cx| {
+            cx.now += Duration::from_secs(1);
+            r.on_tick(cx);
+        });
+        let sent = commands.try_iter().filter_map(|c| match c {
+            Command::Layout { position, .. } => Some(position.0),
+            _ => None,
+        });
+        sent.last().expect("a relayout")
+    };
+    // A new book has no place yet: its opening page gives it one.
+    land(&mut r, 0, "opening");
+    assert_eq!(switch(&mut r, Second), "opening");
+    // The other layout's page starts earlier; back asks for the first place.
+    land(&mut r, 0, "earlier");
+    assert_eq!(switch(&mut r, First), "opening");
+    land(&mut r, 0, "opening");
+    // A turn moves the place on.
+    assert_eq!(switch(&mut r, Second), "opening");
+    land(&mut r, 0, "earlier");
+    r.target = 1;
+    test_cx(&theme, |cx| r.display(test_page(r.cache.generation, 1), cx));
+    assert_eq!(switch(&mut r, First), "page-1");
+    // So does one still waiting for its input batch to end.
+    land(&mut r, 1, "page-1");
+    r.cache.insert(test_page(r.cache.generation, 2), (2, 0));
+    r.batching = true;
+    test_cx(&theme, |cx| r.go(2, cx));
+    assert!(r.pending_turn);
+    assert_eq!(switch(&mut r, Second), "page-2");
+    let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
+}
+
+#[test]
+fn the_bottom_edge_tap_switches_layouts_when_on() -> anyhow::Result<()> {
+    use LayoutSlot::{First, Second};
+    let (mut r, _commands) = test_reader("footer-tap");
+    let theme = Theme::for_dpi(150);
+    r.layout = LayoutState::Idle { trying: false };
+    r.pages = 20;
+    place(&mut r, 3);
+    let edge = verso_core::geom::Point::new(500, r.screen.h - theme.mm(reader::FOOTER_TAP_MM));
+    let slot = |r: &Reader| r.store.settings().layout_for.books;
+    // Off, the strip is the page's.
+    tap_at(&mut r, &theme, edge);
+    assert_eq!((r.target, slot(&r)), (4, First));
+    // Turned on in Settings over the open book.
+    r.store.update_settings(|s| s.footer_layout_tap = true)?;
+    test_cx(&theme, |cx| r.on_background(cx));
+    place(&mut r, 3);
+    tap_at(&mut r, &theme, verso_core::geom::Point::new(edge.x, edge.y - 1));
+    assert_eq!((r.target, slot(&r)), (4, First), "above the strip");
+    // There and back, though neither layout has bars.
+    place(&mut r, 3);
+    for expected in [Second, First] {
+        tap_at(&mut r, &theme, edge);
+        assert_eq!((r.target, slot(&r)), (3, expected));
+    }
+    assert_eq!(r.store.settings().second_layout, None);
+    // A link in the strip keeps its tap.
+    let mut linked = test_page(1, 3);
+    Arc::make_mut(&mut linked).links =
+        vec![verso_core::document::PageLink { id: 0, rect: Rect::new(edge.x - 20, edge.y, 40, 20), external: false }];
+    r.shown = Some(linked);
+    tap_at(&mut r, &theme, edge);
+    assert!(r.link_pending.is_some());
+    assert_eq!(slot(&r), First);
+    // Between a folded search bar's parts the page takes the tap.
+    r.link_pending = None;
+    place(&mut r, 3);
+    let mut bar = SearchBar::new(&theme, r.screen, L10n::default());
+    bar.set_folded(true);
+    r.search_bar = Some(bar);
+    draw_reader(&mut r, &theme);
+    assert!(!r.search_bar.as_mut().unwrap().on_gesture(&Gesture::Down(edge)).0);
+    tap_at(&mut r, &theme, edge);
+    assert_eq!((r.target, slot(&r)), (4, First));
+    let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
+    Ok(())
 }
 
 #[test]
@@ -179,6 +358,53 @@ fn flipping_two_pages_relays_out_only_where_the_decision_flips() {
 }
 
 #[test]
+fn a_reader_saves_and_follows_only_its_own_groups_layout() -> anyhow::Result<()> {
+    let (mut r, commands) = test_reader("page-layout-groups");
+    let theme = Theme::for_dpi(150);
+    r.store.update_settings(|s| s.layout_for.set(BookGroup::Comics, LayoutSlot::Second))?;
+    let mut book = verso_core::library::selection_tests::book(1);
+    book.path = "/books/a.cbz".into();
+    r.annotations(book, &BookState::default());
+    r.pdf = Some(PdfView::default());
+    test_cx(&theme, |cx| r.on_return(cx));
+    r.layout = LayoutState::Idle { trying: false };
+    r.shown = Some(test_page(1, 3));
+    let first = r.store.settings().page_layout;
+    // The first edit of Layout 2 makes it one of its own; Layout 1 stays.
+    r.open_layout(&theme, L10n::default());
+    edit_layout(&mut r, |l| l.top.on = true);
+    leave_layout_screen(&mut r, &theme);
+    let sent = layouts(&commands);
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].top.on);
+    let saved = r.store.settings();
+    assert_eq!((saved.page_layout, saved.second_layout), (first, Some(sent[0].clone())));
+    // Layout 1, edited in Settings over the comic, is taken but lays nothing out.
+    r.layout = LayoutState::Idle { trying: false };
+    r.store.update_settings(|s| s.page_layout.bottom.on = true)?;
+    test_cx(&theme, |cx| r.on_background(cx));
+    assert!(r.settings.page_layout.bottom.on && r.layout.due().is_none());
+    // A choice still to be saved keeps this group's slot, and only that; the
+    // save then writes nothing else over what another screen saved.
+    r.settings.layout_for.set(BookGroup::Comics, LayoutSlot::First);
+    r.unsaved.group_slot = true;
+    r.store.update_settings(|s| {
+        s.layout_for.set(BookGroup::Pdfs, LayoutSlot::Second);
+        s.page_layout.margins.sides = 9;
+        s.typography.size_pt = 20.0;
+    })?;
+    test_cx(&theme, |cx| r.on_background(cx));
+    assert_eq!((r.active_layout().margins.sides, r.settings.typography.size_pt), (9, 20.0));
+    r.flush_text_settings()?;
+    let saved = r.store.settings();
+    let slots = [BookGroup::Books, BookGroup::Pdfs, BookGroup::Comics].map(|g| saved.layout_for.get(g));
+    assert_eq!(slots, [LayoutSlot::First, LayoutSlot::Second, LayoutSlot::First]);
+    assert_eq!((saved.page_layout.margins.sides, saved.second_layout), (9, Some(sent[0].clone())));
+    std::fs::remove_dir_all(settings_path(&r).parent().unwrap())?;
+    Ok(())
+}
+
+#[test]
 fn page_layout_save_failures_stay_pending_and_retry() -> anyhow::Result<()> {
     let (mut r, commands) = test_reader("page-layout-retry");
     let theme = Theme::for_dpi(150);
@@ -192,7 +418,7 @@ fn page_layout_save_failures_stay_pending_and_retry() -> anyhow::Result<()> {
     open_layout(&mut r, &theme);
     edit_layout(&mut r, |l| l.top.slots = [None, Some(verso_core::page_layout::BarItem::Author), None]);
     leave_layout_screen(&mut r, &theme);
-    assert!(r.settings_save_pending, "a failed save stays pending");
+    assert!(r.unsaved.any(), "a failed save stays pending");
     assert!(layouts(&commands).is_empty());
     assert!(r.on_quit().is_err(), "exit retries and reports a continuing failure");
     assert_eq!(r.store.book(&r.id).page, 3, "the place is saved all the same");
@@ -202,7 +428,7 @@ fn page_layout_save_failures_stay_pending_and_retry() -> anyhow::Result<()> {
     edit_layout(&mut r, |l| l.margins.bottom = 12);
     r.on_sleep();
     assert!(matches!(r.overlay, Overlay::None));
-    assert!(!r.settings_save_pending);
+    assert!(!r.unsaved.any());
     let saved = r.store.settings().page_layout;
     assert_eq!(saved.top.slots[1], Some(verso_core::page_layout::BarItem::Author));
     assert_eq!(saved.margins.bottom, 12);
@@ -455,6 +681,18 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
     test_cx(&theme, |cx| r.display(next, cx));
     assert_eq!(r.shown_offset(), Some(9_100), "navigation releases the label");
     remove_store("text-previews");
+}
+
+#[test]
+fn a_page_landing_under_the_text_sheet_becomes_the_place_to_lay_out() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = text_sheet_reader("text-late-page", &theme);
+    // The menu's slider asked for page 9 just before the sheet opened.
+    r.target = 9;
+    test_cx(&theme, |cx| r.receive(Reply::Page(test_page(1, 9)), cx));
+    let layout = step_size(&mut r, &theme, &commands);
+    assert!(matches!(layout, Command::Layout { position, .. } if position.0 == "page-9"));
+    remove_store("text-late-page");
 }
 
 #[test]

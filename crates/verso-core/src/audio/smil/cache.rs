@@ -7,6 +7,8 @@ use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::SystemTime;
+#[cfg(windows)]
+use windows_sys::Win32::{Foundation::GENERIC_READ, Storage::FileSystem::FILE_WRITE_ATTRIBUTES};
 
 const LIMIT: u64 = 64 << 20;
 static WRITES: Mutex<()> = Mutex::new(());
@@ -19,7 +21,12 @@ impl Cache {
     }
 
     pub(super) fn header(&self, stamp: &Stamp) -> Option<(Vec<ZipTrack>, BufReader<File>)> {
-        let file = File::open(&self.0).ok()?;
+        let mut options = File::options();
+        options.read(true);
+        // Dating a file below is a write there.
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::access_mode(&mut options, GENERIC_READ | FILE_WRITE_ATTRIBUTES);
+        let file = options.open(&self.0).ok()?;
         if file.metadata().ok()?.len() > LIMIT {
             return None;
         }

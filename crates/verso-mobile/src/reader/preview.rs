@@ -117,6 +117,7 @@ impl Session {
             page: self.effective_page_layout(),
             colors: theme_colors(self.applied.theme),
             position: self.anchor.clone(),
+            position_layout: None,
             pdf: None,
             preview: true,
             shaping: Some(self.language.shaping(TextShaping::default())),

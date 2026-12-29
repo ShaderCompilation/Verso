@@ -48,6 +48,17 @@ verso-wordforms = { path = "../verso-wordforms", default-features = false }
 whatlang = { workspace = true }
 zip = { workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+] }
+
 [features]
 # Audiobooks, for apps that play them (the phone; a later desktop app). The
 # Kindle and Kobo builds leave it off.
@@ -65,3 +76,7 @@ verso-dict = { path = "../verso-dict", features = ["build"] }
 verso-update = { path = "../verso-update", features = ["release"] }
 # Tests build word-form packs with the builder.
 verso-wordforms = { path = "../verso-wordforms", features = ["build"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# Tests make sparse files.
+windows-sys = { version = "0.61.2", features = ["Win32_System_IO", "Win32_System_Ioctl"] }

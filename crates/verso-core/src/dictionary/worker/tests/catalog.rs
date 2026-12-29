@@ -2,6 +2,7 @@
 //! forms, open indexes, prepare and cancellation.
 
 use super::*;
+use crate::disk::testing::{lock, native};
 
 #[test]
 fn catalog_without_a_query_lists_dictionaries_and_sources() {
@@ -13,7 +14,7 @@ fn catalog_without_a_query_lists_dictionaries_and_sources() {
     assert_eq!(reply.state, None, "no lookup was made");
     assert_eq!(reply.selected, None);
     assert_eq!(names(&reply), ["External", "Native"]);
-    assert_eq!(reply.dictionaries[0].id, f.join("koreader/en/e.ifo").to_string_lossy());
+    assert_eq!(reply.dictionaries[0].id, native(&f.join("koreader/en/e.ifo").to_string_lossy()));
     assert_eq!((reply.dictionaries[0].source, reply.dictionaries[0].relative.as_path()), (2, Path::new("en/e.ifo")));
     let sources: Vec<_> =
         reply.sources.iter().map(|s| (s.root.clone(), s.native, s.downloads, s.status.clone())).collect();
@@ -48,26 +49,27 @@ fn deleting_a_native_dictionary_removes_its_files_cache_and_set_entries() {
     assert_eq!(indexes(), 2, "both searched dictionaries built an index");
     edit(&f.worker, Edit::Create { id: "bits".into(), name: "Bits".into() });
     let reply = f.catalog();
-    assert!(reply.sets.iter().any(|s| s.id == "bits" && s.dictionaries.iter().any(|p| p.id == "nested/n.ifo")));
+    let nested = native("nested/n.ifo");
+    assert!(reply.sets.iter().any(|s| s.id == "bits" && s.dictionaries.iter().any(|p| p.id == nested)));
 
     // An external dictionary refuses, and nothing changes.
-    let external = f.join("ext/e.ifo").to_string_lossy().into_owned();
+    let external = native(&f.join("ext/e.ifo").to_string_lossy());
     let refused = wait_client(&f.worker, f.worker.delete(DEFAULT, &external));
     assert_eq!(refused.change_error, Some(ChangeError::Delete(DeleteError::NotNative)));
     assert!(f.join("ext/e.ifo").is_file());
 
     // Deleting from another set's page replies with that set applied.
-    let reply = wait_client(&f.worker, f.worker.delete("bits", "nested/n.ifo"));
+    let reply = wait_client(&f.worker, f.worker.delete("bits", &nested));
     assert!(reply.change_error.is_none(), "{:?}", reply.change_error);
     assert_eq!(reply.active_set, "bits");
     assert!(reply.dictionaries.iter().any(|d| d.id == external && d.disabled), "{:?}", reply.dictionaries);
     assert!(!f.join("dictionaries/nested/n.ifo").exists(), "its files are gone");
     assert!(!f.join("dictionaries/nested").exists(), "its emptied folder is pruned");
     assert_eq!(indexes(), 1, "its index cache is gone; the external dictionary's stays");
-    assert!(reply.dictionaries.iter().all(|d| d.id != "nested/n.ifo"), "{:?}", reply.dictionaries);
-    assert!(reply.sets.iter().all(|s| s.dictionaries.iter().all(|p| p.id != "nested/n.ifo")), "{:?}", reply.sets);
+    assert!(reply.dictionaries.iter().all(|d| d.id != nested), "{:?}", reply.dictionaries);
+    assert!(reply.sets.iter().all(|s| s.dictionaries.iter().all(|p| p.id != nested)), "{:?}", reply.sets);
     let saved = fs::read_to_string(f.store.dictionary_preferences()).unwrap();
-    assert!(!saved.contains("nested/n.ifo"), "{saved}");
+    assert!(!saved.contains("n.ifo"), "{saved}");
 }
 
 #[test]
@@ -101,11 +103,11 @@ fn source_problems_are_warnings_next_to_working_lookups() {
     install(&f.join("dictionaries/n.ifo"), "Native", "word");
     fs::write(f.join("dictionaries/broken.ifo"), b"broken").unwrap();
     install(&f.join("locked/l.ifo"), "Locked", "word");
-    fs::set_permissions(f.join("locked"), fs::Permissions::from_mode(0o000)).unwrap();
+    let locked = lock(&f.join("locked"), 0o000);
     let readable = fs::read_dir(f.join("locked")).is_ok(); // running as root
     f.store.save_dictionary_folders(&[f.join("gone"), f.join("locked")]).unwrap();
     let reply = f.lookup("word");
-    fs::set_permissions(f.join("locked"), fs::Permissions::from_mode(0o755)).unwrap();
+    drop(locked);
     assert!(
         matches!(&reply.state, Some(State::Definition { entries: t, .. }) if t.iter().any(|e| e.blocks.iter().any(|b| b.text.contains("Native text"))))
     );
@@ -165,8 +167,8 @@ fn preferences_survive_source_removal_and_re_adding() {
     install(&f.join("ext/b.ifo"), "B", "word");
     f.store.save_dictionary_folders(&[f.join("ext")]).unwrap();
     assert_eq!(names(&f.catalog()), ["A", "B", "Native"]);
-    let b = f.join("ext/b.ifo").to_string_lossy().into_owned();
-    let a = f.join("ext/a.ifo").to_string_lossy().into_owned();
+    let b = native(&f.join("ext/b.ifo").to_string_lossy());
+    let a = native(&f.join("ext/a.ifo").to_string_lossy());
     edit(&f.worker, Edit::MoveDictionary { set: DEFAULT.into(), dictionary: b.clone(), position: 0 }); // B, A, Native
     // Disabled dictionaries follow the enabled ones.
     edit(&f.worker, Edit::Disabled { set: DEFAULT.into(), dictionary: a.clone(), disabled: true }); // B, Native, A

@@ -1,0 +1,16 @@
+[package]
+name = "verso-desktop"
+description = "Verso's desktop app, built with GPUI."
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# Pinned together: gpui-component names one exact GPUI version, and GPUI's
+# platform crates carry its version. Update all three in one change.
+gpui = "=0.3.0"
+gpui-component = "=1.2.0"
+# On Linux this needs the headers of libxkbcommon and libxkbcommon-x11.
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }

@@ -80,6 +80,16 @@ impl Preset {
     pub fn stamps_arrivals(self) -> bool {
         matches!(self, Self::BookOrbit | Self::Koreader)
     }
+
+    /// The server and its apps only move a book forward, so a record earlier
+    /// in the book than the page being sent doesn't stop the send. It is
+    /// often our own last position, saved again with a later time. As their
+    /// sources have it (2026-12):
+    /// - CrossPoint Sync drops a position behind the book's newest one.
+    /// - Readest's apps take a synced position only when it is further on.
+    pub fn forward_only(self) -> bool {
+        matches!(self, Self::CrossPoint | Self::Readest)
+    }
 }
 
 /// How books are named on the server, as KOReader's *Document matching

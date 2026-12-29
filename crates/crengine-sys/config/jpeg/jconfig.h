@@ -12,3 +12,15 @@
 #ifndef BITS_IN_JSAMPLE
 #define BITS_IN_JSAMPLE  8
 #endif
+#ifdef _WIN32
+/* As upstream's: the types windows.h may already have defined. */
+#ifndef __RPCNDR_H__
+typedef unsigned char boolean;
+#endif
+#define HAVE_BOOLEAN
+#if !(defined(_BASETSD_H_) || defined(_BASETSD_H))
+typedef short INT16;
+typedef signed int INT32;
+#endif
+#define XMD_H
+#endif

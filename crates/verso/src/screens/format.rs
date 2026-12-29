@@ -11,6 +11,7 @@ pub use text::*;
 use std::borrow::Cow;
 
 use fluent_bundle::FluentValue;
+use unicode_segmentation::UnicodeSegmentation;
 use verso_update::Error as ReleaseError;
 use verso_update::check::ModuleRefusal;
 use verso_update::launcher::Reason;
@@ -32,9 +33,9 @@ use verso_core::net::FetchError;
 use verso_core::online::Error as OnlineError;
 use verso_core::online::translate::KeyError;
 use verso_core::page_layout::BarItem;
-use verso_core::sync::SyncError;
 use verso_core::sync::config::{AddressError, Preset};
 use verso_core::sync::service::SignInError;
+use verso_core::sync::{Newer, SyncError};
 
 const SHORT_MONTH_KEYS: [&str; 12] = [
     "month-short-1",
@@ -607,11 +608,56 @@ pub fn sync_error(error: &SyncError, l10n: L10n) -> String {
         SyncError::Network(e) => l10n.fmt("sync-err-network", &[("error", e.as_str().into())]),
         SyncError::Unreadable => l10n.t("sync-err-unreadable").into_owned(),
         SyncError::NotSyncServer => l10n.t("sync-err-not-sync-server").into_owned(),
-        SyncError::Conflict => l10n.t("sync-err-conflict").into_owned(),
+        SyncError::Conflict(newer) => newer_elsewhere(newer, l10n),
         SyncError::NotKept => l10n.t("sync-err-not-kept").into_owned(),
         SyncError::Off => l10n.t("sync-err-off").into_owned(),
         SyncError::NoLogin => l10n.t("sync-err-no-login").into_owned(),
         SyncError::Storage => l10n.t("sync-err-storage").into_owned(),
+    }
+}
+
+/// `name` cut short with an ellipsis where it is wider than `most` tenths of
+/// a small Latin letter, whole characters at a time. The widths are rough: this
+/// has no font to measure with.
+fn short_name(name: &str, most: usize) -> Cow<'_, str> {
+    let mut width = 0;
+    let end = name.grapheme_indices(true).find(|(_, g)| {
+        width += match g.chars().next() {
+            // Chinese, Japanese, Korean and emoji.
+            Some('\u{2E80}'..) => 20,
+            Some(c) if c.is_uppercase() => 16,
+            // Greek, Cyrillic and on.
+            Some('\u{370}'..) => 13,
+            _ => 10,
+        };
+        width > most
+    });
+    match end {
+        Some((end, _)) => format!("{}…", name[..end].trim_end()).into(),
+        None => name.into(),
+    }
+}
+
+/// Which book another device's position stopped, and where that one is. The
+/// device and the title can be of any length. The device is cut so that a
+/// toast has room for the percentage on every screen, and the title, which a
+/// toast cuts by itself, so that the note under *Sync now* fits its page.
+fn newer_elsewhere(newer: &Newer, l10n: L10n) -> String {
+    if newer.book.is_empty() {
+        return l10n.t("sync-err-conflict").into_owned();
+    }
+    let device = if newer.device.is_empty() { l10n.t("offer-another-device") } else { newer.device.as_str().into() };
+    // "Another device" whole.
+    let device = short_name(&device, 146);
+    let device = verso_core::gfx::isolate_bidi(&device);
+    let book = short_name(&newer.book, 600);
+    let book = verso_core::gfx::isolate_bidi(&book);
+    match newer.percent {
+        Some(percent) => l10n.fmt(
+            "sync-err-conflict-at",
+            &[("device", device.into()), ("percent", percent.into()), ("book", book.into())],
+        ),
+        None => l10n.fmt("sync-err-conflict-in", &[("device", device.into()), ("book", book.into())]),
     }
 }
 

@@ -115,7 +115,7 @@ pub fn safe_title(title: &str) -> String {
     if name.is_empty() {
         name = "Untitled".into();
     }
-    name
+    crate::disk::not_a_device(name)
 }
 
 /// A stable, FAT-safe file name: the title plus the full book identity, so the

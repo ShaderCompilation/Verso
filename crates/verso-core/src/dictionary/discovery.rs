@@ -148,7 +148,7 @@ fn discover_limited(
         let status = if scan.exhausted {
             SourceStatus::LimitReached
         } else {
-            match fs::canonicalize(root) {
+            match crate::disk::real(root) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => SourceStatus::Absent,
                 Err(e) => SourceStatus::Unreadable(format!("Cannot open {}: {e}", root.display())),
                 Ok(real) if !real.is_dir() => SourceStatus::Unreadable(format!("{} is not a folder", root.display())),
@@ -193,7 +193,8 @@ fn discover_limited(
 /// Whether a complete scan of `scanned` already visited `root`: it lies inside
 /// it and not inside a skipped `res/` folder.
 fn inside_scanned(scanned: &Path, root: &Path) -> bool {
-    root.strip_prefix(scanned).is_ok_and(|rest| rest.components().all(|c| c != Component::Normal("res".as_ref())))
+    crate::disk::tail(root, scanned)
+        .is_some_and(|rest| rest.components().all(|c| c != Component::Normal("res".as_ref())))
 }
 
 struct Scan<'a, F> {

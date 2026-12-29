@@ -39,6 +39,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
             fixed_frame: None,
             annotation_revision: 0,
             cue_rects: Default::default(),
+            storyteller_locator: Default::default(),
             contrast: 0,
             hinting: Default::default(),
             dark: false,

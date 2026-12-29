@@ -322,7 +322,15 @@ mod tests {
         let store = Store::at(dir.path().to_path_buf());
         let mut book = crate::library::selection_tests::book(1);
         book.annotation_id = "book".into();
-        book.path = PathBuf::from("/dev/zero");
+        #[cfg(unix)]
+        let endless = PathBuf::from("/dev/zero");
+        #[cfg(windows)]
+        let endless = {
+            let path = dir.path().join("endless");
+            crate::disk::testing::sparse_file(&path).set_len(1 << 40)?;
+            path
+        };
+        book.path = endless;
         book.fingerprint.clear();
 
         // Stopping mid-hash must not emit Loaded(Ok) with a partial fingerprint.

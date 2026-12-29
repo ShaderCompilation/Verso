@@ -136,27 +136,7 @@ pub fn same_quotation(text: &str, quotation: &str) -> bool {
     normalized(quotation).next().is_some() && normalized(text).eq(normalized(quotation))
 }
 pub fn created_now() -> String {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
-    let Ok(seconds) = crate::clock::TimeT::try_from(secs) else {
-        return secs.to_string();
-    };
-    let mut time = std::mem::MaybeUninit::<libc::tm>::uninit();
-    // gmtime_r initializes the structure on success and has no shared state.
-    let time = unsafe {
-        if libc::gmtime_r(&seconds, time.as_mut_ptr()).is_null() {
-            return secs.to_string();
-        }
-        time.assume_init()
-    };
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
-        time.tm_year + 1900,
-        time.tm_mon + 1,
-        time.tm_mday,
-        time.tm_hour,
-        time.tm_min,
-        time.tm_sec
-    )
+    format!("{} UTC", crate::clock::LocalDateTime::utc(crate::clock::unix_now()).timestamp())
 }
 /// Converts a stored UTC timestamp (`YYYY-MM-DD HH:MM:SS UTC`) to local
 /// wall-clock time (`YYYY-MM-DD HH:MM:SS`). Anything else (KOReader's

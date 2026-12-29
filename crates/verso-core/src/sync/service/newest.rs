@@ -1,5 +1,6 @@
 //! The position read last wins: `verso-sync`'s rules where the app's host asks
-//! for them (`Host::newest_wins`, the phone). Nothing here runs elsewhere.
+//! for them (`Host::newest_wins`, the phone). Elsewhere only a taken record's
+//! `Job::Settled` does anything here: it gives up the page still to send.
 //!
 //! - A record that is new to the reader (`super::super::fresh`; Readest's copy
 //!   of our own position never is, `Worker::pushed`) is weighed
@@ -149,15 +150,15 @@ impl Worker {
     /// `books/<id>.json`, one not saved there yet and the record kept to be
     /// offered. After an older one, the number would be one already answered,
     /// or the answer to the kept record would end a later one too.
-    /// Elsewhere it is `seen`.
-    pub(super) fn newest_seen(&self, id: &str, seen: Option<&Seen>) -> Option<Seen> {
+    /// Elsewhere it is `seen`. Only the current key and login count.
+    pub(super) fn newest_seen(&self, id: &str, seen: Option<&Seen>, covers: impl Fn(&Seen) -> bool) -> Option<Seen> {
         if !self.hooks.newest {
-            return seen.cloned();
+            return seen.filter(|s| covers(s)).cloned();
         }
         let stored = (self.hooks.seen)(id);
         let kept = self.state.refused.get(id).map(Seen::of);
         let known = [seen, stored.as_ref(), self.settled.get(id), kept.as_ref()];
-        known.into_iter().flatten().max_by_key(|seen| seen.timestamp).cloned()
+        known.into_iter().flatten().filter(|s| covers(s)).max_by_key(|seen| seen.timestamp).cloned()
     }
 
     /// Whether the reader hasn't dealt with `remote` yet.
@@ -240,9 +241,16 @@ impl Worker {
         if !self.hooks.newest || !self.loaded() || self.state.login.is_empty() || !syncable(&book.path) {
             return;
         }
+        let same = config.has_login() && config.login().fingerprint() == self.state.login;
+        if same && self.has_page(config, &book, &local) {
+            return;
+        }
         self.state.pending.insert(book.id.clone(), local);
+        self.last_page = Some(book.id.clone());
+        self.state.from_backfill.remove(&book.id);
+        self.state.stopped.remove(&book.id);
         lock(&self.shared).stopped.remove(&book.id);
-        if config.has_login() && config.login().fingerprint() == self.state.login {
+        if same {
             self.weigh_again(config, &book.id);
         }
         self.state.details.insert(book.id, book.details);
@@ -259,25 +267,29 @@ impl Worker {
         }
     }
 
-    /// The reader answered `seen`; `taken` by going there.
+    /// The reader answered `seen`; `taken` by going there: then a page still
+    /// waiting to be sent, from an offline sleep say, is given up on every
+    /// host, or the next flush would send it over the record just taken.
     pub(super) fn settle(&mut self, id: String, seen: Seen, taken: bool) {
-        if !self.hooks.newest || !self.loaded() {
+        if !self.loaded() {
             return;
         }
-        self.settled.insert(id.clone(), seen);
+        if self.hooks.newest {
+            self.settled.insert(id.clone(), seen);
+        }
+        let stopped = taken && self.state.stopped.remove(&id);
         if taken {
             // The page that was refused is given up.
             lock(&self.shared).stopped.remove(&id);
         }
-        let answered = self.state.refused.get(&id).is_some_and(|kept| !self.unanswered(&id, kept, None));
+        // Elsewhere `remembered` drops an answered record.
+        let answered =
+            self.hooks.newest && self.state.refused.get(&id).is_some_and(|kept| !self.unanswered(&id, kept, None));
         if answered {
             self.state.refused.remove(&id);
         }
-        let outdated = taken && self.state.pending.remove(&id).is_some();
-        if outdated {
-            self.state.details.remove(&id);
-        }
-        if answered || outdated {
+        let outdated = taken && self.state.drop_pending(&id);
+        if answered || outdated || stopped {
             self.save();
         }
     }
@@ -316,17 +328,18 @@ impl Worker {
 
     /// Starts asking about the books being read here. `answer`: for *Sync now*,
     /// which doesn't wait for [`EVERY`] and always asks the server something.
+    /// Returns false if the immediate connection check failed.
     pub(super) fn start_round(
         &mut self,
         config: &Config,
         answer: Option<(u64, Result<(), SyncError>)>,
         hold: Option<Hold>,
-    ) {
+    ) -> bool {
         let login = config.login();
         let recent = |(at, last): &(u64, Login)| *last == login && unix_now().abs_diff(*at) < EVERY;
         let running = self.round.as_ref().is_some_and(|round| round.login == login);
         if answer.is_none() && (running || self.last_round.as_ref().is_some_and(recent)) {
-            return;
+            return true;
         }
         if let Some(old) = self.round.take() {
             self.end_round(old, Ok(()));
@@ -341,9 +354,12 @@ impl Worker {
         if round.answer.is_some() && round.books.is_empty() && !self.answered {
             let result = self.server(config).check();
             self.outcome(config, result.clone());
-            return self.end_round(round, result);
+            let reached = result.is_ok();
+            self.end_round(round, result);
+            return reached;
         }
         self.round = Some(round);
+        true
     }
 
     /// Asks about the next book, or ends the round.
@@ -383,6 +399,10 @@ impl Worker {
             self.save();
         }
         let remote = self.server(config).pull(&key)?;
+        self.answered = true;
+        if let Some(rest) = self.rest.as_mut().filter(|rest| rest.allowed(config)) {
+            rest.answered = true;
+        }
         self.outcome(config, Ok(()));
         // Where the book is here already: nothing to go to.
         let remote = remote

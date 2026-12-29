@@ -16,8 +16,10 @@
 #include <chrono>
 #include <cmath>
 #include <cerrno>
+#ifndef _WIN32
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 #include "lvdocview.h"
 #include "lvdrawbuf.h"
@@ -2455,6 +2457,7 @@ int verso_cre_load(VersoCreDoc *doc, const char *path, const char *fallback_lang
     })
 }
 
+#ifndef _WIN32
 // A read-only file known by its descriptor, which it owns. It keeps its own
 // position and reads with pread: duplicated descriptors share one offset, and
 // other threads read the same book.
@@ -2525,6 +2528,7 @@ int verso_cre_load_fd(VersoCreDoc *doc, int fd, const char *file_name, const cha
         return 0;
     })
 }
+#endif
 
 int verso_cre_load_html(VersoCreDoc *doc, const char *html, int html_len,
                         const char *base_dir, const char *file_name, const char *lang) {

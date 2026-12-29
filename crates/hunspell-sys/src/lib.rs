@@ -17,7 +17,6 @@ use std::fmt;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
 use std::marker::PhantomData;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 
@@ -120,7 +119,8 @@ pub enum Error {
     Unreadable(PathBuf, io::Error),
     /// The file is larger than [`MAX_FILE_BYTES`].
     TooLarge { path: PathBuf, bytes: u64 },
-    /// The path can't be passed to Hunspell (it has a NUL byte).
+    /// The path can't be passed to Hunspell (a NUL byte, or on Windows a name
+    /// that isn't valid Unicode).
     BadPath(PathBuf),
     /// The `.aff` names an encoding other than UTF-8 or ISO8859-1.
     UnsupportedEncoding(String),
@@ -138,7 +138,7 @@ impl fmt::Display for Error {
             Error::TooLarge { path, bytes } => {
                 write!(f, "{} is too large ({bytes} bytes, at most {MAX_FILE_BYTES})", path.display())
             }
-            Error::BadPath(p) => write!(f, "{} has a NUL byte in its path", p.display()),
+            Error::BadPath(p) => write!(f, "{} has a path Hunspell can't take", p.display()),
             Error::UnsupportedEncoding(name) => write!(f, "unsupported encoding {name}"),
             Error::BadDic(p) => write!(f, "{} doesn't start with a word count", p.display()),
             Error::LoadFailed => f.write_str("Hunspell failed to load the dictionary"),
@@ -178,8 +178,7 @@ impl Hunspell {
     /// call it off the UI thread.
     pub fn open(aff: &Path, dic: &Path) -> Result<Hunspell, Error> {
         let encoding = check(aff, dic)?;
-        let aff_c = CString::new(aff.as_os_str().as_bytes()).map_err(|_| Error::BadPath(aff.to_path_buf()))?;
-        let dic_c = CString::new(dic.as_os_str().as_bytes()).map_err(|_| Error::BadPath(dic.to_path_buf()))?;
+        let (aff_c, dic_c) = (c_path(aff)?, c_path(dic)?);
         // SAFETY: two valid NUL-terminated paths; the shim catches exceptions.
         let handle = unsafe { ffi::verso_hunspell_create(aff_c.as_ptr(), dic_c.as_ptr()) };
         let handle = NonNull::new(handle).ok_or(Error::LoadFailed)?;
@@ -236,6 +235,22 @@ impl Drop for Hunspell {
         // SAFETY: the handle came from Hunspell_create and is destroyed once.
         unsafe { ffi::Hunspell_destroy(self.handle.as_ptr()) }
     }
+}
+
+/// The path's bytes, as Hunspell's `fopen` takes them.
+#[cfg(unix)]
+fn c_path(path: &Path) -> Result<CString, Error> {
+    use std::os::unix::ffi::OsStrExt;
+    CString::new(path.as_os_str().as_bytes()).map_err(|_| Error::BadPath(path.to_path_buf()))
+}
+
+/// The path in UTF-8, absolute and starting with `\\?\`: the only form
+/// Hunspell reads as Unicode (else in the system's code page), and one that
+/// may be long.
+#[cfg(windows)]
+fn c_path(path: &Path) -> Result<CString, Error> {
+    let full = path.canonicalize().map_err(|e| Error::Unreadable(path.to_path_buf(), e))?;
+    full.to_str().and_then(|p| CString::new(p).ok()).ok_or_else(|| Error::BadPath(path.to_path_buf()))
 }
 
 /// Runs the checks [`Hunspell::open`] makes before loading, without

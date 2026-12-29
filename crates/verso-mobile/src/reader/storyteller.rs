@@ -1,8 +1,7 @@
 //! Storyteller v2 reading-position sync for an open `ReaderSession`.
 //!
-//! Talks to `verso-storyteller-sync` through [`StorytellerSyncHub`] and asks
-//! `verso-book` to map crengine positions ↔ Readium locators without blocking
-//! the bridge thread. Incoming Storyteller offers surface through the same
+//! Each rendered page carries its own Readium locator so closing never
+//! waits for the book thread. Incoming Storyteller offers surface through the same
 //! `ReaderEvent::SyncOffer` channel as KOSync/Readest.
 
 use verso_core::document::Position;
@@ -11,8 +10,7 @@ use verso_core::reader::offer::page_by_progress;
 use verso_core::stats::tracker::Moment;
 use verso_core::storyteller::StorytellerSource;
 use verso_core::storyteller::sync::{
-    OpenBookSync, ReadiumLocations, ReadiumLocator, ResolvedLocator, StorytellerPosition, SyncEvent as CoreSyncEvent,
-    SyncJob as CoreSyncJob,
+    OpenBookSync, ResolvedLocator, StorytellerPosition, SyncEvent as CoreSyncEvent, SyncJob as CoreSyncJob,
 };
 use verso_core::sync::service::Trigger;
 
@@ -27,14 +25,10 @@ pub(super) struct StorytellerState {
     shown: bool,
     read_at_ms: u64,
     moved: bool,
-    latest_locator: Option<ReadiumLocator>,
-    /// Last known non-empty spine `href`, retained so a fallback push before
-    /// `Reply::StorytellerLocator` arrives never sends an invalid empty `href`.
-    last_href: Option<String>,
-    locator_request: Option<(u64, u64)>,
     next_request: u64,
     found: Option<FoundOffer>,
     landing: Option<u64>,
+    pull_pending: bool,
 }
 
 struct FoundOffer {
@@ -46,15 +40,17 @@ struct FoundOffer {
 }
 
 impl Session {
+    fn settle_storyteller(&mut self, timestamp_ms: u64, taken: bool) {
+        self.storyteller.read_at_ms = self.storyteller.read_at_ms.max(timestamp_ms);
+        self.storyteller_sync.send(CoreSyncJob::Settled { book_id: self.book.id.clone(), timestamp_ms, taken });
+    }
+
     pub(super) fn start_storyteller(&mut self, last_read: u64) {
         let Some(source) = self.book.storyteller.clone() else { return };
         let epoch = self.storyteller_sync.sign_out_epoch();
-        self.storyteller = StorytellerState {
-            source: Some(source.clone()),
-            sign_out_epoch: epoch,
-            read_at_ms: last_read.saturating_mul(1000),
-            ..Default::default()
-        };
+        let read_at_ms = self.storyteller_sync.initial_timestamp(&self.book.id, last_read);
+        self.storyteller =
+            StorytellerState { source: Some(source.clone()), sign_out_epoch: epoch, read_at_ms, ..Default::default() };
         self.storyteller_sync.set_open_reader(Some(OpenBookSync {
             book_id: self.book.id.clone(),
             source: source.clone(),
@@ -64,25 +60,20 @@ impl Session {
         self.storyteller_sync.send(CoreSyncJob::Pull {
             book_id: self.book.id.clone(),
             source,
-            local_timestamp_ms: (last_read > 0).then(|| last_read.saturating_mul(1000)),
+            local_timestamp_ms: (read_at_ms > 0).then_some(read_at_ms),
             generation: self.opened,
         });
     }
 
-    fn fallback_storyteller_locator(&self) -> Option<ReadiumLocator> {
-        let page = self.shown.as_ref()?;
-        let href = self.storyteller.last_href.clone().filter(|h| !h.is_empty())?;
-        let total_progression = (f64::from(page.progress) / 10_000.0).clamp(0.0, 1.0);
-        Some(ReadiumLocator {
-            href,
-            media_type: "application/xhtml+xml".to_owned(),
-            title: None,
-            locations: Some(ReadiumLocations { total_progression: Some(total_progression), ..Default::default() }),
-        })
-    }
-
     fn current_storyteller_position(&self) -> Option<StorytellerPosition> {
-        let locator = self.storyteller.latest_locator.clone().or_else(|| self.fallback_storyteller_locator())?;
+        let page = self.shown.as_ref()?;
+        let mut locator = page.storyteller_locator.clone()?;
+        // While a new layout is under way the Contents may be its already.
+        if page.generation == self.cache.generation
+            && let Some(title) = verso_core::reader::chapter_title(&self.toc, page.number)
+        {
+            locator.set_title(&title);
+        }
         let timestamp = self.storyteller.read_at_ms;
         Some(StorytellerPosition { locator, timestamp })
     }
@@ -103,90 +94,55 @@ impl Session {
             && let Some(timestamp_ms) = self.storyteller.landing.take()
         {
             self.storyteller.moved = false;
-            self.storyteller.read_at_ms = at.unix.saturating_mul(1000).max(timestamp_ms);
-            self.storyteller_sync.send(CoreSyncJob::Settled {
-                book_id: self.book.id.clone(),
-                timestamp_ms,
-                taken: true,
-            });
-        } else if new && !relaid {
+            self.settle_storyteller(timestamp_ms, true);
+        } else if new && !relaid && self.storyteller.landing.is_none() {
             self.storyteller.moved = true;
-            self.storyteller.read_at_ms = at.unix.saturating_mul(1000);
-            if self.storyteller.landing.is_none()
-                && !self.selection.active()
+            if !self.selection.active()
                 && let Some(found) = self.storyteller.found.take()
             {
                 if found.form.is_some() {
-                    self.storyteller_sync.send(CoreSyncJob::Settled {
-                        book_id: self.book.id.clone(),
-                        timestamp_ms: found.position.timestamp,
-                        taken: false,
-                    });
+                    self.settle_storyteller(found.position.timestamp, false);
                     self.tell_offer();
                 } else {
                     self.storyteller.found = Some(found);
                 }
             }
+            self.storyteller.read_at_ms =
+                self.storyteller_sync.moved_at(&self.book.id, self.storyteller.read_at_ms, at.unix);
         }
 
-        if new || self.storyteller.latest_locator.is_none() {
-            if new {
-                self.storyteller.latest_locator = None;
-            }
-            if self.storyteller.read_at_ms > 0
-                && let Some(pos) = self.current_storyteller_position()
+        if self.storyteller.landing.is_none() {
+            if new
+                && self.storyteller.read_at_ms > 0
+                && let Some(position) = self.current_storyteller_position()
             {
-                self.storyteller_sync.update_reader_position(&self.book.id, pos);
+                self.storyteller_sync.update_reader_position(&self.book.id, position);
             }
-            if !self.fixed {
-                self.storyteller.next_request += 1;
-                let request_id = self.storyteller.next_request;
-                let generation = page.generation;
-                self.storyteller.locator_request = Some((generation, request_id));
-                let total_progression = (f64::from(page.progress) / 10_000.0).clamp(0.0, 1.0);
-                self.send(Command::StorytellerLocator {
-                    generation,
-                    request_id,
-                    position: page.position.clone(),
-                    total_progression,
-                    title: None,
+            if std::mem::take(&mut self.storyteller.pull_pending)
+                && let Some(source) = self.storyteller.source.clone()
+            {
+                self.storyteller_sync.send(CoreSyncJob::Pull {
+                    book_id: self.book.id.clone(),
+                    source,
+                    local_timestamp_ms: (self.storyteller.read_at_ms > 0).then_some(self.storyteller.read_at_ms),
+                    generation: self.opened,
                 });
             }
         }
         self.resolve_storyteller_offer();
     }
 
-    pub(super) fn receive_storyteller_locator(
-        &mut self,
-        generation: u64,
-        request_id: u64,
-        locator: Option<ReadiumLocator>,
-    ) {
-        if self.storyteller.locator_request != Some((generation, request_id)) {
-            return;
-        }
-        self.storyteller.locator_request = None;
-        if let Some(locator) = locator {
-            if !locator.href.is_empty() {
-                self.storyteller.last_href = Some(locator.href.clone());
-            }
-            self.storyteller.latest_locator = Some(locator.clone());
-            if self.storyteller.read_at_ms > 0 {
-                let position = StorytellerPosition { locator, timestamp: self.storyteller.read_at_ms };
-                self.storyteller_sync.update_reader_position(&self.book.id, position);
-            }
-        }
-    }
-
     pub(super) fn storyteller_leaves(&mut self, trigger: Trigger) {
         let Some(source) = self.storyteller.source.clone() else { return };
-        if self.storyteller.moved
-            && let Some(position) = self.current_storyteller_position()
-        {
-            self.storyteller.moved = false;
-            self.storyteller_sync.send(CoreSyncJob::Push { book_id: self.book.id.clone(), source, position });
-        } else {
-            self.storyteller_sync.send(CoreSyncJob::Flush);
+        if self.storyteller.landing.is_none() {
+            if self.storyteller.moved
+                && let Some(position) = self.current_storyteller_position()
+            {
+                self.storyteller.moved = false;
+                self.storyteller_sync.send(CoreSyncJob::Push { book_id: self.book.id.clone(), source, position });
+            } else {
+                self.storyteller_sync.send(CoreSyncJob::Flush);
+            }
         }
         if trigger == Trigger::Close {
             self.storyteller_sync.set_open_reader(None);
@@ -197,6 +153,10 @@ impl Session {
     pub(super) fn storyteller_returned(&mut self) {
         let Some(source) = self.storyteller.source.clone() else { return };
         self.check_storyteller_sign_out();
+        if self.storyteller.landing.is_some() {
+            self.storyteller.pull_pending = true;
+            return;
+        }
         self.storyteller_sync.send(CoreSyncJob::Pull {
             book_id: self.book.id.clone(),
             source,
@@ -211,6 +171,12 @@ impl Session {
         }
         let Some(source) = self.storyteller.source.clone() else { return };
         self.check_storyteller_sign_out();
+        if self.storyteller.landing.is_some() {
+            if !self.sync.away {
+                self.storyteller.pull_pending = true;
+            }
+            return;
+        }
         if self.storyteller.moved
             && let Some(position) = self.current_storyteller_position()
         {
@@ -236,6 +202,7 @@ impl Session {
         if epoch != self.storyteller.sign_out_epoch {
             self.storyteller.sign_out_epoch = epoch;
             self.storyteller.landing = None;
+            self.storyteller.pull_pending = false;
             if self.storyteller.found.take().is_some() {
                 self.tell_offer();
             }
@@ -319,11 +286,7 @@ impl Session {
                 None => {
                     let timestamp_ms = found.position.timestamp;
                     self.storyteller.found = None;
-                    self.storyteller_sync.send(CoreSyncJob::Settled {
-                        book_id: self.book.id.clone(),
-                        timestamp_ms,
-                        taken: false,
-                    });
+                    self.settle_storyteller(timestamp_ms, false);
                     self.tell_offer();
                     return;
                 }
@@ -367,11 +330,7 @@ impl Session {
         if page == here {
             let timestamp_ms = found.position.timestamp;
             self.storyteller.found = None;
-            self.storyteller_sync.send(CoreSyncJob::Settled {
-                book_id: self.book.id.clone(),
-                timestamp_ms,
-                taken: false,
-            });
+            self.settle_storyteller(timestamp_ms, false);
             return self.tell_offer();
         }
         let bare = !self.covered && !self.selection.active() && !self.search.active() && self.adjusting.is_none();
@@ -413,11 +372,7 @@ impl Session {
         self.sync.touched = true;
         self.sync.chosen = false;
         if self.shown.as_ref().is_some_and(|shown| (shown.generation, shown.number) == (generation, page)) {
-            self.storyteller_sync.send(CoreSyncJob::Settled {
-                book_id: self.book.id.clone(),
-                timestamp_ms: position.timestamp,
-                taken: true,
-            });
+            self.settle_storyteller(position.timestamp, true);
         } else {
             self.remember(Leave::Jump);
             match cre_pos {
@@ -433,11 +388,7 @@ impl Session {
     pub(super) fn dismiss_storyteller_offer(&mut self) -> bool {
         let Some(found) = self.storyteller.found.take_if(|found| found.form.is_some()) else { return false };
         self.sync.touched = true;
-        self.storyteller_sync.send(CoreSyncJob::Settled {
-            book_id: self.book.id.clone(),
-            timestamp_ms: found.position.timestamp,
-            taken: false,
-        });
+        self.settle_storyteller(found.position.timestamp, false);
         self.tell_offer();
         true
     }
@@ -448,4 +399,222 @@ impl Session {
             self.tell_offer();
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn settling_without_a_jump_sets_the_floor_for_the_next_turn() {
+    use super::tests::{Shelf, laid_out, present};
+    use verso_core::lock::MutexExt;
+    use verso_core::storyteller::Edition;
+    use verso_core::storyteller::sync::ReadiumLocator;
+
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+    let mut reader = session.state.lock_unpoisoned();
+    reader.storyteller.source =
+        Some(StorytellerSource { server_id: "server".into(), book_uuid: "test".into(), edition: Edition::Readaloud });
+    reader.storyteller.shown = true;
+    let generation = reader.cache.generation;
+    let here = reader.shown.as_ref().unwrap().number;
+    let offer = |timestamp| FoundOffer {
+        position: StorytellerPosition { timestamp, locator: ReadiumLocator::default() },
+        resolving: None,
+        place: Some((generation, here, None)),
+        offset: None,
+        form: Some(SyncOfferForm::Pill),
+    };
+    let now = Moment::now();
+    let base = now.unix * 1000;
+    reader.storyteller.found = Some(offer(base));
+    assert!(reader.dismiss_storyteller_offer());
+    assert_eq!(reader.storyteller.read_at_ms, base);
+    reader.storyteller.found = Some(offer(base + 1));
+    assert!(reader.accept_storyteller_offer());
+    assert_eq!(reader.storyteller.read_at_ms, base + 1);
+    reader.storyteller.found = Some(FoundOffer { form: None, ..offer(base + 2) });
+    reader.decide_storyteller_offer();
+    assert_eq!(reader.storyteller.read_at_ms, base + 2);
+    reader.storyteller.found = Some(offer(base + 3));
+    reader.apply_storyteller_resolved(generation, None);
+    assert_eq!(reader.storyteller.read_at_ms, base + 3);
+    reader.storyteller.found = Some(offer(base + 4));
+    reader.storyteller_presented(true, false, now);
+    assert_eq!(reader.storyteller.read_at_ms, base + 5, "reading past the offer settles it before the turn");
+    reader.storyteller_presented(true, false, now);
+    assert_eq!(reader.storyteller.read_at_ms, base + 6);
+}
+
+/// Closing between a new layout's Contents and its first page: the page still
+/// up has the old layout's number, which names another chapter by then.
+#[cfg(test)]
+#[test]
+fn a_page_of_the_old_layout_takes_no_title_from_the_new_contents() {
+    use super::tests::{Shelf, laid_out, present};
+    use verso_core::lock::MutexExt;
+
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+    let mut reader = session.state.lock_unpoisoned();
+    let mut shown = (**reader.shown.as_ref().unwrap()).clone();
+    shown.storyteller_locator = Some(Default::default());
+    reader.shown = Some(std::sync::Arc::new(shown));
+    let title = |reader: &Session| reader.current_storyteller_position().unwrap().locator.title;
+    assert!(title(&reader).is_some());
+    let next = reader.cache.generation + 1;
+    reader.cache.reset(next);
+    assert_eq!(title(&reader), None);
+}
+
+#[cfg(test)]
+#[test]
+fn leaving_reconnecting_or_presenting_while_landing_never_pushes_the_old_page() {
+    use super::tests::{Shelf, laid_out, present};
+    use crate::app::NetworkLink;
+    use crate::credentials::tests::{FakeCipher, next_event};
+    use crate::storyteller::StorytellerEvent;
+    use std::time::{Duration, Instant};
+    use verso_core::lock::MutexExt;
+    use verso_core::net::test_server::{Reply as Serve, Request, Server};
+    use verso_core::storyteller::Edition;
+    use verso_core::storyteller::sync::{ReadiumLocations, ReadiumLocator};
+
+    const UUID: &str = "11111111-1111-4111-8111-111111111111";
+    const TOKEN: &str = "tok-storyteller-landing";
+
+    let server = Server::answering(|request: &Request| {
+        let path = request.path.split('?').next().unwrap();
+        if path == "/api/v2/server/public" {
+            return Serve::Ok(br#"{"id": "server-7"}"#.to_vec());
+        }
+        if path == "/api/v2/books" {
+            return Serve::Ok(b"[]".to_vec());
+        }
+        if path == format!("/api/v2/books/{UUID}/positions") {
+            if request.method == "POST" {
+                return Serve::Status(204);
+            }
+            return Serve::Status(404);
+        }
+        Serve::Status(404)
+    });
+
+    let shelf = Shelf::new(&["reader.epub"]);
+    let secrets = shelf.dir.path().join("no_backup").display().to_string();
+    next_event(&shelf.app.open_credentials(secrets, FakeCipher::new()).unwrap());
+    shelf.app.set_network_link(NetworkLink::Connected).unwrap();
+    let storyteller = shelf.app.storyteller().unwrap();
+    let sign_in_id = storyteller.sign_in_with_token(server.base.clone(), TOKEN.into()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !storyteller
+        .drain()
+        .unwrap()
+        .into_iter()
+        .any(|e| matches!(e, StorytellerEvent::Answered { request_id, problem: None } if request_id == sign_in_id))
+    {
+        assert!(Instant::now() < deadline, "sign in timed out");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut settings = shelf.app.settings().unwrap();
+    settings.storyteller_sync = true;
+    shelf.app.update_settings(settings).unwrap();
+
+    let session = shelf.open("reader.epub");
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+    let source =
+        StorytellerSource { server_id: "server-7".into(), book_uuid: UUID.into(), edition: Edition::Readaloud };
+    let now = Moment::now();
+    let old_ts = now.unix * 1000;
+    let offer_ts = old_ts + 5_000;
+
+    let methods = || {
+        // Wait briefly for the Storyteller worker thread to process queued jobs.
+        std::thread::sleep(Duration::from_millis(50));
+        server
+            .requests
+            .lock()
+            .unwrap()
+            .drain(..)
+            .filter(|r| r.path.ends_with("/positions"))
+            .map(|r| r.method)
+            .collect::<Vec<_>>()
+    };
+
+    let mut reader = session.state.lock_unpoisoned();
+    let mut shown = (**reader.shown.as_ref().unwrap()).clone();
+    shown.storyteller_locator = Some(ReadiumLocator {
+        href: "old.xhtml".into(),
+        media_type: "application/xhtml+xml".into(),
+        title: None,
+        locations: Some(ReadiumLocations { total_progression: Some(0.1), ..Default::default() }),
+    });
+    reader.shown = Some(std::sync::Arc::new(shown));
+    reader.storyteller.source = Some(source.clone());
+    reader.storyteller.shown = true;
+    reader.storyteller.moved = true;
+    reader.storyteller.read_at_ms = old_ts;
+    reader.storyteller_sync.set_open_reader(Some(OpenBookSync {
+        book_id: reader.book.id.clone(),
+        source: source.clone(),
+        generation: reader.opened,
+        local: None,
+    }));
+    // Offer accepted and still landing on a different page.
+    reader.storyteller.landing = Some(offer_ts);
+    reader.target = (reader.shown.as_ref().unwrap().number + 5, 0);
+    methods();
+
+    // Non-landing present must not bump read_at_ms or update open_reader.local.
+    reader.storyteller_presented(true, false, now);
+    assert_eq!(reader.storyteller.read_at_ms, old_ts);
+    assert_eq!(reader.storyteller_sync.open_book().and_then(|o| o.local), None);
+
+    // Backgrounding, reconnecting, and returning while landing must neither push nor pull.
+    reader.storyteller_leaves(Trigger::Sleep);
+    reader.storyteller_reconnected();
+    reader.storyteller_returned();
+    assert!(reader.storyteller.moved);
+    assert!(reader.storyteller.pull_pending);
+    assert_eq!(methods(), Vec::<String>::new());
+
+    // Once the target page lands, it settles, updates open_reader.local, and runs the deferred pull.
+    let landed_page = reader.target;
+    let mut landed = (**reader.shown.as_ref().unwrap()).clone();
+    landed.number = landed_page.0;
+    landed.part = landed_page.1;
+    landed.storyteller_locator = Some(ReadiumLocator {
+        href: "landed.xhtml".into(),
+        media_type: "application/xhtml+xml".into(),
+        title: None,
+        locations: Some(ReadiumLocations { total_progression: Some(0.8), ..Default::default() }),
+    });
+    reader.shown = Some(std::sync::Arc::new(landed));
+    reader.storyteller_presented(true, false, now);
+    assert_eq!(reader.storyteller.landing, None);
+    assert!(!reader.storyteller.moved);
+    assert_eq!(reader.storyteller.read_at_ms, offer_ts);
+    assert!(!reader.storyteller.pull_pending);
+    assert_eq!(
+        reader.storyteller_sync.open_book().and_then(|o| o.local).map(|p| p.locator.href),
+        Some("landed.xhtml".into())
+    );
+    let pull_deadline = Instant::now() + Duration::from_secs(5);
+    let mut after_land = Vec::new();
+    while !after_land.contains(&"GET".to_owned()) {
+        assert!(Instant::now() < pull_deadline, "deferred pull never ran: {after_land:?}");
+        after_land.extend(methods());
+    }
+    assert!(!after_land.contains(&"POST".to_owned()), "landing never pushed: {after_land:?}");
+
+    // Closing while landing also skips pushing and clears open_reader.
+    reader.storyteller.moved = true;
+    reader.storyteller.landing = Some(offer_ts + 1_000);
+    reader.storyteller_leaves(Trigger::Close);
+    assert_eq!(methods(), Vec::<String>::new());
+    assert_eq!(reader.storyteller_sync.open_book(), None);
 }

@@ -6,7 +6,6 @@ use crate::dictionary::{WordFormsSource, basename, sibling};
 use crate::store::atomic;
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::atomic::AtomicU64,
     time::{Duration, Instant},
@@ -37,7 +36,7 @@ impl Fixture {
         ));
         fs::create_dir_all(&root).unwrap();
         // Real path, so expected external IDs match where temp is a link.
-        let root = fs::canonicalize(root).unwrap();
+        let root = crate::disk::real(&root).unwrap();
         let store = Store::at(root.clone());
         // Native-only unless a test configures folders (Kindle defaults off).
         store.save_dictionary_folders(&[]).unwrap();

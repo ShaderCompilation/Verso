@@ -145,7 +145,7 @@ impl SyncProblem {
             SyncError::Unreadable => Self::Unreadable,
             SyncError::NotSyncServer => Self::NotSyncServer,
             SyncError::NotKept => Self::NotKept,
-            SyncError::Conflict => Self::NewerElsewhere,
+            SyncError::Conflict(_) => Self::NewerElsewhere,
             SyncError::Off => Self::Off,
             SyncError::NoLogin => Self::NoLogin,
             SyncError::Storage => Self::Storage,

@@ -1857,8 +1857,11 @@ impl SavedSettings {
 fn core_config(paths: &CorePaths, settings: &SettingsFile, logins: &SavedLogins) -> CoreConfig {
     let (username, key) = logins.sync.typed_for(&settings.progress_sync);
     let readest = logins.sync.readest.clone();
-    let storyteller_signed_in =
-        !logins.storyteller.token.is_empty() && logins.storyteller.address == settings.storyteller_address;
+    let storyteller_sync = (settings.storyteller_sync
+        && !logins.storyteller.token.is_empty()
+        && !logins.storyteller.server_id.is_empty()
+        && logins.storyteller.address == settings.storyteller_address)
+        .then(|| logins.storyteller.server_id.clone());
     CoreConfig {
         library_folders: paths.library_folders.clone(),
         // The phone imports books explicitly; every imported text file should
@@ -1870,7 +1873,7 @@ fn core_config(paths: &CorePaths, settings: &SettingsFile, logins: &SavedLogins)
         stretch_covers: settings.stretch_covers,
         catalog_folder: None,
         progress_sync: SyncConfig { username, key, readest, ..settings.progress_sync.clone() },
-        storyteller_sync: settings.storyteller_sync && storyteller_signed_in,
+        storyteller_sync,
         online: Default::default(),
     }
 }

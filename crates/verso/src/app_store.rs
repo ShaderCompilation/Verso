@@ -19,8 +19,9 @@ pub use saved::SavedSettings;
 pub use settings::MAX_DAILY_GOAL_PAGES;
 use settings::normalize_settings;
 pub use settings::{
-    AutoRotate, DRAWER_TILES, KeptLight, LibraryView, MAX_DAILY_GOAL_MINS, MAX_DRAWER_TILES, MIN_MARGIN_MM,
-    PrelayoutMode, ProgressStyle, Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, UiFont, fix_drawer_tiles,
+    AutoRotate, BookGroup, DRAWER_TILES, KeptLight, LayoutSlot, LibraryView, MAX_DAILY_GOAL_MINS, MAX_DRAWER_TILES,
+    MIN_MARGIN_MM, PageLayouts, PrelayoutMode, ProgressStyle, Settings, SleepBackground, SleepFit, SleepOrder,
+    SleepShow, UiFont, fix_drawer_tiles,
 };
 #[cfg(test)]
 pub(crate) use settings::{DEFAULT_PAGE_FLASH, LEGACY_DRAWER_TILES};
@@ -489,7 +490,7 @@ fn core_config(paths: &CorePaths, settings: &Settings) -> CoreConfig {
         stretch_covers: settings.stretch_covers,
         catalog_folder: settings.catalog_folder.clone(),
         progress_sync: settings.progress_sync.clone(),
-        storyteller_sync: false,
+        storyteller_sync: None,
         online: online_config(),
     }
 }

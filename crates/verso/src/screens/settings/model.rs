@@ -58,6 +58,8 @@ pub(super) struct Row {
     /// the note keeps room for the tallest, so changing the row doesn't move
     /// the rows below it.
     pub(super) variants: Vec<String>,
+    /// The page drops the note where its rows don't fit the screen with it.
+    pub(super) spare_note: bool,
     pub(super) enabled: bool,
     /// Its name in search results where the label alone says too little
     /// ("Sleep screen shows" for Show).
@@ -110,6 +112,7 @@ impl Row {
             kind,
             note: None,
             variants: Vec::new(),
+            spare_note: false,
             enabled: true,
             search: None,
             keywords: Vec::new(),
@@ -151,6 +154,12 @@ impl Row {
     pub(super) fn note(mut self, note: impl Into<String>) -> Self {
         self.note = Some(note.into());
         self
+    }
+
+    /// A note the page can do without where it's too long for the screen.
+    pub(super) fn spare_note(mut self, note: impl Into<String>) -> Self {
+        self.spare_note = true;
+        self.note(note)
     }
 
     pub(super) fn variants(mut self, notes: impl IntoIterator<Item = impl Into<String>>) -> Self {

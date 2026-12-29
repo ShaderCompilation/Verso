@@ -24,7 +24,7 @@ fn a_push_sends_the_login_and_the_record() {
     });
     assert_eq!(
         kosync(&server).push(&Key("abc".into()), &local("/body/DocFragment[3]/p[2]/text().0", 6234), None),
-        Ok(Some(1700))
+        Ok(PushReply::Timestamp(1700))
     );
     let put = server.request(0);
     assert_eq!((put.method.as_str(), put.path.as_str()), ("PUT", "/syncs/progress"));
@@ -54,19 +54,25 @@ fn a_push_with_details_sends_their_non_empty_fields() {
 
 #[test]
 fn a_push_without_a_timestamp_reads_it_back() {
-    let server = Server::answering(|r| match r.method.as_str() {
-        "PUT" => json(202, ""),
-        _ => json(200, r#"{"progress":"/a","percentage":0.1,"device":"Verso","device_id":"KINDLE","timestamp":42}"#),
-    });
-    assert_eq!(kosync(&server).push(&Key("abc".into()), &local("/a", 1000), None), Ok(Some(42)));
-    assert_eq!(server.paths(), ["/syncs/progress", "/syncs/progress/abc"]);
-
-    // Komga: an empty answer, and no timestamp in the record either.
-    let komga = Server::answering(|r| match r.method.as_str() {
-        "PUT" => json(200, ""),
-        _ => json(200, r#"{"progress":"/a","percentage":0.1,"device":"Verso","device_id":"KINDLE"}"#),
-    });
-    assert_eq!(kosync(&komga).push(&Key("abc".into()), &local("/a", 1000), None), Ok(None));
+    for status in [200, 202, 204] {
+        let server = Server::answering(move |r| match r.method.as_str() {
+            "PUT" => json(status, ""),
+            _ => Reply::Status(404),
+        });
+        assert_eq!(kosync(&server).push(&Key("abc".into()), &local("/a", 1000), None), Err(SyncError::NotKept));
+        assert_eq!(server.paths(), ["/syncs/progress", "/syncs/progress/abc"]);
+    }
+    for (device, timestamp) in [("KINDLE", Some(42)), ("KINDLE", None), ("PHONE", Some(23))] {
+        let server = Server::answering(move |r| match r.method.as_str() {
+            "PUT" => json(204, ""),
+            _ => json(200, &json!({"progress":"/a", "device_id":device, "timestamp":timestamp}).to_string()),
+        });
+        let Ok(PushReply::ReadBack(record)) = kosync(&server).push(&Key("abc".into()), &local("/a", 1000), None) else {
+            panic!("expected the server record");
+        };
+        assert_eq!((record.device_id.as_str(), record.time()), (device, timestamp));
+        assert_eq!(server.paths(), ["/syncs/progress", "/syncs/progress/abc"]);
+    }
 }
 
 #[test]
@@ -192,10 +198,22 @@ fn a_redirect_is_a_status_and_not_followed() {
 #[test]
 fn presets_choose_the_root() {
     let server = Server::answering(|_| json(200, r#"{"authorized":"OK"}"#));
-    // BookOrbit serves kosync under its address, with or without a slash.
+    // BookOrbit serves kosync under its address, with or without a slash or
+    // a pasted `/api/v1/koreader` suffix (in any letter case).
     let bookorbit = Kosync::new(&config(Preset::BookOrbit, &format!(" {}/ ", server.base)), "KINDLE");
     assert_eq!(bookorbit.check(), Ok(()));
     assert_eq!(server.paths(), ["/api/v1/koreader/users/auth"]);
+    for pasted in [
+        "https://books.example/api/v1/koreader",
+        "https://books.example/api/v1/koreader/",
+        "https://books.example/API/V1/KOReader//",
+    ] {
+        assert_eq!(base(&config(Preset::BookOrbit, pasted)), "https://books.example/api/v1/koreader", "{pasted}");
+    }
+    assert_eq!(
+        base(&config(Preset::BookOrbit, "https://books.example/sub/api/v1/koreader/")),
+        "https://books.example/sub/api/v1/koreader"
+    );
     assert_eq!(base(&config(Preset::Koreader, "https://ignored.example")), "https://sync.koreader.rocks");
     assert_eq!(base(&config(Preset::Readest, "https://ignored.example")), "https://web.readest.com/api/crosspoint");
     assert_eq!(base(&config(Preset::Other, "https://sync.example/kosync/")), "https://sync.example/kosync");
@@ -332,7 +350,7 @@ fn the_default_send_clippings_answers_404() {
         fn pull(&self, _key: &Key) -> Result<Option<Remote>, SyncError> {
             Ok(None)
         }
-        fn push(&self, _key: &Key, _local: &Local, _details: Option<&Details>) -> Result<Option<u64>, SyncError> {
+        fn push(&self, _key: &Key, _local: &Local, _details: Option<&Details>) -> Result<PushReply, SyncError> {
             Err(SyncError::Off)
         }
         fn check(&self) -> Result<(), SyncError> {

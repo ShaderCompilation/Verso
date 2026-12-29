@@ -80,7 +80,11 @@ fn sending_readest() -> Setup {
 
 /// The same, with Wi-Fi's rules in `reach`.
 fn sending_over(reach: Box<Reach>) -> Setup {
-    let t = setup_with(Some(Direction::Automatic), reach);
+    sending_as(reach, false)
+}
+
+fn sending_as(reach: Box<Reach>, newest: bool) -> Setup {
+    let t = setup_as(Some(Direction::Automatic), reach, newest, |_| ());
     lock(&t.config).check = Direction::Manual;
     t.add("a", "a.epub");
     t.push("/body/p[1]");
@@ -195,7 +199,7 @@ fn a_flush_a_wake_and_a_retry_send_highlights_alone() {
     t.pull(Trigger::Wake);
     assert!(t.new_requests().is_empty());
     assert_eq!(t.sync_now(), Ok(()));
-    assert_eq!(t.new_requests(), ["CLIP a.epub +1 -1"]);
+    assert_eq!(t.new_requests(), ["check", "CLIP a.epub +1 -1"]);
 }
 
 /// A batch counts only when every item was accepted. One whose answer was
@@ -266,19 +270,20 @@ fn sync_now_answers_first_and_a_failed_send_changes_nothing_else() {
         SyncError::Unauthorized,
         SyncError::Forbidden,
     ];
-    for error in errors {
+    for (i, error) in errors.into_iter().enumerate() {
         t.fail(Some(error.clone()));
         t.highlight("a", &["2"]);
         t.annotated("a");
         assert_eq!(t.sync_now(), Ok(()), "{error:?}");
-        assert_eq!(t.new_requests(), ["CLIP a.epub +1 -1"], "{error:?}");
+        assert_eq!(t.new_requests(), ["check", "CLIP a.epub +1 -1"], "{error:?}");
         let status = t.service.status();
         assert_eq!((status.last.unwrap().1, status.stopped), (Ok(()), None), "{error:?}");
         assert!(!t.unsupported(), "{error:?}: no position went out to tell a 401 by");
         t.fail(None);
         // No back-off and no stop: a push goes out at once.
-        t.push("/body/p[3]");
-        assert!(t.new_requests().contains(&"PUT a.epub /body/p[3]".to_owned()), "{error:?}");
+        let page = format!("/body/p[{}]", i + 3);
+        t.push(&page);
+        assert!(t.new_requests().contains(&format!("PUT a.epub {page}")), "{error:?}");
         t.highlight("a", &["1"]);
         t.annotated("a");
         t.flush(Trigger::Close);
@@ -286,6 +291,54 @@ fn sync_now_answers_first_and_a_failed_send_changes_nothing_else() {
     }
     *lock(&t.fake.highlights.on_batch) = None;
     assert!(lock(&answered).iter().all(|&answered| answered));
+}
+
+#[test]
+fn sync_now_waits_for_the_round_before_retrying_highlights() {
+    for error in [SyncError::Unreadable, SyncError::Unauthorized] {
+        let t = sending_as(Box::new(|_, _, _| Ok(None)), true);
+        t.highlight("a", &["2"]);
+        t.annotated("a");
+        t.fail(Some(SyncError::Forbidden));
+        t.flush(Trigger::Close);
+        t.add("b", "b.epub");
+        t.annotated("b");
+        t.fail(Some(SyncError::Status(404)));
+        t.push_book("b", "b.epub");
+        t.new_requests();
+        t.fail(None);
+
+        *lock(&t.fake.error) = Some(SyncError::Unauthorized);
+        for request in ["check", "GET a.epub"] {
+            assert_eq!(t.sync_now(), Err(SyncError::Unauthorized));
+            assert_eq!(t.new_requests(), [request]);
+            assert!(t.unsupported() && t.clippings().unsupported);
+            assert!(t.clippings().refused.contains("a"));
+            *lock(&t.opened) = Some(vec![opened("a", t.book.path.clone(), "/body/p[2]", 1)]);
+        }
+
+        *lock(&t.fake.error) = None;
+        // Turning sync off can cancel the round before its first GET,
+        // without another job running to discard its highlights.
+        let mut hooks = t.hooks();
+        hooks.newest = true;
+        let mut worker = Worker::new(State::path(&t.data), hooks, Arc::default(), mpsc::channel().1);
+        worker.job(Job::SyncNow { id: 1, open: None, page: None, sleeps: 0 });
+        lock(&t.config).on = false;
+        worker.resume_round();
+        worker.resume_highlights();
+        lock(&t.config).on = true;
+        assert!(t.new_requests().is_empty());
+        assert!(t.clippings().unsupported && t.clippings().refused.contains("a"));
+
+        // The round's GET is the only position request. Its success makes
+        // the clippings failure conclusive, even after other jobs ran.
+        t.fail(Some(error));
+        assert_eq!(t.sync_now(), Ok(()));
+        assert_eq!(t.new_requests(), ["GET a.epub", "CLIP a.epub +1 -1"]);
+        assert!(t.unsupported() && t.clippings().unsupported);
+        assert!(t.clippings().refused.is_empty());
+    }
 }
 
 #[test]
@@ -303,7 +356,7 @@ fn a_server_without_the_api_is_remembered_until_test_connection() {
         t.annotated("a");
         t.fail(Some(error.clone()));
         if push {
-            t.push("/body/p[5]")
+            t.push(&format!("/body/p[{}]", i + 5))
         } else {
             t.flush(Trigger::Close)
         }
@@ -377,7 +430,7 @@ fn a_refused_book_waits_for_a_change_or_sync_now() {
         assert_eq!(t.new_requests(), ["CLIP a.epub +1 -1"]);
         refuse("3");
         assert_eq!(t.sync_now(), Ok(()));
-        assert_eq!(t.new_requests(), ["CLIP a.epub +1 -1"]);
+        assert_eq!(t.new_requests(), ["check", "CLIP a.epub +1 -1"]);
         assert!(t.clippings().refused.is_empty());
     }
     // Another preset's 400 is not a refused batch: the book stays due and
@@ -500,7 +553,7 @@ fn quitting_stops_a_long_send_and_saves_the_marks_behind_it() {
     }));
     assert_eq!(t.sync_now(), Ok(()));
     t.service.wait_idle();
-    assert_eq!(t.new_requests(), ["CLIP a.epub +1 -1"]);
+    assert_eq!(t.new_requests(), ["check", "CLIP a.epub +1 -1"]);
     assert_eq!(t.due(), ["b", "late"]);
     *lock(&t.fake.highlights.on_batch) = None;
 }
@@ -535,7 +588,8 @@ fn a_job_sends_a_few_books_and_sync_now_the_rest() {
     assert_eq!((sent.len(), sent[0].as_str()), (BOOKS_PER_JOB, "CLIP b11.epub +1 -0"), "the open book first");
     t.service.closed(1);
     assert_eq!(t.sync_now(), Ok(()));
-    assert_eq!(t.new_requests().len(), ids.len() - BOOKS_PER_JOB);
+    let sent = t.new_requests();
+    assert_eq!((sent[0].as_str(), sent.len()), ("check", 1 + ids.len() - BOOKS_PER_JOB));
 }
 
 /// A renamed file under File name matching is a new document on the server:
@@ -592,7 +646,7 @@ fn sync_now_makes_way_for_other_jobs_and_goes_on() {
         service.send(Job::Pull { book, generation: 1, trigger: Trigger::Joined, battery: None });
     });
     assert_eq!(t.sync_now(), Ok(()));
-    assert_eq!(t.new_requests(), ["CLIP a.epub +1 -1", "GET a.epub", "CLIP b.epub +1 -0"]);
+    assert_eq!(t.new_requests(), ["check", "CLIP a.epub +1 -1", "GET a.epub", "CLIP b.epub +1 -0"]);
     assert_eq!(t.due(), ["late"]);
     assert_eq!((&lock(&held)[..], keeper.held()), (&[true][..], false), "held for the rest, let go at the end");
     // A book that can't be sent gets one try, however often others cut in.
@@ -607,7 +661,7 @@ fn sync_now_makes_way_for_other_jobs_and_goes_on() {
     }));
     assert_eq!(t.sync_now(), Ok(()));
     *lock(&t.fake.highlights.on_batch) = None;
-    assert_eq!(t.new_requests(), ["CLIP a.epub +1 -1", "CLIP b.epub +1 -1"]);
+    assert_eq!(t.new_requests(), ["check", "CLIP a.epub +1 -1", "CLIP b.epub +1 -1"]);
     assert!(!keeper.held());
 }
 
@@ -635,7 +689,7 @@ fn sync_now_makes_way_for_a_readest_sign_in_poll() {
     let clock = t.clock.clone();
     t.during_a_batch(move || *lock(&clock) = Some(start + Duration::from_secs(5)));
     assert_eq!(t.sync_now(), Ok(()));
-    assert_eq!(t.new_requests(), ["CLIP a.epub +1 -1", "POLL", "CLIP b.epub +1 -0"]);
+    assert_eq!(t.new_requests(), ["check", "CLIP a.epub +1 -1", "POLL", "CLIP b.epub +1 -0"]);
 }
 
 /// What ends *Sync now*'s highlights early: the rest stays due and Wi-Fi is
@@ -665,7 +719,7 @@ fn sleep_a_settings_change_or_a_failure_ends_sync_nows_highlights() {
             |service, _, _, _| {
                 service.ask(Asker::Drawer, Ask::SyncNow);
             },
-            &["CLIP b.epub +1 -0"],
+            &["check", "CLIP b.epub +1 -0"],
         ),
     ];
     for (what, event, after) in rows {
@@ -679,7 +733,7 @@ fn sleep_a_settings_change_or_a_failure_ends_sync_nows_highlights() {
         let (service, config, fake, book) = (t.service.clone(), t.config.clone(), t.fake.clone(), t.book.clone());
         t.during_a_batch(move || event(&service, &config, &fake, &book));
         assert_eq!(t.sync_now(), Ok(()), "{what}");
-        assert_eq!(t.new_requests(), [&["CLIP a.epub +1 -1"], after].concat(), "{what}");
+        assert_eq!(t.new_requests(), [&["check", "CLIP a.epub +1 -1"], after].concat(), "{what}");
         let left: &[&str] = if what == "another Sync now" { &[] } else { &["b"] };
         assert_eq!(t.due(), left, "{what}");
         assert!(!keeper.held(), "{what}");

@@ -1496,7 +1496,7 @@ sync-off-note = Retome a leitura onde ficou em um celular, em um leitor Web ou e
 sync-check-server = Consultar o servidor
 sync-send-position = Enviar minha posição
 # Forma abreviada do título da página Opções de sincronização.
-sync-options-row = Opções de sincronização
+sync-options-row = Opções
 sync-kw-sync = sincronização, posição, bookorbit, koreader, crosspoint, servidor
 sync-kw-check = sincronização, automático, manual, receber
 sync-kw-send = sincronização, automático, manual, enviar

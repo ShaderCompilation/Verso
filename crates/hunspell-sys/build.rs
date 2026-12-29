@@ -24,7 +24,9 @@ const SOURCES: &[&str] = &[
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let hunspell = manifest.join("../../third_party/hunspell").canonicalize().expect("third_party/hunspell missing");
+    let hunspell = compiler_path(
+        manifest.join("../../third_party/hunspell").canonicalize().expect("third_party/hunspell missing"),
+    );
     let src = hunspell.join("src/hunspell");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let arm = env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "arm";
@@ -58,6 +60,11 @@ fn main() {
     if arm {
         b.flag("-mcpu=cortex-a9");
     }
+    if msvc() {
+        // Sources are UTF-8, not the system's code page; C++ exceptions, which
+        // the shim catches.
+        b.flag("/utf-8").flag("/EHsc");
+    }
     for name in SOURCES {
         b.file(src.join(name));
     }
@@ -72,17 +79,35 @@ fn main() {
 }
 
 /// Links the C++ runtime: Zig's libc++ (linked statically) on the Kindle, the
-/// NDK's static libc++ on Android, the system libstdc++ on the desktop. As in
-/// crengine-sys.
+/// NDK's static libc++ on Android, the system libc++ on macOS and libstdc++ on
+/// Linux. MSVC's objects name theirs themselves. As in crengine-sys.
 fn link_cxx_runtime(arm: bool) {
-    let android = env::var("CARGO_CFG_TARGET_OS").unwrap() == "android";
-    let libs: &[&str] = match (android, arm) {
-        (true, _) => &["c++_static", "c++abi"],
-        (false, true) => &["c++"],
-        (false, false) => &["stdc++"],
+    let libs: &[&str] = match (env::var("CARGO_CFG_TARGET_OS").unwrap().as_str(), arm) {
+        ("android", _) => &["c++_static", "c++abi"],
+        ("macos", _) | (_, true) => &["c++"],
+        ("windows", _) => &[],
+        _ => &["stdc++"],
     };
     for lib in libs {
         println!("cargo:rustc-link-lib={lib}");
+    }
+}
+
+fn msvc() -> bool {
+    env::var("CARGO_CFG_TARGET_ENV").unwrap() == "msvc"
+}
+
+/// The file name of a static library.
+fn archive(lib: &str) -> String {
+    if msvc() { format!("{lib}.lib") } else { format!("lib{lib}.a") }
+}
+
+/// `path` without the `\\?\` that canonicalize() puts first on Windows: cl.exe
+/// can't follow `/` and `..` after it.
+fn compiler_path(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        Some(plain) if cfg!(windows) => PathBuf::from(plain),
+        _ => path,
     }
 }
 
@@ -108,7 +133,12 @@ fn native_cache_entry(manifest: &Path, hunspell: &Path, arm: bool) -> Option<Pat
     if let Some(name) = compiler.path().file_name() {
         h.field(name.to_string_lossy().as_bytes());
     }
-    let ver = compiler.to_command().arg("--version").output().ok()?;
+    let ver = if compiler.is_like_msvc() && !compiler.is_like_clang_cl() {
+        // cl.exe has no --version; without arguments it prints it.
+        Command::new(compiler.path()).envs(compiler.get_envs()).output().ok()?
+    } else {
+        compiler.to_command().arg("--version").output().ok()?
+    };
     if !ver.status.success() {
         return None;
     }
@@ -129,7 +159,7 @@ fn native_cache_entry(manifest: &Path, hunspell: &Path, arm: bool) -> Option<Pat
 }
 
 fn restore_cached_lib(entry: &Path, out: &Path, lib: &str) -> bool {
-    let name = format!("lib{lib}.a");
+    let name = archive(lib);
     let src = entry.join(&name);
     if !entry.join(".complete").is_file() || !src.is_file() {
         return false;
@@ -144,7 +174,7 @@ fn save_cached_lib(entry: &Path, out: &Path, lib: &str) {
         return;
     }
     let pid = std::process::id();
-    let name = format!("lib{lib}.a");
+    let name = archive(lib);
     let tmp = entry.join(format!("{name}.tmp.{pid}"));
     let dst = entry.join(&name);
     if fs::copy(out.join(&name), &tmp).is_err() || fs::rename(&tmp, &dst).is_err() {

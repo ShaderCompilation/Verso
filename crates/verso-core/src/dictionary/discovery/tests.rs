@@ -3,10 +3,8 @@
 
 use super::*;
 use crate::dictionary::merged_preferences;
-use std::{
-    os::unix::fs::{PermissionsExt, symlink},
-    sync::atomic::{AtomicU64, AtomicUsize, Ordering},
-};
+use crate::disk::testing::{lock, native as native_id, symlink};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 static NEXT: AtomicU64 = AtomicU64::new(0);
 struct Temp(PathBuf);
 impl Temp {
@@ -18,7 +16,7 @@ impl Temp {
         ));
         fs::create_dir_all(&root).unwrap();
         // Real path, so expected external IDs match on systems where temp is a link.
-        Self(fs::canonicalize(root).unwrap())
+        Self(crate::disk::real(&root).unwrap())
     }
     fn join(&self, path: &str) -> PathBuf {
         self.0.join(path)
@@ -57,7 +55,7 @@ fn statuses(catalog: &Catalog) -> Vec<SourceStatus> {
     catalog.sources.iter().map(|s| s.status.clone()).collect()
 }
 fn id(path: PathBuf) -> String {
-    path.to_string_lossy().into_owned()
+    native_id(&path.to_string_lossy())
 }
 fn pref(id: &str, disabled: bool) -> Preference {
     Preference { id: id.into(), disabled }
@@ -79,15 +77,14 @@ fn native_relative_and_external_absolute_ids_with_legacy_preferences_and_order()
     std::io::Write::write_all(&mut gz, &text).unwrap();
     fs::write(koreader.join("g.ifo.gz"), gz.finish().unwrap()).unwrap();
     fs::remove_file(koreader.join("g.ifo")).unwrap();
-    let c = id(koreader.join("c.ifo"));
+    let (a, c) = (native_id("en/a.ifo"), id(koreader.join("c.ifo")));
     // Legacy native IDs and new external IDs side by side, plus preferences
     // for a missing native dictionary and a removed external folder.
-    let preferences =
-        [pref(&c, true), pref("missing.ifo", true), pref("en/a.ifo", true), pref("/removed/x.ifo", false)];
+    let preferences = [pref(&c, true), pref("missing.ifo", true), pref(&a, true), pref("/removed/x.ifo", false)];
     let catalog = scan(&native, std::slice::from_ref(&koreader), &preferences);
     assert_eq!(
         ids(&catalog),
-        [c.as_str(), "en/a.ifo", &id(koreader.join("b.ifo")), &id(koreader.join("g.ifo")), "z.ifo"],
+        [c.as_str(), &a, &id(koreader.join("b.ifo")), &id(koreader.join("g.ifo")), "z.ifo"],
         "preferences first, then name/path order"
     );
     let disabled: Vec<_> = catalog.dictionaries.iter().map(|d| d.disabled).collect();
@@ -101,11 +98,11 @@ fn native_relative_and_external_absolute_ids_with_legacy_preferences_and_order()
     let merged = merged_preferences(&native_only.dictionaries, preferences.to_vec());
     assert_eq!(
         merged.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
-        ["en/a.ifo", "z.ifo", &c, "missing.ifo", "/removed/x.ifo"]
+        [&a, "z.ifo", &c, "missing.ifo", "/removed/x.ifo"]
     );
     assert!(merged[2].disabled);
     let restored = scan(&native, &[koreader], &merged);
-    assert_eq!(restored.dictionaries[0].id, "en/a.ifo");
+    assert_eq!(restored.dictionaries[0].id, a);
     assert!(restored.dictionaries.iter().find(|d| d.id == c).unwrap().disabled);
 }
 
@@ -151,9 +148,10 @@ fn native_identity_wins_for_a_file_also_reached_externally() {
     let native = t.join("data/dictionaries");
     install(&native.join("en/a.ifo"), "Alpha");
     symlink(&native, t.join("native-alias")).unwrap();
+    let a = native_id("en/a.ifo");
     for roots in [vec![t.join("data")], vec![native.join("en")], vec![t.join("native-alias")]] {
-        let catalog = scan(&native, &roots, &[pref("en/a.ifo", true)]);
-        assert_eq!(ids(&catalog), ["en/a.ifo"], "{roots:?}");
+        let catalog = scan(&native, &roots, &[pref(&a, true)]);
+        assert_eq!(ids(&catalog), [&*a], "{roots:?}");
         assert!(catalog.dictionaries[0].disabled);
         assert_eq!(catalog.dictionaries[0].path, native.join("en/a.ifo"));
         assert!(catalog.complete());
@@ -170,14 +168,11 @@ fn absent_and_unreadable_sources_do_not_hide_working_ones() {
     install(&t.join("partly/ok.ifo"), "Readable");
     install(&t.join("partly/locked/hidden.ifo"), "Hidden");
     install(&t.join("locked/l.ifo"), "Locked");
-    let lock = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
-    lock(&t.join("locked"), 0o000);
-    lock(&t.join("partly/locked"), 0o000);
+    let locks = [lock(&t.join("locked"), 0o000), lock(&t.join("partly/locked"), 0o000)];
     let enforced = fs::read_dir(t.join("locked")).is_err(); // false when run as root
     let roots = [t.join("missing"), t.join("file"), t.join("locked"), t.join("partly"), t.join("good")];
     let catalog = scan(&native, &roots, &[]);
-    lock(&t.join("locked"), 0o755);
-    lock(&t.join("partly/locked"), 0o755);
+    drop(locks);
     let status = statuses(&catalog);
     assert_eq!(status[0], SourceStatus::Available);
     assert_eq!(status[1], SourceStatus::Absent);

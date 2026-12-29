@@ -132,9 +132,9 @@ pub fn sanitize_relative_cover(cover_ref: &str) -> Result<String> {
 pub fn resolve_cover_path(book_path: &Path, cover_ref: &str) -> Result<PathBuf> {
     let rel = sanitize_relative_cover(cover_ref)?;
     let parent = parent_dir(book_path);
-    let canon_parent = std::fs::canonicalize(parent).context("canonicalizing book directory")?;
+    let canon_parent = crate::disk::real(parent).context("canonicalizing book directory")?;
     let candidate = parent.join(&rel);
-    let canon_target = std::fs::canonicalize(&candidate).context("resolving cover file")?;
+    let canon_target = crate::disk::real(&candidate).context("resolving cover file")?;
     ensure!(canon_target.starts_with(&canon_parent) && canon_target != canon_parent, "cover escapes book directory");
     ensure!(std::fs::metadata(&canon_target)?.is_file(), "cover is not a regular file");
     Ok(canon_target)
@@ -148,7 +148,7 @@ fn parent_dir(book_path: &Path) -> &Path {
 /// `base_dir` (rejecting escaping symlinks, broken symlinks, and directories,
 /// while allowing missing non-escaping files).
 fn confine_relative_path(base_dir: &Path, rel: &str, fail_closed_on_parent_err: bool) -> bool {
-    let Ok(canon_parent) = std::fs::canonicalize(base_dir) else {
+    let Ok(canon_parent) = crate::disk::real(base_dir) else {
         return !fail_closed_on_parent_err;
     };
     confine_with_canon_parent(base_dir, &canon_parent, rel)
@@ -164,7 +164,7 @@ fn confine_with_canon_parent(base_dir: &Path, canon_parent: &Path, rel: &str) ->
         match std::fs::symlink_metadata(&cur) {
             Ok(_) => {
                 let is_last = idx + 1 == parts.len();
-                let Ok(canon) = std::fs::canonicalize(&cur) else {
+                let Ok(canon) = crate::disk::real(&cur) else {
                     return false;
                 };
                 if !canon.starts_with(canon_parent) || canon == canon_parent {

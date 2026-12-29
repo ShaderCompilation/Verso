@@ -378,8 +378,8 @@ fn back_pill_labels_use_the_origins_offset() {
     // A jump away keeps that origin (and its offset) for the way back.
     r.back = None;
     place_text_page(&mut r, 7, 7_200);
-    test_cx(&t, |cx| r.jump_away_to_page(9, cx));
-    assert_eq!(r.back.as_ref().and_then(|o| o.offset), Some(7_200), "jump_away keeps the offset");
+    test_cx(&t, |cx| r.jump_to_offer(Some(9), None, None, cx));
+    assert_eq!(r.back.as_ref().and_then(|o| o.offset), Some(7_200), "the way back keeps the offset");
     // Without an offset (shown before counting) the label falls back
     // gracefully to the plain way back.
     if let Some(p) = r.shown.as_mut() {

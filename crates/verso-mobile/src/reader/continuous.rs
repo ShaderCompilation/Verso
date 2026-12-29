@@ -202,6 +202,7 @@ impl Session {
             fixed_frame: None,
             annotation_revision: 0,
             cue_rects: Default::default(),
+            storyteller_locator: Default::default(),
             contrast: 0,
             hinting: Default::default(),
             dark: false,

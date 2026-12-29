@@ -285,6 +285,9 @@ def main():
                         help='Sample settled idle CPU outside the timed turns (0 skips)')
     parser.add_argument('--page-layout', type=json.loads,
                         help='JSON for settings.page_layout (reader bars and margins); default is the old footer')
+    parser.add_argument('--settings', type=json.loads, metavar='JSON',
+                        help='Merged into settings.json last, e.g. second_layout, layout_for '
+                             'or footer_layout_tap')
     parser.add_argument('--progress-sync', type=json.loads,
                         help='JSON for settings.progress_sync, for sync runs (reading runs only)')
     parser.add_argument('--reading-speed', type=float,
@@ -362,6 +365,8 @@ def main():
         settings['footer'] = True
     if args.progress_sync is not None:
         settings['progress_sync'] = args.progress_sync
+    if args.settings:
+        settings.update(args.settings)
     upload(state + '/settings.json', json.dumps(settings).encode())
     if args.reading_speed is not None:
         upload(state + '/reading-speed.json',
@@ -448,6 +453,7 @@ def main():
                    'book_sha256': book_sha256,
                    'orientation': args.orientation, 'page_flash': args.page_flash, 'dark_mode': args.dark_mode,
                    'font_size_pt': args.font_size_pt, 'page_layout': args.page_layout,
+                   'settings': args.settings,
                    'queued_input': args.queued_input, 'initial_position': initial_position,
                    'render_log': remote(f'grep "rendered in" {APP}/verso.log || true'),
                    'bars_log': remote(f'grep "bars drawn in" {APP}/verso.log || true'),

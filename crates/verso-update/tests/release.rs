@@ -1,5 +1,6 @@
 //! Packaging: reproducible archives and zips, stable component hashes, and
 //! the checks `verso-release verify` makes on archives.
+#![cfg(unix)] // Releases can't be packaged on Windows (`release::scan`).
 use std::{
     fs,
     io::{Read, Write},

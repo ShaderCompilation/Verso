@@ -15,6 +15,7 @@
 //! a phone's linked folders.
 use super::LibraryIndex;
 use super::groups::Browse;
+use crate::disk;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -128,7 +129,7 @@ impl Collections {
         // Placed when the other folders are known.
         let mut audiobooks: HashMap<Cow<'_, Path>, usize> = HashMap::new();
         for (i, book) in index.books.iter().enumerate().filter(|(_, b)| b.available) {
-            let path = normalize_cow(&book.path);
+            let path = spelled_under(normalize_cow(&book.path), &roots);
             if let Some(store) = &store_books
                 && super::format::is_store_book_in(&path, store)
             {
@@ -165,7 +166,7 @@ impl Collections {
             }
         }
         for path in &index.empty_folders {
-            let path = normalize_cow(path);
+            let path = spelled_under(normalize_cow(path), &roots);
             if audiobooks.contains_key(&path) {
                 continue;
             }
@@ -227,9 +228,9 @@ impl Collections {
 
     /// The folder `book` is shown in, if the tree has it.
     pub fn folder_of(&self, book: &super::Book) -> Option<PathBuf> {
-        let path = normalize(&book.path);
+        let path = spelled_under(normalize_cow(&book.path), &self.roots);
         if book.audio.is_some() {
-            let own = super::source::own_folder(&path).map_or_else(|| path.clone(), |(_, own)| own);
+            let own = super::source::own_folder(&path).map_or_else(|| path.to_path_buf(), |(_, own)| own);
             if self.folders.contains_key(&own) {
                 return Some(own);
             }
@@ -374,8 +375,33 @@ impl Collections {
     }
 }
 
+/// `path` with the start of it spelled as the root it is in, for a tree whose
+/// folders are looked up by path. Only Windows has other spellings of one:
+/// `c:\books\Dune.epub` is in `C:\Books`.
+fn spelled_under<'a, 'r>(
+    path: Cow<'a, Path>,
+    roots: impl IntoIterator<Item = &'r PathBuf, IntoIter: Clone>,
+) -> Cow<'a, Path> {
+    let mut roots = roots.into_iter();
+    if !cfg!(windows) || roots.clone().any(|root| path.starts_with(root)) {
+        return path;
+    }
+    let found = roots.find_map(|root| Some((root, disk::tail(&path, root)?)));
+    match found {
+        Some((root, tail)) if tail.as_os_str().is_empty() => Cow::Owned(root.clone()),
+        Some((root, tail)) => Cow::Owned(root.join(tail)),
+        None => path,
+    }
+}
+
+/// `Path::starts_with` for normalized paths.
+#[cfg(windows)]
+fn beneath(path: &Path, root: &Path) -> bool {
+    path.starts_with(root)
+}
 /// `Path::starts_with` for normalized paths, comparing bytes instead of
 /// parsing components.
+#[cfg(unix)]
 fn beneath(path: &Path, root: &Path) -> bool {
     let (path, root) = (path.as_os_str().as_encoded_bytes(), root.as_os_str().as_encoded_bytes());
     path.starts_with(root) && (path.len() == root.len() || root.ends_with(b"/") || path[root.len()] == b'/')
@@ -390,7 +416,15 @@ pub fn normalize(path: &Path) -> PathBuf {
     normalize_cow(path).into_owned()
 }
 
+/// [`normalize`], borrowing a path that is already normal. Windows has two
+/// separators and longer roots, so there the parts are always put together.
+#[cfg(windows)]
+pub fn normalize_cow(path: &Path) -> Cow<'_, Path> {
+    let built = rebuild(&disk::plain(path));
+    if built.as_os_str() == path.as_os_str() { Cow::Borrowed(path) } else { Cow::Owned(built) }
+}
 /// [`normalize`], borrowing a path that is already normal (as indexed paths are).
+#[cfg(unix)]
 pub fn normalize_cow(path: &Path) -> Cow<'_, Path> {
     // Normal: no `.` or `..` parts, no doubled or trailing separator.
     let bytes = path.as_os_str().as_encoded_bytes();
@@ -421,7 +455,8 @@ pub fn distinct_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
     let roots: Vec<_> = roots.iter().map(|r| normalize(r)).collect();
     let mut result: Vec<PathBuf> = Vec::new();
     for root in &roots {
-        if !roots.iter().any(|r| root != r && root.starts_with(r)) && !result.contains(root) {
+        let inside = |r: &PathBuf| !disk::same(root, r) && disk::within(root, r);
+        if !roots.iter().any(inside) && !result.iter().any(|r| disk::same(r, root)) {
             result.push(root.clone());
         }
     }
@@ -486,6 +521,20 @@ mod tests {
         };
         let tree = Collections::from_index(&numbered, &["/n".into()], None);
         assert_eq!(tree.children(Some(Path::new("/n"))), ["/n/Vol 1", "/n/vol 2", "/n/Vol 10"].map(PathBuf::from));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_root_is_one_folder_however_it_and_its_books_are_spelled() {
+        let paths = [r"c:\books\Fiction\one.epub", r"\\?\C:\Books\two.epub", "C:/BOOKS/three.epub"];
+        let books = paths.iter().enumerate().map(|(i, p)| crate::library::Book { path: p.into(), ..book(i) });
+        let index = LibraryIndex { books: books.collect(), ..Default::default() };
+        let roots = [r"C:\Books", "c:/books/", r"\\?\C:\BOOKS\Fiction"].map(PathBuf::from);
+        let tree = Collections::from_index(&index, &roots, None);
+        let root = Path::new(r"C:\Books");
+        assert_eq!((tree.roots.len(), tree.folders[root].count), (1, 3));
+        assert_eq!(tree.children(Some(root)), [root.join("Fiction")]);
+        assert_eq!(tree.folder_of(&index.books[0]), Some(root.join("Fiction")));
     }
 
     #[test]

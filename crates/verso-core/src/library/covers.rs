@@ -802,17 +802,12 @@ fn read_bounded_image(path: &Path, limit: u64) -> Result<Vec<u8>> {
 /// The picture `name` of a folder audiobook: a regular file in the folder
 /// itself, never one a link there leads to.
 fn folder_cover(folder: &Path, name: &str) -> Result<Vec<u8>> {
-    use std::os::unix::fs::OpenOptionsExt;
     ensure!(is_file_name(name) && cover_rank(name).is_some(), "not a folder's cover: {name}");
     let path = folder.join(name);
     let reader = if super::source::is_linked(&path) {
         super::source::open(&path)?
     } else {
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            // Without blocking on a pipe by that name.
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)?;
+        let file = open_no_follow(&path)?;
         ensure!(file.metadata()?.is_file(), "cover is not a file");
         super::source::Reader::File(file)
     };
@@ -820,6 +815,23 @@ fn folder_cover(folder: &Path, name: &str) -> Result<Vec<u8>> {
     reader.take(epub::IMAGE_LIMIT + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= epub::IMAGE_LIMIT, "cover image exceeds {} bytes", epub::IMAGE_LIMIT);
     Ok(bytes)
+}
+
+/// Opens a file but not what a link leads to, and without blocking on a pipe
+/// by that name.
+#[cfg(unix)]
+fn open_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)
+}
+/// Looked at first: the flag that opens a link itself also opens what stands
+/// in for a file kept in OneDrive or deduplicated, not its content.
+#[cfg(windows)]
+fn open_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(std::io::Error::other("cover is not a file"));
+    }
+    std::fs::File::open(path)
 }
 
 /// Whether the cover picture `bytes`, named `name`, is [`near_square`],
@@ -1162,7 +1174,10 @@ pub fn benchmark(store: &Store, index: &LibraryIndex) -> serde_json::Value {
         values.sort_by(f64::total_cmp);
         values.get((values.len() * p).div_ceil(100).saturating_sub(1)).copied().unwrap_or(0.0)
     }
+    /// macOS has no call that evicts a file: the benchmark reads it warm there.
+    #[cfg_attr(not(any(target_os = "linux", target_os = "android")), allow(unused_variables))]
     fn drop_cached(path: &Path) {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         if let Ok(file) = std::fs::File::open(path) {
             use std::os::fd::AsRawFd;
             // SAFETY: a valid open descriptor; the call only advises the kernel.
@@ -1326,19 +1341,16 @@ mod tests {
             assert_ne!(key(&book, ColorMode::Gray8, false), k);
             // A book that fails to read in passing (here, permission denied)
             // is retried later, not remembered as having no art.
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let locked = root.join("locked.epub");
-                std::fs::copy(&book.path, &locked)?;
-                std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))?;
-                let saved = std::mem::replace(&mut book.path, locked);
-                // Root reads it anyway.
-                if std::fs::File::open(&book.path).is_err() {
-                    assert!(listed_generate(&book, &store, &[]).is_err());
-                }
-                std::fs::remove_file(std::mem::replace(&mut book.path, saved))?;
+            let locked = root.join("locked.epub");
+            std::fs::copy(&book.path, &locked)?;
+            let lock = crate::disk::testing::lock(&locked, 0o000);
+            let saved = std::mem::replace(&mut book.path, locked);
+            // Root reads it anyway.
+            if std::fs::File::open(&book.path).is_err() {
+                assert!(listed_generate(&book, &store, &[]).is_err());
             }
+            drop(lock);
+            std::fs::remove_file(std::mem::replace(&mut book.path, saved))?;
             book.metadata.cover = None;
             assert!(matches!(listed_generate(&book, &store, &[])?, Cover::Unavailable(_)));
         }
@@ -1827,16 +1839,13 @@ mod tests {
         assert!(sleep_cover(&escaping, WIDTH, HEIGHT, 255, ColorMode::Gray8, false).is_err());
         assert!(matches!(listed_generate(&escaping, &store, &[])?, Cover::Unavailable(_)));
 
-        #[cfg(unix)]
-        {
-            let outside_dir = tempfile::tempdir()?;
-            std::fs::copy(fixtures.join("markdown-cover.png"), outside_dir.path().join("secret.png"))?;
-            std::os::unix::fs::symlink(outside_dir.path().join("secret.png"), root.join("escape.png"))?;
-            let mut symlink_book = prose;
-            symlink_book.metadata.cover = Some("escape.png".into());
-            assert!(sleep_cover(&symlink_book, WIDTH, HEIGHT, 255, ColorMode::Gray8, false).is_err());
-            assert!(matches!(listed_generate(&symlink_book, &store, &[])?, Cover::Unavailable(_)));
-        }
+        let outside_dir = tempfile::tempdir()?;
+        std::fs::copy(fixtures.join("markdown-cover.png"), outside_dir.path().join("secret.png"))?;
+        crate::disk::testing::symlink(outside_dir.path().join("secret.png"), root.join("escape.png"))?;
+        let mut symlink_book = prose;
+        symlink_book.metadata.cover = Some("escape.png".into());
+        assert!(sleep_cover(&symlink_book, WIDTH, HEIGHT, 255, ColorMode::Gray8, false).is_err());
+        assert!(matches!(listed_generate(&symlink_book, &store, &[])?, Cover::Unavailable(_)));
 
         Ok(())
     }

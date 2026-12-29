@@ -10,7 +10,8 @@ use crengine_sys as _; // links crengine and zlib
 
 unsafe extern "C" {
     /// `lUInt32 lStr_crc32( lUInt32 prevValue, const void * buf, int size )`
-    #[link_name = "_Z10lStr_crc32jPKvi"]
+    #[cfg_attr(not(target_env = "msvc"), link_name = "_Z10lStr_crc32jPKvi")]
+    #[cfg_attr(target_env = "msvc", link_name = "?lStr_crc32@@YAIIPEBXH@Z")]
     fn lstr_crc32(prev: u32, buf: *const c_void, size: c_int) -> u32;
     fn crc32(crc: c_ulong, buf: *const u8, len: c_uint) -> c_ulong;
 }
@@ -20,7 +21,7 @@ fn crengine(prev: u32, data: &[u8]) -> u32 {
 }
 
 fn zlib(prev: u32, data: &[u8]) -> u32 {
-    unsafe { crc32(prev.into(), data.as_ptr(), data.len() as c_uint) as u32 }
+    unsafe { crc32(prev as c_ulong, data.as_ptr(), data.len() as c_uint) as u32 }
 }
 
 #[test]

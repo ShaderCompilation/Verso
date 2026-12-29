@@ -4,8 +4,17 @@
 #ifndef CRSETUP_H_INCLUDED
 #define CRSETUP_H_INCLUDED
 
-#define LINUX 1
-#define _LINUX 1
+#ifndef _WIN32
+/* To crengine these mean POSIX. */
+# define LINUX 1
+# define _LINUX 1
+#else
+/* crengine's headers include windows.h: leave out its min() and max(). */
+# define WIN32_LEAN_AND_MEAN
+# define NOMINMAX
+/* Without this a color buffer is a GDI bitmap, stored upside down. */
+# define QT_GL
+#endif
 
 /* Compression. */
 #define USE_ZLIB                             1
@@ -47,14 +56,24 @@
 #define GRAY_INVERSE                         0
 
 /* Streams (glibc has off64_t). */
-#define HAVE_OFF64_T                         1
-#define HAVE_STAT64                          1
-#ifndef _LARGEFILE64_SOURCE
-# define _LARGEFILE64_SOURCE                 1
+#if defined(__APPLE__)
+// off_t, stat and lseek are 64-bit already, and most *64 names don't exist.
+# define off64_t off_t
+# define lseek64 lseek
+#elif defined(_WIN32)
+# include <io.h>
+# define off64_t __int64
+# define lseek64 _lseeki64
+#else
+# define HAVE_OFF64_T                        1
+# define HAVE_STAT64                         1
+# ifndef _LARGEFILE64_SOURCE
+#  define _LARGEFILE64_SOURCE                1
+# endif
 #endif
 // Files over 2 GB and ZIP64, for long readalouds on phones. E-readers are
 // 32-bit and take no such books. No cached .cr3 holds one of these types.
-#ifdef __LP64__
+#if defined(__LP64__) || defined(_WIN64)
 # define LVLONG_FILE_SUPPORT                 1
 #else
 # define LVLONG_FILE_SUPPORT                 0

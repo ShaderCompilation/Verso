@@ -1161,6 +1161,7 @@ mod tests {
         let mut long = entry("long", "l1", "/p", "x");
         long.quotation = "quote".into();
         commit(&store, "long", Some(&"Ж".repeat(200)), vec![long]);
+        commit(&store, "device", Some("Con."), vec![entry("device", "d1", "/p", "x")]);
         let mut notes = Notes::default();
         notes.refresh(&store, &[]);
 
@@ -1168,6 +1169,8 @@ mod tests {
             |key: &str, format| notes.export(&Query { book: Some(key.into()), ..Default::default() }, format).file_name;
         assert_eq!(name("nasty", ExportFormat::Markdown), "A_ B_C_.md");
         assert_eq!(name("nasty", ExportFormat::Text), "A_ B_C_.txt");
+        let device = if cfg!(windows) { "_Con.md" } else { "Con.md" };
+        assert_eq!(name("device", ExportFormat::Markdown), device);
         let long = name("long", ExportFormat::Markdown);
         assert!(long.len() <= 255, "{long}");
         assert!(long.ends_with(".md"));

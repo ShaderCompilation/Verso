@@ -462,6 +462,8 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   password-protected or can't be read shows a notice instead of opening.
 - **Comics:** a comic is a `.cbz` (ZIP) or `.cbt` (TAR) file of page images.
   Its pages are read in order, with the same **Page view** settings as PDFs.
+  Comics can use their own [page layout](#two-page-layouts), for example one
+  without bars.
   Pages can be JPEG, PNG, GIF, TIFF, BMP, JPEG 2000 or WebP; animated WebP pages
   stay blank. The title and writer come from the comic's `ComicInfo.xml`, or
   from the file name when it has none. A comic whose `ComicInfo.xml` says
@@ -555,6 +557,12 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   some readers find sharper. Off, Verso adjusts letters to the pixel grid
   itself. It takes effect at once and never changes where lines and pages
   break. PDFs and comics are drawn as they are and don't change.
+- **Bottom-edge layout switch** (off by default): turn on **Settings → Reading
+  → Tap zones → Tap the bottom edge to switch page layouts**, and a tap along
+  the bottom edge of the page switches between the two
+  [page layouts](#two-page-layouts). The strip is 7 mm tall and as wide as the
+  screen. Taps there no longer turn pages. A link or highlight in the strip
+  still opens, and the strip is off while a book search is open.
 - **Bookmark corner:** tapping the top-right corner adds or removes a bookmark
   on the page. You can turn this off in **Settings → Reading → Tap zones**.
 - **Reading mark:** long-press the left or right page margin beside a line to
@@ -696,7 +704,9 @@ a remote may disconnect for a moment when Wi-Fi turns off.
   progress (using your **Page numbers** setting) and a slider to jump through
   the book, with chapter buttons (`‹` and `›`). Below them are two pairs of
   buttons: **Contents** and **Notes**, and **Aa** and **Layout**. **Aa** opens
-  **Text**, or **Page view** for PDFs and comics.
+  **Text**, or **Page view** for PDFs and comics. Beside **Layout**, a small
+  page with a `1` or `2` on it shows which of the two
+  [page layouts](#two-page-layouts) you're using. Tap it to switch.
 - **Contents:** the table of contents is indented by level and spread over
   pages. It opens at the entry you're reading, which is marked with a bar, and
   shows your current page. Entry numbers and your current page follow
@@ -777,8 +787,9 @@ read. Verso can leave them out.
 
 ## 4. Typography and page layout
 
-Typography and layout settings are **global**: they apply to every book, so
-books reopen instantly.
+Typography settings are **global**: they apply to every book, so books reopen
+instantly. For the page layout you have [two to choose from](#two-page-layouts),
+one for each kind of book.
 
 - **Text:** open it with **Aa** in the Reader Menu, or from **Settings →
   Reading → Text**. A live preview sits above the sheet, which has two tabs,
@@ -958,6 +969,29 @@ books reopen instantly.
 - **Hanging punctuation** (**Settings → Advanced**, on by default) lets
   punctuation at the end of a line sit in the margin. It also takes effect the
   next time you open a book.
+
+### Two page layouts
+
+You can keep two page layouts, for example one with bars and one with only the
+text. Each has its own bars and slots, progress line, chapter marks, margins,
+**Extend text to the footer** and **Two pages in landscape**. Until you change
+something in layout 2, it is layout 1 with both bars and the progress line off.
+
+- **One choice for each kind of book:** books (EPUB, FB2, text and Markdown),
+  PDFs and comics each use layout 1 or 2. All of them start on layout 1. There
+  is no separate choice for a single book.
+- **Switch while reading:** tap the small numbered page in the **Reader Menu**,
+  or turn on the bottom-edge tap (see
+  [Turning pages and menus](#turning-pages-and-menus)). The new choice applies
+  to every book of that kind.
+- **Edit them:** choose `1` or `2` at the top of the **Layout** editor. When
+  you open the editor while reading, it starts on the layout in use, and the
+  one selected when you close it is used from then on. When you open it from
+  **Settings**, the selector only picks which layout you're editing and doesn't
+  switch anything.
+- **Your place:** switching and then switching back shows the same page.
+  Switching in a book lays it out again, which takes a few seconds in a long
+  book. PDFs and comics switch much faster.
 
 ---
 
@@ -1341,7 +1375,8 @@ Below them are the **Server** page, the **Sync options** page and **Sync now**.
 haven't been sent yet, and checks the open book. If the server's record for one
 book can't be read, that book is skipped and tried again next time, and the
 others are still sent. The same happens when the server answers 409 for a book,
-as Komga does when its library holds two copies of it, and when the server accepts a book's first
+as Komga does when its library holds two copies of it, when the server says
+that what Verso sends for a book is too large (413), and when the server accepts a book's first
 position but then has no record of it. This usually means the address or
 username isn't the account you look at elsewhere, and the line under **Sync
 now** says so. If the server keeps none of the books Verso sends, automatic
@@ -1446,23 +1481,41 @@ The **Sync options** page sets when the Automatic directions run:
 
 When another device has a newer position, Verso shows a card like
 *"Phone: p. 214 · 62% · 2 hours ago"*, with **Stay here**
-and **Go there**. An answer that arrives after you've turned the page, or after
-the Kindle wakes, shows as a small pill over the page instead. It goes away on
-the next turn, or when you tap its `×`. Verso never jumps on its own: **Go there** is the only thing
-that moves you, and it leaves a way back.
+and **Go there**. Turning the page counts as **Stay here**. Opening the menu
+only hides the card: it comes back when you close the menu. If you go to
+another page in a different way, such as from Contents, the offer moves to a
+small pill over the page. An answer that arrives after you've turned the page,
+or after the Kindle wakes, shows in the pill too. The pill goes away on the next
+turn, or when you tap its `×`. Verso never jumps on its own: **Go there** is
+the only thing that moves you, and it leaves a way back.
+
+Until you answer, Verso doesn't send your place over the other device's. If you
+close the book without answering, Verso offers the position again the next time
+you open it.
 
 A newer position can be earlier in the book. If another device has a new
-position you haven't seen, Verso keeps it on the server. **Sync now** tells
-you when this happens in the open book. Verso remembers the position so it
+position you haven't seen, Verso keeps it on the server and doesn't send
+yours. **Sync now** then names the device, the book and the place. It says so
+again until you open the book and choose, also after Verso restarts. Verso remembers the position so it
 can offer it the next time you open the book, even with checking on Manual
 or without a network.
+
+CrossPoint Sync and Readest are different: they only move a book forward.
+There, Verso sends your place when you have read as far as the other device or
+further, even if the other place was saved later. If you go back in a book on
+another device, the next sync from Verso can therefore bring back the
+place further on. This doesn't apply to the places the first **Sync now** sends for books you
+opened before.
 
 The first **Sync now** for an account also sends the position of every book
 you've opened before, the most recently opened first. Verso skips books
 with a newer position on another device and shows the card when you next
 open them. Later taps send the open book's position and any other pending
 positions. After you switch to another server or account, the first
-**Sync now** sends all your books again. If another device read further in a
+**Sync now** sends all your books again. When you go back to an account you
+used before, it sends only the books whose place has changed since that account
+last got them. Verso remembers this for the last three accounts besides the one
+in use. If another device read further in a
 book on the new account, Verso offers that position instead of sending over
 it.
 

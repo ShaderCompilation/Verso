@@ -9,11 +9,15 @@
 //! transition's offset; musl applies the footer after the last transition,
 //! so a static musl build would show UTC. On musl, such a file is read here
 //! (`Zone`) and every conversion goes through `local_tm`.
+//!
+//! On Windows the system converts instead of the C library, which applies
+//! this year's daylight saving rules to every other year.
 
 // `libc` marks `time_t` deprecated on 32-bit musl while its `time`,
 // `gmtime_r` and `localtime_r` bindings still take it.
+#[cfg(unix)]
 #[allow(deprecated)]
-pub type TimeT = libc::time_t;
+type TimeT = libc::time_t;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocalTime {
@@ -22,9 +26,7 @@ pub struct LocalTime {
 }
 impl LocalTime {
     pub fn now() -> Option<Self> {
-        // SAFETY: time(NULL) only returns the current time.
-        let tm = local_tm(unsafe { libc::time(std::ptr::null_mut()) })?;
-        Some(Self { hour: tm.tm_hour.clamp(0, 23) as u8, minute: tm.tm_min.clamp(0, 59) as u8 })
+        LocalDateTime::now().map(|now| now.time)
     }
     /// `14:41`, `09:05`.
     pub fn h24(self) -> String {
@@ -47,7 +49,50 @@ impl LocalDateTime {
         let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
         Self::at(unix)
     }
+    /// `unix` seconds in UTC.
+    pub fn utc(unix: u64) -> Self {
+        let (days, second) = (unix / 86_400, unix % 86_400);
+        let (year, month, day) = civil_from_days(days as i64);
+        Self {
+            year,
+            month,
+            day,
+            time: LocalTime { hour: (second / 3_600) as u8, minute: (second / 60 % 60) as u8 },
+            second: (second % 60) as u8,
+        }
+    }
     /// `unix` seconds in the local time zone.
+    #[cfg(windows)]
+    pub fn at(unix: u64) -> Option<Self> {
+        use windows_sys::Win32::Foundation::SYSTEMTIME;
+        use windows_sys::Win32::System::Time::SystemTimeToTzSpecificLocalTimeEx;
+        // The calls stop at the year 30827.
+        if unix > 900_000_000_000 {
+            return None;
+        }
+        let utc = Self::utc(unix);
+        let utc = SYSTEMTIME {
+            wYear: utc.year as u16,
+            wMonth: utc.month.into(),
+            wDay: utc.day.into(),
+            wHour: utc.time.hour.into(),
+            wMinute: utc.time.minute.into(),
+            wSecond: utc.second.into(),
+            ..Default::default()
+        };
+        let mut local = SYSTEMTIME::default();
+        // SAFETY: reads one structure and fills the other; null means the
+        // system's own time zone.
+        (unsafe { SystemTimeToTzSpecificLocalTimeEx(std::ptr::null(), &utc, &mut local) } != 0).then_some(Self {
+            year: local.wYear.into(),
+            month: local.wMonth as u8,
+            day: local.wDay as u8,
+            time: LocalTime { hour: local.wHour as u8, minute: local.wMinute as u8 },
+            second: local.wSecond as u8,
+        })
+    }
+    /// `unix` seconds in the local time zone.
+    #[cfg(unix)]
     pub fn at(unix: u64) -> Option<Self> {
         let tm = local_tm(TimeT::try_from(unix).ok()?)?;
         Some(Self {
@@ -113,7 +158,16 @@ fn local_unix(year: i32, month: u8, day: u8, hour: u8, minute: u8, second: u8) -
         let t = utc - i64::from(zone.offset(utc - i64::from(zone.offset(utc))));
         return u64::try_from(t).ok();
     }
+    #[cfg(windows)]
+    {
+        let local = days_from_civil(year, month, day) * 86_400
+            + i64::from(hour) * 3_600
+            + i64::from(minute) * 60
+            + i64::from(second);
+        unix_from_local(local, |unix| utc_offset(u64::try_from(unix).unwrap_or(0)).map(i64::from))
+    }
     // SAFETY: mktime only reads and normalizes the tm we pass.
+    #[cfg(unix)]
     unsafe {
         let mut tm: libc::tm = std::mem::zeroed();
         tm.tm_year = year - 1900;
@@ -131,7 +185,21 @@ fn local_unix(year: i32, month: u8, day: u8, hour: u8, minute: u8, second: u8) -
     }
 }
 
+/// Unix seconds for `local`, a local date and time counted as if it were UTC,
+/// where `offset` gives the zone's offset at a Unix time. A time that clocks
+/// show twice is the first; one they skip moves on by what they skip, as with
+/// `mktime`.
+#[cfg(any(windows, test))]
+fn unix_from_local(local: i64, offset: impl Fn(i64) -> Option<i64>) -> Option<u64> {
+    // Zones are within 14 hours of UTC and change clocks months apart.
+    let (before, after) = (offset(local - 86_400)?, offset(local + 86_400)?);
+    let shown = |unix: i64| offset(unix).is_some_and(|offset| unix + offset == local);
+    let found = [local - before.max(after), local - before.min(after)].into_iter().find(|&unix| shown(unix));
+    u64::try_from(found.unwrap_or(local - before)).ok()
+}
+
 /// `t` in the local time zone.
+#[cfg(unix)]
 fn local_tm(t: TimeT) -> Option<libc::tm> {
     // SAFETY: localtime_r and gmtime_r only write the tm we pass; null means failure.
     unsafe {
@@ -368,6 +436,24 @@ mod tests {
             "20 Nov 2026 08:00:00",
         ] {
             assert_eq!(parse_local(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn local_times_around_a_clock_change_are_found() {
+        // Clocks go from +2 to +3 at 1 000 000, and back at 10 000 000.
+        let offset = |unix: i64| Some(if (1_000_000..10_000_000).contains(&unix) { 3 * 3600 } else { 2 * 3600 });
+        for (local, unix) in [
+            (900_000 + 2 * 3600, 900_000),
+            (1_000_000 + 2 * 3600 - 1, 999_999),
+            // Skipped: half an hour into the missing hour is half past the next.
+            (1_000_000 + 2 * 3600 + 1800, 1_000_000 + 1800),
+            (1_000_000 + 3 * 3600, 1_000_000),
+            // Shown twice.
+            (10_000_000 + 2 * 3600 + 1800, 10_000_000 - 1800),
+            (10_000_000 + 3 * 3600, 10_000_000 + 3600),
+        ] {
+            assert_eq!(unix_from_local(local, offset), Some(unix), "{local}");
         }
     }
 

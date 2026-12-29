@@ -5,7 +5,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Flushes everything written under a folder to its storage.
+/// Flushes everything written under a folder to its storage. Windows has no
+/// such call: there it can do nothing, as the store syncs each file itself.
 pub type SyncStorage = fn(&Path) -> io::Result<()>;
 /// Bytes an unprivileged writer can use on the filesystem holding a path.
 pub type FreeSpace = fn(&Path) -> io::Result<u64>;

@@ -12,6 +12,11 @@
 //! A preview page (shown before the pages are counted) is neither handed
 //! over nor sent. `Triggers` holds the state; the app builds the jobs, as
 //! only it knows the book, the battery and the open's generation.
+//!
+//! *Sync now* sends the handed page without the reader queueing it. The app
+//! passes on what the service really sent (`Service::take_sent`,
+//! [`Triggers::confirmed`]) before each decision here, so that page isn't
+//! queued again. It counts for that login only.
 use crate::document::Position;
 use crate::sync::config::Config;
 use crate::sync::service::Trigger;
@@ -27,6 +32,11 @@ pub struct Triggers {
     /// An offer was dealt with since the last send: if a newer record
     /// stopped that one, the page goes again though it hasn't moved.
     dealt: bool,
+    /// The page the service sent last, and the login it went to: while set, it
+    /// counts instead of `sent`.
+    confirmed: Option<(Position, String)>,
+    /// The page shown, under its position in each layout since they came to it.
+    here: Vec<Position>,
     /// The page last handed to the service for *Sync now*.
     handed: Option<Position>,
     /// When the next push while reading may go.
@@ -48,6 +58,14 @@ impl Triggers {
     /// The book opened: a pull goes with its first page.
     pub fn opened() -> Self {
         Self { pull_due: Some(Trigger::Open), ..Self::default() }
+    }
+
+    /// Sync was turned on over the open book, perhaps after a while Off: as
+    /// [`Self::opened`], but what was sent last stays, so a page not sent yet
+    /// still goes.
+    pub fn turned_on(&mut self) {
+        let Self { sent, confirmed, here, .. } = std::mem::take(self);
+        *self = Self { sent, confirmed, here, ..Self::opened() };
     }
 
     /// A pull goes with the next page shown (`Trigger::Wake` after a wake).
@@ -77,6 +95,7 @@ impl Triggers {
         }
         // The page the book opened at isn't sent back.
         self.sent.get_or_insert_with(|| page.clone());
+        self.shows(page);
         if self.handed.as_ref() != Some(page) {
             self.handed = Some(page.clone());
             out.hand = true;
@@ -95,9 +114,11 @@ impl Triggers {
 
     /// Close, sleep, reading and quit: true when `page` moved since the last
     /// send (or the open) or [`Self::resends`], and is now counted as sent;
-    /// the app sends it. `stopped` is `Service::stopped` for the book.
+    /// the app sends it. Never before the opening page was presented: there
+    /// is nothing it could have moved from. `stopped` is `Service::stopped`
+    /// for the book.
     pub fn push(&mut self, page: &Position, stopped: bool) -> bool {
-        if self.sent.as_ref() == Some(page) && !self.resends(stopped) {
+        if self.sent.is_none() || self.is_sent(page) && !self.resends(stopped) {
             return false;
         }
         self.on_server(page);
@@ -110,21 +131,74 @@ impl Triggers {
         self.dealt && stopped
     }
 
+    /// The service sent `page`, handed over or pushed in this open, to `login`
+    /// (`Service::take_sent`): the server has it, laid out anew since or not.
+    pub fn confirmed(&mut self, page: Position, login: String) {
+        let page = match self.here.last() {
+            Some(now) if self.here.contains(&page) => now.clone(),
+            _ => page,
+        };
+        self.confirmed = Some((page, login));
+        self.dealt = false;
+    }
+
+    /// Sync goes to `login` now: what another one was sent doesn't count. True
+    /// when that changed what counts as sent.
+    pub fn login_is(&mut self, login: &str) -> bool {
+        self.confirmed.take_if(|(_, to)| to != login).is_some()
+    }
+
+    /// The page shown isn't the one that counts as sent.
+    pub fn unsent(&self) -> bool {
+        self.here.last().is_some_and(|page| !self.is_sent(page))
+    }
+
+    /// `page` is on screen, other than in a new layout.
+    pub fn shows(&mut self, page: &Position) {
+        if self.here.last() != Some(page) {
+            self.here = vec![page.clone()];
+        }
+    }
+
     /// The reader dealt with a newer record and didn't take its place.
     pub fn offer_dealt_with(&mut self) {
         self.dealt = true;
     }
 
-    /// The server has `page`, or is about to: it isn't sent (back).
-    pub fn on_server(&mut self, page: &Position) {
-        self.sent = Some(page.clone());
+    /// The login changed: an answer to the old server's offer says nothing
+    /// about what the new one refuses. What was sent last stays, so a page
+    /// not sent yet still goes.
+    pub fn clear_dealt(&mut self) {
         self.dealt = false;
     }
 
-    /// The page shown is `page` now, the same place in another layout: that
-    /// is no move, and a refused send still goes again.
-    pub fn laid_out_again(&mut self, page: &Position) {
+    /// The server has `page`, or is about to: it isn't sent (back).
+    pub fn on_server(&mut self, page: &Position) {
         self.sent = Some(page.clone());
+        self.confirmed = None;
+        self.dealt = false;
+    }
+
+    /// `page` is the one that counts as sent.
+    pub fn is_sent(&self, page: &Position) -> bool {
+        let sent = self.confirmed.as_ref().map(|(page, _)| page).or(self.sent.as_ref());
+        sent == Some(page)
+    }
+
+    /// The page shown is `page` now, the same place in another layout: that
+    /// is no move, and a refused send still goes again. `moved`: the reader
+    /// left the page that counts as sent before, so this one doesn't.
+    pub fn laid_out_again(&mut self, page: &Position, moved: bool) {
+        if self.here.last() != Some(page) {
+            self.here.push(page.clone());
+        }
+        if moved || self.sent.is_none() {
+            return;
+        }
+        match &mut self.confirmed {
+            Some((sent, _)) => *sent = page.clone(),
+            None => self.sent = Some(page.clone()),
+        }
     }
 }
 
@@ -142,6 +216,7 @@ mod tests {
         // A preview hands nothing, but the open's pull goes with it.
         let first = triggers.presented(&page("a"), true, &config, t0, false);
         assert_eq!(first, Presented { pull: Some(Trigger::Open), ..Presented::default() });
+        assert!(!triggers.push(&page("a"), false), "nothing is sent before the opening page");
         assert_eq!(
             triggers.presented(&page("a"), false, &config, t0, false),
             Presented { hand: true, ..Presented::default() }
@@ -162,9 +237,14 @@ mod tests {
         assert!(!triggers.push(&page("d"), true), "the offer is still open");
         triggers.offer_dealt_with();
         assert!(!triggers.push(&page("d"), false), "that send wasn't refused");
-        triggers.laid_out_again(&page("d2"));
+        triggers.laid_out_again(&page("d2"), false);
         assert!(triggers.presented(&page("d2"), false, &config, t0 + 20 * minute, true).push);
         assert!(!triggers.push(&page("d2"), true), "sent again once");
+        // Another login's answer resends nothing, and a moved page still goes.
+        triggers.offer_dealt_with();
+        triggers.clear_dealt();
+        assert!(!triggers.push(&page("d2"), true));
+        assert!(triggers.push(&page("d3"), true));
         // The page gone to instead isn't sent back.
         triggers.offer_dealt_with();
         triggers.on_server(&page("e"));

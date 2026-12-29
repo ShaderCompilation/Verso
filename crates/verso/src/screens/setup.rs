@@ -28,7 +28,7 @@
 use std::borrow::Cow;
 use std::path::PathBuf;
 
-use crate::app_store::{Settings, Store, TapZones};
+use crate::app_store::{BookGroup, Settings, Store, TapZones};
 use crate::gfx::{HAlign, Icon, TextRenderer};
 use crate::i18n::{self, L10n};
 use crate::platform::DeviceModel;
@@ -36,7 +36,7 @@ use crate::reader::{BOOKMARK_CORNER_MM, Zone, tap_zone};
 use crate::screens::folder_choice::FolderChoice;
 use crate::screens::folders::FolderPicker;
 use crate::screens::koreader_import::{self, Flow};
-use crate::screens::reader::layout::{LayoutView, sample_data, sample_toc};
+use crate::screens::reader::layout::{LayoutView, LayoutVisual, sample_data, sample_toc};
 use crate::screens::settings::{draw_zones, switch_row};
 use crate::screens::transfer::TransferScreen;
 use crate::screens::{Action, EventCx, RelayoutState, Screen, untested};
@@ -273,7 +273,9 @@ impl SetupScreen {
         finish.place(nav.split_right(nav_w).0, t);
         let count = Rect { x: nav.x + nav_w, w: nav.w - 2 * nav_w, ..nav };
         let body = body_rect(t, screen);
-        let layout = LayoutView::embedded(t, screen, body, &settings.page_layout, &settings.typography, l10n);
+        // Run again, setup changes the layout books of text use by then.
+        let slot = settings.layout_for.get(BookGroup::Books);
+        let layout = LayoutView::embedded(t, screen, body, &settings.page_layouts(), slot, &settings.typography, l10n);
 
         // Welcome: globe language selector top-right; Start + Skip setup stacked
         // in portrait (capture compat) or side-by-side at nav.y in landscape.
@@ -528,7 +530,7 @@ impl SetupScreen {
         let l10n = cx.l10n;
         self.zones.draw(cx);
         let zones = TapZones::ALL[self.zones.selected];
-        draw_zones(cx, self.sketch, zones, self.corner_px(t), self.tried);
+        draw_zones(cx, self.sketch, zones, self.corner_px(t), None, self.tried);
         let key = match self.tried {
             None if self.screen.w > self.screen.h => "setup-turning-hint-landscape",
             None => "setup-turning-hint-portrait",
@@ -645,10 +647,11 @@ impl SetupScreen {
     /// Your page: the editor takes the gesture; a change is saved at once.
     fn layout_gesture(&mut self, g: &Gesture, cx: &mut EventCx) {
         self.layout.on_gesture(g, cx.theme, &sample_data(&self.sample_toc, cx.l10n));
-        let layout = self.layout.layout.clone();
-        let saved = self.store.settings().page_layout;
-        if layout != saved && !self.save(cx, "settings-what-page-layout", |s| s.page_layout = layout) {
-            self.layout.reset(&saved);
+        let (slot, layout) = (self.layout.editing(), self.layout.layout.clone());
+        let saved = self.store.settings().page_layouts();
+        if layout != saved.get(slot) && !self.save(cx, "settings-what-page-layout", |s| s.set_page_layout(slot, layout))
+        {
+            self.layout.reset(saved);
         }
     }
 
@@ -786,14 +789,7 @@ impl SetupScreen {
         usize,
         bool,
         bool,
-        (
-            Option<(usize, usize, Option<usize>)>,
-            bool,
-            Option<(usize, usize)>,
-            bool,
-            verso_core::page_layout::PageLayout,
-            Vec<Option<crate::ui::widgets::Step>>,
-        ),
+        LayoutVisual,
         bool,
         bool,
     ) {
@@ -947,6 +943,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer, l10n
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app_store::LayoutSlot;
     use std::path::Path;
     use std::time::Instant;
     use verso_core::geom::Point;
@@ -1060,6 +1057,7 @@ mod tests {
         assert_eq!(s.current(), Page::Layout);
         tap(&mut s, &t, |s| s.layout.bar_toggle(0));
         assert!(store.settings().page_layout.top.on, "saved at once");
+        assert_eq!(store.settings().second_layout, None);
         // The top bar's empty centre slot opens the picker; a tap on Next
         // while it is open only closes it.
         tap(&mut s, &t, |s| s.layout.slot(&t, 0, 1));
@@ -1069,6 +1067,16 @@ mod tests {
         tap(&mut s, &t, |s| s.layout.slot(&t, 0, 1));
         tap(&mut s, &t, |s| s.layout.picker_item(&t, BarItem::Author));
         assert_eq!(store.settings().page_layout.top.slots[1], Some(BarItem::Author));
+
+        // Run again once books use Layout 2, it changes that one.
+        store.update_settings(|s| s.layout_for.books = LayoutSlot::Second)?;
+        let first = store.settings().page_layout;
+        let (mut s, t) = setup(&store);
+        s.go(3);
+        tap(&mut s, &t, |s| s.layout.bar_toggle(1));
+        let now = store.settings();
+        assert!(now.second_layout.is_some_and(|l| l.bottom.on && !l.top.on));
+        assert_eq!(now.page_layout, first);
         Ok(())
     }
 

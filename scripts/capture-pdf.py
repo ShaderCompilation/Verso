@@ -15,7 +15,7 @@ S = sim.Screen(*sim.DEVICES['pw6'])
 # The reader menu (a tap in the middle of the page), then its third button,
 # Page view (as Text in capture-page-layout.py).
 MENU = S.tap(S.w / 2, S.h / 2)
-PAGE_VIEW = S.tap(782, 1584)
+PAGE_VIEW = S.menu_button(2)
 
 
 def sheet_point(row, segment=None, segments=3, comic=False):
@@ -45,7 +45,7 @@ SEARCH = [*S.tap(895, 77), '--text', '7', '--edit', 'submit']
 FIRST_RESULT = S.tap(S.w / 2, 520)
 # The bookmark corner (top right), then the menu's Notes.
 BOOKMARK = S.tap(S.w - S.mm(4.0), S.mm(4.0))
-NOTES = [*MENU, *S.tap(487, 1584)]
+NOTES = [*MENU, *S.menu_button(1)]
 
 SCENES = {
     # name: (fixture, settings, steps)

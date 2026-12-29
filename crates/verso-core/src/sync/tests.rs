@@ -115,17 +115,24 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty_but_an_unreadable_on
     let mut old = State::load(&path)?;
     assert_eq!(old.key("b1", &book, &stamp, contents, || panic!("cached"))?.0.0, "k");
 
+    assert_eq!(old.cached_path("b1"), Some(book.as_path()));
+    let moved = Path::new("new").join(book.file_name().unwrap());
+    assert_eq!(old.key("b1", &moved, &stamp, contents, || panic!("cached"))?, (Key("k".into()), true));
+    assert_eq!(old.cached_path("b1"), Some(moved.as_path()));
+
     // Parked pushed survives a save and load; a missing or broken field
     // loads empty without failing the file.
     let mut parked = State::default();
     parked.device_id = "ABC".into();
     parked.for_login("A");
     parked.pushed.insert("b1".into(), 7);
+    parked.places.insert("b1".into(), Position("/p".into()));
     assert!(parked.for_login("B"));
     parked.save(&path)?;
     let mut back = State::load(&path)?;
     assert_eq!(back, parked, "parked pushed round trip");
     assert!(back.for_login("A"));
+    assert_eq!((back.places.len(), back.returned), (1, true));
     assert_eq!(back.pushed.get("b1"), Some(&7));
     std::fs::write(&path, r#"{"device_id":"ABC","pushed":{"b1":5},"parked_pushed":7}"#)?;
     let broken_parked = State::load(&path)?;
@@ -183,25 +190,31 @@ fn for_login_scopes_pushed_refused_and_backfilled_while_keeping_keys_and_pending
     state.pending.insert("b1".into(), Local { position: Position("/p".into()), progress: 100, at: 1 });
     state.pushed.insert("b1".into(), 50);
     state.refuse("b2", remote(200, "PHONE", Some("/a"), None), "login-a");
+    state.stopped.insert("b2".into());
     state.backfilled = true;
     assert!(!state.for_login("login-a"));
     assert_eq!(state.pushed.len(), 1);
     assert_eq!(state.refused.len(), 1);
+    assert!(state.stopped.contains("b2"));
     assert!(state.backfilled);
 
-    // Changing login clears pushed, refused, and backfilled, while keeping keys and pending.
+    // Changing login clears pushed, refused, stopped, and backfilled, while keeping keys and pending.
     assert!(state.for_login("login-b"));
     assert_eq!(state.login, "login-b");
     assert!(state.pushed.is_empty());
     assert!(state.refused.is_empty());
+    assert!(state.stopped.is_empty());
     assert!(!state.backfilled);
     assert_eq!(state.known_key("b1", Matching::Contents), Some(Key("k1".into())));
     assert!(state.pending.contains_key("b1"));
 
-    // Returns true even when only `backfilled` was set.
+    // Returns true even when only `backfilled` or `stopped` was set.
     state.backfilled = true;
     assert!(state.for_login("login-c"));
     assert!(!state.backfilled);
+    state.stopped.insert("b2".into());
+    assert!(state.for_login("login-c2"));
+    assert!(state.stopped.is_empty());
     // And false when everything login-scoped is empty again.
     assert!(!state.for_login("login-d"));
 
@@ -696,4 +709,67 @@ fn login_log_label_hides_the_login_and_tells_logins_apart() -> anyhow::Result<()
     assert!(crosspoint.has_login());
     assert_eq!(crate::sync::kosync::base(&crosspoint), CROSSPOINT_SERVER);
     Ok(())
+}
+
+#[test]
+fn changing_matching_preserves_pushes_until_the_other_key_changes() -> anyhow::Result<()> {
+    use Matching::*;
+    let stamp = Stamp { size: 10, modified_secs: 1, modified_nanos: 0 };
+    let book = Path::new("book.epub");
+    for (active, other, switching) in
+        [(Contents, Filename, false), (Filename, Contents, false), (Contents, Filename, true)]
+    {
+        let mut state = State::default();
+        for (login, matching, previous, timestamp) in [
+            ("active", active, None, 1),
+            ("other", other, None, 2),
+            ("active", active, Some(1), 3),
+            ("other", other, Some(2), 4),
+        ] {
+            state.for_login(login);
+            state.key("a", book, &stamp, matching, || Ok(Key(login.into())))?;
+            assert_eq!(state.pushed.insert("a".into(), timestamp), previous);
+        }
+        state.for_login("active");
+        if !switching {
+            state.key("a", book, &stamp, active, || Ok(Key("active".into())))?;
+        }
+        match active {
+            Contents => state.key("a", Path::new("renamed.epub"), &stamp, active, || {
+                assert!(switching, "already cached");
+                Ok(Key("active".into()))
+            })?,
+            Filename => {
+                state.key("a", book, &Stamp { size: 20, ..stamp.clone() }, active, || Ok(Key("active".into())))?
+            }
+        };
+        assert_eq!(state.pushed["a"], 3);
+        state.for_login("other");
+        assert!(state.pushed.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn undated_percentages_are_compared_in_basis_points() {
+    for (p, expected) in
+        [(f64::NAN, None), (f64::INFINITY, None), (-0.3, Some(0)), (2.0, Some(10000)), (0.12346, Some(1235))]
+    {
+        assert_eq!(Seen::of(&remote(1, "PHONE", None, Some(p))).percent, expected);
+    }
+    let record = Remote { undated: true, ..remote(0, "PHONE", None, Some(0.2)) };
+    let mut dismissed = Seen::of(&record.clone().number(None, 0));
+    // Saved by an older build: maybe another place, so offered once more.
+    let old = Seen { percent: None, ..dismissed.clone() };
+    let again = record.clone().number(Some(&old), 0);
+    assert!(fresh(&again, "HERE", Some(&old), 0));
+    assert!(!fresh(&record.clone().number(Some(&Seen::of(&again)), 0), "HERE", Some(&Seen::of(&again)), 0));
+    for p in [0.4, 0.1] {
+        let moved = Remote { percent: Some(p), ..record.clone() }.number(Some(&dismissed), 0);
+        assert_eq!(moved.timestamp, dismissed.timestamp + 1);
+        assert!(fresh(&moved, "HERE", Some(&dismissed), 0));
+        dismissed = Seen::of(&moved);
+        let again = moved.number(Some(&dismissed), 0);
+        assert!(!fresh(&again, "HERE", Some(&dismissed), 0));
+    }
 }

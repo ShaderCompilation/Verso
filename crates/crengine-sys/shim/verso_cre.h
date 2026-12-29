@@ -261,10 +261,12 @@ int verso_cre_set_colors(VersoCreDoc *doc, uint32_t text, uint32_t background,
 /* Opens a book and picks the hyphenation language from its metadata, else
  * `fallback_lang` (may be NULL or empty), else "en". Returns 0 on success. */
 int verso_cre_load(VersoCreDoc *doc, const char *path, const char *fallback_lang);
+#ifndef _WIN32
 /* verso_cre_load for a regular file given by descriptor, for books Verso has
  * no path to. Always takes ownership of `fd`; its offset is neither used nor
  * moved. `file_name` is the book's own name, as the cache knows it. */
 int verso_cre_load_fd(VersoCreDoc *doc, int fd, const char *file_name, const char *fallback_lang);
+#endif
 /* Opens an in-memory UTF-8 HTML document (such as converted Markdown),
  * using `base_dir` to resolve relative resources, `file_name` for document
  * cache identity, and `lang` (falling back to "en") for hyphenation.

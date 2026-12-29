@@ -79,10 +79,13 @@ fn discard(press: Option<Press>) {
 /// its file system says. Android's shared storage doesn't tell of a file
 /// replaced by a rename: the book then opens as it was added, and the next
 /// listing finds the new file.
+#[cfg(unix)]
 fn removed(file: &File) -> bool {
     use std::os::unix::fs::MetadataExt;
     file.metadata().is_ok_and(|meta| meta.nlink() == 0)
 }
+#[cfg(windows)]
+use crate::disk::deleted as removed;
 
 impl Sources {
     /// Starts opening the book at `path` for press `number`, in place of the

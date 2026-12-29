@@ -6,11 +6,13 @@
 //! the page on screen so `FrameDiff` gives it, and its removal, a `Ui`
 //! update. Its state lives in `server_sync::State`. A tap jumps there with the way back; its ×, or the next page shown
 //! after it was drawn, dismisses it. All record `sync_seen` through the position
-//! writer. A relayout finds the page again; a position on the page shown is
-//! recorded silently, like the card's. The reader's side: `pill_locate`,
+//! writer, the tap only once its page is on screen (`server_sync`). A
+//! relayout finds the page again; a position on the page shown is recorded
+//! silently, like the card's. The reader's side: `pill_locate`,
 //! `pill_located`, `pill_shown`, `pill_visible`, `pill_label`,
 //! `draw_pill`, `pill_gesture`.
 use super::*;
+use crate::gfx::{TextRenderer, TextStyle};
 use verso_core::document::thread::LocateRequest;
 use verso_core::sync::Remote;
 
@@ -79,22 +81,26 @@ impl Reader {
             }
             _ => {
                 self.sync.pill = None;
-                self.record_sync_seen(&remote);
+                self.record_sync_seen(&remote, false);
             }
         }
     }
     /// A page reached the reader: one other than the page the pill was
-    /// drawn over dismisses it, and a relayout finds its page again.
+    /// drawn over dismisses it, and a relayout finds its page again. An
+    /// unanswered card's position goes on to the pill.
     pub(super) fn pill_shown(&mut self, cx: &mut EventCx) {
-        let Some(page) = &self.shown else { return };
+        let Some(page) = self.shown.clone() else { return };
         let here = (page.generation, page.number);
+        if self.offer.card().is_some_and(|card| card.here != here) {
+            self.offer_passed();
+        }
         if let Some(pill) = &self.sync.pill {
             if pill.generation != page.generation {
                 self.sync.pill = None;
             } else if pill.over.is_some_and(|over| over != here) || pill.over.is_none() && pill.page == here.1 {
                 // Turned on, or reached its page another way.
                 let Some(pill) = self.sync.pill.take() else { return };
-                self.record_sync_seen(&pill.remote);
+                self.record_sync_seen(&pill.remote, false);
             }
         }
         self.pill_locate(cx);
@@ -114,12 +120,13 @@ impl Reader {
                 p.generation == pill.generation && p.number != pill.page && pill.over.is_none_or(|o| o == here)
             })
     }
-    pub(super) fn pill_label(&self) -> String {
+    /// The pill's text, the device's name cut short to fit `room`.
+    pub(super) fn pill_label(&self, text: &mut TextRenderer, style: TextStyle, room: i32) -> String {
         let Some(pill) = &self.sync.pill else { return String::new() };
         let l10n = self.store.l10n();
-        let dev_name = offer::device_name(&pill.remote, l10n);
-        let device = verso_core::gfx::isolate_bidi(&dev_name);
-        l10n.fmt("sync-pill-go-there", &[("device", device.into()), ("page", (pill.page + 1).into())])
+        offer::fit_device(text, style, room, &offer::device_name(&pill.remote, l10n), |device| {
+            l10n.fmt("sync-pill-go-there", &[("device", device.into()), ("page", (pill.page + 1).into())])
+        })
     }
     /// Draws the pill above `bottom`, and remembers the page under it.
     pub(super) fn draw_pill(&mut self, cx: &mut DrawCx, bottom: i32) {
@@ -127,7 +134,12 @@ impl Reader {
         if !self.pill_visible() {
             return;
         }
-        let pill = Toast { text: self.pill_label(), icon: None, until: Instant::now() };
+        let t = cx.theme;
+        let mut pill = Toast { text: String::new(), icon: None, until: Instant::now() };
+        // The room for its text at its widest, as `draw_closable` places it.
+        let widest = pill.rect(cx.bounds().w, cx.bounds(), bottom, t);
+        let room = Toast::close_part(widest, t).x - t.mm(3.0) - (widest.x + t.mm(6.0));
+        pill.text = self.pill_label(cx.text, t.body, room);
         self.sync.rect = pill.draw_closable(cx, bottom);
         let here = self.shown.as_ref().map(|p| (p.generation, p.number));
         if let Some(pill) = &mut self.sync.pill {
@@ -149,18 +161,14 @@ impl Reader {
                 && let Some(pill) = self.sync.pill.take()
             {
                 if Toast::close_part(self.sync.rect, cx.theme).contains(p) {
-                    self.record_sync_seen(&pill.remote);
+                    self.record_sync_seen(&pill.remote, false);
                     cx.redraw();
                     return true;
                 }
                 if self.pending_turn {
                     self.commit_turn(cx);
                 }
-                self.record_sync_seen(&pill.remote);
-                match pill.jump {
-                    Some(position) => self.jump_away(Some(pill.page), position, cx),
-                    None => self.jump_away_to_page(pill.page, cx),
-                }
+                self.jump_to_offer(Some(pill.page), pill.jump, Some(pill.remote), cx);
                 cx.redraw();
             }
         }

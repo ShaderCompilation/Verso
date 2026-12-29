@@ -6,9 +6,9 @@ use crate::ui::widgets::{KeyboardLayout, fix_keyboard_layouts};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use verso_core::document::typography::{FontHinting, Steps, TextShaping, Typography};
-use verso_core::library::format::TextFiles;
+use verso_core::library::format::{BookFormat, TextFiles};
 use verso_core::library::preview::FolderPreview;
-use verso_core::page_layout::{BarItem, PageLayout, PageNumbers};
+use verso_core::page_layout::{BarItem, PageLayout, PageNumbers, ProgressLine};
 use verso_core::stats::goal::GoalKind;
 use verso_core::store::{installed_before, read_to_edit};
 
@@ -16,8 +16,15 @@ use verso_core::store::{installed_before, read_to_edit};
 #[serde(default)]
 pub struct Settings {
     pub typography: Typography,
-    /// Margins and the reader's top and bottom bars.
+    /// Margins and the reader's top and bottom bars: Layout 1. A book shows
+    /// its group's layout, so read through `Settings::page_layout_for`.
     pub page_layout: PageLayout,
+    /// Layout 2, once it is edited. `None` follows Layout 1
+    /// (`Settings::page_layout_in`), so nothing fills it on load or save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_layout: Option<PageLayout>,
+    /// Which of the two layouts each kind of book uses.
+    pub layout_for: LayoutFor,
     /// Which page numbering the reader uses outside the page bars. Missing in
     /// a saved file reads as `None`, which `normalize` migrates from the bars;
     /// read through `Settings::page_numbers()`.
@@ -51,6 +58,10 @@ pub struct Settings {
     /// A tap in the top-right corner of a page toggles its bookmark.
     /// Settings → Reading.
     pub bookmark_corner: bool,
+    /// A tap on the bottom edge of a page puts this kind of book on the other
+    /// page layout (`reader::FOOTER_TAP_MM`). Settings → Reading → Tap zones.
+    /// Off by default: those taps turn pages.
+    pub footer_layout_tap: bool,
     /// Long-pressing a side margin places the reading mark.
     /// Settings → Reading → Tap zones.
     pub reading_mark: bool,
@@ -310,6 +321,8 @@ impl Default for Settings {
         Self {
             typography: Typography::default(),
             page_layout: PageLayout::default(),
+            second_layout: None,
+            layout_for: LayoutFor::default(),
             page_numbers: Some(PageNumbers::Screen),
             page_chars: None,
             legacy_footer: None,
@@ -320,6 +333,7 @@ impl Default for Settings {
             screen_flash: 0,
             tap_zones: TapZones::Standard,
             bookmark_corner: true,
+            footer_layout_tap: false,
             reading_mark: true,
             rtl_page_turns: true,
             swap_page_buttons: false,
@@ -406,6 +420,27 @@ impl Settings {
             self.keyboard_layouts = fix_keyboard_layouts(self.keyboard_layouts.iter().copied().chain([layout]));
         }
     }
+    /// The page layout in `slot`. Until Layout 2 is edited it is Layout 1
+    /// with both bars and the progress line off.
+    pub fn page_layout_in(&self, slot: LayoutSlot) -> PageLayout {
+        layout_in(&self.page_layout, self.second_layout.as_ref(), slot)
+    }
+    /// Both page layouts, for an editor to change its own copy.
+    pub fn page_layouts(&self) -> PageLayouts {
+        PageLayouts { first: self.page_layout.clone(), second: self.second_layout.clone() }
+    }
+    /// Saves an edited layout in `slot`.
+    pub fn set_page_layout(&mut self, slot: LayoutSlot, layout: PageLayout) {
+        match slot {
+            LayoutSlot::First => self.page_layout = layout,
+            LayoutSlot::Second => self.second_layout = Some(layout),
+        }
+    }
+    /// The page layout books of `group` use. Opening, the reader, background
+    /// pre-layout and Settings all ask here, so they agree.
+    pub fn page_layout_for(&self, group: BookGroup) -> PageLayout {
+        self.page_layout_in(self.layout_for.get(group))
+    }
     /// Which page numbering the reader uses outside the page bars.
     pub fn page_numbers(&self) -> PageNumbers {
         self.page_numbers.unwrap_or(PageNumbers::Screen)
@@ -438,10 +473,12 @@ impl Settings {
     /// Moves old fields into their replacements and clamps out-of-range values.
     pub fn normalize(&mut self) {
         self.page_layout.migrate(self.legacy_footer.take(), self.typography.legacy_margins.take());
-        self.page_layout.normalize();
-        let margins = &mut self.page_layout.margins;
-        for m in [&mut margins.sides, &mut margins.top, &mut margins.bottom] {
-            *m = (*m).max(MIN_MARGIN_MM);
+        clamp_layout(&mut self.page_layout);
+        if let Some(second) = &mut self.second_layout {
+            clamp_layout(second);
+            // Newer than the migration this marks. Left unset by hand, the
+            // layout would never equal one with the same bars and margins.
+            second.standalone_line = true;
         }
         if self.page_numbers.is_none() {
             let shows = |item| self.page_layout.shows(item);
@@ -506,6 +543,14 @@ impl Settings {
         }
     }
 }
+/// Keeps a layout's margins in the range the Kindle and Kobo offer.
+fn clamp_layout(layout: &mut PageLayout) {
+    layout.normalize();
+    let margins = &mut layout.margins;
+    for m in [&mut margins.sides, &mut margins.top, &mut margins.bottom] {
+        *m = (*m).max(MIN_MARGIN_MM);
+    }
+}
 const OLD_ATKINSON: &str = "Atkinson Hyperlegible";
 const NEXT_ATKINSON: &str = "Atkinson Hyperlegible Next";
 
@@ -517,6 +562,107 @@ pub const MAX_DAILY_GOAL_MINS: u32 = 8 * 60;
 pub const MIN_MARGIN_MM: u32 = 2;
 /// The longest daily reading goal, in pages. A longer saved one reads as this.
 pub const MAX_DAILY_GOAL_PAGES: u32 = 1000;
+
+/// One of the two page layouts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayoutSlot {
+    /// `Settings::page_layout`.
+    #[default]
+    First,
+    /// `Settings::second_layout`.
+    Second,
+}
+impl LayoutSlot {
+    pub fn other(self) -> Self {
+        match self {
+            Self::First => Self::Second,
+            Self::Second => Self::First,
+        }
+    }
+}
+/// Both page layouts, as `Settings` holds them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PageLayouts {
+    pub first: PageLayout,
+    /// `None` until it is edited: it follows `first`.
+    pub second: Option<PageLayout>,
+}
+impl PageLayouts {
+    pub fn get(&self, slot: LayoutSlot) -> PageLayout {
+        layout_in(&self.first, self.second.as_ref(), slot)
+    }
+    pub fn set(&mut self, slot: LayoutSlot, layout: PageLayout) {
+        match slot {
+            LayoutSlot::First => self.first = layout,
+            LayoutSlot::Second => self.second = Some(layout),
+        }
+    }
+}
+fn layout_in(first: &PageLayout, second: Option<&PageLayout>, slot: LayoutSlot) -> PageLayout {
+    match (slot, second) {
+        (LayoutSlot::First, _) => first.clone(),
+        (LayoutSlot::Second, Some(second)) => second.clone(),
+        (LayoutSlot::Second, None) => {
+            let mut layout = first.clone();
+            layout.top.on = false;
+            layout.bottom.on = false;
+            layout.progress = ProgressLine::Off;
+            layout
+        }
+    }
+}
+/// The kinds of book that each choose a page layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BookGroup {
+    /// Everything that isn't a PDF or comic.
+    #[default]
+    Books,
+    Pdfs,
+    Comics,
+}
+impl BookGroup {
+    pub fn of(path: &Path) -> Self {
+        match BookFormat::from_path(path) {
+            Some(BookFormat::Pdf) => Self::Pdfs,
+            Some(BookFormat::Comic) => Self::Comics,
+            _ => Self::Books,
+        }
+    }
+}
+/// The layout each [`BookGroup`] uses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LayoutFor {
+    #[serde(deserialize_with = "read_slot")]
+    pub books: LayoutSlot,
+    #[serde(deserialize_with = "read_slot")]
+    pub pdfs: LayoutSlot,
+    #[serde(deserialize_with = "read_slot")]
+    pub comics: LayoutSlot,
+}
+/// A choice this build doesn't know reads as Layout 1 and leaves the other
+/// groups' choices alone.
+fn read_slot<'de, D: serde::Deserializer<'de>>(d: D) -> Result<LayoutSlot, D::Error> {
+    let name = serde_json::Value::deserialize(d)?;
+    Ok(LayoutSlot::deserialize(name).unwrap_or_default())
+}
+impl LayoutFor {
+    pub fn get(self, group: BookGroup) -> LayoutSlot {
+        match group {
+            BookGroup::Books => self.books,
+            BookGroup::Pdfs => self.pdfs,
+            BookGroup::Comics => self.comics,
+        }
+    }
+    pub fn set(&mut self, group: BookGroup, slot: LayoutSlot) {
+        match group {
+            BookGroup::Books => self.books = slot,
+            BookGroup::Pdfs => self.pdfs = slot,
+            BookGroup::Comics => self.comics = slot,
+        }
+    }
+}
 
 /// When to prepare likely next books while Home or Library is idle.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -915,17 +1061,7 @@ mod tests {
         // A known-good base document: the default, with a few fields set so
         // the salvage of their neighbours is observable.
         fn base_map() -> serde_json::Map<String, serde_json::Value> {
-            let s = Settings {
-                page_flash: 7,
-                developer: true,
-                hostname: "verso".into(),
-                library_sort: verso_core::library::sort::Sort::Author,
-                daily_reading_goal_mins: 30,
-                daily_goal_kind: GoalKind::Pages,
-                daily_reading_goal_pages: 50,
-                ..Settings::default()
-            };
-            match serde_json::to_value(&s).unwrap() {
+            match serde_json::to_value(base_settings()).unwrap() {
                 serde_json::Value::Object(map) => map,
                 _ => unreachable!(),
             }
@@ -939,6 +1075,8 @@ mod tests {
                 daily_reading_goal_mins: 30,
                 daily_goal_kind: GoalKind::Pages,
                 daily_reading_goal_pages: 50,
+                second_layout: Some(PageLayout { two_pages: true, ..PageLayout::default() }),
+                layout_for: LayoutFor { comics: LayoutSlot::Second, ..LayoutFor::default() },
                 ..Settings::default()
             }
         }
@@ -997,6 +1135,8 @@ mod tests {
         }
 
         let keys = r#gen::constant_from([
+            "second_layout",
+            "layout_for",
             "page_flash",
             "developer",
             "series_badges",
@@ -1008,6 +1148,7 @@ mod tests {
             "sleep_order",
             "sleep_fit",
             "tap_zones",
+            "footer_layout_tap",
             "orientation",
             "auto_rotate",
             "auto_brightness",
@@ -1048,6 +1189,8 @@ mod tests {
             for f in [
                 "typography",
                 "page_layout",
+                "second_layout",
+                "layout_for",
                 "page_numbers",
                 "page_chars",
                 "library_folder",
@@ -1055,6 +1198,7 @@ mod tests {
                 "page_flash",
                 "tap_zones",
                 "bookmark_corner",
+                "footer_layout_tap",
                 "reading_mark",
                 "rtl_page_turns",
                 "swap_page_buttons",
@@ -1434,6 +1578,74 @@ mod tests {
         let companion = |size_pt| Typography { size_pt, ..Typography::default() }.companion_pt();
         assert_eq!([6.0, 10.0, 12.0, 28.0, 48.0].map(companion), [9, 9, 11, 14, 14]);
         Ok(())
+    }
+    #[test]
+    fn layout_2_follows_layout_1_until_it_is_edited() -> Result<()> {
+        use LayoutSlot::{First, Second};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.json");
+        let load = || crate::app_store::Store::at(dir.path().to_path_buf());
+        // A file from before there were two: Layout 1 as saved, for every group.
+        std::fs::write(&path, r#"{"page_layout":{"top":{"on":true},"margins":{"sides":9},"standalone_line":true}}"#)?;
+        let old = load().settings();
+        assert!(old.page_layout.top.on && old.page_layout.margins.sides == 9);
+        for group in [BookGroup::Books, BookGroup::Pdfs, BookGroup::Comics] {
+            assert_eq!(old.page_layout_for(group), old.page_layout, "{group:?}");
+        }
+        // Unedited, it isn't written and still follows after a save and reload.
+        load().update_settings(|s| s.layout_for.set(BookGroup::Pdfs, Second))?;
+        assert!(!std::fs::read_to_string(&path)?.contains("second_layout"));
+        load().update_settings(|s| s.page_layout.margins.sides = 11)?;
+        let followed = load().settings();
+        let bare = followed.page_layout_for(BookGroup::Pdfs);
+        assert_eq!((bare.top.on, bare.bottom.on, bare.progress), (false, false, ProgressLine::Off));
+        let bars = followed.page_layout.clone();
+        assert_eq!(
+            PageLayout { top: bars.top.clone(), bottom: bars.bottom.clone(), progress: bars.progress, ..bare },
+            bars
+        );
+        // Edited, it stays its own.
+        load().update_settings(|s| {
+            let mut second = s.page_layout_in(Second);
+            second.margins.sides = 4;
+            s.second_layout = Some(second);
+        })?;
+        load().update_settings(|s| s.page_layout.margins.sides = 7)?;
+        let edited = load().settings();
+        assert_eq!([First, Second].map(|slot| edited.page_layout_in(slot).margins.sides), [7, 4]);
+        // Written by hand: the margins are clamped, a line without its bar
+        // stays, and it equals the same layout made in the editor.
+        std::fs::write(&path, r#"{"second_layout":{"margins":{"sides":0,"top":50},"bottom":{"on":false}}}"#)?;
+        let second = load().settings().second_layout.unwrap();
+        assert_eq!((second.margins.sides, second.margins.top), (MIN_MARGIN_MM, 20));
+        assert_eq!((second.progress, second.standalone_line), (ProgressLine::Bottom, true));
+        Ok(())
+    }
+    #[test]
+    fn each_format_uses_its_groups_layout() {
+        let mut layout_for = LayoutFor::default();
+        for (file, group) in [
+            ("a.epub", BookGroup::Books),
+            ("a.fbz", BookGroup::Books),
+            ("a.txt", BookGroup::Books),
+            ("a.markdown", BookGroup::Books),
+            ("no extension", BookGroup::Books),
+            ("a.PDF", BookGroup::Pdfs),
+            ("a.cbz", BookGroup::Comics),
+            ("a.cbt", BookGroup::Comics),
+        ] {
+            assert_eq!(BookGroup::of(Path::new(file)), group, "{file}");
+        }
+        for group in [BookGroup::Books, BookGroup::Pdfs, BookGroup::Comics] {
+            layout_for.set(group, LayoutSlot::Second);
+            assert_eq!(layout_for.get(group), LayoutSlot::Second);
+            layout_for.set(group, LayoutSlot::First);
+            assert_eq!(layout_for, LayoutFor::default(), "only {group:?} changed");
+        }
+        // An unknown choice resets its own group alone.
+        layout_for.set(BookGroup::Books, LayoutSlot::Second);
+        let read: LayoutFor = serde_json::from_str(r#"{"books":"second","pdfs":7,"comics":"third"}"#).unwrap();
+        assert_eq!(read, layout_for);
     }
     #[test]
     fn old_atkinson_choices_move_to_next_only_once_it_replaced_the_old_font() -> Result<()> {

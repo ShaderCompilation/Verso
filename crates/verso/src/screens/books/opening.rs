@@ -1,7 +1,7 @@
 //! Opening books, the reader's replies and return, reading states, library
 //! warm-up and background pre-layout.
 use super::*;
-use crate::app_store::PrelayoutMode;
+use crate::app_store::{BookGroup, PrelayoutMode};
 use verso_core::device::Battery;
 
 pub(super) fn prelayout_allowed(mode: PrelayoutMode, battery: Option<Battery>) -> bool {
@@ -247,7 +247,7 @@ impl Books {
         let settings = self.store.settings();
         let font_hinting = settings.font_hinting;
         self.worker.set_dark(settings.dark_mode);
-        let (mut layout, typography, page) = self.open_settings(&settings, t);
+        let (mut layout, typography, page) = self.open_settings(&settings, BookGroup::of(&path), t);
         let language = verso_core::library::language::resolve(&book.metadata.language, saved.language.as_ref());
         layout.shaping =
             verso_core::document::typography::effective_shaping(layout.shaping, &language, &book.metadata.title);
@@ -279,6 +279,7 @@ impl Books {
         self.worker.send(Command::Hinting(font_hinting));
         self.worker.send(Command::Open {
             readaloud: Default::default(),
+            storyteller: false,
             generation: self.generation,
             path,
             language,
@@ -309,9 +310,14 @@ impl Books {
             reader.next_book(next);
         }
     }
-    /// What a book opens with. Background pre-layout uses the same, so the
-    /// layout it caches is the one the reader asks for.
-    fn open_settings(&self, settings: &crate::app_store::Settings, t: &Theme) -> (Layout, Typography, PageLayout) {
+    /// What a book of `group` opens with. Background pre-layout uses the same,
+    /// so the layout it caches is the one the reader asks for.
+    fn open_settings(
+        &self,
+        settings: &crate::app_store::Settings,
+        group: BookGroup,
+        t: &Theme,
+    ) -> (Layout, Typography, PageLayout) {
         let margin = (7.0 * t.dpi / 25.4).round() as u32;
         let layout = Layout {
             width: self.screen.w as u32,
@@ -323,7 +329,7 @@ impl Books {
             rtl: false,
             hanging_punctuation: settings.hanging_punctuation,
         };
-        (layout, settings.typography.clone(), settings.page_layout.clone())
+        (layout, settings.typography.clone(), settings.page_layout_for(group))
     }
     /// When background pre-layout should start, if it's due: once the engine
     /// is up, the library has settled and nothing was touched for a while.
@@ -527,7 +533,8 @@ impl Books {
         if !prelayout_allowed(settings.prelayout, cx.battery) {
             return;
         }
-        let (layout, typography, page) = self.open_settings(&settings, cx.theme);
+        // Only books of text are prepared: PDFs and comics don't reflow.
+        let (layout, typography, page) = self.open_settings(&settings, BookGroup::Books, cx.theme);
         self.worker.send(Command::Prelayout { layout, typography, page });
     }
     /// A book thread reply for the open reader. A book that didn't open

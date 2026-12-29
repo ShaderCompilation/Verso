@@ -74,6 +74,11 @@ if __name__ == '__main__':
     capture('about-basic-167-landscape', 'about', 'basic-167', 'landscape', env=ABOUT)
     capture('list-basic-167-landscape', None, 'basic-167', 'landscape')
     capture('reading-basic-167-landscape', 'reading', 'basic-167', 'landscape')
+    # Tap zones with the bottom-edge tap on; on the 6" in landscape the
+    # picture is at its smallest.
+    FOOTER_TAP = {'footer_layout_tap': True}
+    capture('tap-zones', 'tap-zones', settings=FOOTER_TAP)
+    capture('tap-zones-basic-167-landscape', 'tap-zones', 'basic-167', 'landscape', FOOTER_TAP)
     capture('dark-mode-landscape', 'dark-mode', orientation='landscape')
     capture('refresh-basic-167', 'refresh', 'basic-167', settings={'page_flash': 6, 'screen_flash': 3})
     capture('top-drawer-full', 'top-drawer', settings=FULL_DRAWER)

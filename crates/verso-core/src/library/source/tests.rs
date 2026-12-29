@@ -1,6 +1,6 @@
 use super::*;
 use std::collections::HashMap;
-use std::os::unix::net::UnixStream;
+use std::io::PipeWriter;
 use std::sync::atomic::AtomicUsize;
 use std::time::Instant;
 
@@ -45,16 +45,44 @@ pub(super) fn book() -> PathBuf {
     Path::new(ROOT).join("0/Novels/Book.epub")
 }
 
-/// How many of this process's descriptors are open on `file`.
+/// How many of this process's descriptors are open on `file`. On Windows only
+/// whether any is, found by opening it for itself alone for a moment: open the
+/// file with [`disk::retrying`] if that can happen meanwhile.
 pub(super) fn descriptors_on(file: &Path) -> usize {
-    let open = std::fs::read_dir("/proc/self/fd").unwrap().flatten();
-    open.filter(|entry| std::fs::read_link(entry.path()).is_ok_and(|to| to == file)).count()
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let open = std::fs::read_dir("/proc/self/fd").unwrap().flatten();
+        open.filter(|entry| std::fs::read_link(entry.path()).is_ok_and(|to| to == file)).count()
+    }
+    // /dev/fd entries aren't links there: ask each descriptor for its path.
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let open = std::fs::read_dir("/dev/fd").unwrap().flatten();
+        let numbers = open.filter_map(|entry| entry.file_name().to_str()?.parse::<libc::c_int>().ok());
+        numbers
+            .filter(|&fd| {
+                let mut path = [0u8; libc::PATH_MAX as usize];
+                // SAFETY: F_GETPATH writes at most PATH_MAX bytes, NUL included.
+                let got = unsafe { libc::fcntl(fd, libc::F_GETPATH, path.as_mut_ptr()) } == 0;
+                let end = path.iter().position(|&b| b == 0).unwrap_or(0);
+                got && std::ffi::OsStr::from_bytes(&path[..end]) == file.as_os_str()
+            })
+            .count()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let alone = || File::options().read(true).share_mode(0).open(file);
+        // A virus scanner has it open only for a moment.
+        usize::from(crate::disk::retrying(alone).is_err())
+    }
 }
 
 #[test]
 fn an_open_book_keeps_one_descriptor_and_lets_it_go() {
     let dir = tempfile::tempdir().unwrap();
-    let real = dir.path().canonicalize().unwrap().join("original");
+    let real = crate::disk::real(dir.path()).unwrap().join("original");
     let bytes: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
     std::fs::write(&real, &bytes).unwrap();
     let denied = Arc::new(AtomicBool::new(false));
@@ -83,13 +111,14 @@ fn an_open_book_keeps_one_descriptor_and_lets_it_go() {
     let mut reader = sources.open(&book()).unwrap();
     assert_eq!(reader.seek(SeekFrom::End(-1)).unwrap(), bytes.len() as u64 - 1);
     assert!(reader.seek(SeekFrom::Current(-400_000)).is_err());
-    let engine = sources.descriptor(&book()).unwrap();
+    // Windows has none to give.
+    let engine = sources.descriptor(&book()).ok();
     assert_eq!(fake.asked.load(Ordering::SeqCst), 1);
     assert!(!staging.dir.exists(), "a seekable book isn't copied");
 
     drop((held, reader));
-    assert_eq!(descriptors_on(&real), 1, "the engine's own");
-    drop(engine);
+    assert_eq!(descriptors_on(&real), usize::from(cfg!(unix)), "the engine's own");
+    let _ = engine.map(drop);
     assert_eq!(descriptors_on(&real), 0);
     // Opening it again asks again, and says access is gone.
     assert_eq!(sources.open(&book()).err().unwrap().kind(), io::ErrorKind::PermissionDenied);
@@ -99,7 +128,7 @@ fn an_open_book_keeps_one_descriptor_and_lets_it_go() {
     denied.store(false, Ordering::SeqCst);
     let held = sources.hold(&book(), &staging, &stop).unwrap();
     std::fs::write(&real, b"another book").unwrap();
-    assert_eq!(sources.descriptor(&book()).err().unwrap().kind(), io::ErrorKind::StaleNetworkFileHandle);
+    assert_eq!(sources.open(&book()).err().unwrap().kind(), io::ErrorKind::StaleNetworkFileHandle);
     drop(held);
     // Changed before it is opened: neither the reader nor discovery gets it.
     *fake.added.lock_unpoisoned() = Some(bytes.len() as u64);
@@ -111,7 +140,7 @@ fn an_open_book_keeps_one_descriptor_and_lets_it_go() {
 #[test]
 fn a_provider_that_hangs_can_be_left_and_leaves_room_for_the_reader() {
     let dir = tempfile::tempdir().unwrap();
-    let real = dir.path().canonicalize().unwrap().join("late");
+    let real = crate::disk::real(dir.path()).unwrap().join("late");
     std::fs::write(&real, b"late").unwrap();
     let hung = Arc::new(AtomicBool::new(true));
     let (sources, fake) = sources({
@@ -164,19 +193,23 @@ fn a_provider_that_hangs_can_be_left_and_leaves_room_for_the_reader() {
 fn a_streamed_book_is_staged_within_its_limits() {
     let sent: Vec<u8> = (0..200_000u32).map(|i| (i % 253) as u8).collect();
     // A stream that ends, and one that stalls with its writer open.
-    let stalled: Arc<Mutex<HashMap<usize, UnixStream>>> = Arc::default();
+    let stalled: Arc<Mutex<HashMap<usize, PipeWriter>>> = Arc::default();
     let stall = Arc::new(AtomicBool::new(false));
     let (sources, fake) = sources({
         let (sent, stalled, stall) = (sent.clone(), stalled.clone(), stall.clone());
         move || {
-            let (from, mut to) = UnixStream::pair()?;
+            let (from, mut to) = io::pipe()?;
             let sent = sent.clone();
             if stall.load(Ordering::SeqCst) {
                 stalled.lock_unpoisoned().insert(0, to);
             } else {
                 std::thread::spawn(move || to.write_all(&sent));
             }
-            Ok(File::from(OwnedFd::from(from)))
+            #[cfg(unix)]
+            let from = std::os::fd::OwnedFd::from(from);
+            #[cfg(windows)]
+            let from = std::os::windows::io::OwnedHandle::from(from);
+            Ok(File::from(from))
         }
     });
     let dir = tempfile::tempdir().unwrap();
@@ -194,9 +227,11 @@ fn a_streamed_book_is_staged_within_its_limits() {
         let mut read = Vec::new();
         sources.open(&book()).unwrap().read_to_end(&mut read).unwrap();
         assert!(read == sent);
-        assert_eq!(std::fs::read_dir(&staging_dir).unwrap().count(), 0, "nothing to clean up after a crash");
+        // Nothing to clean up after a crash: the copy has no name, or on
+        // Windows goes when the process does.
+        assert_eq!(std::fs::read_dir(&staging_dir).unwrap().count(), usize::from(cfg!(windows)));
         // One copy at a time: the next waits for the engine to let go of it.
-        let engine = sources.descriptor(&book()).unwrap();
+        let engine = sources.open(&book()).unwrap();
         drop(held);
         let left = AtomicBool::new(false);
         std::thread::scope(|scope| {
@@ -205,6 +240,11 @@ fn a_streamed_book_is_staged_within_its_limits() {
             left.store(true, Ordering::Relaxed);
             assert_eq!(next.join().unwrap(), Some(io::ErrorKind::Interrupted));
         });
+        let mut last = [0; 3];
+        let mut engine = engine;
+        engine.seek(SeekFrom::End(-3)).unwrap();
+        engine.read_exact(&mut last).unwrap();
+        assert_eq!(last, sent[sent.len() - 3..], "nor did it touch the open one");
         drop(engine);
     }
     // Died while naming its copy: the next one removes it.
@@ -226,6 +266,8 @@ fn a_streamed_book_is_staged_within_its_limits() {
     assert_eq!(std::fs::read_dir(&staging_dir).unwrap().count(), 0);
 }
 
+// Windows' engines take no descriptors.
+#[cfg(unix)]
 #[test]
 fn every_format_reads_the_same_through_a_descriptor() {
     struct Fixtures(PathBuf);

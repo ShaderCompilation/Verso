@@ -1,6 +1,8 @@
 //! The centre-tap menu. Controls use the shared toolkit; the bottom action row
-//! groups navigation (`[ Contents | Notes ]`) and appearance (`[ Aa ⌃ | Layout ]`)
-//! into two Outlined (Round) joined pills.
+//! groups navigation (`[ Contents | Notes ]`) and appearance (`[ Aa ⌃ | Layout | 1 ]`,
+//! the last switching between the two page layouts) into two Outlined (Round)
+//! joined pills.
+use crate::app_store::LayoutSlot;
 use crate::gfx::{Family, HAlign, Icon, TextRenderer, TextStyle, Weight};
 #[cfg(test)]
 use crate::i18n::L10n;
@@ -25,6 +27,10 @@ const CHEVRON_MM: f32 = 3.1;
 const NAV_ICON_GAP_MM: f32 = 1.4;
 /// Gap between icon and label in `Aa ⌃` and `Layout`.
 const APP_ICON_GAP_MM: f32 = 1.2;
+/// The page outline around the layout's number in the switch.
+const SWITCH_PAGE_MM: (f32, f32) = (4.8, 6.0);
+/// Space at each side of a label in the nav pill.
+const NAV_PAD_MM: f32 = 1.2;
 /// Width below which the bottom action row drops nav icons, the `Aa` chevron,
 /// and the `Layout` label (6" portrait screens).
 const NARROW_MAX_MM: f32 = 100.0;
@@ -42,6 +48,8 @@ pub enum MenuEvent {
     Text,
     /// Page layout: margins and reader bars.
     Layout,
+    /// Use the other of the two page layouts.
+    SwitchLayout,
     /// The `☀` button, battery indicator, or pulling down the bar: open the Top Drawer.
     QuickSettings,
     Page(usize),
@@ -72,6 +80,8 @@ pub struct MenuBook<'a> {
     /// page, interpolated by screen page between known points elsewhere
     /// (chapter starts, the shown page, page 0 and the last page).
     pub offset: Option<u64>,
+    /// The page layout in use, which the switch shows.
+    pub layout: LayoutSlot,
 }
 
 pub struct ReaderMenu {
@@ -100,10 +110,12 @@ pub struct ReaderMenu {
     notes_rect: Rect,
     text_rect: Rect,
     layout_rect: Rect,
+    switch_rect: Rect,
     contents_press: Press,
     notes_press: Press,
     text_press: Press,
     layout_press: Press,
+    switch_press: Press,
     outside: bool,
     /// Touches that start before this are ignored (see `opened_by_swipe`).
     settled_at: Option<Instant>,
@@ -158,7 +170,8 @@ impl ReaderMenu {
         let group_gap = t.mm(if narrow { 2.0 } else { 2.6 });
         let aa_w = t.mm(if narrow { 14.0 } else { 17.5 });
         let layout_w = t.mm(if narrow { 12.0 } else { 21.5 });
-        let right_w = aa_w + layout_w;
+        let switch_w = t.mm(if narrow { 9.0 } else { 10.0 });
+        let right_w = aa_w + layout_w + switch_w;
         let left_w = screen.w - 2 * m - group_gap - right_w;
         let nav_pill = Rect::new(m, buttons_y, left_w, t.button_h);
         let appearance_pill = Rect::new(nav_pill.right() + group_gap, buttons_y, right_w, t.button_h);
@@ -168,7 +181,8 @@ impl ReaderMenu {
             let nav_cols = nav_pill.columns(2, 0);
             (Some(nav_cols[0]), nav_cols[1])
         };
-        let (text_rect, layout_rect) = appearance_pill.split_left(aa_w);
+        let (text_rect, rest) = appearance_pill.split_left(aa_w);
+        let (layout_rect, switch_rect) = rest.split_left(layout_w);
         Self {
             top_panel,
             handle,
@@ -192,10 +206,12 @@ impl ReaderMenu {
             notes_rect,
             text_rect,
             layout_rect,
+            switch_rect,
             contents_press: Press::default(),
             notes_press: Press::default(),
             text_press: Press::default(),
             layout_press: Press::default(),
+            switch_press: Press::default(),
             outside: false,
             settled_at: None,
             ignoring: false,
@@ -264,7 +280,8 @@ impl ReaderMenu {
     }
     #[cfg(test)]
     pub fn button_rects(&self) -> Vec<Rect> {
-        self.contents_rect.into_iter().chain([self.notes_rect, self.text_rect, self.layout_rect]).collect()
+        let rest = [self.notes_rect, self.text_rect, self.layout_rect, self.switch_rect];
+        self.contents_rect.into_iter().chain(rest).collect()
     }
     #[cfg(test)]
     pub fn is_narrow(&self) -> bool {
@@ -306,7 +323,7 @@ impl ReaderMenu {
         self.prev.draw(cx);
         self.next.draw(cx);
         self.draw_nav_pill(cx);
-        self.draw_appearance_pill(cx);
+        self.draw_appearance_pill(cx, book.layout);
     }
 
     fn draw_nav_pill(&self, cx: &mut DrawCx) {
@@ -323,7 +340,9 @@ impl ReaderMenu {
             .into_iter()
             .chain([(self.notes_rect, &self.notes_press, Icon::Highlighter, cx.l10n.t("reader-menu-notes"))])
             .collect();
-        for (rect, press, icon, label) in items {
+        let labels: Vec<_> = items.iter().map(|(rect, _, _, label)| (*rect, label.as_ref())).collect();
+        let (icons, styles) = nav_styles(t, cx.text, &labels, self.narrow);
+        for ((rect, press, icon, label), style) in items.into_iter().zip(styles) {
             let fg = if press.is_down() {
                 let pill = rect.inset(inset);
                 cx.canvas.fill_rounded_rect(pill, pill.h as f32 / 2.0, INK_FILL);
@@ -332,25 +351,19 @@ impl ReaderMenu {
             } else {
                 INK
             };
-            if self.narrow && self.contents_rect.is_some() {
-                let pad = t.mm(1.2) + t.border / 2;
-                let style = nav_label_style(t, cx.text, &label, rect.w - 2 * pad).gray(fg);
-                cx.line(&label, style, rect.inset_xy(pad, 0), HAlign::Center);
+            if icons {
+                draw_icon_label(cx, rect, icon, icon_sz, gap, &label, style, fg, true);
             } else {
-                draw_icon_label(cx, rect, icon, icon_sz, gap, &label, t.button, fg, true);
+                cx.line(&label, style.gray(fg), rect.inset_xy(nav_pad(t), 0), HAlign::Center);
             }
         }
         if self.contents_rect.is_some() && !self.contents_press.is_down() && !self.notes_press.is_down() {
-            let div_inset = r.h / 4;
-            cx.fill(
-                Rect::new(self.notes_rect.x - t.hairline / 2, r.y + div_inset, t.hairline, r.h - 2 * div_inset),
-                LINE,
-            );
+            draw_divider(cx, r, self.notes_rect.x);
         }
         cx.canvas.stroke_rounded_rect(r, radius, t.border as f32, INK);
     }
 
-    fn draw_appearance_pill(&self, cx: &mut DrawCx) {
+    fn draw_appearance_pill(&self, cx: &mut DrawCx, layout: LayoutSlot) {
         let t = cx.theme;
         let r = self.appearance_pill;
         let radius = r.h as f32 / 2.0;
@@ -388,7 +401,7 @@ impl ReaderMenu {
             );
         }
 
-        // Right half: `Layout` (icon-only on narrow portrait).
+        // Middle: `Layout` (icon-only on narrow portrait).
         let lay_fg = if self.layout_press.is_down() {
             let pill = self.layout_rect.inset(inset);
             cx.canvas.fill_rounded_rect(pill, pill.h as f32 / 2.0, INK_FILL);
@@ -414,12 +427,32 @@ impl ReaderMenu {
             );
         }
 
+        // Right cap: the layout in use, as its number on a small page.
+        let switch_fg = if self.switch_press.is_down() {
+            let pill = self.switch_rect.inset(inset);
+            cx.canvas.fill_rounded_rect(pill, pill.h as f32 / 2.0, INK_FILL);
+            cx.hint(self.switch_rect, RefreshMode::Fast);
+            PAPER
+        } else {
+            INK
+        };
+        let page = self.switch_rect.center_box(t.mm(SWITCH_PAGE_MM.0), t.mm(SWITCH_PAGE_MM.1));
+        cx.canvas.stroke_rounded_rect(page, t.mm(0.8) as f32, t.border as f32, switch_fg);
+        let number = match layout {
+            LayoutSlot::First => "1",
+            LayoutSlot::Second => "2",
+        };
+        cx.line(number, t.small.weight(Weight::SemiBold).gray(switch_fg), page, HAlign::Center);
+        if !self.layout_press.is_down() && !self.switch_press.is_down() {
+            draw_divider(cx, r, self.switch_rect.x);
+        }
+
         cx.canvas.stroke_rounded_rect(r, radius, t.border as f32, INK);
     }
 
     /// Snapshot of visible control state that `on_gesture` can change without
     /// returning an event (pressed buttons or scrubbed slider position).
-    pub fn visual_state(&self) -> ([bool; 10], u32) {
+    pub fn visual_state(&self) -> ([bool; 11], u32) {
         (
             [
                 self.top.is_pressed(),
@@ -432,6 +465,7 @@ impl ReaderMenu {
                 self.notes_press.is_down(),
                 self.text_press.is_down(),
                 self.layout_press.is_down(),
+                self.switch_press.is_down(),
             ],
             self.progress.value.to_bits(),
         )
@@ -480,6 +514,9 @@ impl ReaderMenu {
         if pressed_tap(&mut self.layout_press, g, self.layout_rect) {
             return Some(MenuEvent::Layout);
         }
+        if pressed_tap(&mut self.switch_press, g, self.switch_rect) {
+            return Some(MenuEvent::SwitchLayout);
+        }
         if self.prev.on_gesture(g) {
             return Some(MenuEvent::Chapter(if self.rtl { 1 } else { -1 }));
         }
@@ -503,6 +540,36 @@ fn aa_style(t: &Theme) -> TextStyle {
 
 fn nav_label_style(t: &Theme, text: &mut TextRenderer, label: &str, max_w: i32) -> TextStyle {
     if text.width(label, t.button).ceil() as i32 <= max_w { t.button } else { t.small.weight(Weight::SemiBold) }
+}
+
+/// Space at each side of a nav label without an icon.
+fn nav_pad(t: &Theme) -> i32 {
+    t.mm(NAV_PAD_MM) + t.border / 2
+}
+
+/// How the nav pill draws its labels, each given with its part of the pill:
+/// whether with icons, and each one's style. A label too wide beside its icon
+/// gets the smaller style; if one still doesn't fit, all lose their icons, as
+/// they do side by side on narrow screens.
+fn nav_styles(t: &Theme, text: &mut TextRenderer, labels: &[(Rect, &str)], narrow: bool) -> (bool, Vec<TextStyle>) {
+    let beside_icon = 2 * t.mm(NAV_PAD_MM) + t.mm(ACTION_ICON_MM) + t.mm(NAV_ICON_GAP_MM);
+    let styles = |text: &mut TextRenderer, taken: i32| -> Vec<TextStyle> {
+        labels.iter().map(|(rect, label)| nav_label_style(t, text, label, rect.w - taken)).collect()
+    };
+    let small = styles(text, beside_icon);
+    let fits = !(narrow && labels.len() > 1)
+        && labels
+            .iter()
+            .zip(&small)
+            .all(|((rect, label), &s)| text.width(label, s).ceil() as i32 <= rect.w - beside_icon);
+    if fits { (true, small) } else { (false, styles(text, 2 * nav_pad(t))) }
+}
+
+/// The line between two parts of the pill `r`, at `x`.
+fn draw_divider(cx: &mut DrawCx, r: Rect, x: i32) {
+    let t = cx.theme;
+    let inset = r.h / 4;
+    cx.fill(Rect::new(x - t.hairline / 2, r.y + inset, t.hairline, r.h - 2 * inset), LINE);
 }
 
 /// Draws an icon and one-line label centred together inside `rect`.
@@ -602,6 +669,20 @@ pub(super) fn slider_offset(
     Some((weighted / (after.0 - before.0) as u128) as u64)
 }
 
+/// The screens the pills are checked on, from 6" to the Scribe, as (width,
+/// height, dpi). 1072 x 1448 at 300 dpi is the narrowest in millimetres.
+#[cfg(test)]
+pub(super) const PILL_SCREENS: [(i32, i32, u32); 8] = [
+    (600, 800, 167),
+    (800, 600, 167),
+    (1072, 1448, 300),
+    (1448, 1072, 300),
+    (1272, 1696, 300),
+    (1696, 1272, 300),
+    (1860, 2480, 300),
+    (2480, 1860, 300),
+];
+
 /// The menu's two panels, for `screens/fit_tests.rs`.
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
@@ -621,9 +702,8 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer, l10n
         Parts::new("ReaderMenu", m.panel, buttons),
         Parts::new("ReaderMenu progress", m.panel, []).title(progress_room, needed),
     ];
-    // The pills' labels in this language, each in its part of the pill:
-    // text only on narrow portrait (shrunk if need be), with an icon
-    // otherwise. Layout is icon-only when narrow.
+    // The pills' labels in this language, each in its part of the pill.
+    // Layout is icon-only when narrow.
     let width = |text: &mut TextRenderer, key: &str, style| text.width(&l10n.t(key), style).ceil() as i32;
     let room = |r: Rect, pad: i32| r.inset_xy(pad, 0);
     let cap = m.text_rect.inset(t.mm(PILL_INSET_MM));
@@ -632,22 +712,19 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer, l10n
         ("ReaderMenu Contents", contents, "reader-menu-contents"),
         ("ReaderMenu Notes", m.notes_rect, "reader-menu-notes"),
     ];
+    let labels = nav.map(|(_, rect, key)| (rect, l10n.t(key)));
+    let (icons, styles) = nav_styles(t, text, &labels.each_ref().map(|(r, l)| (*r, l.as_ref())), m.narrow);
+    let (pad, icon_w) =
+        if icons { (t.mm(NAV_PAD_MM), t.mm(ACTION_ICON_MM) + t.mm(NAV_ICON_GAP_MM)) } else { (nav_pad(t), 0) };
+    for ((name, rect, key), style) in nav.into_iter().zip(styles) {
+        let needed = icon_w + width(text, key, style);
+        samples.push(Parts::new(name, m.panel, []).title(room(rect, pad), needed));
+    }
     let view = width(text, "reader-menu-view", t.button);
     if m.narrow {
-        let pad = t.mm(1.2) + t.border / 2;
-        for (name, rect, key) in nav {
-            let label = l10n.t(key);
-            let style = nav_label_style(t, text, &label, rect.w - 2 * pad);
-            let needed = text.width(&label, style).ceil() as i32;
-            samples.push(Parts::new(name, m.panel, []).title(room(rect, pad), needed));
-        }
         samples.push(Parts::new("ReaderMenu View", m.panel, []).title(room(cap, t.mm(1.0)), view));
     } else {
-        let (icon, nav_gap, app_gap) = (t.mm(ACTION_ICON_MM), t.mm(NAV_ICON_GAP_MM), t.mm(APP_ICON_GAP_MM));
-        for (name, rect, key) in nav {
-            let needed = icon + nav_gap + width(text, key, t.button);
-            samples.push(Parts::new(name, m.panel, []).title(room(rect, t.mm(1.2)), needed));
-        }
+        let (icon, app_gap) = (t.mm(ACTION_ICON_MM), t.mm(APP_ICON_GAP_MM));
         let view_needed = view + app_gap + t.mm(CHEVRON_MM);
         samples.push(Parts::new("ReaderMenu View", m.panel, []).title(room(cap, t.mm(1.0)), view_needed));
         let layout = icon + app_gap + width(text, "reader-menu-layout", t.button);
@@ -670,32 +747,23 @@ mod tests {
     #[test]
     fn joined_pills_fit_without_truncation_from_six_inch_to_scribe() {
         let mut text = TextRenderer::new();
-        let screens = [
-            (600, 800, 167, true),
-            (800, 600, 167, false),
-            (1072, 1448, 300, true),
-            (1448, 1072, 300, false),
-            (1272, 1696, 300, false),
-            (1696, 1272, 300, false),
-            (1860, 2480, 300, false),
-            (2480, 1860, 300, false),
-        ];
-        for (w, h, dpi, expect_narrow) in screens {
+        for (w, h, dpi) in PILL_SCREENS {
+            let expect_narrow = matches!((w, h), (600, 800) | (1072, 1448));
             let t = Theme::for_dpi(dpi);
             let screen = Rect::new(0, 0, w, h);
             let menu = ReaderMenu::new(&t, screen, "Book", 10, 100, BookKind::Text, false);
             assert_eq!(menu.is_narrow(), expect_narrow, "{w}x{h}@{dpi}");
             let buttons = menu.button_rects();
-            let [contents, notes, text_r, layout] = buttons[..] else { panic!("four buttons") };
+            let [contents, notes, text_r, layout, switch] = buttons[..] else { panic!("five buttons") };
             for &b in &buttons {
                 assert!(b.w >= t.target && b.h >= t.target, "{w}x{h}@{dpi}: {b:?} < target {}", t.target);
                 assert!(menu.panel().contains_rect(&b), "{w}x{h}@{dpi}: {b:?} outside panel");
                 assert!(b.x >= t.margin && b.right() <= w - t.margin, "{w}x{h}@{dpi}: {b:?} outside margins");
             }
-            // Joined pairs touch; the two groups have a gap between them; none overlap.
+            // Joined parts touch; the two groups have a gap between them; none overlap.
             assert_eq!(contents.right(), notes.x, "{w}x{h}@{dpi}");
             assert!(notes.right() < text_r.x, "{w}x{h}@{dpi}");
-            assert_eq!(text_r.right(), layout.x, "{w}x{h}@{dpi}");
+            assert_eq!((text_r.right(), layout.right()), (layout.x, switch.x), "{w}x{h}@{dpi}");
             for (i, a) in buttons.iter().enumerate() {
                 for b in &buttons[i + 1..] {
                     assert!(a.intersect(b).is_none(), "{w}x{h}@{dpi}: {a:?} overlaps {b:?}");
@@ -769,9 +837,9 @@ mod tests {
         assert!(matches!(menu.on_gesture(&swipe, true), Some(MenuEvent::QuickSettings)));
         // Tapping the handle area doesn't count as outside.
         assert!(tap(&mut menu, handle).is_none());
-        let [contents, notes, text, layout] = menu.button_rects()[..] else { panic!("four buttons") };
-        // Press state is tracked in visual_state() for all four joined-pill halves.
-        for (slot, rect) in [(6, contents), (7, notes), (8, text), (9, layout)] {
+        let [contents, notes, text, layout, switch] = menu.button_rects()[..] else { panic!("five buttons") };
+        // Press state is tracked in visual_state() for every part of the joined pills.
+        for (slot, rect) in [(6, contents), (7, notes), (8, text), (9, layout), (10, switch)] {
             menu.on_gesture(&Gesture::Down(rect.center()), true);
             assert!(menu.visual_state().0[slot], "slot {slot} should be pressed");
             menu.on_gesture(&Gesture::Cancel(rect.center()), true);
@@ -781,17 +849,19 @@ mod tests {
         assert!(matches!(tap(&mut menu, notes.center()), Some(MenuEvent::Notes)));
         assert!(matches!(tap(&mut menu, text.center()), Some(MenuEvent::Text)));
         assert!(matches!(tap(&mut menu, layout.center()), Some(MenuEvent::Layout)));
+        assert!(matches!(tap(&mut menu, switch.center()), Some(MenuEvent::SwitchLayout)));
         // The page between the bars closes the menu.
         assert!(matches!(tap(&mut menu, Point::new(636, 800)), Some(MenuEvent::Close)));
 
         // A comic has no search and no Contents: Notes takes the first place.
         let mut comic = ReaderMenu::new(&t, screen, "Comic", 10, 100, BookKind::Comic, false);
         assert!(comic.search_rect().is_none());
-        let [notes, page_view, layout] = comic.button_rects()[..] else { panic!("three buttons") };
+        let [notes, page_view, layout, switch] = comic.button_rects()[..] else { panic!("four buttons") };
         assert_eq!(notes.x, contents.x);
         assert!(matches!(tap(&mut comic, notes.center()), Some(MenuEvent::Notes)));
         assert!(matches!(tap(&mut comic, page_view.center()), Some(MenuEvent::Text)));
         assert!(matches!(tap(&mut comic, layout.center()), Some(MenuEvent::Layout)));
+        assert!(matches!(tap(&mut comic, switch.center()), Some(MenuEvent::SwitchLayout)));
         assert_eq!(comic.bookmark_rect(), menu.search_rect().unwrap(), "the ribbon takes Search's place");
     }
 

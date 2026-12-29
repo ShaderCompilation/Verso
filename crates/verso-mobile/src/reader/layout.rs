@@ -302,6 +302,7 @@ impl Session {
             page,
             colors: theme_colors(self.applied.theme),
             position: self.anchor.clone(),
+            position_layout: None,
             pdf: self.pdf.clone(),
             preview: false,
             shaping: Some(self.language.shaping(TextShaping::default())),

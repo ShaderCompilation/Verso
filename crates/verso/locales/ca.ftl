@@ -1555,7 +1555,7 @@ sync-off-note = Reprèn la lectura on la vas deixar en un mòbil, un lector web 
 sync-check-server = Comprova el servidor
 sync-send-position = Envia la meva posició
 # The row on Progress sync that opens Sync options; a short form of its title.
-sync-options-row = Opcions de sincronització
+sync-options-row = Opcions
 sync-kw-sync = sincronització, posició, bookorbit, koreader, crosspoint, servidor
 sync-kw-check = sincronització, automàtica, manual, recepció
 sync-kw-send = sincronització, automàtica, manual, enviament

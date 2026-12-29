@@ -974,6 +974,9 @@ mod tests {
             let [shown, rebuilt] = and_rebuilt(&store, &index).unwrap();
             prop_assert_eq!(shown, rebuilt, "Home after the add");
         })
+        // Every write is flushed to the disk, which can exceed the time limits on CI's Windows.
+        .slow_case_ms(if cfg!(windows) { None } else { Some(2000) })
+        .total_generation_timeout_ms(if cfg!(windows) { None } else { Some(30_000) })
         .check();
     }
 

@@ -2257,6 +2257,9 @@ mod tests {
             prop_assert!(!g.finished, "guide finished by a status command\n trace={trace:?}");
             prop_assert!(g.stats.is_none(), "guide gained statistics\n trace={trace:?}");
         })
+        // Every write is flushed to the disk, which can exceed the time limits on CI's Windows.
+        .slow_case_ms(if cfg!(windows) { None } else { Some(2000) })
+        .total_generation_timeout_ms(if cfg!(windows) { None } else { Some(30_000) })
         .check();
     }
 

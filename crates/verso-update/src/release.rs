@@ -16,7 +16,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{self, BufWriter, Read, Write},
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 use zip::write::SimpleFileOptions;
@@ -150,13 +149,23 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<FileEntry>) -> Result<()> {
         } else if meta.is_file() {
             ensure!(is_safe_path(&path), "{path:?} can't be installed on the Kindle");
             let bytes = fs::read(entry.path())?;
-            let mode = if meta.permissions().mode() & 0o111 != 0 { MODE_EXEC } else { MODE_FILE };
+            let mode = if is_executable(&meta)? { MODE_EXEC } else { MODE_FILE };
             out.push(FileEntry { path, size: bytes.len() as u64, sha256: sha256_hex(&bytes), mode });
         } else {
             bail!("{} is a link or special file; components hold only regular files", entry.path().display());
         }
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn is_executable(meta: &fs::Metadata) -> Result<bool> {
+    Ok(std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0)
+}
+/// Refused, or the release's programs wouldn't start on a Kindle or Kobo.
+#[cfg(windows)]
+fn is_executable(_: &fs::Metadata) -> Result<bool> {
+    bail!("Windows files have no execute bit; package releases on another system")
 }
 
 /// Writes `files` (from `dir`) as a reproducible `.tar.gz`: sorted, regular

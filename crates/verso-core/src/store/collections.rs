@@ -248,7 +248,7 @@ fn fresh_id(existing: &HashSet<&str>) -> String {
     static FALLBACK: AtomicU64 = AtomicU64::new(0);
     loop {
         let mut bytes = [0u8; 8];
-        let id = if std::fs::File::open("/dev/urandom").is_ok_and(|mut file| file.read_exact(&mut bytes).is_ok()) {
+        let id = if crate::entropy::fill(&mut bytes).is_ok() {
             bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
         } else {
             let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());

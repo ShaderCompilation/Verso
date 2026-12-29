@@ -70,16 +70,7 @@ pub fn forget_other_downloads(dir: &Path, keep: &[PathBuf]) {
 
 /// Bytes an unprivileged writer can use on the filesystem holding `path`.
 pub fn free_space(path: &Path) -> io::Result<u64> {
-    use std::os::unix::ffi::OsStrExt;
-    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other)?;
-    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: `path` is a valid C string and `stat` a writable statvfs.
-    if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // The field types differ between targets (u32 on 32-bit ARM).
-    #[allow(clippy::unnecessary_cast)]
-    Ok(stat.f_bavail as u64 * stat.f_frsize as u64)
+    space(path).map(|(free, _)| free)
 }
 
 /// Free and total bytes on the filesystem holding `path`, for the About
@@ -88,7 +79,6 @@ pub fn free_space(path: &Path) -> io::Result<u64> {
 /// Walks up to the nearest existing ancestor, so a folder Verso has not
 /// created yet still reports its filesystem rather than failing.
 pub fn storage_space(path: &Path) -> io::Result<(u64, u64)> {
-    use std::os::unix::ffi::OsStrExt;
     let mut probe = path;
     let target = loop {
         if probe.exists() {
@@ -99,10 +89,18 @@ pub fn storage_space(path: &Path) -> io::Result<(u64, u64)> {
             None => return Err(io::Error::new(io::ErrorKind::NotFound, "no existing ancestor")),
         }
     };
-    let target = std::ffi::CString::new(target.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    space(target)
+}
+
+/// Bytes an unprivileged writer can use, and all bytes, on the filesystem
+/// holding `path`, which exists.
+#[cfg(unix)]
+fn space(path: &Path) -> io::Result<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other)?;
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: `target` is a valid C string and `stat` a writable statvfs.
-    if unsafe { libc::statvfs(target.as_ptr(), &mut stat) } != 0 {
+    // SAFETY: `path` is a valid C string and `stat` a writable statvfs.
+    if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
         return Err(io::Error::last_os_error());
     }
     // Cast each field before multiplying: they are u32 on 32-bit ARM, where
@@ -110,4 +108,24 @@ pub fn storage_space(path: &Path) -> io::Result<(u64, u64)> {
     #[allow(clippy::unnecessary_cast)]
     let (free, total) = (stat.f_bavail as u64 * stat.f_frsize as u64, stat.f_blocks as u64 * stat.f_frsize as u64);
     Ok((free, total))
+}
+#[cfg(windows)]
+use crate::disk::space;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn space_is_that_of_the_drive_holding_a_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Книга");
+        std::fs::write(&file, b"book").unwrap();
+        // Of a file, and of a folder that is still to be made.
+        for path in [&file, &dir.path().join("new/folder")] {
+            let (free, total) = storage_space(path).unwrap();
+            assert!(0 < free && free <= total, "{free} of {total}");
+        }
+        assert!(free_space(&dir.path().join("new")).is_err());
+    }
 }

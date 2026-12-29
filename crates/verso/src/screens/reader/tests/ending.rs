@@ -247,6 +247,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
             fixed_frame: None,
             annotation_revision: 0,
             cue_rects: Default::default(),
+            storyteller_locator: Default::default(),
             contrast: 0,
             hinting: Default::default(),
             dark: false,

@@ -43,6 +43,39 @@
     },
     "standalone_line": true
   },
+  "second_layout": {
+    "top": {
+      "on": false,
+      "slots": [
+        null,
+        "percent",
+        null
+      ]
+    },
+    "bottom": {
+      "on": true,
+      "slots": [
+        "pages_left",
+        null,
+        null
+      ]
+    },
+    "progress": "off",
+    "chapter_marks": true,
+    "two_pages": false,
+    "text_to_footer": false,
+    "margins": {
+      "sides": 4,
+      "top": 3,
+      "bottom": 7
+    },
+    "standalone_line": true
+  },
+  "layout_for": {
+    "books": "second",
+    "pdfs": "second",
+    "comics": "second"
+  },
   "page_numbers": "screen",
   "page_chars": 2000,
   "library_folders": [
@@ -53,6 +86,7 @@
   "screen_flash": 10,
   "tap_zones": "mirrored",
   "bookmark_corner": false,
+  "footer_layout_tap": true,
   "reading_mark": false,
   "rtl_page_turns": false,
   "swap_page_buttons": true,

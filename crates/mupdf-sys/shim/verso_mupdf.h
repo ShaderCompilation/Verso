@@ -45,7 +45,7 @@ void vm_empty_store(vm_ctx *ctx);
 int vm_open(vm_ctx *ctx, const char *path, vm_doc **out);
 /* vm_open for a file given by descriptor, for books Verso has no path to.
  * Always takes ownership of fd; its offset may move but is never relied on.
- * name is the file's own name. */
+ * name is the file's own name. Not on Windows. */
 int vm_open_fd(vm_ctx *ctx, int fd, const char *name, vm_doc **out);
 void vm_doc_drop(vm_ctx *ctx, vm_doc *doc);
 
@@ -102,7 +102,8 @@ int vm_search(vm_ctx *ctx, vm_doc *doc, int page, const char *needle, float *qua
  * has no such entry or it is larger than limit bytes. */
 int vm_archive_entry(vm_ctx *ctx, const char *path, const char *name, size_t limit, unsigned char **data,
                      size_t *len);
-/* vm_archive_entry for an archive given by descriptor, as vm_open_fd. */
+/* vm_archive_entry for an archive given by descriptor, as vm_open_fd. Not on
+ * Windows. */
 int vm_archive_entry_fd(vm_ctx *ctx, int fd, const char *name, size_t limit, unsigned char **data, size_t *len);
 
 /* The pixel size of the last WebP image decoded on this thread (0 x 0 if

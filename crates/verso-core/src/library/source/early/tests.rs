@@ -1,6 +1,7 @@
 use super::super::tests::{FREE, book, descriptors_on, sources};
 use super::super::{BACKGROUND_CALLS, Held, Staging};
 use super::*;
+use crate::disk::retrying;
 use crate::library::intake::Space;
 use std::sync::atomic::AtomicUsize;
 
@@ -19,7 +20,7 @@ fn until(what: &str, done: impl Fn() -> bool) {
 
 fn original() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let real = dir.path().canonicalize().unwrap().join("original");
+    let real = crate::disk::real(dir.path()).unwrap().join("original");
     std::fs::write(&real, b"the book").unwrap();
     (dir, real)
 }
@@ -29,7 +30,7 @@ fn only_the_reader_takes_the_file_and_only_while_it_is_the_book_that_was_added()
     let (_dir, real) = original();
     let (sources, fake) = sources({
         let real = real.clone();
-        move || File::open(&real)
+        move || retrying(|| File::open(&real))
     });
     *fake.added.lock_unpoisoned() = Some(8);
     let go = AtomicBool::new(false);
@@ -52,9 +53,12 @@ fn only_the_reader_takes_the_file_and_only_while_it_is_the_book_that_was_added()
     let mut read = String::new();
     io::Read::read_to_string(&mut sources.open(&book()).unwrap(), &mut read).unwrap();
     assert_eq!(read, "the book");
-    let mut engine = File::from(sources.descriptor(&book()).unwrap());
-    assert_eq!(io::Seek::stream_position(&mut engine).unwrap(), 0);
-    drop((held, engine));
+    #[cfg(unix)]
+    {
+        let mut engine = File::from(sources.descriptor(&book()).unwrap());
+        assert_eq!(io::Seek::stream_position(&mut engine).unwrap(), 0);
+    }
+    drop(held);
     assert_eq!(descriptors_on(&real), 0);
 
     // Written over in place, then replaced by another file.
@@ -78,7 +82,7 @@ fn a_press_that_ends_or_is_replaced_closes_its_file_and_no_other() {
             while hung.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            File::open(&real)
+            retrying(|| File::open(&real))
         }
     });
     let open = || descriptors_on(&real);
@@ -127,7 +131,7 @@ fn the_reader_joins_a_running_open_but_is_never_stuck_behind_it() {
             while call < hung.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            File::open(&real)
+            retrying(|| File::open(&real))
         }
     });
     let asked = || fake.asked.load(Ordering::SeqCst);

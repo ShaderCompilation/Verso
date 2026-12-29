@@ -29,7 +29,7 @@ def main():
     resume = ['--tap', '200,550']
     # The saved highlight covers page 1 and the top of page 2, where the book
     # reopens: a centre tap there → Reader Menu → Notes.
-    listing = [*resume, '--tap', '636,848', '--tap', '487,1584']
+    listing = [*resume, '--tap', '636,848', *sim.Screen(*sim.DEVICES['pw6']).menu_button(1)]
     # Notes list rows (15 mm each) start under the All · Highlights ·
     # Bookmarks filter: the first is centred at y 548, then 726 and 903.
     for name, steps in {'restarted': resume, 'list': listing, 'details': [*listing, '--tap', '400,548']}.items():
@@ -128,7 +128,7 @@ def notes(passage, resume):
     run('note-editor', [*add_note, '--text', first], OUT / 'scratch-state', fresh=True)
     state = OUT / 'notes-state'
     run('note-saved', [*add_note, '--text', first, '--edit', 'submit'], state, fresh=True)
-    listing = [*resume, '--tap', '636,848', '--tap', '487,1584']
+    listing = [*resume, '--tap', '636,848', *sim.Screen(*sim.DEVICES['pw6']).menu_button(1)]
     edit = [*listing, '--tap', '400,548', '--tap', '300,1337', '--edit', 'clear', '--text',
             'An edited note that is long enough to wrap across more than one line of the note box, with ünïcödé.']
     run('notes-list', listing, state)

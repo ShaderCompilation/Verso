@@ -1,6 +1,6 @@
 //! The menu and the sheets that change how the book reads: `menu`, `kind`,
 //! `text`, `page_view`, `saved_pdf_view`, `pdf_changed`, `leave_layout`,
-//! `apply_layout`; saving and applying text settings: `save_text_settings`,
+//! `apply_layouts`, `switch_layout`; saving and applying text settings:
 //! `changed`, `text_changed`, `contrast_changed`, `apply_contrast`,
 //! `send_contrast`, `draw_pages_again`, `contrast`, `hinting`, `relayout`,
 //! `flush_text_settings`, `sync_settings`.
@@ -146,6 +146,14 @@ impl Reader {
     pub(super) fn pdf_changed(&mut self, view: PdfView) {
         let contrast_only =
             self.pdf.as_ref().is_some_and(|old| *old == PdfView { contrast: old.contrast, ..view.clone() });
+        // A new view cuts pages its own way: go on from the part shown, not
+        // the one kept from another page layout.
+        if !contrast_only
+            && let Some(shown) = self.shown.as_ref().filter(|p| p.generation == self.cache.generation)
+            && self.anchor_layout.take().is_some()
+        {
+            self.anchor = shown.position.clone();
+        }
         // Switching Panels, Grid or direction re-anchors to the page's
         // first part: a Width part 2 must not land on panel 2 or the third
         // quarter. (A page drawn in the other mode that lands after this is
@@ -170,42 +178,71 @@ impl Reader {
             self.relayout();
         }
     }
-    /// Closes the Page layout screen, if open, and applies what it changed:
-    /// one re-layout when margins or bars moved the text, otherwise only a
-    /// save and a redraw.
+    /// Closes the Page layout screen, if open, and applies what it changed.
+    /// The layout it was left on becomes the one this kind of book uses.
     pub(super) fn leave_layout(&mut self) -> bool {
         if !matches!(self.overlay, Overlay::Layout(_)) {
             return false;
         }
         let Overlay::Layout(view) = std::mem::replace(&mut self.overlay, Overlay::None) else { unreachable!() };
-        self.apply_layout(view.layout);
+        let (layouts, slot) = view.into_parts();
+        self.apply_layouts(layouts, slot);
         true
     }
-    fn apply_layout(&mut self, layout: PageLayout) {
-        if layout == self.settings.page_layout {
+    /// Takes both page layouts and the one this kind of book uses from now
+    /// on, and saves what changed: one re-layout when the text or page moves,
+    /// otherwise the caller's redraw is enough.
+    pub(super) fn apply_layouts(&mut self, layouts: PageLayouts, slot: LayoutSlot) {
+        let before = self.active_layout();
+        let first = layouts.first != self.settings.page_layout;
+        let second = layouts.second != self.settings.second_layout;
+        let switched = slot != self.settings.layout_for.get(self.group);
+        if !(first || second || switched) {
             return;
         }
-        let moves = if self.pdf.is_some() {
-            layout.moves_fixed(&self.settings.page_layout)
-        } else {
-            layout.moves_text(&self.settings.page_layout, self.screen.w, self.screen.h, self.font_px(), self.book_rtl())
-        };
-        self.settings.page_layout = layout;
-        if moves {
-            self.changed();
-        } else {
-            self.save_text_settings();
+        self.settings.page_layout = layouts.first;
+        self.settings.second_layout = layouts.second;
+        self.settings.layout_for.set(self.group, slot);
+        self.unsaved.first_layout |= first;
+        self.unsaved.second_layout |= second;
+        self.unsaved.group_slot |= switched;
+        if self.layout_moved(&before) {
+            self.keep_part(before);
+            self.relayout();
         }
-    }
-    /// Text settings and the page layout are saved together; a failure stays
-    /// pending, shows a message and is retried on the next change, sleep and exit.
-    fn save_text_settings(&mut self) {
-        self.settings_save_pending = true;
         let _ = self.flush_text_settings();
     }
+    /// The page layout is changing from `before`: a PDF's place stays the part
+    /// it was read at there, through any number of changes until the next turn.
+    fn keep_part(&mut self, before: PageLayout) {
+        if self.pdf.is_some() {
+            self.anchor_layout.get_or_insert(before);
+        }
+    }
+    /// Puts this kind of book on the other page layout.
+    pub(super) fn switch_layout(&mut self, cx: &mut EventCx) {
+        // A relayout drops a turn still waiting for its input batch.
+        if self.pending_turn {
+            self.commit_turn(cx);
+        }
+        let slot = self.settings.layout_for.get(self.group).other();
+        self.apply_layouts(self.settings.page_layouts(), slot);
+        cx.redraw();
+    }
+    /// Whether going from `before` to the layout in use moves this book's pages.
+    fn layout_moved(&self, before: &PageLayout) -> bool {
+        let layout = self.active_layout();
+        if self.pdf.is_some() {
+            layout.moves_fixed(before)
+        } else {
+            layout.moves_text(before, self.screen.w, self.screen.h, self.font_px(), self.book_rtl())
+        }
+    }
+    /// The text settings changed: lays out again and saves them at once.
     pub(super) fn changed(&mut self) {
         self.relayout();
-        self.save_text_settings();
+        self.unsaved.typography = true;
+        let _ = self.flush_text_settings();
     }
     /// The text sheet changed the text settings from `before`.
     pub(super) fn text_changed(&mut self, before: &Typography) {
@@ -215,7 +252,7 @@ impl Reader {
         } else {
             self.relayout();
         }
-        self.settings_save_pending = true;
+        self.unsaved.typography = true;
         self.settings_save_at = Some(Instant::now() + TEXT_SAVE_DELAY);
     }
     /// Contrast only changes how pages draw: the page on screen is drawn
@@ -262,7 +299,7 @@ impl Reader {
     }
     /// Lays the book out again (debounced) for new text settings.
     pub(super) fn relayout(&mut self) {
-        self.offer_answer(offer::Answer::Stay, None);
+        self.offer_passed();
         let dropped = self.offer.abandon();
         self.offer_dropped(dropped);
         self.pending_turn = false;
@@ -286,34 +323,50 @@ impl Reader {
         self.cache.reset(self.cache.generation + 1);
         self.layout.debounce(Instant::now() + Duration::from_millis(180));
     }
+    /// Saves the text settings and page layouts this reader changed, and
+    /// nothing else. A failure stays pending, shows a message and is retried
+    /// on the next change, sleep and exit.
     pub(super) fn flush_text_settings(&mut self) -> anyhow::Result<()> {
         self.settings_save_at = None;
-        if !self.settings_save_pending {
+        let unsaved = self.unsaved;
+        if !unsaved.any() {
             return Ok(());
         }
         // Other screens or background writers may have saved while this reader was retained.
         self.store
             .update_settings(|settings| {
-                settings.typography = self.settings.typography.clone();
-                settings.page_layout = self.settings.page_layout.clone();
+                let own = &self.settings;
+                if unsaved.typography {
+                    settings.typography = own.typography.clone();
+                }
+                if unsaved.first_layout {
+                    settings.page_layout = own.page_layout.clone();
+                }
+                if unsaved.second_layout {
+                    settings.second_layout = own.second_layout.clone();
+                }
+                if unsaved.group_slot {
+                    settings.layout_for.set(self.group, own.layout_for.get(self.group));
+                }
             })
             .map_err(|e| {
-                log::error!("saving typography: {e:#}");
+                log::error!("saving text settings: {e:#}");
                 anyhow::anyhow!("{}: {e:#}", self.store.l10n().t("reader-save-text-error"))
             })?;
-        self.settings_save_pending = false;
+        self.unsaved = Unsaved::default();
         // Includes any other screen's saves read above.
         let saved = self.store.settings();
         self.sync_settings(&saved);
         Ok(())
     }
     /// Takes settings saved by another screen over an open book, including
-    /// `page_layout` and `typography` (unless this reader's own text/layout
-    /// edits are still waiting to be saved).
+    /// the text settings and page layouts, except what this reader changed
+    /// itself and still has to save.
     pub(super) fn sync_settings(&mut self, saved: &Settings) {
         self.settings_seen = self.store.settings_saves();
         self.settings.tap_zones = saved.tap_zones;
         self.settings.bookmark_corner = saved.bookmark_corner;
+        self.settings.footer_layout_tap = saved.footer_layout_tap;
         self.settings.reading_mark = saved.reading_mark;
         self.settings.rtl_page_turns = saved.rtl_page_turns;
         self.sync_overlay_rtl();
@@ -355,51 +408,46 @@ impl Reader {
         if hinting_redraw {
             self.worker.send(Command::Hinting(self.settings.font_hinting));
         }
-        if !self.settings_save_pending {
-            let mut needs_relayout = false;
-            let mut contrast_only = false;
-            if saved.page_layout != self.settings.page_layout {
-                needs_relayout |= if self.pdf.is_some() {
-                    saved.page_layout.moves_fixed(&self.settings.page_layout)
-                } else {
-                    // The decision at the saved font size: that is the
-                    // layout about to be applied, tracking any size change
-                    // saved with it (which relayouts below regardless).
-                    saved.page_layout.moves_text(
-                        &self.settings.page_layout,
-                        self.screen.w,
-                        self.screen.h,
-                        saved.typography.font_px(self.dpi as f32),
-                        self.book_rtl(),
-                    )
-                };
-                self.settings.page_layout = saved.page_layout.clone();
+        let mut needs_relayout = false;
+        let mut contrast_only = false;
+        if !self.unsaved.typography && saved.typography != self.settings.typography {
+            let rest = Typography { contrast: self.settings.typography.contrast, ..saved.typography.clone() };
+            let only_contrast = rest == self.settings.typography;
+            self.settings.typography = saved.typography.clone();
+            if self.pdf.is_none() {
+                contrast_only = only_contrast;
+                needs_relayout = !only_contrast;
             }
-            if saved.typography != self.settings.typography {
-                let rest = Typography { contrast: self.settings.typography.contrast, ..saved.typography.clone() };
-                let only_contrast = rest == self.settings.typography;
-                self.settings.typography = saved.typography.clone();
-                if self.pdf.is_none() {
-                    if only_contrast {
-                        contrast_only = true;
-                    } else {
-                        needs_relayout = true;
-                    }
-                }
-            }
-            if saved.text_shaping != self.settings.text_shaping {
-                let before = self.effective_shaping();
-                self.settings.text_shaping = saved.text_shaping;
-                if self.pdf.is_none() && self.effective_shaping() != before {
-                    needs_relayout = true;
-                }
-            }
-            if needs_relayout {
-                self.relayout();
-            } else if contrast_only {
-                self.apply_contrast();
-                hinting_redraw = false;
-            }
+        }
+        // After the text settings: the two-page decision takes the font size
+        // about to be laid out.
+        let before = self.active_layout();
+        if !self.unsaved.first_layout {
+            self.settings.page_layout = saved.page_layout.clone();
+        }
+        if !self.unsaved.second_layout {
+            self.settings.second_layout = saved.second_layout.clone();
+        }
+        let own_slot = self.settings.layout_for.get(self.group);
+        self.settings.layout_for = saved.layout_for;
+        if self.unsaved.group_slot {
+            self.settings.layout_for.set(self.group, own_slot);
+        }
+        // Only the layout this book uses matters to its pages.
+        if self.layout_moved(&before) {
+            self.keep_part(before);
+            needs_relayout = true;
+        }
+        if saved.text_shaping != self.settings.text_shaping {
+            let before = self.effective_shaping();
+            self.settings.text_shaping = saved.text_shaping;
+            needs_relayout |= self.pdf.is_none() && self.effective_shaping() != before;
+        }
+        if needs_relayout {
+            self.relayout();
+        } else if contrast_only {
+            self.apply_contrast();
+            hinting_redraw = false;
         }
         if hinting_redraw {
             self.draw_pages_again();

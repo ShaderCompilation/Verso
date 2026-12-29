@@ -124,6 +124,8 @@ internal class AndroidProgressSync(
         val waiting = changes.values.map { { it(null) } } + questions.values.map { { it(null) } }
         changes.clear()
         questions.clear()
+        // Before the answers, so a caller they wake finds the settled step.
+        statusFlow.value = statusFlow.value.let { it.copy(readest = it.readest.interrupted()) }
         waiting.forEach { it() }
     }
 
@@ -249,6 +251,21 @@ private fun RustSyncOffer.toModel() = SyncOffer(
     leftAt = leftAt.toLong(),
     newest = newest,
 )
+
+/**
+ * The step once the object that worked on it is gone: nothing would ever end a
+ * running one. A cut off sign-out never reads as signed out, as the login may
+ * still be stored.
+ */
+private fun ReadestSignIn.interrupted(): ReadestSignIn = when (this) {
+    ReadestSignIn.Asking, is ReadestSignIn.Code -> ReadestSignIn.Failed(SyncProblem.Storage)
+    ReadestSignIn.SigningOut -> ReadestSignIn.SignOutFailed(SyncProblem.Storage)
+    ReadestSignIn.SignedOut,
+    ReadestSignIn.SignedIn,
+    is ReadestSignIn.Failed,
+    is ReadestSignIn.SignOutFailed,
+    -> this
+}
 
 private fun RustSyncSignIn.toModel(): ReadestSignIn = when (this) {
     RustSyncSignIn.SignedOut -> ReadestSignIn.SignedOut

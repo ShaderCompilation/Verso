@@ -787,6 +787,7 @@ pub fn scope_books(context: &Context<'_>, request: &Request<'_>) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::disk::testing::native;
     use crate::library::selection_tests::book as template;
     use crate::library::{Book, LibraryIndex, Metadata, Stamp};
     use crate::store::BookState;
@@ -1055,7 +1056,7 @@ mod tests {
 
         let fiction = at(Some(Path::new("/books/Fiction")), "", Sort::Title);
         assert_eq!(group_names(&fiction), ["Science fiction"]);
-        assert_eq!(fiction.groups[0].key, "/books/Fiction/Science fiction");
+        assert_eq!(fiction.groups[0].key, native("/books/Fiction/Science fiction"));
         assert_eq!(ids(&index, &fiction), ["1"]);
 
         let found = at(Some(Path::new("/books/Fiction")), "dune", Sort::Title);
@@ -1594,7 +1595,7 @@ mod tests {
         let groups = Groups::build(&index, &collections);
         let ranks = Ranks::new();
         let status_of = |_: usize| ReadingStatus::Unread;
-        let root_label = |path: &Path| match path.to_str()? {
+        let root_label = |path: &Path| match path.to_str()?.replace('\\', "/").as_str() {
             "/books" => Some("Verso".to_owned()),
             "/verso-linked/store/ffffffff" => Some("Archive".to_owned()),
             "/verso-linked/store/00000000" => Some("Zine Rack".to_owned()),
@@ -1626,6 +1627,7 @@ mod tests {
             &mut search,
         );
         assert_eq!(group_names(&result), ["Archive", "Verso", "Zine Rack"]);
-        assert_eq!(keys(&result), ["/verso-linked/store/ffffffff", "/books", "/verso-linked/store/00000000"]);
+        let folders: Vec<_> = keys(&result).into_iter().map(Path::new).collect();
+        assert_eq!(folders, ["/verso-linked/store/ffffffff", "/books", "/verso-linked/store/00000000"].map(Path::new));
     }
 }

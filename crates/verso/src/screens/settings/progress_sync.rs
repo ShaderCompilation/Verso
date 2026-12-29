@@ -20,6 +20,7 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind};
 use verso_core::clock::LocalDateTime;
 use verso_core::geom::Rect;
+use verso_core::sync::SyncError;
 use verso_core::sync::config::{Config, Direction, Preset};
 use verso_core::sync::service::{Ask, Asker, Status};
 
@@ -101,7 +102,7 @@ fn status_note(status: Option<&Status>, sync: &Config, now: u64, l10n: L10n) -> 
     }
     match status.and_then(|s| s.last_for(sync)) {
         Some((at, Ok(()))) => l10n.fmt("sync-note-synced", &[("when", ago(*at, now, l10n).into())]),
-        Some((at, Err(verso_core::sync::SyncError::Network(_)))) => {
+        Some((at, Err(SyncError::Network(_)))) => {
             l10n.fmt("sync-note-unreachable", &[("when", ago(*at, now, l10n).into())])
         }
         Some((at, Err(e))) => l10n.fmt(
@@ -141,7 +142,7 @@ impl Asking {
     }
 
     /// The answer, once, when it has come.
-    fn answer(&mut self, env: &Env) -> Option<Result<(), verso_core::sync::SyncError>> {
+    fn answer(&mut self, env: &Env) -> Option<Result<(), SyncError>> {
         let result = env.store.sync().answer(self.id?)?;
         self.id = None;
         Some(result)

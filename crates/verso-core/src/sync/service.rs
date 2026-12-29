@@ -24,8 +24,14 @@
 //!   its time ([`State::pushed_for`]), unless it is at or just behind that
 //!   one or the one being sent ([`READEST_ECHO`]): Readest saves the top of
 //!   its own page when a book opens there, so that is our position back.
+//! - Where the server only moves forward ([`Preset::forward_only`]), a record
+//!   at or before the page being sent doesn't stop it ([`Worker::passes`]).
+//!   A position the backfill queued is the exception: it may be from long
+//!   before the book was started again elsewhere.
 //! - A refused page is dropped from `pending`, and the reader sends it again
-//!   once its offer is dealt with ([`Service::stopped`]).
+//!   once its offer is dealt with ([`Service::stopped`]). Until then a *Sync
+//!   now* with nothing else to send reports it again, not success, after a
+//!   restart too (from `refused`, for a book still in the library).
 //! - Pending positions go out with the open book first, then newest first.
 //!   A `PUT` the server rejects with 404 or 422 (a book BookOrbit doesn't
 //!   have), or 400 under Readest, drops only that book; the rest still go,
@@ -33,7 +39,10 @@
 //!   every book was rejected. A book whose record can't be read is skipped
 //!   the same way but stays pending; *Sync now* reports it only when no book
 //!   went through. So is a 409: Komga holds two copies of the book and can't
-//!   tell which is meant.
+//!   tell which is meant. And so is a 413: a record is a few hundred bytes, so
+//!   it's this book's details or a limit in front of the server, not the place
+//!   in it. It stays right, and goes once the details are off or the limit is
+//!   raised.
 //! - Readest takes EPUB books only ([`Config::takes`]): pulls, pushes,
 //!   backfill and wake sends skip a book it doesn't take, so PDFs and comics
 //!   cost no request; a pending PDF or comic found under Readest is dropped
@@ -41,7 +50,9 @@
 //! - A login's first *Sync now* that reaches the server backfills: it queues
 //!   every opened syncable book the server takes from `library.json` and
 //!   `books/<id>.json` (`Hooks::opened_books`, read once) that isn't pending
-//!   or pushed yet, and sets `backfilled`. An empty library index leaves it
+//!   or pushed yet, and sets `backfilled`. Back on a login used before
+//!   (`State::returned`), a book whose place isn't the one it was pushed at
+//!   (`State::places`) goes too. An empty library index leaves it
 //!   unset.
 //! - The record that stopped a send is remembered (`refused`) and offered
 //!   when an open or wake doesn't reach the server (checking off, offline,
@@ -53,7 +64,11 @@
 //!   reader hands over (`Service::set_page`) whenever a new one reaches the
 //!   screen, moved since the open or not: the user asked to send it. Its
 //!   send reads the server first like any other, so a record from another
-//!   device that we haven't seen stops it and the check offers that.
+//!   device that we haven't seen stops it and the check offers that. A page of
+//!   the open book that really went is reported back ([`Service::take_sent`]),
+//!   so the reader doesn't queue it again. A close, sleep or quit doesn't wait
+//!   for that: a page it brings that the server has by then isn't queued
+//!   ([`Worker::has_page`]).
 //! - **Off** does nothing. Checking and sending are each Automatic or
 //!   Manual: Manual waits for *Sync now* (pushes still queue), Automatic
 //!   pulls or sends on its triggers. Automatic checking asks at an open or
@@ -105,12 +120,12 @@
 //!
 //! The address, username and key never go into the log.
 use super::state::State;
-use super::{Details, Key, Local, Remote, Seen, Server, SyncError, fresh, may_push, next_number};
+use super::{Details, Key, Local, Newer, PushReply, Remote, Seen, Server, SyncError, fresh, may_push, next_number};
 use crate::device::{Battery, Waker};
 use crate::document::Position;
 use crate::lock::MutexExt;
 use crate::network::{CONNECT_WAIT, Hold, Link, Network};
-use crate::sync::config::{Config, Login, Preset, ReadestLogin, WifiRule};
+use crate::sync::config::{Config, Login, Matching, Preset, ReadestLogin, WifiRule};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
@@ -130,6 +145,9 @@ const MAX_RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
 /// How far behind our own position, in code points of the same chapter, a
 /// Readest record still counts as that position: about one large page there.
 const READEST_ECHO: u32 = 4000;
+/// How much further on, of the whole book, our position must be to pass a
+/// record known only by percentage: each reader counts its own.
+const PASS_MARGIN: f64 = 0.01;
 /// How long sleep's send may take, all requests together.
 pub const SLEEP_SEND: Duration = Duration::from_secs(3);
 /// Replies waiting to be taken; older ones are dropped (a pull for a book
@@ -234,6 +252,13 @@ pub enum Job {
     /// *Send highlights* was turned on (after the setting is saved):
     /// highlights from before go with the next sends.
     HighlightsOn,
+}
+
+impl Job {
+    /// Whether it brings a page to send.
+    fn brings_page(&self) -> bool {
+        matches!(self, Self::Push { .. } | Self::Queue { .. } | Self::SyncNow { page: Some(_), .. })
+    }
 }
 
 /// What Settings or the Top Drawer asks for; [`Service::ask`] sends it.
@@ -392,9 +417,17 @@ struct Shared {
     /// The open's page on screen, with that open's generation, for *Sync
     /// now*.
     page: Option<(u64, Local)>,
+    /// The open's page the server has now, until the reader takes it
+    /// ([`Service::take_sent`]).
+    sent: Option<SentPage>,
+    /// How many jobs brought a page to send, and how many of them before the
+    /// open book was opened.
+    pages: u64,
+    pages_before: u64,
     /// Books whose last send a newer record stopped, until the next one is
-    /// queued.
-    stopped: HashSet<String>,
+    /// queued, with what the message says about it: None after a restart, until
+    /// it is asked for ([`Worker::still_stopped`]).
+    stopped: HashMap<String, Option<Newer>>,
     /// Verso is quitting: sending highlights stops for the jobs behind it.
     quitting: bool,
     /// How many times the device went to sleep: each ends *Sync now*'s
@@ -405,6 +438,14 @@ struct Shared {
     /// The newest Readest sign-in action asked for; older queued jobs don't
     /// change `sign_in`.
     sign_in_call: u64,
+}
+
+/// A page of the open book that was sent.
+struct SentPage {
+    generation: u64,
+    /// [`Login::fingerprint`].
+    login: String,
+    position: Position,
 }
 
 /// The handle in `Store`. Dropping it ends the thread after its job.
@@ -419,9 +460,18 @@ type LibraryStamp = Option<(u64, Option<std::time::SystemTime>)>;
 /// Caches the set of Storyteller-sourced book IDs from `library.json`, keyed by
 /// the file's `(len, modified)` metadata so `skip_book` doesn't re-read and
 /// parse `library.json` on every call.
+pub(super) fn storyteller_owned(book: &crate::library::Book, active_server_id: Option<&str>) -> bool {
+    let Some(server_id) = active_server_id else {
+        return false;
+    };
+    book.storyteller
+        .as_ref()
+        .is_some_and(|s| s.server_id == server_id && crate::storyteller::client::is_uuid(&s.book_uuid))
+}
+
 struct StorytellerBookCache {
     store: crate::store::Store,
-    state: Mutex<Option<(LibraryStamp, HashSet<String>)>>,
+    state: Mutex<Option<(LibraryStamp, String, HashSet<String>)>>,
 }
 
 impl StorytellerBookCache {
@@ -430,24 +480,31 @@ impl StorytellerBookCache {
     }
 
     fn contains(&self, id: &str) -> bool {
-        if !self.store.config().storyteller_sync {
+        let Some(server_id) = self.store.config().storyteller_sync.clone() else {
             return false;
-        }
+        };
         let stamp =
             std::fs::metadata(self.store.root().join("library.json")).ok().map(|m| (m.len(), m.modified().ok()));
         let mut guard = lock(&self.state);
-        if let Some((cached_stamp, ids)) = guard.as_ref()
+        if let Some((cached_stamp, cached_server, ids)) = guard.as_ref()
             && *cached_stamp == stamp
+            && *cached_server == server_id
         {
             return ids.contains(id);
         }
         let ids: HashSet<String> = if stamp.is_some() {
-            self.store.library().books.into_iter().filter(|b| b.storyteller.is_some()).map(|b| b.id).collect()
+            self.store
+                .library()
+                .books
+                .into_iter()
+                .filter(|b| storyteller_owned(b, Some(&server_id)))
+                .map(|b| b.id)
+                .collect()
         } else {
             HashSet::new()
         };
         let found = ids.contains(id);
-        *guard = Some((stamp, ids));
+        *guard = Some((stamp, server_id, ids));
         found
     }
 }
@@ -519,6 +576,12 @@ impl Service {
 
     /// Sends `job`; false when the thread isn't running.
     pub fn send(&self, job: Job) -> bool {
+        if job.brings_page() {
+            // What was sent before says nothing about this one.
+            let mut shared = lock(&self.shared);
+            shared.pages += 1;
+            shared.sent = None;
+        }
         lock(&self.jobs).as_ref().is_some_and(|tx| tx.send(Message::Job(Box::new(job))).is_ok())
     }
 
@@ -638,7 +701,11 @@ impl Service {
 
     /// The reader opened a book that syncs, or learned its `sync_seen`.
     pub fn set_open(&self, book: Book, generation: u64) {
-        lock(&self.shared).open = Some((book, generation));
+        let mut shared = lock(&self.shared);
+        if shared.open.as_ref().is_none_or(|(_, open)| *open != generation) {
+            shared.pages_before = shared.pages;
+        }
+        shared.open = Some((book, generation));
     }
 
     /// The reader closed the open with `generation`.
@@ -654,10 +721,18 @@ impl Service {
         lock(&self.shared).page = Some((generation, page));
     }
 
+    /// The page of the open with `generation` that reached `config`'s login
+    /// last, with its fingerprint: once, and only while no later page was given
+    /// to send.
+    pub fn take_sent(&self, generation: u64, config: &Config) -> Option<(Position, String)> {
+        let sent = lock(&self.shared).sent.take_if(|sent| sent.generation == generation)?;
+        (sent.login == config.login().fingerprint()).then_some((sent.position, sent.login))
+    }
+
     /// A newer record stopped the last send of book `id`, so the server
     /// doesn't have that page.
     pub fn stopped(&self, id: &str) -> bool {
-        lock(&self.shared).stopped.contains(id)
+        lock(&self.shared).stopped.contains_key(id)
     }
 
     /// The book the reader has open, for [`Job::SyncNow`].
@@ -869,6 +944,17 @@ fn result_label(result: &Result<(), SyncError>) -> String {
     result.as_ref().map_or_else(loggable, |()| "ok".into())
 }
 
+/// A record and the page it stops, for the log: another device's id stays out.
+fn compared(remote: &Remote, local: &Local, pushed: u64) -> String {
+    let from = if remote.device_id == "readest" { "Readest" } else { "another id" };
+    let theirs = remote.percent.map_or_else(|| "no percentage".into(), |p| format!("{:.1}%", p * 100.0));
+    let ours = f64::from(local.progress) / 100.0;
+    format!(
+        "theirs {theirs} at {} from {from}, ours {ours:.1}% read at {}, last sent at {pushed}",
+        remote.timestamp, local.at
+    )
+}
+
 fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -911,7 +997,7 @@ pub(crate) fn opened_books(store: &crate::store::Store) -> Option<Vec<OpenedBook
     if library.books.is_empty() {
         return None;
     }
-    let skip_storyteller = store.config().storyteller_sync;
+    let active_storyteller = store.config().storyteller_sync.clone();
     let saved = store.book_state_ids();
     let mut seen_ids = HashSet::new();
     let mut opened = Vec::new();
@@ -919,7 +1005,7 @@ pub(crate) fn opened_books(store: &crate::store::Store) -> Option<Vec<OpenedBook
         if !book.available
             || book.audio.is_some()
             || book.id.is_empty()
-            || (skip_storyteller && book.storyteller.is_some())
+            || storyteller_owned(&book, active_storyteller.as_deref())
             || !crate::sync::config::syncable(&book.path)
         {
             continue;
@@ -952,7 +1038,7 @@ enum SendOutcome {
     /// Pushed, dropped, or already absent from `pending`.
     Done,
     /// Another device's position was kept.
-    Refused,
+    Refused(Newer),
     /// Server rejected `PUT` with 404 or 422, or 400 under Readest (e.g. a
     /// local-only book).
     Rejected(SyncError),
@@ -980,6 +1066,9 @@ struct Worker {
     round_due: bool,
     /// The login a 401 answered.
     stopped: Option<Login>,
+    /// How many jobs brought a page (`Shared::pages`), and the book of the last.
+    pages: u64,
+    last_page: Option<String>,
     /// A position request in this job got a proper answer: what is wrong
     /// with a highlights answer isn't the login or a Wi-Fi login page.
     answered: bool,
@@ -1023,6 +1112,8 @@ impl Worker {
             check_due: None,
             round_due: false,
             stopped: None,
+            pages: 0,
+            last_page: None,
             answered: false,
             rest: None,
             round: None,
@@ -1036,7 +1127,22 @@ impl Worker {
             pings: Vec::new(),
         };
         worker.init_sign_in_step();
+        worker.stopped_before();
         worker
+    }
+
+    /// The saved records that stopped a send still do, as before the restart.
+    /// Where the newest position wins, `refused` holds every unanswered record,
+    /// so only `stopped` is restored. Elsewhere `refused` is also restored for
+    /// states saved before `stopped` existed.
+    fn stopped_before(&self) {
+        let mut shared = lock(&self.shared);
+        if self.hooks.newest {
+            shared.stopped.extend(self.state.stopped.iter().map(|id| (id.clone(), None)));
+        } else {
+            let ids = self.state.refused.keys().chain(self.state.stopped.iter()).map(|id| (id.clone(), None));
+            shared.stopped.extend(ids);
+        }
     }
 
     /// The current time's source (a fake clock in tests).
@@ -1180,6 +1286,10 @@ impl Worker {
         // Before the gates: highlights made while sync is Off, or before
         // a login is set, still go later.
         self.load_highlights();
+        if job.brings_page() {
+            self.pages += 1;
+            self.last_page = None;
+        }
         match job {
             Job::Annotated { ref book } => return self.annotated(book),
             Job::HighlightsOn => return self.highlights_on(),
@@ -1282,10 +1392,16 @@ impl Worker {
                 }
             }
             Job::Push { book, local, trigger, battery } => {
-                if !self.queue(&config, &book, local) {
+                // *Sync now* may have sent it since the reader last knew: then
+                // only what else waits goes, as for a flush.
+                let has = self.has_page(&config, &book, &local);
+                if !has && !self.queue(&config, &book, local) {
                     return;
                 }
-                if self.sends(&config) && !self.blocked() {
+                let waits = !self.state.pending.is_empty()
+                    || self.highlights_due(&config)
+                    || self.owes_highlights_backfill(&config);
+                if waits && self.sends(&config) && !self.blocked() {
                     let Ok(_hold) = (self.hooks.reach)(trigger, battery, config.wifi) else { return };
                     self.deadline = (trigger == Trigger::Sleep).then(|| Instant::now() + SLEEP_SEND);
                     if clippings::went_through(&self.flush(&config, Some(&book))) {
@@ -1295,7 +1411,9 @@ impl Worker {
                 }
             }
             Job::Queue { book, local } => {
-                self.queue(&config, &book, local);
+                if !self.has_page(&config, &book, &local) {
+                    self.queue(&config, &book, local);
+                }
             }
             Job::Flush { trigger, battery } => {
                 let due = !self.state.pending.is_empty() || self.highlights_due(&config);
@@ -1333,13 +1451,13 @@ impl Worker {
                 // keep `hold` until they end.
                 let reached = clippings::went_through(&result);
                 if self.hooks.newest && reached {
-                    self.start_round(&config, Some((id, result)), None);
+                    if !self.start_round(&config, Some((id, result)), None) {
+                        return;
+                    }
                 } else {
                     self.reply(Reply::Answered { id, result });
                 }
                 if reached {
-                    self.recheck_highlights();
-                    self.retry_refused_highlights();
                     let open = open.as_ref().map(|(book, _)| book.id.as_str());
                     self.sync_now_highlights(&config, open, sleeps, hold.ok().flatten());
                 }
@@ -1442,6 +1560,9 @@ impl Worker {
             self.backoff.succeed();
         }
         self.last_login = Some(login.clone());
+        if self.state.login != fingerprint {
+            lock(&self.shared).stopped.clear();
+        }
         if self.state.for_login(&fingerprint) {
             self.save();
         }
@@ -1457,6 +1578,7 @@ impl Worker {
             && let Some(state) = load_state(&self.path)
         {
             (self.state, self.loaded) = (state, true);
+            self.stopped_before();
         }
         self.loaded
     }
@@ -1506,6 +1628,9 @@ impl Worker {
         match self.state.key(id, path, &stamp, config.matching, || server.book_key(path)) {
             Ok((key, changed)) => {
                 if changed {
+                    if !self.state.stopped.contains(id) && !self.state.refused.contains_key(id) {
+                        lock(&self.shared).stopped.remove(id);
+                    }
                     self.highlights_renamed(id, &key);
                 }
                 Some((key, changed))
@@ -1527,7 +1652,8 @@ impl Worker {
     }
 
     /// Queues previously opened syncable books once per login, on the first
-    /// online *Sync now*.
+    /// online *Sync now*. Back on a login used before, those it has no push of
+    /// and those whose place changed since that push.
     fn backfill(&mut self, config: &Config) {
         if self.state.backfilled {
             return;
@@ -1543,23 +1669,37 @@ impl Worker {
             // A position queued under the other matching stays, named again.
             let pending = self.state.pending.contains_key(&book.id);
             let named = pending && self.state.known_key(&book.id, config.matching).is_some();
-            if named || self.state.pushed.contains_key(&book.id) {
+            // A restored push can belong to the name the book had before
+            // we switched accounts. Check that key before skipping it.
+            let renamed = config.matching == Matching::Filename
+                && self.state.cached_path(&book.id).is_some_and(|old| old.file_name() != book.path.file_name());
+            if !renamed && (named || self.has_book(&book)) {
                 continue;
             }
-            if self.ensure_key(config, &book.id, &book.path).is_none() {
+            if self.ensure_key(config, &book.id, &book.path).is_none() || self.has_book(&book) {
                 continue;
             }
             if !pending {
                 self.state.details.insert(book.id.clone(), book.details);
+                self.state.from_backfill.insert(book.id.clone());
                 self.state.pending.insert(book.id, book.local);
             }
             queued += 1;
         }
         self.state.backfilled = true;
+        self.state.returned = false;
         self.save();
         if queued > 0 {
             log::info!("sync: backfill queued {queued} books");
         }
+    }
+
+    /// The backfill needn't queue `book`: this login got it and, if it is back
+    /// after another one, got it at this place. A push by an older build says
+    /// no place, so it counts as changed: the send reads the server first.
+    fn has_book(&self, book: &OpenedBook) -> bool {
+        self.state.pushed.contains_key(&book.id)
+            && (!self.state.returned || self.state.places.get(&book.id) == Some(&book.local.position))
     }
 
     /// Whether KOSync/Readest should handle `id` at `path`.
@@ -1567,14 +1707,54 @@ impl Worker {
         config.takes(path) && !(self.hooks.skip_book)(id)
     }
 
+    /// The server has this page from us, as far as we know: nothing else was
+    /// to be sent since, and the reader didn't deal with a newer record. After
+    /// that they may have gone to its place and turned back, or this page was
+    /// refused. Then the reader is told, as handing over the page dropped what
+    /// it hadn't read yet about the send.
+    pub(super) fn has_page(&mut self, config: &Config, book: &Book, local: &Local) -> bool {
+        if self.state.places.get(&book.id) != Some(&local.position) || !self.takes_book(config, &book.id, &book.path) {
+            return false;
+        }
+        // Forgets the push when the book has another key now.
+        let Some(key) = self.key(config, book) else { return false };
+        let Some(pushed) = self.state.pushed.get(&book.id) else { return false };
+        let login = config.login().fingerprint();
+        let seen = self.newest_seen(&book.id, book.seen.as_ref(), |seen| {
+            seen.covers_key(config.matching, Some(&key), Some(&login))
+        });
+        let has = !self.state.pending.contains_key(&book.id)
+            && !self.state.refused.contains_key(&book.id)
+            && !self.state.stopped.contains(&book.id)
+            && seen.is_none_or(|seen| seen.timestamp <= *pushed);
+        if has {
+            self.last_page = Some(book.id.clone());
+            self.page_sent(&book.id, &local.position);
+        }
+        has
+    }
+
+    /// Tells the reader the server has `position` of book `id`, unless it came
+    /// from an earlier open or another page is on its way here.
+    fn page_sent(&self, id: &str, position: &Position) {
+        let mut shared = lock(&self.shared);
+        let latest = self.last_page.as_deref() == Some(id) && self.pages == shared.pages;
+        let Some((_, generation)) = shared.open.as_ref().filter(|(book, _)| book.id == id) else { return };
+        if latest && self.pages > shared.pages_before {
+            let (generation, login) = (*generation, self.state.login.clone());
+            shared.sent = Some(SentPage { generation, login, position: position.clone() });
+        }
+    }
+
     /// Adds a position to `pending`; false when the server doesn't take the
     /// book or it can't be named.
     fn queue(&mut self, config: &Config, book: &Book, local: Local) -> bool {
         if !self.takes_book(config, &book.id, &book.path) {
-            let pending = self.state.pending.remove(&book.id).is_some();
-            let details = self.state.details.remove(&book.id).is_some();
+            let dropped = self.state.drop_pending(&book.id);
             let refused = self.state.refused.remove(&book.id).is_some();
-            if pending || details || refused {
+            let stopped = self.state.stopped.remove(&book.id);
+            lock(&self.shared).stopped.remove(&book.id);
+            if dropped || refused || stopped {
                 self.save();
             }
             return false;
@@ -1583,8 +1763,11 @@ impl Worker {
             return false;
         }
         self.state.pending.insert(book.id.clone(), local);
+        self.last_page = Some(book.id.clone());
+        self.state.from_backfill.remove(&book.id);
         self.state.details.insert(book.id.clone(), book.details.clone());
         self.weigh_again(config, &book.id);
+        self.state.stopped.remove(&book.id);
         lock(&self.shared).stopped.remove(&book.id);
         self.save();
         true
@@ -1619,8 +1802,7 @@ impl Worker {
             return;
         }
         for id in &drop {
-            self.state.pending.remove(id);
-            self.state.details.remove(id);
+            self.state.drop_pending(id);
             log::info!("sync: book {id}: dropping a position the server doesn't take");
         }
         self.save();
@@ -1629,14 +1811,30 @@ impl Worker {
     /// A conflict still needs a pull so the reader can offer the other
     /// position. Report it after the pull so Settings keeps the same result.
     fn sync_now(&mut self, config: &Config, open: Option<&(Book, u64)>) -> Result<(), SyncError> {
-        let result = self.flush(config, open.map(|(book, _)| book));
-        if matches!(result, Ok(()) | Err(SyncError::Conflict))
+        let idle = self.state.pending.is_empty();
+        let mut result = self.flush(config, open.map(|(book, _)| book));
+        // Nothing was asked of the server: only the message, no `outcome`.
+        if idle
+            && result.is_ok()
+            && let Some(newer) = self.still_stopped()
+        {
+            result = Err(SyncError::Conflict(newer));
+            self.show(config, result.clone());
+        }
+        if matches!(result, Ok(()) | Err(SyncError::Conflict(_)))
             && let Some((book, generation)) = open
         {
             self.pull(config, book, *generation)?;
-            if result == Err(SyncError::Conflict) {
+            if matches!(result, Err(SyncError::Conflict(_))) {
                 self.outcome(config, result.clone());
             }
+        }
+        // Nothing to send or ask about would call a wrong login or a dead
+        // server a success. (Where the newest position wins, `start_round`
+        // checks when its round has nothing to ask about either.)
+        if !self.hooks.newest && result.is_ok() && !self.answered {
+            result = self.server(config).check();
+            self.outcome(config, result.clone());
         }
         result
     }
@@ -1645,7 +1843,7 @@ impl Worker {
     /// first, tie-broken by `id`), each after reading the server's record.
     /// Stops at the first error, keeping the rest pending, except a book's
     /// `PUT` 404/422 (or 400 under Readest) (dropped), or an unreadable
-    /// record or a 409 (kept): those skip it.
+    /// record, a 409 or a 413 (kept): those skip it.
     fn flush(&mut self, config: &Config, open: Option<&Book>) -> Result<(), SyncError> {
         let open_id = open.map(|b| b.id.as_str());
         let mut ids: Vec<String> = self.state.pending.keys().cloned().collect();
@@ -1663,7 +1861,8 @@ impl Worker {
         });
         let mut unsaved = 0usize;
         let mut succeeded = 0usize;
-        let mut refused = false;
+        // What stopped the open book's send, else the first one stopped.
+        let mut refused: Option<Newer> = None;
         let mut open_refused = false;
         let mut last_rejected: Option<SyncError> = None;
         let mut unreadable: Option<SyncError> = None;
@@ -1684,8 +1883,7 @@ impl Worker {
             });
             let Some(key) = key else {
                 log::warn!("sync: book {id} can't be named; dropping its position");
-                self.state.pending.remove(&id);
-                self.state.details.remove(&id);
+                self.state.drop_pending(&id);
                 unsaved += 1;
                 if unsaved >= SAVE_BATCH {
                     self.save();
@@ -1705,8 +1903,9 @@ impl Worker {
                             succeeded += 1;
                             self.outcome(config, Ok(()));
                         }
-                        SendOutcome::Refused => {
-                            refused = true;
+                        // The open book goes first.
+                        SendOutcome::Refused(newer) => {
+                            refused.get_or_insert(newer);
                             open_refused |= open_id == Some(&id);
                         }
                         SendOutcome::Rejected(e) => last_rejected = Some(e),
@@ -1719,7 +1918,7 @@ impl Worker {
                 }
                 // One book's record says nothing about the others, nor
                 // about the network: no back-off (but see below).
-                Err(e @ (SyncError::Unreadable | SyncError::NotKept | SyncError::Status(409))) => {
+                Err(e @ (SyncError::Unreadable | SyncError::NotKept | SyncError::Status(409 | 413))) => {
                     log::info!("sync: book {id}: {}; keeping it for later", loggable(&e));
                     not_kept += usize::from(e == SyncError::NotKept);
                     unreadable = Some(e);
@@ -1737,9 +1936,10 @@ impl Worker {
             self.save();
         }
         // A successful background book mustn't hide the open book's conflict.
-        if open_refused || (refused && succeeded == 0) {
-            self.outcome(config, Err(SyncError::Conflict));
-            return Err(SyncError::Conflict);
+        if let Some(newer) = refused.filter(|_| open_refused || succeeded == 0) {
+            let conflict = Err(SyncError::Conflict(newer));
+            self.outcome(config, conflict.clone());
+            return conflict;
         }
         // Every book accepted and none kept: the login or address is likely
         // another than the one the user looks at, so back off rather than
@@ -1784,12 +1984,17 @@ impl Worker {
             Some(mut remote)
                 if !may_push(Some(&remote), &device_id, seen, pushed)
                     && !self.settled_here(id, &remote)
-                    && !self.read_here_later(config, id, &remote) =>
+                    && !self.read_here_later(config, id, &remote)
+                    && !self.passes(config, id, &remote, &local) =>
             {
-                log::info!("sync: book {id} has a newer position on another device; not sending");
+                log::info!(
+                    "sync: book {id} has a newer position on another device; not sending: {}",
+                    compared(&remote, &local, pushed)
+                );
+                let newer = self.newer(id, &remote);
                 remote.newest = self.is_newest(config, id, &remote, 0);
                 self.state.refuse(id, remote, &fingerprint);
-                SendOutcome::Refused
+                SendOutcome::Refused(newer)
             }
             _ => {
                 self.in_time()?;
@@ -1806,14 +2011,33 @@ impl Worker {
                 let readest = config.preset == Preset::Readest;
                 let asked = Instant::now();
                 match self.server(config).push(key, &local, details.as_ref()) {
-                    Ok(timestamp) => {
-                        if let Some(timestamp) = timestamp {
+                    Ok(reply) => {
+                        let (timestamp, read_back) = match reply {
+                            PushReply::Timestamp(at) => (Some(at), None),
+                            PushReply::NoTimestamp => (None, None),
+                            PushReply::ReadBack(r) => {
+                                (r.time(), Some(r.read_under(config.matching, key, &fingerprint)))
+                            }
+                        };
+                        // An adapter read-back belongs to us only by device id,
+                        // even without metadata. Another device's time says
+                        // nothing about the server clock at this push.
+                        let verified = read_back.as_ref().map(|r| r.device_id == device_id);
+                        if let Some(timestamp) = timestamp
+                            && verified != Some(false)
+                        {
                             self.note_clock(config, timestamp, asked.elapsed());
                         }
-                        let timestamp =
-                            timestamp.unwrap_or_else(|| next_number(self.newest_seen(id, seen).as_ref(), pushed));
+                        let timestamp = timestamp.unwrap_or_else(|| {
+                            let latest = self.newest_seen(id, seen, |s| {
+                                s.covers_key(config.matching, Some(key), Some(&fingerprint))
+                            });
+                            next_number(latest.as_ref(), pushed)
+                        });
                         let stale = readest && pre_timestamp.is_some_and(|t| t >= timestamp);
-                        let kept = if first || stale {
+                        let kept = if let Some(r) = read_back {
+                            Some(self.number(id, r, seen, pushed))
+                        } else if first || stale {
                             self.in_time()?;
                             let back = match self.server(config).pull(key) {
                                 Ok(remote) => Ok(remote),
@@ -1826,9 +2050,11 @@ impl Worker {
                         } else {
                             None
                         };
-                        let ours = |r: &Remote| match readest {
-                            true => r.position.as_ref() == Some(&local.position),
-                            false => details.is_none() || r.device_id == device_id,
+                        let ours = |r: &Remote| {
+                            verified.unwrap_or_else(|| match readest {
+                                true => r.position.as_ref() == Some(&local.position),
+                                false => details.is_none() || r.device_id == device_id,
+                            })
                         };
                         match kept {
                             None if first && readest => {
@@ -1837,12 +2063,13 @@ impl Worker {
                             }
                             None if first || stale => return Err(SyncError::NotKept),
                             Some(r) if !ours(&r) => {
-                                if !first {
+                                if !first && verified.is_none() {
                                     return Err(SyncError::NotKept);
                                 }
                                 log::info!("sync: book {id}: the server kept a position read further; not sent");
+                                let newer = self.newer(id, &r);
                                 self.state.refuse(id, r, &fingerprint);
-                                SendOutcome::Refused
+                                SendOutcome::Refused(newer)
                             }
                             kept => {
                                 log::info!("sync: sent book {id}");
@@ -1851,6 +2078,8 @@ impl Worker {
                                 let at = kept.filter(|_| readest).map_or(timestamp, |r| timestamp.max(r.timestamp));
                                 self.state.pushed.insert(id.to_owned(), at);
                                 self.state.last_sent.insert(id.to_owned(), local.position.clone());
+                                self.state.places.insert(id.to_owned(), local.position.clone());
+                                self.page_sent(id, &local.position);
                                 if readest {
                                     self.state.sent.insert(id.to_owned(), local.position.clone());
                                 }
@@ -1867,12 +2096,89 @@ impl Worker {
                 }
             }
         };
-        self.state.pending.remove(id);
-        self.state.details.remove(id);
-        if matches!(outcome, SendOutcome::Refused) {
-            lock(&self.shared).stopped.insert(id.to_owned());
+        self.state.drop_pending(id);
+        if let SendOutcome::Refused(newer) = &outcome {
+            self.state.stopped.insert(id.to_owned());
+            lock(&self.shared).stopped.insert(id.to_owned(), Some(newer.clone()));
+        } else {
+            self.state.stopped.remove(id);
+            lock(&self.shared).stopped.remove(id);
         }
         Ok(outcome)
+    }
+
+    /// Whether `local` goes over `remote` because it is as far in the book or
+    /// further, on a server that only moves forward.
+    fn passes(&self, config: &Config, id: &str, remote: &Remote, local: &Local) -> bool {
+        if !config.preset.forward_only() || self.state.from_backfill.contains(id) {
+            return false;
+        }
+        let order = remote.position.as_ref().and_then(|theirs| {
+            if let (Some((their_page, _)), Some((our_page, _))) =
+                (crate::document::pdf::parse_position(theirs), crate::document::pdf::parse_position(&local.position))
+            {
+                Some(their_page.cmp(&our_page))
+            } else {
+                let path = self.state.cached_path(id)?;
+                crate::library::epub::offsets::order(path, &theirs.0, &local.position.0)
+            }
+        });
+        let passes = match order {
+            Some(order) => order.is_le(),
+            None => remote.percent.is_some_and(|theirs| theirs + PASS_MARGIN < f64::from(local.progress) / 10_000.0),
+        };
+        if passes {
+            log::info!("sync: book {id}: sending over a position no further on");
+        }
+        passes
+    }
+
+    /// What the message about `remote`, which stops book `id`'s send, says.
+    fn newer(&self, id: &str, remote: &Remote) -> Newer {
+        self.newer_in(id, remote, self.state.details.get(id))
+    }
+
+    fn newer_in(&self, id: &str, remote: &Remote, details: Option<&Details>) -> Newer {
+        let title = details.map(|d| d.title.trim().to_owned()).filter(|title| !title.is_empty());
+        let book = title.or_else(|| {
+            let stem = self.state.cached_path(id)?.file_stem()?;
+            Some(stem.to_string_lossy().into_owned())
+        });
+        Newer {
+            book: book.unwrap_or_default(),
+            device: remote.device.clone(),
+            percent: remote.percent.map(|p| (p * 100.0).round() as u8),
+        }
+    }
+
+    /// The newest record that stopped a send and that the reader hasn't dealt
+    /// with, so a page read here isn't on the server. The phone shows these
+    /// as offers instead.
+    fn still_stopped(&self) -> Option<Newer> {
+        if self.hooks.newest {
+            return None;
+        }
+        let stopped = lock(&self.shared).stopped.clone();
+        let mut waiting: Vec<_> = stopped
+            .into_iter()
+            .filter_map(|(id, newer)| {
+                let remote = self.state.refused.get(&id)?;
+                let pushed = self.pushed(&id, Some(remote), None);
+                fresh(remote, &self.state.device_id, (self.hooks.seen)(&id).as_ref(), pushed)
+                    .then_some((id, remote, newer))
+            })
+            .collect();
+        waiting.sort_by_key(|(_, remote, _)| std::cmp::Reverse(remote.timestamp));
+        // From before a restart: its title is the library's. A book that is
+        // gone from there can't be opened to answer, so it isn't named.
+        let mut library = None;
+        waiting.into_iter().find_map(|(id, remote, newer)| {
+            newer.or_else(|| {
+                let books = library.get_or_insert_with(|| (self.hooks.opened_books)().unwrap_or_default());
+                let book = books.iter().find(|book| book.id == id)?;
+                Some(self.newer_in(&id, remote, Some(&book.details)))
+            })
+        })
     }
 
     /// The timestamp up to which `remote` counts as ours or older:
@@ -1905,7 +2211,8 @@ impl Worker {
         if !remote.undated {
             return remote;
         }
-        remote.number(self.newest_seen(id, seen).as_ref(), pushed)
+        let latest = self.newest_seen(id, seen, |s| s.covers(&remote));
+        remote.number(latest.as_ref(), pushed)
     }
 
     /// Asks the server for the book's record and replies with it; false,
@@ -1975,7 +2282,7 @@ impl Worker {
     fn outcome(&mut self, config: &Config, result: Result<(), SyncError>) {
         let now = self.real_now();
         match &result {
-            Ok(()) | Err(SyncError::Conflict) => {
+            Ok(()) | Err(SyncError::Conflict(_)) => {
                 self.backoff.succeed();
                 self.stopped = None;
             }
@@ -2002,7 +2309,7 @@ impl Worker {
             }
         }
         // A back-off or a stop that came up ends *Sync now*'s highlights too.
-        if !matches!(result, Ok(()) | Err(SyncError::Conflict)) {
+        if !matches!(result, Ok(()) | Err(SyncError::Conflict(_))) {
             self.rest = None;
         }
         self.show(config, result);

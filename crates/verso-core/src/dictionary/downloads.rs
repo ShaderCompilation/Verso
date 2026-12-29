@@ -22,6 +22,7 @@
 //! - `.removed/<id>/` and `.removed/<id>.json`: a pack set aside for an
 //!   Undo (its folder and its `installed.json` record), until the next
 //!   set-aside or a restart
+use crate::disk;
 use crate::lock::MutexExt;
 use std::fs;
 use std::io::{self, BufReader, Read, Write};
@@ -262,7 +263,7 @@ pub fn recover(folder: &Folder) {
             let id = entry.file_name();
             let target = folder.root.join(&id);
             let result =
-                if target.exists() { fs::remove_dir_all(entry.path()) } else { fs::rename(entry.path(), &target) };
+                if target.exists() { fs::remove_dir_all(entry.path()) } else { disk::replace(&entry.path(), &target) };
             match result {
                 Ok(()) => log::info!("dictionary downloads: recovered {}", id.to_string_lossy()),
                 Err(e) => log::warn!("dictionary downloads: recovering {}: {e}", entry.path().display()),
@@ -334,7 +335,7 @@ pub fn discard(folder: &Folder, id: &str) -> anyhow::Result<Vec<String>> {
 /// from the downloads root rather than the `.removed` path the files have
 /// now. `dir` is where the files are.
 fn set_aside_ids(folder: &Folder, id: &str, dir: &Path) -> Vec<String> {
-    let real = fs::canonicalize(&folder.root).unwrap_or_else(|_| folder.root.clone());
+    let real = disk::real(&folder.root).unwrap_or_else(|_| folder.root.clone());
     fs::read_dir(dir)
         .map(|entries| {
             entries
@@ -360,16 +361,16 @@ pub fn swap_in(folder: &Folder, pack: &Pack, staged: &Path, cache: &Path) -> any
     let replacing = target.exists();
     if replacing {
         fs::create_dir_all(old.parent().unwrap())?;
-        fs::rename(&target, &old)?;
+        disk::replace(&target, &old)?;
     }
-    if let Err(e) = fs::rename(staged, &target) {
-        if replacing && let Err(back) = fs::rename(&old, &target) {
+    if let Err(e) = disk::replace(staged, &target) {
+        if replacing && let Err(back) = disk::replace(&old, &target) {
             log::error!("dictionary {}: putting the old version back: {back}", pack.id);
         }
         return Err(e.into());
     }
     // Discovery's IDs and index cache names use the real path.
-    let real = fs::canonicalize(&target)?;
+    let real = disk::real(&target)?;
     // Listed before the loop below renames files in the same folder.
     let ifos = fs::read_dir(&real)?
         .map(|entry| entry.map(|e| e.path()))
@@ -410,7 +411,7 @@ pub fn remove(folder: &Folder, id: &str, cache: &Path) -> anyhow::Result<Vec<Str
     anyhow::ensure!(verso_update::is_pack_id(id), "{id:?} isn't a pack id");
     let target = folder.pack(id);
     anyhow::ensure!(target.is_dir(), "{id} isn't installed");
-    let real = fs::canonicalize(&target)?;
+    let real = disk::real(&target)?;
     let mut ids = Vec::new();
     for entry in fs::read_dir(&real)? {
         let path = entry?.path();
@@ -424,7 +425,7 @@ pub fn remove(folder: &Folder, id: &str, cache: &Path) -> anyhow::Result<Vec<Str
     let removing = folder.removing(id);
     remove_all(&removing);
     fs::create_dir_all(removing.parent().unwrap())?;
-    fs::rename(&target, &removing)?;
+    disk::replace(&target, &removing)?;
     // The pack is already gone; `recover` drops a record without one.
     if let Err(e) = Installed::read_to_edit(folder).and_then(|mut installed| {
         installed.packs.retain(|p| p.id != id);
@@ -450,7 +451,7 @@ pub fn set_aside(folder: &Folder, id: &str, cache: &Path) -> anyhow::Result<Vec<
     anyhow::ensure!(verso_update::is_pack_id(id), "{id:?} isn't a pack id");
     let target = folder.pack(id);
     anyhow::ensure!(target.is_dir(), "{id} isn't installed");
-    let real = fs::canonicalize(&target)?;
+    let real = disk::real(&target)?;
     let mut ids = Vec::new();
     for entry in fs::read_dir(&real)? {
         let path = entry?.path();
@@ -467,7 +468,7 @@ pub fn set_aside(folder: &Folder, id: &str, cache: &Path) -> anyhow::Result<Vec<
         fs::create_dir_all(removed.parent().unwrap())?;
         atomic_bytes(&folder.removed_record(id), &serde_json::to_vec(&record)?)?;
     }
-    fs::rename(&target, &removed)?;
+    disk::replace(&target, &removed)?;
     // The pack is already gone; a failed write keeps the old record, which
     // the next rescan or `recover` drops.
     if let Err(e) = Installed::read_to_edit(folder).and_then(|mut installed| {
@@ -492,8 +493,8 @@ pub fn restore(folder: &Folder, id: &str) -> anyhow::Result<Vec<String>> {
     let target = folder.pack(id);
     anyhow::ensure!(!target.exists(), "{id} is installed again");
     let record = fs::read(folder.removed_record(id)).ok().and_then(|bytes| serde_json::from_slice::<Pack>(&bytes).ok());
-    fs::rename(&removed, &target)?;
-    let real = fs::canonicalize(&target)?;
+    disk::replace(&removed, &target)?;
+    let real = disk::real(&target)?;
     let mut ids: Vec<String> = fs::read_dir(&real)?
         .map(|entry| entry.map(|e| e.path()))
         .filter(|path| path.as_ref().map_or(true, |p| p.extension().is_some_and(|e| e == "ifo")))
@@ -1251,6 +1252,11 @@ impl Drop for DiedOnPanic {
     }
 }
 
+/// Whether a file can be called `name` here, once it is a safe path.
+fn usable(name: &str) -> bool {
+    disk::not_a_device(name.to_owned()) == name
+}
+
 /// Checks a downloaded archive's size and hash against the catalog.
 fn check_archive(path: &Path, pack: &Pack) -> Result<(), InstallError> {
     use sha2::{Digest, Sha256};
@@ -1287,7 +1293,7 @@ fn unpack(archive: impl Read, pack: &Pack, dest: &Path, cancelled: &dyn Fn() -> 
         if !entry.header().entry_type().is_file() {
             return Err(damaged(format!("{name:?} isn't a plain file")));
         }
-        if name.contains('/') || name.starts_with('.') || !verso_update::is_safe_path(&name) {
+        if name.contains('/') || name.starts_with('.') || !verso_update::is_safe_path(&name) || !usable(&name) {
             return Err(damaged(format!("unsafe name {name:?}")));
         }
         if !seen.insert(name.clone()) || seen.len() > MAX_FILES {

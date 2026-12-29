@@ -671,7 +671,7 @@ fn write_huge_epub(from: &std::path::Path, to: &std::path::Path, audio: u64, crc
     }
     files.insert(1, ("OEBPS/audio.mp3".into(), crc, audio, Vec::new()));
 
-    let mut out = std::fs::File::create(to).unwrap();
+    let mut out = crate::disk::testing::sparse_file(to);
     let mut directory = Vec::new();
     for (name, crc, size, bytes) in &files {
         let at = out.stream_position().unwrap();
@@ -729,7 +729,9 @@ fn huge_epub_checks(engine: &CreEngine, original_cache: &std::path::Path, layout
     }
     let shelf = std::path::Path::new(source::ROOT).join("huge-epub-checks");
     let _registered = source::register(shelf.clone(), std::sync::Arc::new(Linked(huge.clone()))).unwrap();
-    for path in [&huge, &shelf.join("0/linked.epub")] {
+    let linked = shelf.join("0/linked.epub");
+    // Windows' engines take no descriptors, so no linked books.
+    for path in if cfg!(windows) { vec![&huge] } else { vec![&huge, &linked] } {
         for audio in [3 << 30, 5 << 30] {
             let what = format!("{audio} bytes at {}", path.display());
             write_huge_epub(&small, &huge, audio, 1);

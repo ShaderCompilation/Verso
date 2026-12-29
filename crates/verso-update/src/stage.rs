@@ -12,7 +12,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 /// Update files, relative to the storage root (`/mnt/us`).
@@ -373,8 +372,18 @@ fn write_file(
         return Err(bad(format!("{path:?} doesn't match its hash")));
     }
     let mode = if file.mode == MODE_EXEC { MODE_EXEC } else { MODE_FILE };
-    out.set_permissions(fs::Permissions::from_mode(mode)).map_err(StageError::Io)?;
+    set_mode(&out, mode).map_err(StageError::Io)?;
     out.sync_all().map_err(StageError::Io)
+}
+
+#[cfg(unix)]
+fn set_mode(file: &File, mode: u32) -> io::Result<()> {
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(mode))
+}
+/// Windows files have no mode.
+#[cfg(windows)]
+fn set_mode(_: &File, _: u32) -> io::Result<()> {
+    Ok(())
 }
 
 /// Unpacks `component` from a zip of the storage root (the first-install or
@@ -427,8 +436,11 @@ pub fn unpack_zip<R: Read + Seek>(
 }
 
 /// Syncs a folder after a rename. The Kindle's storage behind FUSE may
-/// not support it, which is fine.
+/// not support it, which is fine. Windows has no such call.
 fn sync_dir(dir: &Path) -> io::Result<()> {
+    if cfg!(windows) {
+        return Ok(());
+    }
     match File::open(dir)?.sync_all() {
         Err(e) if matches!(e.raw_os_error(), Some(22 | 38)) => Ok(()), // EINVAL, ENOSYS
         other => other,
@@ -523,9 +535,15 @@ mod tests {
         || false
     }
 
-    fn mode(path: &Path) -> u32 {
-        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    #[cfg(unix)]
+    fn assert_modes(dest: &Path) {
+        for (path, mode) in [("bin/tool", 0o755), ("A.ttf", 0o644)] {
+            let permissions = fs::metadata(dest.join(path)).unwrap().permissions();
+            assert_eq!(std::os::unix::fs::PermissionsExt::mode(&permissions) & 0o777, mode, "{path}");
+        }
     }
+    #[cfg(windows)]
+    fn assert_modes(_: &Path) {}
 
     #[test]
     fn unpacks_listed_files_with_their_modes() {
@@ -534,9 +552,8 @@ mod tests {
         unpack(good().as_slice(), &fonts(), &dest, &mut never()).unwrap();
         assert_eq!(fs::read(dest.join("A.ttf")).unwrap(), [7; 100_000]);
         assert_eq!(fs::read(dest.join("licences/OFL.txt")).unwrap(), b"SIL");
-        assert_eq!(mode(&dest.join("bin/tool")), 0o755);
-        assert_eq!(mode(&dest.join("A.ttf")), 0o644);
         // The archive's own modes don't matter.
+        assert_modes(&dest);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "nothing outside dest");
     }
 
@@ -633,8 +650,8 @@ mod tests {
             unpack_zip(&mut zip_with(&entries), prefix, &fonts(), &dest, &mut never()).unwrap();
             assert_eq!(fs::read(dest.join("A.ttf")).unwrap(), [7; 100_000], "{prefix}");
             assert_eq!(fs::read(dest.join("licences/OFL.txt")).unwrap(), b"SIL");
-            assert_eq!(mode(&dest.join("bin/tool")), 0o755, "the zip's own modes don't matter");
-            assert_eq!(mode(&dest.join("A.ttf")), 0o644);
+            // The zip's own modes don't matter.
+            assert_modes(&dest);
             assert_eq!(fs::read_dir(&dest).unwrap().count(), 3, "only listed files");
             // A part under the limit stays valid when the prefix pushes the join over it.
             let long = format!("{}/A.ttf", "d".repeat(240));

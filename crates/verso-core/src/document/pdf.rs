@@ -25,7 +25,9 @@
 //!   panels and puts the right half first in `Columns`.
 //! - **Positions:** `pdf:<page>` or `pdf:<page>.<part>` (0-based), the same
 //!   for any view, crop or screen. A part that no longer exists reads as the
-//!   page's first.
+//!   page's first. Bars change how many parts a page has, so a relayout
+//!   that knows the layout a part was named in finds the part now showing
+//!   its top ([`PdfDocument::go_to_same_place`]).
 //! - **Drawing:** the part is rendered straight into the screen buffer, gray
 //!   or RGBA, in light polarity (dark mode flips it like text, so photos
 //!   become negatives; a comic's pages are drawn pre-flipped, so they show
@@ -40,6 +42,7 @@
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
+#[cfg(unix)]
 use std::os::fd::IntoRawFd;
 use std::path::Path;
 use std::sync::Arc;
@@ -1215,6 +1218,24 @@ fn slices(x0: f32, y0: f32, bw: f32, bh: f32, (vw, vh): (i32, i32)) -> Vec<Part>
         .collect()
 }
 
+/// The index of the part of `parts` to read on from the top of `from`, a part
+/// of the same page and view cut for another viewport: the last one, in
+/// `from`'s column, that starts no lower. Compared in points, as the scale
+/// can differ, with two pixels of slack for rounding.
+fn part_at_top_of(from: &Part, parts: &[Part], rtl: bool) -> usize {
+    // Where a part starts across the page, growing in reading direction.
+    let across = |p: &Part| if rtl { -((p.src.x + p.src.w) as f32) } else { p.src.x as f32 } / p.scale;
+    let down = |p: &Part| p.src.y as f32 / p.scale;
+    let slack = 2.0 / from.scale;
+    let (x, y) = (across(from) + slack, down(from) + slack);
+    parts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| across(p) <= x && down(p) <= y)
+        .max_by(|(_, a), (_, b)| across(a).total_cmp(&across(b)).then(down(a).total_cmp(&down(b))))
+        .map_or(0, |(i, _)| i)
+}
+
 /// `pdf:<page>` for a page's first part, else `pdf:<page>.<part>`.
 pub fn position(page: usize, part: usize) -> Position {
     Position(if part == 0 { format!("pdf:{page}") } else { format!("pdf:{page}.{part}") })
@@ -1565,8 +1586,7 @@ impl Pdf {
 
     /// [`Self::open`], calling the file `noun` in errors.
     fn open_as(path: &Path, max_store: usize, noun: &str) -> Result<Self> {
-        use std::os::unix::ffi::OsStrExt;
-        let c_path = CString::new(path.as_os_str().as_bytes()).context("the file name has a NUL byte")?;
+        let c_path = CString::new(path.as_os_str().as_encoded_bytes()).context("the file name has a NUL byte")?;
         let fd = crate::library::source::descriptor(path)?;
         // SAFETY: a new context, owned by the returned value or dropped here.
         let ctx = unsafe { sys::vm_ctx_new(max_store) };
@@ -1576,7 +1596,10 @@ impl Pdf {
         // owns the descriptor, and takes the display path as the file's name.
         let code = match fd {
             None => unsafe { sys::vm_open(ctx, c_path.as_ptr(), &mut doc) },
+            #[cfg(unix)]
             Some(fd) => unsafe { sys::vm_open_fd(ctx, fd.into_raw_fd(), c_path.as_ptr(), &mut doc) },
+            #[cfg(windows)]
+            Some(never) => match never {},
         };
         if code != sys::VM_OK {
             // SAFETY: the message is copied before the context is dropped.
@@ -1791,8 +1814,7 @@ pub struct Info {
 /// None when there is none or it is larger than `limit` bytes. Opens a
 /// context of its own like [`info`].
 pub fn archive_entry(path: &Path, name: &str, limit: usize) -> Result<Option<Vec<u8>>> {
-    use std::os::unix::ffi::OsStrExt;
-    let c_path = CString::new(path.as_os_str().as_bytes()).context("the file name has a NUL byte")?;
+    let c_path = CString::new(path.as_os_str().as_encoded_bytes()).context("the file name has a NUL byte")?;
     let c_name = CString::new(name).context("the entry name has a NUL byte")?;
     let fd = crate::library::source::descriptor(path)?;
     // SAFETY: a new context, dropped before returning.
@@ -1802,6 +1824,9 @@ pub fn archive_entry(path: &Path, name: &str, limit: usize) -> Result<Option<Vec
     // SAFETY: ctx is valid; on success data is null or holds len bytes, freed below.
     let code = match fd {
         None => unsafe { sys::vm_archive_entry(ctx, c_path.as_ptr(), c_name.as_ptr(), limit, &mut data, &mut len) },
+        #[cfg(windows)]
+        Some(never) => match never {},
+        #[cfg(unix)]
         Some(fd) => unsafe {
             sys::vm_archive_entry_fd(ctx, fd.into_raw_fd(), c_name.as_ptr(), limit, &mut data, &mut len)
         },
@@ -2180,6 +2205,27 @@ impl PdfDocument {
         self.page = page.min(self.pages - 1);
         let parts = self.parts(self.page).map_or(1, |p| p.len());
         self.part = part.min(parts - 1);
+    }
+
+    /// Moves to the part that shows the top of the one `p` named when the
+    /// bars were `layout`'s. Panels and Grid quarters are the same ones in
+    /// any viewport, so there the number stands.
+    pub fn go_to_same_place(&mut self, p: &Position, dpi: u32, layout: &PageLayout) -> Result<()> {
+        self.go_to_position(p)?;
+        let now = self.viewport;
+        let before = viewport(self.screen.0, self.screen.1, dpi, layout);
+        if before == now || self.view.view == View::Grid || self.view.panels && self.comic {
+            return Ok(());
+        }
+        self.viewport = before;
+        let old = self.parts(self.page);
+        self.viewport = now;
+        let part = parse_position(p).map_or(0, |(_, part)| part);
+        let old = old?;
+        let from = old.get(part).or(old.first()).context("page without parts")?;
+        let parts = self.parts(self.page)?;
+        self.part = part_at_top_of(from, &parts, self.rtl());
+        Ok(())
     }
 
     /// The current part and the current page's part count.
@@ -2983,6 +3029,38 @@ mod tests {
         }
         let mid = (b.left + b.right) / 2.0;
         assert_eq!(grid_cell_at(b, (mid - 0.01, b.top), false), 0, "left of the middle, in the overlap");
+    }
+
+    #[test]
+    fn a_part_named_under_other_bars_opens_where_its_top_shows() {
+        // A Letter page on a Paperwhite 6, with bars and without: three parts
+        // a column, then two.
+        let (bars, bare) = ((1236, 1500), (1236, 1648));
+        for rtl in [false, true] {
+            let cut = |viewport| page_parts(LETTER, None, View::Columns, &[], rtl, viewport);
+            let (from, to) = (cut(bars), cut(bare));
+            assert_eq!((from.len(), to.len()), (6, 4));
+            let found: Vec<_> = from.iter().map(|p| part_at_top_of(p, &to, rtl)).collect();
+            assert_eq!(found, [0, 0, 1, 2, 2, 3], "rtl {rtl}");
+            // The same cut gives the part itself.
+            assert!(from.iter().enumerate().all(|(i, p)| part_at_top_of(p, &from, rtl) == i));
+        }
+        // Zoom is relative to the page fit in the viewport, so its scale
+        // changes too, and its parts run row by row.
+        for rtl in [false, true] {
+            let (from, to) = (zoom_parts(LETTER, None, 300, rtl, bars), zoom_parts(LETTER, None, 300, rtl, bare));
+            assert_ne!(from[0].scale, to[0].scale);
+            for p in &from {
+                let found = to[part_at_top_of(p, &to, rtl)];
+                let x = if rtl { p.src.x + p.src.w - 1 } else { p.src.x } as f32 / p.scale;
+                let y = p.src.y as f32 / p.scale;
+                let slack = 2.0 / p.scale;
+                let (left, top) = (found.src.x as f32 / found.scale, found.src.y as f32 / found.scale);
+                let (w, h) = (found.src.w as f32 / found.scale, found.src.h as f32 / found.scale);
+                assert!(left <= x + slack && x <= left + w + slack, "{p:?} in {found:?}");
+                assert!(top <= y + slack && y <= top + h + slack, "{p:?} in {found:?}");
+            }
+        }
     }
 
     #[test]

@@ -7,6 +7,7 @@
 use super::audio_folders::{self, AudioFolder, Settled};
 use super::types::{push_error, working_time};
 use super::*;
+use crate::disk;
 use crate::library::audiobook::{AudioBookMeta, TrackFile, cover_rank, is_sound, total_stamp};
 use crate::library::{epub, fingerprint, format};
 pub(super) use fingerprint::Cancelled;
@@ -413,7 +414,7 @@ fn scan_once(
     // Ringtones and alerts don't, unless imported.
     let shows = |book: &Book| {
         let sound = book.audio.is_none() && is_sound(book.metadata.duration_ms);
-        !(sound && rules.imports.as_ref().is_none_or(|imports| !book.path.starts_with(imports)))
+        !(sound && rules.imports.as_ref().is_none_or(|imports| !disk::within(&book.path, imports)))
             && (!is_store(&book.path) || (!book.drm_protected && book.error.is_none()))
     };
     let old: HashMap<_, _> = previous.books.iter().map(|b| (b.path.as_path(), b)).collect();
@@ -570,7 +571,7 @@ fn scan_once(
         if cancelled() {
             return None;
         }
-        let in_uncertain = || uncertain.iter().any(|p| cached.path.starts_with(p));
+        let in_uncertain = || uncertain.iter().any(|p| disk::within(&cached.path, p));
         if !found.contains(&cached.path) || in_uncertain() {
             let store_book = is_store(&cached.path);
             // Hidden for protection or a failed read, it has no reading state.
@@ -587,7 +588,7 @@ fn scan_once(
                 && if store_book {
                     shown_store.is_some() && shows(&b)
                 } else {
-                    roots.iter().any(|root| cached.path.starts_with(root))
+                    roots.iter().any(|root| disk::within(&cached.path, root))
                 };
             // What is known of an audio file or folder is of one listing: a
             // folder's book and its tracks must not both come back.
@@ -610,7 +611,7 @@ fn scan_once(
         previous
             .empty_folders
             .iter()
-            .filter(|p| roots.iter().any(|r| p.starts_with(r)) && uncertain.iter().any(|r| p.starts_with(r)))
+            .filter(|p| roots.iter().any(|r| disk::within(p, r)) && uncertain.iter().any(|r| disk::within(p, r)))
             .cloned(),
     );
     // Linked folders are outside the filesystem roots and kept by linked updates.

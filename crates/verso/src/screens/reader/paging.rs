@@ -1,10 +1,11 @@
 //! Moving through the book. Turns: `step`, `go`, `go_to`, `go_to_part`,
 //! `commit_turn`. The end: `at_end`, `open_end`, `send_page_status` (the
 //! rules are `verso_core::reader::status`), `leave_book`. Jumps and the
-//! way back: `jump_position`, `here`, `jump_away`, `back_visible`,
+//! way back: `jump_position`, `jump_to`, `here`, `jump_away`, `back_visible`,
 //! `back_label`, `go_back`. Links and pictures on the page: `follow_link`,
 //! `link_arrived`, `hold_image`, `image_arrived`.
 use super::*;
+use verso_core::sync::Remote;
 
 impl Reader {
     /// A page turn: one part or page back, or forward, or past the last
@@ -23,7 +24,11 @@ impl Reader {
                 self.open_end(cx);
             }
         } else if let Some((page, part)) = self.neighbour(step > 0) {
-            self.go_to_part(page, part, true, cx);
+            // Reading on from the page the offer card is over: Stay here.
+            if self.card_visible() {
+                self.offer_answer(offer::Answer::Stay, Some(cx));
+            }
+            self.go_to_part(page, part, true, None, cx);
         }
     }
     /// The last page a turn reaches (the last main page when skipping
@@ -81,17 +86,30 @@ impl Reader {
     /// `stepping`: a page turn rather than a jump (the progress slider), for
     /// reading speed and the end of the book.
     pub(super) fn go_to(&mut self, page: usize, stepping: bool, cx: &mut EventCx) {
-        self.go_to_part(page, 0, stepping, cx);
+        self.go_to_part(page, 0, stepping, None, cx);
     }
-    /// `go_to` a part of a PDF page (`LAST_PART` for its last).
-    fn go_to_part(&mut self, page: usize, part: usize, stepping: bool, cx: &mut EventCx) {
+    /// `go_to` a part of a PDF page (`LAST_PART` for its last). `landing`:
+    /// the server's offer leads there; going anywhere else passes one by.
+    pub(super) fn go_to_part(
+        &mut self,
+        page: usize,
+        part: usize,
+        stepping: bool,
+        landing: Option<Remote>,
+        cx: &mut EventCx,
+    ) {
         if self.layout.busy() || self.pages == 0 {
             return;
         }
         let page = page.min(self.pages - 1);
         if (self.target, self.target_part) == (page, part) {
+            if landing.is_some() {
+                self.sync.go(landing);
+                self.sync_on_target();
+            }
             return;
         }
+        self.sync.go(landing);
         self.back = None;
         self.jump = 0;
         self.jump_destination = None;
@@ -119,6 +137,7 @@ impl Reader {
         if self.shown.as_ref().is_some_and(|p| self.is_target(p) && p.dark == self.dark) {
             self.turn_pending = false;
             self.bars.stepping = false;
+            self.sync_on_target();
             return;
         }
         if let Some(p) = self.cache.get(self.target, self.target_part) {
@@ -129,6 +148,17 @@ impl Reader {
     }
     /// `page` is the position's page in the current layout, when known.
     pub(super) fn jump_position(&mut self, page: Option<usize>, position: Position, cx: &mut EventCx) -> bool {
+        self.jump_to(page, position, None, cx)
+    }
+    /// `jump_position`; `landing` as in `go_to_part`.
+    pub(super) fn jump_to(
+        &mut self,
+        page: Option<usize>,
+        position: Position,
+        landing: Option<Remote>,
+        cx: &mut EventCx,
+    ) -> bool {
+        self.sync.go(landing);
         self.pending_turn = false;
         if self.layout.busy() {
             // Page numbers will change. Keep only the stable text destination;
@@ -175,12 +205,6 @@ impl Reader {
     pub(super) fn jump_away(&mut self, page: Option<usize>, position: Position, cx: &mut EventCx) {
         let origin = self.back.take().or_else(|| self.here());
         self.jump_position(page, position, cx);
-        self.back = origin;
-    }
-    /// `jump_away` to a page known only by its number.
-    pub(super) fn jump_away_to_page(&mut self, page: usize, cx: &mut EventCx) {
-        let origin = self.back.take().or_else(|| self.here());
-        self.go_to(page, false, cx);
         self.back = origin;
     }
     /// Asks the book thread where the link under `p` leads: the nearest link

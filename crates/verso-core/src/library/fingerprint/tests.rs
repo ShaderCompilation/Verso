@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::os::unix::fs::FileExt;
+use std::io::{Seek, SeekFrom, Write};
 
 use super::*;
 use crate::library::Stamp;
@@ -20,9 +20,10 @@ fn whole_hash(path: &Path) -> String {
 
 /// A sparse file of `size` bytes with `byte` at `at`.
 fn file(path: &Path, size: u64, at: u64, byte: u8) {
-    let file = File::create(path).unwrap();
+    let mut file = File::create(path).unwrap();
     file.set_len(size).unwrap();
-    file.write_all_at(&[byte], at).unwrap();
+    file.seek(SeekFrom::Start(at)).unwrap();
+    file.write_all(&[byte]).unwrap();
 }
 
 #[test]

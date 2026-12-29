@@ -278,6 +278,7 @@ unsafe extern "C" {
     ) -> c_int;
 
     pub fn verso_cre_load(doc: *mut VersoCreDoc, path: *const c_char, fallback_lang: *const c_char) -> c_int;
+    #[cfg(unix)]
     pub fn verso_cre_load_fd(
         doc: *mut VersoCreDoc,
         fd: c_int,
@@ -377,6 +378,11 @@ mod tests {
     static INIT: Once = Once::new();
     static CRE_LOCK: Mutex<()> = Mutex::new(());
 
+    /// A test that failed while it held the lock doesn't fail the others.
+    fn lock_cre() -> std::sync::MutexGuard<'static, ()> {
+        CRE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn init_cre() {
         INIT.call_once(|| unsafe {
             // The patterns folder as the app passes it: no trailing slash.
@@ -470,7 +476,7 @@ mod tests {
 
     #[test]
     fn hyphenation_uses_each_languages_patterns() {
-        let _guard = CRE_LOCK.lock().unwrap();
+        let _guard = lock_cre();
         init_cre();
         let hyphenate = |lang: &str, word: &str| {
             let (lang, word) = (CString::new(lang).unwrap(), CString::new(word).unwrap());
@@ -486,7 +492,7 @@ mod tests {
 
     #[test]
     fn register_font_faces_rejects_out_of_range_css_family() {
-        let _guard = CRE_LOCK.lock().unwrap();
+        let _guard = lock_cre();
         init_cre();
         let path = CString::new("/nonexistent/test-font.ttf").unwrap();
         let line = |family: i64, name: &str| {
@@ -509,7 +515,7 @@ mod tests {
 
     #[test]
     fn corrupt_and_extreme_images_do_not_crash() {
-        let _guard = CRE_LOCK.lock().unwrap();
+        let _guard = lock_cre();
         init_cre();
 
         let svg_zero = br#"<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0"/>"#;
@@ -604,7 +610,7 @@ mod tests {
 
     #[test]
     fn dark_mode_preserves_images_and_flips_colored_text_luma() {
-        let _guard = CRE_LOCK.lock().unwrap();
+        let _guard = lock_cre();
         init_cre();
 
         let dir = std::env::temp_dir().join(format!("verso-cre-dark-test-{}", std::process::id()));
@@ -754,7 +760,7 @@ mod tests {
 
     #[test]
     fn object_fit_keeps_a_pictures_shape() {
-        let _guard = CRE_LOCK.lock().unwrap();
+        let _guard = lock_cre();
         init_cre();
 
         let dir = std::env::temp_dir().join(format!("verso-cre-object-fit-test-{}", std::process::id()));
@@ -813,7 +819,7 @@ mod tests {
 
     #[test]
     fn standalone_images_ignore_paragraph_indent() {
-        let _guard = CRE_LOCK.lock().unwrap();
+        let _guard = lock_cre();
         init_cre();
 
         let dir = std::env::temp_dir().join(format!("verso-cre-img-indent-test-{}", std::process::id()));
@@ -947,7 +953,7 @@ mod tests {
     /// Each paragraph starts with a swatch to measure.
     #[test]
     fn paragraph_indent_skips_first_and_centered_paragraphs() {
-        let _guard = CRE_LOCK.lock().unwrap();
+        let _guard = lock_cre();
         init_cre();
 
         let dir = std::env::temp_dir().join(format!("verso-cre-para-indent-test-{}", std::process::id()));
@@ -974,9 +980,15 @@ mod tests {
             r#"<p class="r i"><img src="s5.png"/> end</p>"#,
             r#"</body></html>"#,
         );
-        let css =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../third_party/crengine/cr3gui/data/epub.css");
-        let ccss = CString::new(css.to_str().unwrap()).unwrap();
+        // Verso's rules follow epub.css, which follows the html5.css it imports,
+        // whatever ends those files: CR LF as Git checks out on Windows, or no
+        // line end at all.
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../third_party/crengine/cr3gui/data");
+        for (name, end) in [("html5.css", "\r\n"), ("epub.css", "")] {
+            let text = std::fs::read_to_string(data.join(name)).unwrap().replace("\r\n", "\n");
+            std::fs::write(dir.join(name), text.trim_end().replace('\n', "\r\n") + end).unwrap();
+        }
+        let ccss = CString::new(dir.join("epub.css").to_str().unwrap()).unwrap();
         let cdir = CString::new(dir.to_str().unwrap()).unwrap();
         let cname = CString::new("para.xhtml").unwrap();
         let clang = CString::new("en").unwrap();
@@ -1058,7 +1070,7 @@ mod tests {
     /// box isn't widened by the indent the line doesn't get.
     #[test]
     fn default_indent_yields_to_the_books_inherited_one() {
-        let _guard = CRE_LOCK.lock().unwrap();
+        let _guard = lock_cre();
         init_cre();
 
         let (w, h, margin, px) = (400, 600, 20, 20);
@@ -1128,7 +1140,7 @@ mod tests {
     /// is spaced like one without. Each starts with a swatch to measure.
     #[test]
     fn book_line_spacing_off_ignores_the_books_line_heights() {
-        let _guard = CRE_LOCK.lock().unwrap();
+        let _guard = lock_cre();
         init_cre();
 
         let dir = std::env::temp_dir().join(format!("verso-cre-line-spacing-test-{}", std::process::id()));
@@ -1292,7 +1304,7 @@ mod tests {
     /// (`hinting_check` runs the wider matrix: other fonts, shaping, weights).
     #[test]
     fn hinting_mode_moves_no_page_break() {
-        let _guard = CRE_LOCK.lock().unwrap();
+        let _guard = lock_cre();
         init_cre();
         let _reset = AutohintAgain;
         let starts = |hinting| unsafe {
@@ -1318,7 +1330,7 @@ mod tests {
     /// keeps what the reader chose.
     #[test]
     fn hinting_mode_survives_the_next_doc() {
-        let _guard = CRE_LOCK.lock().unwrap();
+        let _guard = lock_cre();
         init_cre();
         let _reset = AutohintAgain;
         let draw = |doc| unsafe {
@@ -1528,7 +1540,7 @@ mod tests {
     /// a forced break after such a line adds no empty page.
     #[test]
     fn text_to_footer_hangs_only_the_blank_part_of_the_last_line() {
-        let _guard = CRE_LOCK.lock().unwrap();
+        let _guard = lock_cre();
         init_cre();
         let face = CString::new("Literata").unwrap();
         let name = CString::new("a.html").unwrap();
@@ -1578,7 +1590,7 @@ mod tests {
     /// to the next page, also when it is turned on in an open book.
     #[test]
     fn text_to_footer_ignores_orphans_and_widows() {
-        let _guard = CRE_LOCK.lock().unwrap();
+        let _guard = lock_cre();
         init_cre();
         let face = CString::new("Literata").unwrap();
         let name = CString::new("a.html").unwrap();
@@ -1615,7 +1627,7 @@ mod tests {
     /// leaves the last screen with only its left page.
     #[test]
     fn two_pages_halve_the_count_and_last_screen_may_be_single() {
-        let _guard = CRE_LOCK.lock().unwrap();
+        let _guard = lock_cre();
         init_cre();
         let dir = std::env::temp_dir().join(format!("verso-cre-two-breaks-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1690,7 +1702,7 @@ mod tests {
     /// non-linear screens, so one with main text on its right page must be main.
     #[test]
     fn two_pages_with_main_text_on_either_page_are_main() {
-        let _guard = CRE_LOCK.lock().unwrap();
+        let _guard = lock_cre();
         init_cre();
         let dir = std::env::temp_dir();
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -1726,7 +1738,7 @@ mod tests {
     /// relayout keeps the reading position's text on screen.
     #[test]
     fn two_pages_screen_ranges_cover_both_pages() {
-        let _guard = CRE_LOCK.lock().unwrap();
+        let _guard = lock_cre();
         init_cre();
         let dir = std::env::temp_dir().join(format!("verso-cre-two-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1923,7 +1935,7 @@ mod tests {
     /// page's (in one-page mode the cover screen's opening is empty).
     #[test]
     fn two_pages_fb2_cover_screen_starts_at_right_page() {
-        let _guard = CRE_LOCK.lock().unwrap();
+        let _guard = lock_cre();
         init_cre();
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let fb2 = root.join("crates/verso/tests/fixtures/tale.fb2");
@@ -1955,7 +1967,7 @@ mod tests {
     /// and when two pages are set before load.
     #[test]
     fn two_pages_toc_and_pagemap_are_screens() {
-        let _guard = CRE_LOCK.lock().unwrap();
+        let _guard = lock_cre();
         init_cre();
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let path = root.join("crates/verso/tests/fixtures/page-list.epub");
@@ -1986,7 +1998,7 @@ mod tests {
 
     #[test]
     fn every_font_in_scripts_pack_registers_and_fallback_updates_font_hash() {
-        let _guard = CRE_LOCK.lock().unwrap();
+        let _guard = lock_cre();
         init_cre();
 
         let pack_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font-packs/scripts");

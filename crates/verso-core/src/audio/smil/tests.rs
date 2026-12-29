@@ -140,7 +140,7 @@ fn cache_requires_matching_stamp_and_evicts_least_recently_used() {
     let folder = dir.path().join("smil");
     let mut size = 0;
     for entry in std::fs::read_dir(&folder).unwrap() {
-        let file = File::open(entry.unwrap().path()).unwrap();
+        let file = File::options().write(true).open(entry.unwrap().path()).unwrap();
         size = file.metadata().unwrap().len();
         file.set_modified(std::time::UNIX_EPOCH).unwrap();
     }

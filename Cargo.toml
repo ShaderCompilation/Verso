@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/verso", "crates/verso-core", "crates/verso-mobile", "crates/verso-bindgen", "crates/verso-mdns", "crates/verso-titlebar", "crates/verso-update", "crates/verso-dict", "crates/verso-wordforms", "crates/fbink-sys", "crates/crengine-sys", "crates/mupdf-sys", "crates/hunspell-sys"]
+members = ["crates/verso", "crates/verso-core", "crates/verso-mobile", "crates/verso-bindgen", "crates/verso-mdns", "crates/verso-titlebar", "crates/verso-update", "crates/verso-dict", "crates/verso-wordforms", "crates/fbink-sys", "crates/crengine-sys", "crates/mupdf-sys", "crates/hunspell-sys", "crates/verso-desktop"]
+# Everything but verso-desktop: root builds, tests and checks don't compile
+# GPUI or need its system libraries. Build it with -p verso-desktop.
+default-members = ["crates/verso", "crates/verso-core", "crates/verso-mobile", "crates/verso-bindgen", "crates/verso-mdns", "crates/verso-titlebar", "crates/verso-update", "crates/verso-dict", "crates/verso-wordforms", "crates/fbink-sys", "crates/crengine-sys", "crates/mupdf-sys", "crates/hunspell-sys"]
 
 [workspace.package]
 version = "0.6.8"
@@ -126,3 +129,11 @@ strip = true
 lto = "off"
 codegen-units = 16
 incremental = true
+
+# The desktop app: a panic unwinds, so the app can recover from one in a
+# worker, and the symbols stay for crash reports until packaging strips them.
+[profile.desktop]
+inherits = "release"
+panic = "unwind"
+debug = "line-tables-only"
+strip = "none"

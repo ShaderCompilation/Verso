@@ -119,6 +119,32 @@ fn reads_page_count_title_and_outline() {
     assert!(ctx.open(&Path::new(FIXTURES).join("columns.pdf")).unwrap().outline().is_empty());
 }
 
+/// On Windows the path goes in as UTF-8, in the long form past 260 characters,
+/// and the open file can still be deleted.
+#[test]
+fn opens_from_a_long_non_ascii_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("Книги 書籍 😀").join("long ".repeat(40) + "name").join("long ".repeat(20) + "name");
+    std::fs::create_dir_all(&dir).unwrap();
+    let ctx = Ctx::new();
+    for (name, pages) in [("text.pdf", 8), ("comic.cbz", 4)] {
+        let path = dir.join(format!("é {name}"));
+        std::fs::copy(Path::new(FIXTURES).join(name), &path).unwrap();
+        if name == "comic.cbz" {
+            let path = CString::new(path.to_str().unwrap()).unwrap();
+            let (mut data, mut len) = (null_mut(), 0);
+            let code =
+                unsafe { vm_archive_entry(ctx.0, path.as_ptr(), c"PAGE-1.JPG".as_ptr(), 1 << 20, &mut data, &mut len) };
+            assert!(code == VM_OK && len > 0, "{}", ctx.error());
+            unsafe { vm_free(data.cast()) };
+        }
+        let doc = ctx.open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(doc.pages(), pages);
+        assert!(!doc.render(0, 100, (0, 0, 100, 100)).0.is_empty());
+    }
+}
+
 #[test]
 fn password_protected_and_broken_files_fail_with_an_error() {
     let ctx = Ctx::new();

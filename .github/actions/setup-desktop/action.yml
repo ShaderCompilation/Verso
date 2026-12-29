@@ -29,10 +29,12 @@ runs:
       run: |
         HOST_TRIPLE="$(rustc -vV | sed -n 's/^host: //p')"
         HOST_VAR="CARGO_TARGET_$(printf '%s' "$HOST_TRIPLE" | tr '[:lower:]-' '[:upper:]_')_RUSTFLAGS"
+        # Native programs on Windows don't know Git Bash's /tmp.
+        if [ "$RUNNER_OS" = Windows ]; then CACHE_ROOT="$(cygpath -m "$RUNNER_TEMP")"; else CACHE_ROOT=/tmp; fi
         {
-          echo "VERSO_NATIVE_CACHE=/tmp/verso-native-cache"
+          echo "VERSO_NATIVE_CACHE=$CACHE_ROOT/verso-native-cache"
           echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only"
-          echo "${HOST_VAR}=-C link-arg=-fuse-ld=mold"
+          if [ "$RUNNER_OS" = Linux ]; then echo "${HOST_VAR}=-C link-arg=-fuse-ld=mold"; fi
         } >> "$GITHUB_ENV"
 
     - name: Checkout submodules
@@ -46,6 +48,7 @@ runs:
         git -C third_party/mupdf submodule update --init --depth=1 thirdparty/jbig2dec thirdparty/openjpeg
 
     - name: Install mold linker
+      if: runner.os == 'Linux'
       uses: taiki-e/install-action@v2
       with:
         tool: mold
@@ -54,15 +57,22 @@ runs:
       id: native-key
       shell: bash
       run: |
+        # Git Bash has sha256sum, macOS shasum.
+        hash() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
         KEY="$({
           git submodule status -- \
             third_party/crengine third_party/freetype third_party/fribidi third_party/harfbuzz \
             third_party/hunspell third_party/libjpeg-turbo third_party/libpng \
             third_party/libunibreak third_party/libwebp third_party/mupdf third_party/utf8proc \
             third_party/xxhash third_party/zlib
-          cc --version
-          c++ --version
-        } | sha256sum | cut -d' ' -f1)"
+          if [ "$RUNNER_OS" = Windows ]; then
+            "C:/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" \
+              -latest -products '*' -property installationVersion
+          else
+            cc --version
+            c++ --version
+          fi
+        } | hash | cut -d' ' -f1)"
         echo "key=$KEY" >> "$GITHUB_OUTPUT"
 
     - name: Cache native C/C++ libraries

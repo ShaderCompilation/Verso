@@ -76,8 +76,10 @@ pub struct Check<C> {
     /// The I/O thread is checking the sidecar.
     reading: bool,
     stage: Stage<C>,
-    /// The newest offer taken this open: an older one is dropped unrecorded.
-    newest: u64,
+    /// The newest offer taken this open, of each source: one older than
+    /// either is dropped unrecorded.
+    koreader_newest: u64,
+    server_newest: u64,
     /// The first page shown for this open, as (generation, number).
     opened: Option<(u64, usize)>,
     next_id: u64,
@@ -89,7 +91,8 @@ impl<C> Default for Check<C> {
             seen: None,
             reading: false,
             stage: Stage::Idle,
-            newest: 0,
+            koreader_newest: 0,
+            server_newest: 0,
             opened: None,
             next_id: 0,
         }
@@ -153,7 +156,7 @@ impl<C> Check<C> {
             }
             Ok(Some((OnOpen::Record, progress))) => {
                 // Where Verso is: an older offer from the server is stale.
-                self.newest = self.newest.max(progress.modified);
+                self.koreader_newest = self.koreader_newest.max(progress.modified);
                 return Some(progress.seen());
             }
             Ok(Some((OnOpen::Nothing, _)) | None) => {}
@@ -163,12 +166,30 @@ impl<C> Check<C> {
     /// A new position to offer. Taken (true) when it is newer than any this
     /// open had; it then replaces the one waiting or shown, unrecorded.
     pub fn offer(&mut self, source: Source) -> bool {
-        if source.at() <= self.newest {
+        let at = source.at();
+        if at <= self.koreader_newest.max(self.server_newest) {
             return false;
         }
-        self.newest = source.at();
+        match &source {
+            Source::Koreader(_) => self.koreader_newest = at,
+            Source::Server(..) => self.server_newest = at,
+        }
         self.stage = Stage::Found(source);
         true
+    }
+    /// Sync went off or to another login: the server's offer goes unrecorded,
+    /// waiting or shown, and its time no longer holds back another server's.
+    /// KOReader's stays. `is_server_card` tells whose card is shown.
+    pub fn drop_server(&mut self, is_server_card: impl FnOnce(&C) -> bool) {
+        self.server_newest = 0;
+        let servers = match &self.stage {
+            Stage::Idle => false,
+            Stage::Found(source) | Stage::Locating(_, source) => matches!(source, Source::Server(..)),
+            Stage::Card(card) => is_server_card(card),
+        };
+        if servers {
+            self.stage = Stage::Idle;
+        }
     }
     /// The offer waiting for its page.
     #[cfg(any(test, feature = "test-support"))]
@@ -423,6 +444,36 @@ mod tests {
         check.checked(Ok(Some((OnOpen::Offer, progress("/k")))));
         assert_eq!(check.abandon(), Some(koreader("/k")));
         assert!(!check.busy() && check.locate(1).is_none());
+    }
+
+    #[test]
+    fn dropping_the_servers_offer_keeps_koreaders() {
+        type Advance = fn(&mut Check<Source>, Source);
+        let stages: [(&str, Advance); 3] = [
+            ("found", |_, _| ()),
+            ("locating", |check, _| drop(check.locate(1))),
+            ("card", |check, source| check.show(source)),
+        ];
+        // An undated record's number is the lowest there is.
+        let komga = || Source::Server(Remote { timestamp: 1, undated: true, ..Remote::default() }, 0);
+        for (stage, advance) in stages {
+            for (source, kept) in [(server("PHONE"), false), (koreader("/k"), true)] {
+                let mut check = Check::<Source>::default();
+                assert!(check.offer(source.clone()));
+                advance(&mut check, source.clone());
+                check.drop_server(|card| matches!(card, Source::Server(..)));
+                assert_eq!(check.waiting().or(check.card()), kept.then_some(&source), "{stage}");
+                assert_eq!(check.offer(komga()), !kept, "{stage}: only KOReader's time still counts");
+            }
+        }
+        // A server's offer that replaced KOReader's leaves its time behind.
+        let mut check = Check::<Source>::default();
+        assert!(check.offer(koreader("/k")));
+        let Source::Server(remote, _) = server("PHONE") else { unreachable!() };
+        assert!(check.offer(Source::Server(Remote { timestamp: 200, ..remote.clone() }, 0)));
+        check.drop_server(|_| true);
+        assert!(!check.offer(Source::Server(remote.clone(), 0)), "as old as KOReader's");
+        assert!(check.offer(Source::Server(Remote { timestamp: 101, ..remote }, 0)));
     }
 
     #[test]

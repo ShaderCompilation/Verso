@@ -313,6 +313,10 @@ impl Reader {
                     self.target_shown();
                     self.turn_pending = false;
                     self.pending_turn = false;
+                    // An offer's jump still on its way goes on.
+                    if self.jump == 0 && self.pending_position.is_none() {
+                        self.sync.landing = None;
+                    }
                     // A repaint of the target ends here too: it never displays.
                     self.annotations.paint_pending = false;
                     // So does an Adjust waiting for this page, or touches
@@ -346,6 +350,7 @@ impl Reader {
                 self.pending_position = None;
                 self.jump = 0;
                 self.jump_destination = None;
+                self.sync.landing = None;
                 self.turn_pending = false;
                 self.pending_turn = false;
                 self.target_shown();
@@ -414,8 +419,10 @@ impl Reader {
                     self.prefetch();
                 }
             }
+            self.sync_on_target();
             return;
         }
+        self.sync_displayed(&page, layout_changed);
         self.opening_notice_at = None;
         self.opening_dots.stop();
         if layout_changed {
@@ -459,7 +466,9 @@ impl Reader {
             self.clear_reading_mark();
         }
         self.highlight = None;
-        if !self.trying_text() {
+        // Not while previews are on screen, but a page asked for before the
+        // Text sheet opened moves it on, also when it lands under the sheet.
+        if !self.layout.trying() {
             // Switching Panels re-anchors to the page's first part, so a
             // Width part 2 never lands on panel 2: a page drawn in the other
             // mode landing after the switch (no layout for the new mode
@@ -473,8 +482,15 @@ impl Reader {
                 if anchor_page != Some(page.number) {
                     self.anchor = pdf::position(page.number, 0);
                 }
-            } else {
+            } else if !(layout_changed && self.shown.is_some() && (self.pdf.is_none() || self.anchor_layout.is_some()))
+            {
+                // A relayout keeps the anchor: the page it shows can start
+                // earlier, so relayouts there and back would drift back
+                // through the book. The opening page still sets it, as a new
+                // book has none and a lost place isn't one. A PDF's pages don't
+                // move, but their parts do when the page layout changes.
                 self.anchor = page.position.clone();
+                self.anchor_layout = None;
             }
         }
         if let Some((request, _, rects)) = self.highlight_found.take_if(|(r, at, _)| {
@@ -574,7 +590,10 @@ impl Reader {
             );
         }
         if layout_changed && let Some(position) = self.pending_position.take() {
-            self.jump_position(None, position, cx);
+            let landing = self.sync.landing.take();
+            self.jump_to(None, position, None, cx);
+            // The same jump goes on.
+            self.sync.landing = landing;
         }
         if let Some(step) = queued {
             self.step(step, cx);
@@ -626,9 +645,10 @@ impl Reader {
         self.worker.send(Command::Layout {
             generation: self.cache.generation,
             typography: self.settings.typography.clone(),
-            page: self.settings.page_layout.clone(),
+            page: self.active_layout(),
             colors: None,
             position: self.anchor.clone(),
+            position_layout: self.anchor_layout.clone(),
             pdf: self.pdf.clone(),
             preview,
             shaping: Some(self.effective_shaping()),

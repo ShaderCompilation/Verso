@@ -123,9 +123,10 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     let page = PageLayout::default();
     let base = Typography { size_pt: 12.0, ..Typography::default() };
     let bigger = Typography { size_pt: 16.0, ..base.clone() };
-    let open = |generation, path: &std::path::Path, typography: &Typography, position: Position| {
+    let open = |generation, path: &std::path::Path, typography: &Typography, position: Position, storyteller| {
         worker.send(Command::Open {
             readaloud: Default::default(),
+            storyteller,
             generation,
             path: path.to_owned(),
             language: String::new(),
@@ -146,6 +147,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
             page: page.clone(),
             colors: None,
             position: position.clone(),
+            position_layout: None,
             pdf: None,
             preview,
             shaping: None,
@@ -163,13 +165,23 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     };
 
     // An Open that beats Start must start the worker and still be handled.
-    open(1, &book, &base, Position::default());
-    let ((pages, ..), _) = full(until(&is_page));
-    worker.send(Command::Page { generation: 1, number: pages / 2, part: 0, dark: false, prefetch: false });
+    open(1, &book, &base, Position::default(), true);
+    let ((pages, _, chapters), first) = full(until(&is_page));
+    #[cfg(feature = "audio")]
+    assert_eq!(first.storyteller_locator.as_ref().unwrap().href, "s0.xhtml");
+    drop(first);
+    worker.send(Command::Page { generation: 1, number: chapters[3] + 1, part: 0, dark: false, prefetch: false });
     let middle = match until(&is_page).as_slice() {
         [Reply::Page(p)] => p.clone(),
         other => panic!("{} replies, not one page", other.len()),
     };
+    #[cfg(feature = "audio")]
+    {
+        let locator = middle.storyteller_locator.as_ref().unwrap();
+        assert_eq!(locator.href, "s3.xhtml");
+        assert_eq!(locator.total_progression(), Some(f64::from(middle.progress) / 10_000.0));
+        assert_eq!(locator.title, None);
+    }
     let anchor = middle.position.clone();
     // Other commands about the layout reply only for themselves: no
     // `Opened`.
@@ -189,6 +201,8 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         match until(&|r| matches!(r, Reply::Preview(_))).as_slice() {
             [Reply::Preview(p)] => {
                 assert_eq!(p.generation, generation);
+                #[cfg(feature = "audio")]
+                assert!(p.storyteller_locator.is_none());
                 assert!(p.pixels != middle.pixels, "{size_pt} pt shows");
                 preview = Some(p.clone());
             }
@@ -212,7 +226,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     // A clean full layout at the final size agrees with the finished one.
     // The reopened page may not be counted: the text map carries the saved
     // position's offset, keyed by it.
-    open(6, &book, &bigger, anchor.clone());
+    open(6, &book, &bigger, anchor.clone(), false);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     let (mut replies, mut map) = (Vec::new(), None);
     while map.is_none() || !replies.iter().any(&is_page) {
@@ -228,6 +242,8 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let (clean, clean_page) = full(replies);
+    #[cfg(feature = "audio")]
+    assert!(clean_page.storyteller_locator.is_none());
     assert_eq!(finished, clean);
     assert!(final_page.pixels == clean_page.pixels);
     let map = map.expect("waited for above");
@@ -245,6 +261,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
             page: two_pages.clone(),
             colors: None,
             position: position.clone(),
+            position_layout: None,
             pdf: None,
             preview,
             shaping: None,
@@ -254,6 +271,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     };
     worker.send(Command::Open {
         readaloud: Default::default(),
+        storyteller: false,
         generation: 61,
         path: book.to_owned(),
         language: String::new(),
@@ -290,7 +308,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     }
 
     // A single-section book previews with full layouts.
-    open(7, &single, &base, Position::default());
+    open(7, &single, &base, Position::default(), false);
     until(&is_page);
     relayout(8, &bigger, &Position::default(), true);
     let (_, p) = full(until(&is_page));
@@ -400,20 +418,30 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     }
 
     // A PDF relayout in another view keeps its contents, shared rather
-    // than copied.
+    // than copied, and finds the place of a part named under other bars.
     let pdf = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures/text.pdf");
-    open(9, &pdf, &base, Position::default());
+    open(9, &pdf, &base, Position::default(), false);
     let replies = until(&is_page);
     let Some(Reply::Opened { toc: first, .. }) = replies.first() else { panic!("no Opened") };
     let first = std::sync::Arc::clone(first);
     let ((.., contents), _) = full(replies);
+    let columns = pdf::PdfView { view: pdf::View::Columns, crop: false, ..pdf::PdfView::default() };
+    let bars = PageLayout::default();
+    let mut bare = bars.clone();
+    (bare.top.on, bare.bottom.on, bare.progress) = (false, false, crate::page_layout::ProgressLine::Off);
+    let screen = (layout.width, layout.height);
+    let named = pdf::PdfDocument::open(&pdf, screen, 300, &bars, Some(columns.clone()), 0).unwrap().parts(0).unwrap();
+    let cut = pdf::PdfDocument::open(&pdf, screen, 300, &bare, Some(columns.clone()), 0).unwrap().parts(0).unwrap();
+    assert!(cut.len() < named.len(), "{} parts, then {}", named.len(), cut.len());
     worker.send(Command::Layout {
         generation: 10,
         typography: base.clone(),
         colors: None,
-        page: page.clone(),
-        position: Position::default(),
-        pdf: Some(pdf::PdfView { view: pdf::View::Width, ..pdf::PdfView::default() }),
+        page: bare,
+        // The top of the right column in both.
+        position: pdf::position(0, named.len() / 2),
+        position_layout: Some(bars),
+        pdf: Some(columns),
         preview: false,
         shaping: None,
         language: None,
@@ -421,7 +449,8 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     });
     let replies = until(&is_page);
     assert!(matches!(replies.first(), Some(Reply::Opened { toc, .. }) if std::sync::Arc::ptr_eq(toc, &first)));
-    assert_eq!(full(replies).0.2, contents);
+    let ((.., relaid), shown) = full(replies);
+    assert_eq!((relaid, shown.part), (contents, cut.len() / 2));
 
     // Hinting draws the page again in the same layout, and holds for the next
     // book (the engine's mode outlives a view; crengine-sys tests that a new
@@ -433,7 +462,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
             other => panic!("{} replies, not one page", other.len()),
         }
     };
-    open(11, &book, &base, Position::default());
+    open(11, &book, &base, Position::default(), false);
     until(&is_page);
     let automatic = turn(11);
     worker.send(Command::Hinting(FontHinting::FontsOwn));
@@ -445,7 +474,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     // Sent with no book open, it applies to the next one.
     worker.send(Command::Close);
     worker.send(Command::Hinting(FontHinting::FontsOwn));
-    open(12, &book, &base, Position::default());
+    open(12, &book, &base, Position::default(), false);
     until(&is_page);
     assert!(turn(12).pixels == own.pixels, "a mode sent between books applies to the next");
     worker.send(Command::Hinting(FontHinting::Automatic)); // the engine's mode is the process's
@@ -457,6 +486,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         let open_spoken = |generation, readaloud| {
             worker.send(Command::Open {
                 readaloud,
+                storyteller: false,
                 generation,
                 path: spoken.clone(),
                 language: String::new(),

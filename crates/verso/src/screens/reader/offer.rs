@@ -3,12 +3,17 @@
 //! (`verso-sync` pulls it, `server_sync` filters it). The rules, one offer
 //! at a time and when it is offered or recorded silently, are
 //! `verso_core::reader::offer`. A position on another page gets a card over
-//! the page the book opened at. Anything other than *Go there* counts as
-//! *Stay here*.
+//! the page the book opened at. *Stay here*, *Go there* and turning the page
+//! answer it, and only an answer records it. A menu, sheet, selection or
+//! search over the page hides it until the bare page is back; the Top Drawer
+//! covers it like the rest of the page. Going to another page any other way,
+//! or a new layout, passes it by unanswered (`offer_passed`), and close,
+//! sleep and quit leave it as it is: *Sync now* mustn't overwrite a position
+//! nobody answered.
 //! The reader's side: `koreader_checked`, `offer_server`, `offer_locate`,
-//! `offer_located`, `card_visible`, `offer_answer`.
+//! `offer_located`, `offer_passed`, `card_visible`, `offer_answer`.
 use super::*;
-use crate::gfx::{HAlign, Weight};
+use crate::gfx::{HAlign, TextRenderer, TextStyle, Weight};
 use crate::i18n::L10n;
 use crate::screens::format::ago;
 use crate::ui::gesture::Gesture;
@@ -16,6 +21,7 @@ use crate::ui::theme::{INK, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind};
 use std::borrow::Cow;
+use unicode_segmentation::UnicodeSegmentation;
 use verso_core::clock::LocalDateTime;
 use verso_core::document::Position;
 use verso_core::document::thread::LocateRequest;
@@ -45,10 +51,36 @@ fn device(source: &Source, l10n: L10n) -> Cow<'_, str> {
     }
 }
 
+/// `line` around the device's `name`, the name cut short with an ellipsis
+/// where the whole line is wider than `room`: the place after it always
+/// shows. `line` gets the name isolated from the text around it.
+pub(super) fn fit_device(
+    text: &mut TextRenderer,
+    style: TextStyle,
+    room: i32,
+    name: &str,
+    line: impl Fn(&str) -> String,
+) -> String {
+    let with = |name: &str| line(&verso_core::gfx::isolate_bidi(name));
+    let mut fits = |line: &str| text.width(line, style).ceil() as i32 <= room;
+    let whole = with(name);
+    if fits(&whole) {
+        return whole;
+    }
+    let cut = |end: usize| with(&format!("{}…", name[..end].trim_end()));
+    let ends: Vec<usize> = name.grapheme_indices(true).map(|(at, _)| at).collect();
+    let fitting = ends.partition_point(|&end| fits(&cut(end)));
+    cut(ends.get(fitting.saturating_sub(1)).copied().unwrap_or(0))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Answer {
     Stay,
     Go,
+}
+
+fn card_title(device: &str, label: &str, percent: u32, l10n: L10n) -> String {
+    l10n.fmt("offer-card-title", &[("device", device.into()), ("page", label.into()), ("percent", percent.into())])
 }
 
 /// The card above the bottom bar: the device, its page and percentage in
@@ -62,8 +94,11 @@ pub(super) struct Card {
     pub jump: Option<Position>,
     /// The page the card is shown over, as (generation, number).
     pub here: (u64, usize),
+    /// The device, page and percentage, the name whole: `title_in` cuts it.
     pub title: String,
     pub detail: String,
+    label: String,
+    percent: u32,
     stay: Button,
     go: Button,
     rect: Rect,
@@ -88,10 +123,7 @@ impl Card {
         area: Rect,
         l10n: L10n,
     ) -> Self {
-        let dev_name = device(&source, l10n);
-        let device = verso_core::gfx::isolate_bidi(&dev_name);
-        let title = l10n
-            .fmt("offer-card-title", &[("device", device.into()), ("page", label.into()), ("percent", percent.into())]);
+        let title = card_title(&verso_core::gfx::isolate_bidi(&device(&source, l10n)), label, percent, l10n);
         let age = now.zip(source.shown_at()).map(|(now, at)| ago(at, now, l10n));
         let ahead = page > here.1;
         let detail = match age {
@@ -110,7 +142,16 @@ impl Card {
         let mut stay = Button::new(l10n.t("offer-stay-here"), ButtonKind::Secondary);
         stay.place(Rect::new(go.rect().x - t.mm(3.0) - button_w, y, button_w, t.button_h), t);
         let jump = if by_progress { None } else { source.position().cloned() };
-        Self { source, page, jump, here, title, detail, stay, go, rect, touch: false }
+        let label = label.to_owned();
+        Self { source, page, jump, here, title, detail, label, percent, stay, go, rect, touch: false }
+    }
+    /// The title as it fits a line `room` wide.
+    fn title_in(&self, text: &mut TextRenderer, style: TextStyle, room: i32, l10n: L10n) -> Cow<'_, str> {
+        if text.width(&self.title, style).ceil() as i32 <= room {
+            return Cow::Borrowed(&self.title);
+        }
+        let name = device(&self.source, l10n);
+        fit_device(text, style, room, &name, |name| card_title(name, &self.label, self.percent, l10n)).into()
     }
     #[cfg(test)]
     pub fn rect(&self) -> Rect {
@@ -148,12 +189,9 @@ impl Card {
         cx.canvas.fill_rounded_rect(r, radius, PAPER);
         cx.canvas.stroke_rounded_rect(r, radius, t.border as f32, INK);
         let inner = Rect { y: r.y + t.mm(3.0), ..r.inset(t.mm(4.0)) };
-        cx.line(
-            &self.title,
-            t.body.weight(Weight::SemiBold),
-            Rect::new(inner.x, inner.y, inner.w, t.mm(7.0)),
-            HAlign::Left,
-        );
+        let style = t.body.weight(Weight::SemiBold);
+        let title = self.title_in(cx.text, style, inner.w, cx.l10n);
+        cx.line(&title, style, Rect::new(inner.x, inner.y, inner.w, t.mm(7.0)), HAlign::Left);
         cx.line(
             &self.detail,
             t.small.gray(INK2),
@@ -182,6 +220,10 @@ impl Reader {
     /// reader is still on the page it opened at, and not after a wake;
     /// otherwise it waits for the pill.
     pub(super) fn offer_server(&mut self, remote: Remote, pushed: u64, cx: &mut EventCx) {
+        // The check after a wake finds the one the card still offers.
+        if self.offer.card().is_some_and(|card| matches!(&card.source, Source::Server(r, _) if *r == remote)) {
+            return;
+        }
         let here = self.shown.as_ref().map(|p| (p.generation, p.number));
         if self.sync.woke || !self.offer.on_opened_page(here) {
             self.sync_later(remote, pushed);
@@ -240,7 +282,7 @@ impl Reader {
                     .duration_since(UNIX_EPOCH)
                     .ok()
                     .and_then(|d| verso_core::clock::LocalDateTime::at(d.as_secs()));
-                let geometry = self.settings.page_layout.geometry(self.screen.w, self.screen.h, t.dpi);
+                let geometry = self.page_geometry(t.dpi);
                 // Above the bottom bar, or over the bottom margin.
                 let bottom = geometry.bottom_bar.map_or(self.screen.bottom() - t.mm(3.0), |b| b.y - t.mm(1.5));
                 let area = Rect { h: bottom - self.screen.y, ..self.screen };
@@ -257,15 +299,22 @@ impl Reader {
             self.sync_later(remote, pushed);
         }
     }
+    /// The reader went on to another page or layout without answering the
+    /// card, by Contents or a new font, say: not recorded, so the server's
+    /// waits for the pill and KOReader's comes up on the next open.
+    pub(super) fn offer_passed(&mut self) {
+        let source = self.offer.take_card().map(|card| card.source);
+        self.offer_dropped(source);
+    }
     /// Records an offer as dealt with, through the position writer.
     fn offer_record(&mut self, source: offer::Source) {
         match source {
             offer::Source::Koreader(progress) => self.persistence.save_seen(progress.seen()),
-            offer::Source::Server(remote, _) => self.record_sync_seen(&remote),
+            offer::Source::Server(remote, _) => self.record_sync_seen(&remote, false),
         }
     }
     /// The card shows over the page it was offered on, with nothing else
-    /// over it.
+    /// over it and no jump to another page under way.
     pub(super) fn card_visible(&self) -> bool {
         let Some(card) = self.offer.card() else { return false };
         matches!(self.overlay, Overlay::None)
@@ -273,23 +322,30 @@ impl Reader {
             && !self.selection.extending
             && self.search_bar.is_none()
             && !self.layout.busy()
-            && self.shown.as_ref().is_some_and(|p| (p.generation, p.number) == card.here)
+            && self.jump == 0
+            && self.shown.as_ref().is_some_and(|p| (p.generation, p.number) == card.here && self.is_target(p))
     }
     /// Closes the card: *Go there* jumps, with the way back offered;
-    /// anything else is *Stay here*. Either way the position is recorded as
-    /// dealt with.
+    /// `Stay` is *Stay here* or a page turn. Either way the position is recorded as
+    /// dealt with, a server's gone to only once its page is on screen
+    /// (`sync_landed`).
     pub(super) fn offer_answer(&mut self, answer: offer::Answer, cx: Option<&mut EventCx>) {
         let Some(card) = self.offer.take_card() else { return };
         let offer::Card { source, page, jump, here, .. } = *card;
-        self.offer_record(source);
-        let Some(cx) = cx else { return };
-        if answer == offer::Answer::Go {
-            let same_layout = here.0 == self.cache.generation;
-            match jump {
-                Some(position) => self.jump_away(same_layout.then_some(page), position, cx),
-                None if same_layout => self.jump_away_to_page(page, cx),
-                None => {}
+        let page = (here.0 == self.cache.generation).then_some(page);
+        // A page found by its percentage is only known in its own layout.
+        let taken = cx.is_some() && answer == offer::Answer::Go && (jump.is_some() || page.is_some());
+        let server = match source {
+            // Recorded once its page is on screen.
+            offer::Source::Server(remote, _) if taken => Some(remote),
+            source => {
+                self.offer_record(source);
+                None
             }
+        };
+        let Some(cx) = cx else { return };
+        if taken {
+            self.jump_to_offer(page, jump, server, cx);
         }
         cx.redraw();
     }
@@ -359,5 +415,34 @@ mod tests {
         remote.undated = true;
         let card = Card::new(Source::Server(remote, 0), 213, "214", true, 62, (1, 4), now, &t, area, l10n);
         assert_eq!(card.detail, "Ahead of this page");
+    }
+
+    #[test]
+    fn a_long_device_name_leaves_the_place_whole() {
+        let t = Theme::for_dpi(167);
+        let mut text = TextRenderer::new();
+        let style = t.body.weight(Weight::SemiBold);
+        for (name, cut) in [
+            ("Phone", false),
+            ("The living room tablet with KOReader and a very long name", true),
+            ("הטאבלט הגדול של המשפחה בסלון עם שם ארוך מאוד מאוד מאוד", true),
+            ("Tablet👩‍👩‍👧👩‍👩‍👧👩‍👩‍👧👩‍👩‍👧👩‍👩‍👧👩‍👩‍👧👩‍👩‍👧👩‍👩‍👧👩‍👩‍👧👩‍👩‍👧👩‍👩‍👧👩‍👩‍👧👩‍👩‍👧👩‍👩‍👧👩‍👩‍👧👩‍👩‍👧", true),
+        ] {
+            for &l10n in crate::i18n::locales() {
+                let remote = Remote { device: name.into(), percent: Some(0.62), timestamp: 100, ..Default::default() };
+                let area = Rect::new(0, 0, 600, 750);
+                let card = Card::new(Source::Server(remote, 0), 213, "214", true, 62, (1, 4), None, &t, area, l10n);
+                let room = card.rect().w - 2 * t.mm(4.0);
+                let title = card.title_in(&mut text, style, room, l10n);
+                assert!(text.width(&title, style).ceil() as i32 <= room, "{title}");
+                // All but the name is as in any other title.
+                let rest = card_title("\n", "214", 62, l10n);
+                let (before, after) = rest.split_once('\n').unwrap();
+                let shown = title.strip_prefix(before).and_then(|s| s.strip_suffix(after)).expect(&title);
+                let shown = shown.trim_start_matches('\u{2068}').trim_end_matches('\u{2069}');
+                assert_eq!(shown.ends_with('…'), cut, "{title}");
+                assert!(name.starts_with(shown.trim_end_matches('…')) && shown.chars().count() > 4, "{title}");
+            }
+        }
     }
 }

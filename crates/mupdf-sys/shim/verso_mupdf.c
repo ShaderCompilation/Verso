@@ -13,11 +13,17 @@
 #include <webp/decode.h>
 
 #include <errno.h>
-#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <pthread.h>
 #include <unistd.h>
+#endif
 
 struct vm_ctx {
     fz_context *fz;
@@ -42,6 +48,20 @@ struct vm_doc {
 /* ---- Contexts ---- */
 
 _Static_assert(FZ_LOCK_MAX == 3, "update the lock table for FZ_LOCK_MAX");
+/* MuPDF never takes a lock it already holds. */
+#ifdef _WIN32
+static SRWLOCK locks[FZ_LOCK_MAX] = { SRWLOCK_INIT, SRWLOCK_INIT, SRWLOCK_INIT };
+
+static void lock(void *user, int n) {
+    (void)user;
+    AcquireSRWLockExclusive(&locks[n]);
+}
+
+static void unlock(void *user, int n) {
+    (void)user;
+    ReleaseSRWLockExclusive(&locks[n]);
+}
+#else
 static pthread_mutex_t locks[FZ_LOCK_MAX] = {
     PTHREAD_MUTEX_INITIALIZER,
     PTHREAD_MUTEX_INITIALIZER,
@@ -57,6 +77,7 @@ static void unlock(void *user, int n) {
     (void)user;
     pthread_mutex_unlock(&locks[n]);
 }
+#endif
 
 static const fz_locks_context locks_context = { NULL, lock, unlock };
 
@@ -116,24 +137,72 @@ void vm_empty_store(vm_ctx *c) {
 
 /* ---- Documents ---- */
 
-/* A file known by its descriptor, which the stream owns. Read with pread at
- * the stream's own position: duplicated descriptors share one offset, and
- * other threads read the same book. */
-struct fd_state {
-    int fd;
+/* A file the stream owns: a descriptor, or on Windows a handle. Read at the
+ * stream's own position: duplicated descriptors share one offset, and other
+ * threads read the same book. */
+#ifdef _WIN32
+typedef HANDLE file_t;
+
+/* The number of bytes read at `at` (0 at the end), or -1. */
+static int64_t read_at(file_t f, void *buf, size_t size, int64_t at) {
+    OVERLAPPED o = { 0 };
+    DWORD n = 0;
+    o.Offset = (DWORD)at;
+    o.OffsetHigh = (DWORD)(at >> 32);
+    if (ReadFile(f, buf, (DWORD)size, &n, &o) || GetLastError() == ERROR_HANDLE_EOF)
+        return n;
+    return -1;
+}
+
+static int64_t file_size(file_t f) {
+    LARGE_INTEGER size;
+    return GetFileSizeEx(f, &size) ? size.QuadPart : -1;
+}
+
+static void close_file(file_t f) {
+    CloseHandle(f);
+}
+
+static void throw_file_error(fz_context *ctx, const char *what) {
+    fz_throw(ctx, FZ_ERROR_SYSTEM, "%s: Windows error %d", what, (int)GetLastError());
+}
+#else
+typedef int file_t;
+
+static int64_t read_at(file_t f, void *buf, size_t size, int64_t at) {
+    ssize_t n;
+    do
+        n = pread(f, buf, size, (off_t)at);
+    while (n < 0 && errno == EINTR);
+    return n;
+}
+
+static int64_t file_size(file_t f) {
+    return lseek(f, 0, SEEK_END);
+}
+
+static void close_file(file_t f) {
+    close(f);
+}
+
+static void throw_file_error(fz_context *ctx, const char *what) {
+    fz_throw(ctx, FZ_ERROR_SYSTEM, "%s: %s", what, strerror(errno));
+}
+#endif
+
+struct file_state {
+    file_t file;
     int64_t at;
     unsigned char buffer[65536];
 };
 
-static int fd_next(fz_context *ctx, fz_stream *stm, size_t max) {
-    struct fd_state *s = stm->state;
-    ssize_t n;
+static int file_next(fz_context *ctx, fz_stream *stm, size_t max) {
+    struct file_state *s = stm->state;
+    int64_t n;
     (void)max;
-    do
-        n = pread(s->fd, s->buffer, sizeof s->buffer, (off_t)s->at);
-    while (n < 0 && errno == EINTR);
+    n = read_at(s->file, s->buffer, sizeof s->buffer, s->at);
     if (n < 0)
-        fz_throw(ctx, FZ_ERROR_SYSTEM, "read error: %s", strerror(errno));
+        throw_file_error(ctx, "read error");
     s->at += n;
     stm->rp = s->buffer;
     stm->wp = s->buffer + n;
@@ -141,12 +210,12 @@ static int fd_next(fz_context *ctx, fz_stream *stm, size_t max) {
     return n == 0 ? EOF : *stm->rp++;
 }
 
-static void fd_seek(fz_context *ctx, fz_stream *stm, int64_t offset, int whence) {
-    struct fd_state *s = stm->state;
+static void file_seek(fz_context *ctx, fz_stream *stm, int64_t offset, int whence) {
+    struct file_state *s = stm->state;
     if (whence == SEEK_END) {
-        off_t end = lseek(s->fd, 0, SEEK_END);
+        int64_t end = file_size(s->file);
         if (end < 0)
-            fz_throw(ctx, FZ_ERROR_SYSTEM, "cannot seek: %s", strerror(errno));
+            throw_file_error(ctx, "cannot seek");
         offset += end;
     }
     if (offset < 0)
@@ -156,27 +225,77 @@ static void fd_seek(fz_context *ctx, fz_stream *stm, int64_t offset, int whence)
     stm->rp = stm->wp = s->buffer;
 }
 
-static void fd_drop(fz_context *ctx, void *state) {
-    struct fd_state *s = state;
-    close(s->fd);
+static void file_drop(fz_context *ctx, void *state) {
+    struct file_state *s = state;
+    close_file(s->file);
     fz_free(ctx, s);
 }
 
-/* Owns fd from the call on, also when it throws. */
-static fz_stream *open_fd(fz_context *ctx, int fd) {
-    struct fd_state *s = NULL;
+/* Owns file from the call on, also when it throws. */
+static fz_stream *open_owned(fz_context *ctx, file_t file) {
+    struct file_state *s = NULL;
     fz_stream *stm;
     fz_try(ctx)
-        s = fz_malloc_struct(ctx, struct fd_state);
+        s = fz_malloc_struct(ctx, struct file_state);
     fz_catch(ctx) {
-        close(fd);
+        close_file(file);
         fz_rethrow(ctx);
     }
-    s->fd = fd;
-    stm = fz_new_stream(ctx, s, fd_next, fd_drop); /* drops s if it throws */
-    stm->seek = fd_seek;
+    s->file = file;
+    stm = fz_new_stream(ctx, s, file_next, file_drop); /* drops s if it throws */
+    stm->seek = file_seek;
     return stm;
 }
+
+#ifdef _WIN32
+/* A UTF-8 path as CreateFileW takes it. A longer one than about 240 opens only
+ * in the \\?\ form, which must be absolute and have only backslashes (as
+ * versoWidePath in crengine-sys). The result is inside *memory, to fz_free. */
+static wchar_t *wide_path(fz_context *ctx, const char *path, wchar_t **memory) {
+    wchar_t *wide = fz_wchar_from_utf8(ctx, path);
+    wchar_t *full, *p;
+    DWORD n;
+
+    *memory = wide;
+    if (wcsncmp(wide, L"\\\\?\\", 4) == 0) {
+        for (p = wide; *p; p++)
+            if (*p == L'/')
+                *p = L'\\';
+        return wide;
+    }
+    if (wcslen(wide) < 240)
+        return wide;
+    n = GetFullPathNameW(wide, 0, NULL, NULL);
+    /* Room before the path for the longer prefix, \\?\UNC. */
+    full = n ? fz_malloc_no_throw(ctx, ((size_t)n + 6) * sizeof *full) : NULL;
+    if (!full || !GetFullPathNameW(wide, n, full + 6, NULL)) {
+        fz_free(ctx, full);
+        return wide; /* opening it fails, with Windows's reason */
+    }
+    fz_free(ctx, wide);
+    *memory = full;
+    if (full[6] == L'\\' && full[7] == L'\\') {
+        memcpy(full, L"\\\\?\\UNC", 7 * sizeof *full); /* over the first \ */
+        return full;
+    }
+    memcpy(full + 2, L"\\\\?\\", 4 * sizeof *full);
+    return full + 2;
+}
+
+/* MuPDF's own file stream fails on long paths, and keeps others from deleting
+ * or renaming the file. */
+static fz_stream *open_path(fz_context *ctx, const char *path) {
+    wchar_t *memory;
+    wchar_t *wide = wide_path(ctx, path, &memory);
+    HANDLE file = CreateFileW(wide, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD error = GetLastError();
+    fz_free(ctx, memory);
+    if (file == INVALID_HANDLE_VALUE)
+        fz_throw(ctx, FZ_ERROR_SYSTEM, "cannot open %s: Windows error %d", path, (int)error);
+    return open_owned(ctx, file);
+}
+#endif
 
 static int open_document(vm_ctx *c, const char *path, int fd, vm_doc **out);
 
@@ -184,12 +303,14 @@ int vm_open(vm_ctx *c, const char *path, vm_doc **out) {
     return open_document(c, path, -1, out);
 }
 
+#ifndef _WIN32
 int vm_open_fd(vm_ctx *c, int fd, const char *name, vm_doc **out) {
     *out = NULL;
     if (fd < 0)
         return fail_with(c, VM_ERROR, "no descriptor");
     return open_document(c, name, fd, out);
 }
+#endif
 
 /* Opens the file at path, or the one fd names when it isn't negative (path is
  * then only its name). */
@@ -208,12 +329,14 @@ static int open_document(vm_ctx *c, const char *path, int fd, vm_doc **out) {
     fz_var(pages);
     fz_try(ctx) {
         /* The handler is picked by content, then by extension. */
-        if (fd < 0) {
-            doc = fz_open_document(ctx, path);
-        } else {
-            file = open_fd(ctx, fd);
-            doc = fz_open_document_with_stream(ctx, path, file);
-        }
+#ifdef _WIN32
+        (void)fd;
+        file = open_path(ctx, path);
+#else
+        if (fd >= 0)
+            file = open_owned(ctx, fd);
+#endif
+        doc = file ? fz_open_document_with_stream(ctx, path, file) : fz_open_document(ctx, path);
         locked = fz_needs_password(ctx, doc);
         /* Loads (or repairs) the page tree, so a broken file fails here
          * rather than on the first page. */
@@ -432,7 +555,11 @@ typedef struct {
     fz_buffer *buffer;
 } webp_image;
 
+#ifdef _MSC_VER
+static __declspec(thread) int last_webp_w, last_webp_h;
+#else
 static _Thread_local int last_webp_w, last_webp_h;
+#endif
 
 void vm_last_webp_decode(int *w, int *h) {
     *w = last_webp_w;
@@ -635,6 +762,7 @@ int vm_archive_entry(vm_ctx *c, const char *path, const char *name, size_t limit
     return archive_entry(c, path, -1, name, limit, data, len);
 }
 
+#ifndef _WIN32
 int vm_archive_entry_fd(vm_ctx *c, int fd, const char *name, size_t limit, unsigned char **data, size_t *len) {
     *data = NULL;
     *len = 0;
@@ -642,6 +770,7 @@ int vm_archive_entry_fd(vm_ctx *c, int fd, const char *name, size_t limit, unsig
         return fail_with(c, VM_ERROR, "no descriptor");
     return archive_entry(c, NULL, fd, name, limit, data, len);
 }
+#endif
 
 static int archive_entry(vm_ctx *c, const char *path, int fd, const char *name, size_t limit,
                          unsigned char **data, size_t *len) {
@@ -662,12 +791,14 @@ static int archive_entry(vm_ctx *c, const char *path, int fd, const char *name, 
     fz_var(out);
     fz_var(used);
     fz_try(ctx) {
-        if (fd < 0) {
-            arch = fz_open_archive(ctx, path);
-        } else {
-            file = open_fd(ctx, fd);
-            arch = fz_open_archive_with_stream(ctx, file);
-        }
+#ifdef _WIN32
+        (void)fd;
+        file = open_path(ctx, path);
+#else
+        if (fd >= 0)
+            file = open_owned(ctx, fd);
+#endif
+        arch = file ? fz_open_archive_with_stream(ctx, file) : fz_open_archive(ctx, path);
         count = fz_count_archive_entries(ctx, arch);
         for (i = 0; i < count; i++) {
             const char *entry = fz_list_archive_entry(ctx, arch, i);

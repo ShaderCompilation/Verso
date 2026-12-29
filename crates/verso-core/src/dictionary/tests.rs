@@ -1,4 +1,5 @@
 use super::*;
+use crate::disk::testing::file_id;
 use flate2::{Compress, Compression, FlushCompress, read::GzDecoder, write::GzEncoder};
 use std::{
     io::{Read, Seek, SeekFrom, Write},
@@ -195,12 +196,11 @@ fn long_utf8_headwords_and_aliases_survive_build_lookup_and_cache_reopen() -> Re
             }
             drop(backend);
             let cache = f.cache_files()?.pop().unwrap().0;
-            // Holding the inode open proves reopen did not replace it with a
+            // Holding the file open proves reopen did not replace it with a
             // newly built, byte-identical cache.
-            use std::os::unix::fs::MetadataExt;
-            let held = fs::File::open(&cache)?;
+            let (_held, built) = (fs::File::open(&cache)?, file_id(&cache));
             assert_eq!(f.backend()?.lookup(&alias)?[0].headword, long);
-            assert_eq!(held.metadata()?.ino(), fs::metadata(cache)?.ino());
+            assert_eq!(file_id(&cache), built);
         }
     }
     Ok(())
@@ -383,7 +383,6 @@ fn large_dictionaries_get_more_buckets_and_still_find_every_word() -> Result<()>
 
 #[test]
 fn caches_from_before_the_key_fold_rebuild_once() -> Result<()> {
-    use std::os::unix::fs::MetadataExt;
     let f = Fixture::new();
     f.install_words(false, false, &[("еще", "Still."), ("apple", "A fruit.")])?;
     drop(f.backend()?);
@@ -404,16 +403,16 @@ fn caches_from_before_the_key_fold_rebuild_once() -> Result<()> {
     let mut file = fs::File::options().write(true).open(&cache)?;
     file.write_all(old.as_bytes())?;
     drop(file);
-    let held = fs::File::open(&cache)?;
+    let (_held, stale) = (fs::File::open(&cache)?, file_id(&cache));
     assert!(contents(&f.backend()?.lookup("ещё")?).contains("Still."));
-    assert_ne!(held.metadata()?.ino(), fs::metadata(&cache)?.ino(), "the old cache was replaced");
+    assert_ne!(file_id(&cache), stale, "the old cache was replaced");
     let rebuilt = f.cache_files()?;
     assert_eq!(rebuilt.len(), 1);
     assert_ne!(rebuilt[0].1, old.as_bytes(), "the new cache carries the new fingerprint");
     // The rebuilt cache is then reused.
-    let held = fs::File::open(&cache)?;
+    let (_held, built) = (fs::File::open(&cache)?, file_id(&cache));
     assert!(contents(&f.backend()?.lookup("apple")?).contains("A fruit."));
-    assert_eq!(held.metadata()?.ino(), fs::metadata(&cache)?.ino());
+    assert_eq!(file_id(&cache), built);
     Ok(())
 }
 
@@ -628,9 +627,10 @@ fn worker_latest_reply_preferences_and_errors() -> Result<()> {
     );
     worker.lookup("old".into(), true);
     let latest = worker.lookup("FRUIT".into(), false);
+    // A slow search says first that it is searching.
     let receive = || -> Result<worker::Reply> {
         loop {
-            if let Some(reply) = worker.receive() {
+            if let Some(reply) = worker.receive().filter(|reply| reply.complete) {
                 return Ok(reply);
             }
             rx.recv_timeout(Duration::from_secs(5))?;
@@ -655,7 +655,7 @@ fn worker_latest_reply_preferences_and_errors() -> Result<()> {
     let id = worker.lookup("fruit".into(), true);
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
-        if let Some(reply) = worker.receive() {
+        if let Some(reply) = worker.receive().filter(|reply| reply.complete) {
             assert_eq!(reply.id, id);
             assert_eq!(reply.state, Some(State::Disabled));
             break;

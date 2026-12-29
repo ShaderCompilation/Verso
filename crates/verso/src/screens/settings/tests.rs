@@ -353,6 +353,18 @@ fn settings_screens_turn_with_the_screen() {
     assert_eq!(simulator_stack("settings/nowhere"), None);
 }
 
+#[test]
+fn a_spare_note_shows_only_where_the_page_has_room_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir);
+    let (t, screen) = (Theme::for_dpi(167), Rect::new(0, 0, 600, 800));
+    for (language, shown) in [("en", true), ("bg", false)] {
+        store.update_settings(|s| s.language = language.into()).unwrap();
+        let zones = SettingsPage::new(&t, screen, store.clone(), reading::TapZonesPage::new(screen, store.clone()));
+        assert_eq!(zones.shows_note(&t, "rtl_page_turns"), shown, "{language}");
+    }
+}
+
 fn stack_of(pages: &[PageId]) -> Vec<SettingsScreen> {
     [SettingsScreen::List].into_iter().chain(pages.iter().map(|&id| SettingsScreen::Page(id))).collect()
 }
@@ -412,6 +424,11 @@ fn summaries_follow_the_settings() {
     assert_eq!(PageId::PageLayout.summary(&store), "Top & bottom bars");
     store.update_settings(|s| s.page_layout.bottom.on = false).unwrap();
     assert_eq!(PageId::PageLayout.summary(&store), "Top bar");
+    // It is the Books layout's.
+    use crate::app_store::{BookGroup, LayoutSlot};
+    store.update_settings(|s| s.layout_for.set(BookGroup::Books, LayoutSlot::Second)).unwrap();
+    assert_eq!(PageId::PageLayout.summary(&store), "No bars");
+    store.update_settings(|s| s.layout_for.set(BookGroup::Books, LayoutSlot::First)).unwrap();
     store.update_settings(|s| s.page_layout.top.on = false).unwrap();
     assert_eq!(PageId::PageLayout.summary(&store), "Progress line only");
     store.update_settings(|s| s.page_layout.progress = verso_core::page_layout::ProgressLine::Off).unwrap();

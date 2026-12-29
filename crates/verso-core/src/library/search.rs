@@ -173,7 +173,7 @@ impl SearchCache {
                     Scope::All => true,
                     Scope::Collection { folder, store_books } => {
                         let path = entry.normalized_path.as_deref().unwrap_or(&book.path);
-                        path.starts_with(folder)
+                        crate::disk::within(path, folder)
                             || super::source::folder(path).is_some_and(|(_, shown)| shown.starts_with(folder))
                             || store_books.as_ref().is_some_and(|paths| paths.contains(&book.path))
                     }

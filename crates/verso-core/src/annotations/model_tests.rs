@@ -199,6 +199,9 @@ fn commit_visibility_is_atomic_and_sources_never_shrink() {
         prop_assert_eq!(disk_ids, snap_ids, "final disk state is not the last commit");
         prop_assert_eq!(disk_sources, snap_sources, "final disk sources are not the last commit");
     })
+    // Every write is flushed to the disk, which can exceed the time limits on CI's Windows.
+    .slow_case_ms(if cfg!(windows) { None } else { Some(2000) })
+    .total_generation_timeout_ms(if cfg!(windows) { None } else { Some(30_000) })
     .check();
 }
 
@@ -329,6 +332,9 @@ fn byte_colliding_commit_errors_before_writing_siblings() {
         let loaded = Collection::load(&store, "book").unwrap();
         prop_assert_eq!(loaded.manifest.records, ["base", "other"], "failed commit became visible");
     })
+    // Every write is flushed to the disk, which can exceed the time limits on CI's Windows.
+    .slow_case_ms(if cfg!(windows) { None } else { Some(2000) })
+    .total_generation_timeout_ms(if cfg!(windows) { None } else { Some(30_000) })
     .check();
 }
 
@@ -368,6 +374,9 @@ fn retry_after_failed_manifest_swap_rewrites_nothing() {
             );
         }
     })
+    // Every write is flushed to the disk, which can exceed the time limits on CI's Windows.
+    .slow_case_ms(if cfg!(windows) { None } else { Some(2000) })
+    .total_generation_timeout_ms(if cfg!(windows) { None } else { Some(30_000) })
     .check();
 }
 

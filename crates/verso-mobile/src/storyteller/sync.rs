@@ -83,6 +83,14 @@ impl StorytellerSyncHub {
         self.service.send(job)
     }
 
+    pub(crate) fn initial_timestamp(&self, book_id: &str, last_read: u64) -> u64 {
+        last_read.saturating_mul(1000).max(self.service.high_water(book_id))
+    }
+
+    pub(crate) fn moved_at(&self, book_id: &str, previous: u64, unix: u64) -> u64 {
+        self.service.moved_at(book_id, previous, unix)
+    }
+
     pub(crate) fn status(&self) -> CoreSyncStatus {
         self.service.status()
     }

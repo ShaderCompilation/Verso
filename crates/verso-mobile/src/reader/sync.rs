@@ -7,10 +7,11 @@
 //!
 //! - **Sends.** Opening, returning and reconnecting check. Leaving the app,
 //!   closing and every few minutes of reading send the page once the reader
-//!   moved. A page only looked at, or moved by a new layout, isn't sent. One
-//!   whose send a newer record refused goes again once the reader stayed over
-//!   that offer. The jobs go out with sync off too: the service keeps what it
-//!   can send later.
+//!   moved. A page only looked at, turned back to after its send, or moved by
+//!   a new layout, isn't sent, nor is one *Sync now* already sent. One whose
+//!   send a newer record refused goes again once the reader stayed over that
+//!   offer. The jobs go out with sync
+//!   off too: the service keeps what it can send later.
 //! - **Forms.** A record found while nothing was touched since the book opened
 //!   or the app came back is a card, later a pill. With automatic moves on,
 //!   the reader goes there by itself within [`IN_TIME`] if the service calls
@@ -26,6 +27,7 @@
 
 use std::time::{Duration, Instant};
 
+use verso_core::document::Position;
 use verso_core::document::thread::{Command, LocateRequest, Page};
 use verso_core::reader::offer::page_by_progress;
 use verso_core::reader::sync::Triggers;
@@ -55,7 +57,8 @@ pub(super) struct SyncState {
     pub(super) touched: bool,
     /// The page is a passage the reader chose to open, until a turn from it.
     pub(super) chosen: bool,
-    /// The reader moved since the last send.
+    /// The reader left the page last sent (or opened at): a new layout then
+    /// doesn't make its page count as sent.
     moved: bool,
     /// When the reader came to the page shown (Unix seconds).
     pub(super) read_at: u64,
@@ -74,8 +77,9 @@ pub(super) struct SyncState {
 struct Found {
     remote: Remote,
     locating: Option<LocateRequest>,
-    /// Its page and the layout that belongs to.
-    place: Option<(u64, usize)>,
+    /// Its page in that layout, and its position when located directly rather
+    /// than by percentage.
+    place: Option<(u64, usize, Option<Position>)>,
     /// The text before that page, once it was drawn: book pages are named by it.
     offset: Option<u64>,
     /// Decided once its page is known.
@@ -129,8 +133,18 @@ impl Session {
         let on = login.is_some();
         if on {
             service.set_open(book.clone(), self.opened);
+            if self.sync.since.is_some()
+                && let Some(local) = self.sync_local()
+            {
+                service.set_page(self.opened, local);
+            }
         } else {
             service.closed(self.opened);
+        }
+        if let Some(login) = &login
+            && self.sync.triggers.login_is(&login.fingerprint())
+        {
+            self.sync.moved = self.sync.triggers.unsent();
         }
         self.sync.login = login;
         self.sync.landing = None;
@@ -142,11 +156,25 @@ impl Session {
         }
     }
 
+    /// The service sent the page it was handed or given since: it isn't sent
+    /// again. Asked before anything here depends on what counts as sent.
+    fn note_sent(&mut self) {
+        if self.sync.book.is_none() {
+            return;
+        }
+        let config = self.settings.config().get();
+        if let Some((page, login)) = self.store.sync().take_sent(self.opened, &config.progress_sync) {
+            self.sync.triggers.confirmed(page, login);
+            self.sync.moved = self.sync.triggers.unsent();
+        }
+    }
+
     /// A page reached the screen: `new` when another one was shown before it,
     /// `turned` when a turn led there, `relaid` when it is a fixed book's same
     /// page in another layout.
     pub(super) fn sync_presented(&mut self, new: bool, turned: bool, relaid: bool, at: Moment) {
         self.storyteller_presented(new, relaid, at);
+        self.note_sent();
         self.sync_login_changed();
         // A flush asked for in the app isn't followed by a return.
         self.sync.away = false;
@@ -166,18 +194,16 @@ impl Session {
             self.answer_sync(&remote, true);
         } else if new && relaid {
             // The same place in another layout.
-            if !self.sync.moved {
-                self.sync.triggers.laid_out_again(&page.position);
-            }
-        } else if new {
-            self.sync.moved = true;
+            self.sync.triggers.laid_out_again(&page.position, self.sync.moved);
+        } else if new && self.sync.landing.is_none() {
+            // Back on the page last sent: nothing is left to send.
+            self.sync.moved = !self.sync.triggers.is_sent(&page.position);
             self.sync.read_at = at.unix;
             book.last_read = at.unix;
             self.sync.touched = true;
             self.sync.chosen &= !turned;
             // Reading on answers it. Selecting across pages doesn't.
-            if self.sync.landing.is_none()
-                && !self.selection.active()
+            if !self.selection.active()
                 && let Some(found) = self.sync.found.take()
             {
                 if found.form.is_some() {
@@ -190,9 +216,16 @@ impl Session {
                 }
             }
         }
+        // A page left for the server's, still on its way, is neither handed
+        // over nor sent.
+        let held = self.sync.landing.is_some();
         let config = self.settings.config().get();
         let stopped = self.send_stopped();
-        let due = self.sync.triggers.presented(&page.position, false, &config.progress_sync, at.mono, stopped);
+        let mut due = self.sync.triggers.presented(&page.position, held, &config.progress_sync, at.mono, stopped);
+        if let Some(trigger) = due.pull.take_if(|_| held) {
+            // It may send what is waiting too (a wake's): after the landing.
+            self.sync.triggers.pull_with_next_page(trigger);
+        }
         if let Some(trigger) = due.pull {
             self.sync_pull(trigger);
         }
@@ -231,9 +264,14 @@ impl Session {
     }
 
     /// The page to send now, when the reader moved to it or stayed on it over
-    /// the record that refused it.
+    /// the record that refused it. False while an offer's page is still
+    /// landing: the page shown is older than it.
     fn page_due(&mut self) -> bool {
+        if self.sync.landing.is_some() {
+            return false;
+        }
         let Some(page) = self.shown.clone() else { return false };
+        self.note_sent();
         let stopped = self.send_stopped();
         (self.sync.moved || self.sync.triggers.resends(stopped)) && self.sync.triggers.push(&page.position, stopped)
     }
@@ -244,7 +282,9 @@ impl Session {
     }
 
     /// The app leaves the screen, or the book closes: the page goes if the
-    /// reader moved, else what still waits.
+    /// reader moved, else what still waits. Neither while an offer's page is
+    /// still landing: what waits is older, and a forward-only server would
+    /// take one further on.
     pub(super) fn sync_leaves(&mut self, trigger: Trigger) {
         self.storyteller_leaves(trigger);
         if self.sync.book.is_none() {
@@ -253,7 +293,7 @@ impl Session {
         self.sync.away = true;
         if self.page_due() {
             self.push_page(trigger);
-        } else {
+        } else if self.sync.landing.is_none() {
             self.store.sync().send(Job::Flush { trigger, battery: None });
         }
         if trigger == Trigger::Close {
@@ -273,7 +313,11 @@ impl Session {
         self.sync.since = Some(at.mono);
         self.sync.touched = false;
         self.sync.anew = true;
-        self.sync_pull(Trigger::Wake);
+        if self.sync.landing.is_some() {
+            self.sync.triggers.pull_with_next_page(Trigger::Wake);
+        } else {
+            self.sync_pull(Trigger::Wake);
+        }
     }
 
     /// The network is back. The page read here waits in the service before the
@@ -293,7 +337,11 @@ impl Session {
         }
         // Coming back checks by itself.
         if self.sync.since.is_some() && !self.sync.away {
-            self.sync_pull(Trigger::Joined);
+            if self.sync.landing.is_some() {
+                self.sync.triggers.pull_with_next_page(Trigger::Joined);
+            } else {
+                self.sync_pull(Trigger::Joined);
+            }
         }
     }
 
@@ -336,7 +384,7 @@ impl Session {
             return;
         }
         let Some(found) = &mut self.sync.found else { return };
-        if found.place.is_some_and(|(of, _)| of == generation) {
+        if found.place.as_ref().is_some_and(|(of, _, _)| *of == generation) {
             return self.decide_offer();
         }
         if found.locating.is_some_and(|request| request.generation == generation) {
@@ -367,6 +415,7 @@ impl Session {
 
     fn offer_located(&mut self, page: Option<usize>) {
         let Some(found) = &mut self.sync.found else { return };
+        let jump = page.is_some().then(|| found.remote.position.clone()).flatten();
         let page = page.or_else(|| found.remote.percent.map(|percent| page_by_progress(percent, self.pages).0));
         let Some(page) = page else {
             // Nowhere in this book: not asked about again.
@@ -375,7 +424,7 @@ impl Session {
             return self.drop_offer();
         };
         let page = page.min(self.pages.saturating_sub(1));
-        found.place = Some((self.cache.generation, page));
+        found.place = Some((self.cache.generation, page, jump));
         found.offset = None;
         // Drawn ahead for its label, and for going there.
         if !self.fixed {
@@ -388,7 +437,7 @@ impl Session {
     pub(super) fn offer_drawn(&mut self, page: &Page) {
         self.storyteller_offer_drawn(page);
         if let Some(found) = &mut self.sync.found
-            && found.place == Some((page.generation, page.number))
+            && found.place.as_ref().is_some_and(|(g, num, _)| (*g, *num) == (page.generation, page.number))
             && page.part == 0
             && found.offset != page.offset
         {
@@ -405,7 +454,9 @@ impl Session {
             return;
         };
         let Some(found) = &self.sync.found else { return };
-        let Some((_, page)) = found.place.filter(|(of, _)| *of == generation) else { return };
+        let Some((_, page, jump)) = found.place.as_ref().filter(|(of, _, _)| *of == generation).cloned() else {
+            return;
+        };
         if found.form.is_some() {
             return self.tell_offer();
         }
@@ -435,15 +486,15 @@ impl Session {
             (found.form, found.left) = (Some(form), left);
         }
         if form == SyncOfferForm::Moved {
-            self.go_to_record(remote, page);
+            self.go_to_record(remote, page, jump);
         }
         self.tell_offer();
     }
 
     /// Jumps to a record's page, keeping the way back.
-    fn go_to_record(&mut self, remote: Remote, page: usize) {
+    fn go_to_record(&mut self, remote: Remote, page: usize, jump: Option<Position>) {
         self.remember(Leave::Jump);
-        match remote.position.clone() {
+        match jump {
             Some(position) => self.jump_to(position),
             None => drop(self.go_to(page, 0, false)),
         }
@@ -461,15 +512,17 @@ impl Session {
         }
         let asks = |found: &mut Found| {
             matches!(found.form, Some(SyncOfferForm::Card | SyncOfferForm::Pill))
-                && found.place.is_some_and(|(of, _)| of == generation)
+                && found.place.as_ref().is_some_and(|(of, _, _)| *of == generation)
         };
-        let Some(Found { remote, place: Some((_, page)), .. }) = self.sync.found.take_if(asks) else { return false };
+        let Some(Found { remote, place: Some((_, page, jump)), .. }) = self.sync.found.take_if(asks) else {
+            return false;
+        };
         self.sync.touched = true;
         self.sync.chosen = false;
         if self.shown.as_ref().is_some_and(|shown| (shown.generation, shown.number) == (generation, page)) {
             self.answer_sync(&remote, true);
         } else {
-            self.go_to_record(remote, page);
+            self.go_to_record(remote, page, jump);
         }
         self.tell_offer();
         true
@@ -545,14 +598,14 @@ impl Session {
     pub(super) fn tell_offer(&mut self) {
         let offer = self.storyteller_offer_snapshot().or_else(|| {
             self.sync.found.as_ref().and_then(|found| {
-                let (form, (_, page)) = (found.form?, found.place?);
+                let (form, (_, page, _)) = (found.form?, found.place.as_ref()?);
                 let from_label = if form == SyncOfferForm::Moved { found.left.clone() } else { self.label_here() };
                 Some(ReaderSyncOffer {
                     form,
                     device: found.remote.device.clone(),
                     left_at: found.remote.time().unwrap_or(0),
-                    progress: self.share_of_page(page),
-                    label: self.page_numbering().point_label(page, found.offset),
+                    progress: self.share_of_page(*page),
+                    label: self.page_numbering().point_label(*page, found.offset),
                     from_label,
                 })
             })

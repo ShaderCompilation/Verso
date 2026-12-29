@@ -44,6 +44,44 @@ fn prelayout_respects_power_and_mode_changes() -> anyhow::Result<()> {
 }
 
 #[test]
+fn books_open_and_are_prepared_in_their_groups_layout() -> anyhow::Result<()> {
+    use crate::app_store::{BookGroup, LayoutSlot};
+    let dir = tempfile::tempdir()?;
+    let store = Store::at(dir.path().join("data"));
+    let (worker, commands) = Worker::recording_stub();
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books = browsing_books(&t, screen, Rc::new(worker), store.clone());
+    let groups = [("a.epub", BookGroup::Books), ("a.pdf", BookGroup::Pdfs), ("a.cbz", BookGroup::Comics)];
+    for (_, second) in groups {
+        store.update_settings(|s| {
+            s.layout_for = Default::default();
+            s.layout_for.set(second, LayoutSlot::Second);
+        })?;
+        let settings = store.settings();
+        let expected =
+            |group| settings.page_layout_in(if group == second { LayoutSlot::Second } else { LayoutSlot::First });
+        with_cx(&t, screen, |cx| books.start_prelayout(cx));
+        let prepared = commands.try_iter().find_map(|c| match c {
+            Command::Prelayout { page, .. } => Some(page),
+            _ => None,
+        });
+        assert_eq!(prepared, Some(expected(BookGroup::Books)), "{second:?} on Layout 2");
+        for (file, group) in groups {
+            let mut b = book(1);
+            b.path = dir.path().join(file);
+            books.open_book(b, &t)?;
+            let opened = commands.try_iter().find_map(|c| match c {
+                Command::Open { page, .. } => Some(page),
+                _ => None,
+            });
+            assert_eq!(opened, Some(expected(group)), "{file} with {second:?} on Layout 2");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("relayout")?;
     let t = Theme::for_dpi(300);

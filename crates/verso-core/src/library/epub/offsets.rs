@@ -298,6 +298,19 @@ pub fn behind(path: &Path, from: &str, to: &str) -> Option<u32> {
     }
 }
 
+/// Where `a` is against `b` in the EPUB at `path`, two XPointers; None when
+/// that can't be told.
+pub fn order(path: &Path, a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    let (chapter_a, chapter_b) = (doc_fragment(a)?.0, doc_fragment(b)?.0);
+    if chapter_a != chapter_b {
+        return Some(chapter_a.cmp(&chapter_b));
+    }
+    match offsets(path, &[(a, ""), (b, "")])[..] {
+        [Some((a, _)), Some((b, _))] => Some(a.cmp(&b)),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,6 +364,10 @@ mod tests {
         assert_eq!(behind(&path, late, late), Some(0));
         assert_eq!(behind(&path, late, early), None, "ahead");
         assert_eq!(behind(&path, early, "/body/DocFragment[2]/body/p[1]/text().0"), None, "another chapter");
+        use std::cmp::Ordering::{Greater, Less};
+        assert_eq!(order(&path, late, early), Some(Greater));
+        assert_eq!(order(&path, late, "/body/DocFragment[2]/body/p[1]/text().0"), Some(Less), "another chapter");
+        assert_eq!(order(&path, early, "/body/p[1]/text().0"), None, "no chapter");
         std::fs::remove_file(path)?;
         Ok(())
     }

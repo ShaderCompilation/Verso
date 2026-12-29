@@ -27,7 +27,7 @@ mod search;
 mod selection;
 mod server_sync;
 mod sync_pill;
-use crate::app_store::{Settings, Store};
+use crate::app_store::{BookGroup, LayoutSlot, PageLayouts, Settings, Store};
 use crate::gfx::{HAlign, Icon};
 #[cfg(test)]
 use crate::i18n::L10n;
@@ -72,6 +72,22 @@ use verso_core::reader::speed::{ReadingSpeed, Sampler, Turn};
 use verso_core::reader::status::ReadStatus;
 use verso_core::stats::tracker::{Moment, ReadingTracker};
 use verso_core::store::{HiddenSection, position::Writer};
+
+/// The settings this reader changed and hasn't saved. Only these are written,
+/// and only these keep out what other screens save.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Unsaved {
+    typography: bool,
+    first_layout: bool,
+    second_layout: bool,
+    /// The layout chosen for this book's group.
+    group_slot: bool,
+}
+impl Unsaved {
+    fn any(self) -> bool {
+        self != Self::default()
+    }
+}
 
 pub struct Reader {
     screen: Rect,
@@ -123,9 +139,12 @@ pub struct Reader {
     overlay: Overlay,
     layout: LayoutState,
     /// Where layouts keep the reader's place: the page shown last, except
-    /// that it stays put while text settings are tried, so steps back and
-    /// forth don't drift.
+    /// that relayouts leave it put (a PDF's only when they change the page
+    /// layout), so steps back and forth don't drift. A turn or jump moves it on.
     anchor: Position,
+    /// The page layout a PDF's `anchor` names a part of, since a switch to
+    /// another one; None when that is the layout on screen.
+    anchor_layout: Option<PageLayout>,
     turn_pending: bool,
     /// The way the pending turn goes, for its animation; `None` for a jump.
     turn_direction: Option<TurnDirection>,
@@ -138,7 +157,11 @@ pub struct Reader {
     save_pending: bool,
     persistence: Writer,
     save_error: Option<String>,
-    settings_save_pending: bool,
+    /// Which page layout this book uses, from its file's format
+    /// (`annotations`): `kind` needs the opened PDF, too late for the first
+    /// layout.
+    group: BookGroup,
+    unsaved: Unsaved,
     /// When text sheet changes are saved, once its steppers rest.
     settings_save_at: Option<Instant>,
     /// `Store::settings_saves` when settings were last synced.
@@ -489,6 +512,7 @@ impl Reader {
             overlay: Overlay::None,
             layout: LayoutState::Running { trying: false, notice: Notice::Hidden },
             anchor,
+            anchor_layout: None,
             turn_pending: false,
             turn_direction: None,
             batching: false,
@@ -496,7 +520,8 @@ impl Reader {
             turned: false,
             save_pending: false,
             save_error: None,
-            settings_save_pending: false,
+            group: BookGroup::default(),
+            unsaved: Unsaved::default(),
             settings_save_at: None,
             error: None,
             opened_at: Some(now),
@@ -676,6 +701,7 @@ impl Reader {
         .flatten();
         self.language.title = book.metadata.title.clone();
         self.book_path = Some(book.path.clone());
+        self.group = BookGroup::of(&book.path);
         self.sync_details = verso_core::sync::Details::of(&book.path, &book.metadata);
         if book.annotation_id.is_empty() {
             book.annotation_id = book.id.clone();
@@ -725,17 +751,16 @@ impl Reader {
     pub(super) fn font_px(&self) -> i32 {
         self.settings.typography.font_px(self.dpi as f32)
     }
+    /// The page layout this book uses.
+    pub(super) fn active_layout(&self) -> PageLayout {
+        self.settings.page_layout_for(self.group)
+    }
     /// Whether this screen shows two pages for the current settings, book
     /// and screen: `PageLayout::effective_two_pages` with this reader's
     /// direction, font and size. A PDF or comic always shows one.
     pub(super) fn two_pages_now(&self) -> bool {
         self.pdf.is_none()
-            && self.settings.page_layout.effective_two_pages(
-                self.screen.w,
-                self.screen.h,
-                self.font_px(),
-                self.book_rtl(),
-            )
+            && self.active_layout().effective_two_pages(self.screen.w, self.screen.h, self.font_px(), self.book_rtl())
     }
     /// Whether this book reads right-to-left (tap zones, swipes, wipe animation).
     /// A comic's direction is the sheet's override, else ComicInfo's; a

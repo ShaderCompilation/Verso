@@ -69,6 +69,20 @@ fn nearest_rank(sorted: &[u32], p: f64) -> Option<u32> {
 
 /// The CPU time this thread has used: next to the wall time, it tells slow
 /// work from waiting for storage or a busy processor.
+#[cfg(windows)]
+pub fn thread_cpu() -> Duration {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: fills the times we pass; a failure leaves them zero.
+    unsafe { GetThreadTimes(GetCurrentThread(), &mut created, &mut exited, &mut kernel, &mut user) };
+    // In steps of 100 ns.
+    let steps = |t: FILETIME| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
+    Duration::from_nanos((steps(kernel) + steps(user)) * 100)
+}
+
+/// The CPU time this thread has used.
+#[cfg(unix)]
 pub fn thread_cpu() -> Duration {
     let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     // SAFETY: fills the timespec we pass; a failure leaves it zero.
@@ -77,6 +91,7 @@ pub fn thread_cpu() -> Duration {
 }
 
 /// The process's peak resident memory (`VmHWM` in /proc/self/status), KiB.
+/// None on systems without that file.
 pub fn peak_rss_kib() -> Option<u64> {
     parse_vm_hwm(&std::fs::read_to_string("/proc/self/status").ok()?)
 }
@@ -130,6 +145,18 @@ mod tests {
         let status = "Name:\tverso\nVmPeak:\t  90000 kB\nVmHWM:\t   45123 kB\nVmRSS:\t   40000 kB\n";
         assert_eq!(parse_vm_hwm(status), Some(45123));
         assert_eq!(parse_vm_hwm("Name:\tverso\n"), None);
-        assert!(peak_rss_kib().is_some_and(|k| k > 0), "this process has a VmHWM on Linux");
+        if cfg!(any(target_os = "linux", target_os = "android")) {
+            assert!(peak_rss_kib().is_some_and(|k| k > 0), "this process has a VmHWM on Linux");
+        }
+    }
+
+    #[test]
+    fn thread_cpu_time_advances_with_work() {
+        let before = thread_cpu();
+        let started = std::time::Instant::now();
+        while thread_cpu() == before {
+            assert!(started.elapsed() < Duration::from_secs(5), "no CPU time counted");
+        }
+        assert!(thread_cpu() > before);
     }
 }

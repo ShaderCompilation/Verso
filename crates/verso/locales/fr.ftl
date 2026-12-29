@@ -1524,7 +1524,7 @@ sync-off-note = Reprenez votre lecture sur un téléphone, un lecteur Web ou une
 sync-check-server = Consulter le serveur
 sync-send-position = Envoyer ma position
 # The row on Progress sync that opens Sync options; a short form of its title.
-sync-options-row = Options synchro
+sync-options-row = Options
 sync-kw-sync = synchronisation, position, bookorbit, koreader, crosspoint, serveur
 sync-kw-check = synchronisation, automatique, manuel, récupérer
 sync-kw-send = synchronisation, automatique, manuel, transmettre
@@ -1582,7 +1582,7 @@ sync-opt-both-checks-off-note = Les deux désactivées : vérification manuelle 
 sync-opt-send-reading = Envoyer pendant la lecture
 sync-opt-send-every-note = La position part au premier changement de page après ce délai, et à chaque fermeture ou mise en veille.
 sync-opt-send-manual-note = S’applique uniquement si Envoyer ma position est réglé sur Automatique.
-sync-opt-turn-wifi = Activer le Wi-Fi pour synchroniser
+sync-opt-turn-wifi = Wi-Fi pour la synchro
 sync-opt-wifi-auto-note = Active le Wi-Fi à l’ouverture ou à la fermeture d’un livre, ou à la sortie de veille, si le niveau de batterie atteint ce seuil ou si l’appareil est en charge. Synchroniser maintenant active toujours le Wi-Fi.
 sync-opt-wifi-manual-note = S’applique uniquement si le Wi-Fi automatique est activé (Paramètres → Wi-Fi et transfert).
 sync-opt-kw-check-open = synchronisation, vérifier, ouvrir, livre

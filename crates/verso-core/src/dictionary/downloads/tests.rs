@@ -85,7 +85,7 @@ struct Bench {
 impl Bench {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = disk::real(dir.path()).unwrap();
         let store = Store::at(root.join("data"));
         store.save_dictionary_folders(&[]).unwrap();
         let files: Arc<Mutex<HashMap<String, Serve>>> = Default::default();
@@ -624,4 +624,18 @@ fn the_catalog_is_verified_saved_and_shown_offline() {
     assert!(!status.fresh);
     let error = status.catalog_error.unwrap();
     assert_eq!(error, InstallError::Network(NetworkError::Fetch(FetchError::Status(404))));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_pack_with_a_file_named_as_a_device_is_refused() {
+    let (pack, _) = pack("en-test", "en", "1111111111111111", "word", "text");
+    let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+    let mut header = tar::Header::new_gnu();
+    header.set_size(4);
+    tar.append_data(&mut header, "nul.ifo", &b"text"[..]).unwrap();
+    let bytes = tar.into_inner().unwrap().finish().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let refused = unpack(&bytes[..], &pack, &dir.path().join("en-test"), &|| false);
+    assert!(matches!(refused, Err(InstallError::Damaged(why)) if why.contains("unsafe name")));
 }

@@ -223,6 +223,60 @@ fn a_pdf_contrast_change_draws_the_page_again_calmly_without_a_layout() {
 }
 
 #[test]
+fn switching_page_layouts_keeps_the_part_read_until_the_next_turn() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("pdf-layout-anchor");
+    let columns = PdfView { view: pdf::View::Columns, ..PdfView::default() };
+    r.store.update_settings(|s| s.page_layout.top.on = true).unwrap();
+    test_cx(&theme, |cx| r.on_return(cx));
+    r.pdf = Some(columns.clone());
+    r.layout = LayoutState::Running { trying: false, notice: Notice::Hidden };
+    let layouts = r.settings.page_layouts();
+    let (first, second) = (layouts.get(LayoutSlot::First), layouts.get(LayoutSlot::Second));
+    assert!(first.moves_fixed(&second));
+    // Shows `part` of page 2: of the layout under way, or as a turn.
+    let show = |r: &mut Reader, part| {
+        let mut page = (*test_page(r.cache.generation, 2)).clone();
+        (page.part, page.parts, page.position) = (part, 6, pdf::position(2, part));
+        (r.target, r.target_part) = (2, part);
+        test_cx(&theme, |cx| r.display(Arc::new(page), cx));
+    };
+    // Lets the layout due go out: the place it asks for, and the layout that
+    // place was named in.
+    let sent = |r: &mut Reader| {
+        test_cx(&theme, |cx| {
+            cx.now += std::time::Duration::from_secs(1);
+            r.on_tick(cx);
+        });
+        let asked = commands.try_iter().filter_map(|c| match c {
+            Command::Layout { position, position_layout, .. } => Some((position, position_layout)),
+            _ => None,
+        });
+        asked.last().expect("a relayout")
+    };
+    let switch = |r: &mut Reader| {
+        test_cx(&theme, |cx| r.switch_layout(cx));
+        sent(r)
+    };
+    show(&mut r, 5);
+    assert_eq!(switch(&mut r), (pdf::position(2, 5), Some(first.clone())));
+    // Fewer parts there; back asks for the first place, not the part shown.
+    show(&mut r, 3);
+    assert_eq!(switch(&mut r), (pdf::position(2, 5), Some(first.clone())));
+    show(&mut r, 5);
+    assert_eq!(switch(&mut r), (pdf::position(2, 5), Some(first.clone())));
+    // A turn moves the place on, to a part of the layout it was made in.
+    show(&mut r, 3);
+    show(&mut r, 2);
+    assert_eq!(switch(&mut r), (pdf::position(2, 2), Some(second.clone())));
+    // Another view goes on from the part shown.
+    show(&mut r, 4);
+    r.pdf_changed(PdfView { view: pdf::View::Width, ..columns });
+    assert_eq!(sent(&mut r), (pdf::position(2, 4), None));
+    remove_store("pdf-layout-anchor");
+}
+
+#[test]
 fn switching_panels_reanchors_to_the_pages_first_part() {
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("pdf-panels-anchor");

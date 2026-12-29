@@ -3,11 +3,14 @@
 //! store's folder and its books are read-only: edits refuse them as source or
 //! destination.
 use super::LibraryIndex;
+use crate::disk;
 use crate::library::format::{self, BookFormat, TextFiles, store_folders};
 use crate::store::Store;
 use anyhow::{Context, Result, bail, ensure};
 use caseless::Caseless;
 use std::collections::HashSet;
+#[cfg(unix)]
+use std::ffi::CStr;
 use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
@@ -26,6 +29,8 @@ pub fn check_name(name: &str) -> Result<()> {
     // can't show or copy a file whose name has them.
     ensure!(!name.contains(WINDOWS_RESERVED), "Names cannot contain \\ : * ? \" < > |");
     ensure!(name.len() <= MAX_NAME_BYTES, "Names can be at most {MAX_NAME_BYTES} bytes long");
+    #[cfg(windows)]
+    ensure!(crate::disk::keeps_name(name), "Windows can't use this name");
     Ok(())
 }
 
@@ -77,9 +82,9 @@ pub fn is_store_books_folder(folder: &Path) -> bool {
 /// resolved when both exist, so a link into the folder is refused too.
 pub fn in_store_books(path: &Path) -> bool {
     store_folders().iter().any(|store| {
-        super::collections::normalize(path).starts_with(store)
-            || match (std::fs::canonicalize(path), std::fs::canonicalize(store)) {
-                (Ok(path), Ok(store)) => path.starts_with(store),
+        disk::within(&super::collections::normalize(path), store)
+            || match (disk::real(path), crate::disk::real(store)) {
+                (Ok(path), Ok(store)) => disk::within(&path, &store),
                 _ => false,
             }
     })
@@ -115,34 +120,34 @@ pub fn rename_folder(path: &Path, name: &str) -> Result<PathBuf> {
     };
     ensure!(meta.is_dir(), "This is no longer a folder");
     let target = parent.join(name);
-    if same_entry(&meta, &target) {
+    if same_entry(path, &meta, &target) {
         // Only the case changes, on case-insensitive storage (the Kindle's
         // FAT): the new name finds this folder, and renaming straight to it
         // leaves the name as it was. Go through a free name in between.
         let between = parent.join(format!("{name}.renaming"));
         ensure!(std::fs::symlink_metadata(&between).is_err(), "That name is already taken");
-        std::fs::rename(path, &between).context("Couldn't rename folder")?;
-        if let Err(e) = std::fs::rename(&between, &target) {
-            let _ = std::fs::rename(&between, path);
+        disk::replace(path, &between).context("Couldn't rename folder")?;
+        if let Err(e) = disk::replace(&between, &target) {
+            let _ = disk::replace(&between, path);
             return Err(e).context("Couldn't rename folder");
         }
         return Ok(target);
     }
     let target = validate_name(parent, name)?;
-    std::fs::rename(path, &target).context("Couldn't rename folder")?;
+    disk::replace(path, &target).context("Couldn't rename folder")?;
     Ok(target)
 }
 
-/// `target` names the entry `meta` describes: a case-only change of its
-/// name on case-insensitive storage.
+/// `target` names the entry at `path`, which `meta` describes: a case-only
+/// change of its name on case-insensitive storage.
 #[cfg(unix)]
-fn same_entry(meta: &std::fs::Metadata, target: &Path) -> bool {
+fn same_entry(_path: &Path, meta: &std::fs::Metadata, target: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     std::fs::symlink_metadata(target).is_ok_and(|t| (t.dev(), t.ino()) == (meta.dev(), meta.ino()))
 }
-#[cfg(not(unix))]
-fn same_entry(_meta: &std::fs::Metadata, _target: &Path) -> bool {
-    false
+#[cfg(windows)]
+fn same_entry(path: &Path, _meta: &std::fs::Metadata, target: &Path) -> bool {
+    disk::identity(target).is_ok_and(|target| disk::identity(path).is_ok_and(|path| path == target))
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -292,7 +297,7 @@ fn remove_folder_files(path: &Path, index: &LibraryIndex) -> Deletion {
     let books: Vec<_> = index
         .books
         .iter()
-        .filter(|b| b.path.starts_with(path))
+        .filter(|b| disk::within(&b.path, path))
         .filter(|b| {
             error.is_none()
                 || std::fs::symlink_metadata(&b.path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
@@ -406,7 +411,7 @@ pub fn delete_selection(items: &[DeleteItem], index: &LibraryIndex, store: &Stor
                         index
                             .empty_folders
                             .iter()
-                            .filter(|p| p.starts_with(path))
+                            .filter(|p| disk::within(p, path))
                             .filter(|p| {
                                 std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
                             })
@@ -530,12 +535,12 @@ fn move_target(
     choice: Option<ClashChoice>,
     free: impl Fn(&Path) -> Result<bool>,
 ) -> Result<MoveOutcome> {
-    let source = std::fs::canonicalize(path).context("The source no longer exists")?;
-    let dest = std::fs::canonicalize(destination).context("The destination no longer exists")?;
+    let source = disk::real(path).context("The source no longer exists")?;
+    let dest = disk::real(destination).context("The destination no longer exists")?;
     ensure!(dest.is_dir(), "Choose a destination folder");
     ensure!(source.parent() != Some(dest.as_path()), "Choose a different folder");
     if !book {
-        ensure!(!dest.starts_with(&source), "Cannot move a folder inside itself");
+        ensure!(!disk::within(&dest, &source), "Cannot move a folder inside itself");
     }
     let meta = std::fs::symlink_metadata(path)?;
     ensure!(if book { meta.is_file() } else { meta.is_dir() }, "The source has changed");
@@ -553,30 +558,44 @@ fn move_target(
 /// Refuse replacement atomically where available. Kindle's FUSE mount rejects
 /// RENAME_NOREPLACE, so recheck immediately before ordinary rename there, as for
 /// folder renaming. That fallback cannot exclude a concurrent external writer.
+#[cfg(windows)]
+pub(crate) use crate::disk::rename_new as rename_free;
+#[cfg(unix)]
 pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
     let from_c = std::ffi::CString::new(from.as_os_str().as_bytes())?;
     let to_c = std::ffi::CString::new(to.as_os_str().as_bytes())?;
-    // SAFETY: both C strings live through the syscall; it retains no pointers.
-    let result = unsafe {
-        libc::syscall(
-            libc::SYS_renameat2,
-            libc::AT_FDCWD,
-            from_c.as_ptr(),
-            libc::AT_FDCWD,
-            to_c.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    };
-    if result == 0 {
+    if rename_exclusive(&from_c, &to_c) == 0 {
         return Ok(());
     }
     let error = std::io::Error::last_os_error();
-    if matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)) {
+    // ENOTSUP is EOPNOTSUPP's number on Linux, but its own on macOS.
+    if error.raw_os_error().is_some_and(|e| [libc::EINVAL, libc::ENOSYS, libc::ENOTSUP, libc::EOPNOTSUPP].contains(&e))
+    {
         return rename_checked(from, to);
     }
     Err(error)
 }
+#[cfg(all(unix, not(target_os = "macos")))]
+fn rename_exclusive(from: &CStr, to: &CStr) -> libc::c_long {
+    // SAFETY: both C strings live through the syscall; it retains no pointers.
+    unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    }
+}
+#[cfg(target_os = "macos")]
+fn rename_exclusive(from: &CStr, to: &CStr) -> libc::c_int {
+    // SAFETY: both C strings live through the call; it retains no pointers.
+    unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) }
+}
+#[cfg(unix)]
 fn rename_checked(from: &Path, to: &Path) -> std::io::Result<()> {
     match std::fs::symlink_metadata(to) {
         Ok(_) => return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists)),
@@ -795,6 +814,7 @@ pub fn is_empty(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::disk::testing::lock;
     use crate::document::Position;
     use crate::library::worker::scan;
     use crate::store::BookState;
@@ -878,7 +898,9 @@ mod tests {
         assert!(error.to_string().contains("book restored"));
         assert!(book.exists() && sidecar(&book).exists() && !dest.join("Book.epub").exists());
         std::fs::write(dest.join("Book.epub"), b"existing")?;
-        assert!(rename_free(&book, &dest.join("Book.epub")).is_err());
+        let refused = rename_free(&book, &dest.join("Book.epub")).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        #[cfg(unix)]
         assert!(rename_checked(&book, &dest.join("Book.epub")).is_err());
         assert_eq!(std::fs::read(dest.join("Book.epub"))?, b"existing");
         assert_eq!(std::fs::read(book)?, b"book");
@@ -898,8 +920,7 @@ mod tests {
         let locked = root.join("kept.sdr/locked");
         std::fs::create_dir_all(&locked)?;
         std::fs::write(locked.join("metadata.lua"), b"data")?;
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555))?;
+        let lock = lock(&locked, 0o555);
         let mut books: Vec<_> = ["blocked.epub", "good.epub", "Folder/nested.epub", "kept.epub"]
             .iter()
             .enumerate()
@@ -932,7 +953,7 @@ mod tests {
             1,
             "deleting a selection removes every state in one remove_books call"
         );
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))?;
+        drop(lock);
         assert_eq!(result.deleted, 3, "a book whose sidecar stayed behind is still deleted");
         assert_eq!(result.errors.len(), 1);
         assert!(result.errors[0].contains("blocked.epub"));
@@ -961,12 +982,18 @@ mod tests {
         {
             assert!(validate_name(&root, name).is_err(), "{name:?}");
         }
+        for name in ["COM1", "Volume 1."] {
+            assert_eq!(validate_name(&root, name).is_err(), cfg!(windows), "{name:?}");
+        }
         let folder = create_folder(&root, "  Толкин  ")?;
         assert_eq!(folder.file_name().unwrap(), "Толкин");
         assert!(create_folder(&root, "Толкин").is_err());
         let occupied = create_folder(&root, "Occupied")?;
         assert!(rename_folder(&folder, "Occupied").is_err());
         assert!(occupied.exists(), "an empty destination must never be replaced");
+        // A change of case alone is a new name, also where both find the folder.
+        rename_folder(&occupied, "OCCUPIED")?;
+        assert!(names(&root)?.contains(&"OCCUPIED".into()));
         std::fs::create_dir(folder.join("nested"))?;
         std::fs::write(folder.join("nested/Book.EPUB"), b"book")?;
         std::fs::write(folder.join("nested/notes.md"), b"# Notes")?;
@@ -1012,14 +1039,13 @@ mod tests {
 
     #[test]
     fn a_partial_delete_forgets_only_the_books_already_gone() -> Result<()> {
-        use std::os::unix::fs::PermissionsExt;
         let root = temp_root("verso-partial-delete");
         let folder = root.join("Folder");
         let locked = folder.join("locked");
         std::fs::create_dir_all(&locked)?;
         // "gone.epub" models a book removed before the delete stopped.
         std::fs::write(locked.join("stays.epub"), b"book")?;
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555))?;
+        let lock = lock(&locked, 0o555);
         let book = |id: &str, path: PathBuf| super::super::Book {
             id: id.into(),
             path,
@@ -1034,7 +1060,7 @@ mod tests {
         store.save_book("gone", &state)?;
         store.save_book("stays", &state)?;
         let deletion = delete_folder(&folder, &index, &store);
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))?;
+        drop(lock);
         // Permissions don't stop root, so there is no partial delete to check.
         if deletion.error.is_some() {
             assert_eq!(deletion.books, [("gone".to_owned(), folder.join("gone.epub"))]);
@@ -1162,7 +1188,6 @@ mod tests {
     }
     #[test]
     fn koreader_data_that_cant_be_read_or_restored_stays_with_its_book() -> Result<()> {
-        use std::os::unix::fs::PermissionsExt;
         let root = temp_root("verso-sidecar-errors");
         let (source, dest) = (root.join("Source"), root.join("Dest"));
         shared_sidecar(&source)?;
@@ -1183,10 +1208,10 @@ mod tests {
 
         // An unreadable sidecar stops the move before anything changes.
         let pdf = source.join("Book.pdf");
-        std::fs::set_permissions(source.join("Book.sdr"), std::fs::Permissions::from_mode(0o000))?;
+        let lock = lock(&source.join("Book.sdr"), 0o000);
         let unreadable = std::fs::read_dir(source.join("Book.sdr")).is_err();
         let result = move_book(&pdf, &dest, None);
-        std::fs::set_permissions(source.join("Book.sdr"), std::fs::Permissions::from_mode(0o755))?;
+        drop(lock);
         // Permissions don't stop root, so there is no read error to check.
         if unreadable {
             assert!(result.is_err());
@@ -1234,14 +1259,11 @@ mod tests {
         assert!(book.exists() && inside.is_dir() && dest.join("Plain.epub").exists());
 
         // A link into the folder is refused too.
-        #[cfg(unix)]
-        {
-            let link = root.join("Link");
-            std::os::unix::fs::symlink(&kepub, &link)?;
-            assert!(create_folder(&link, "New").is_err());
-            assert!(move_book(&dest.join("Plain.epub"), &link, None).is_err());
-            assert!(dest.join("Plain.epub").exists());
-        }
+        let link = root.join("Link");
+        disk::testing::symlink(&kepub, &link)?;
+        assert!(create_folder(&link, "New").is_err());
+        assert!(move_book(&dest.join("Plain.epub"), &link, None).is_err());
+        assert!(dest.join("Plain.epub").exists());
 
         // A selection delete refuses store items too.
         let mut store_book = crate::library::selection_tests::book(0);

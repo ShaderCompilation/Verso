@@ -1,0 +1,3 @@
+# Every file is checked out byte for byte, also on Windows: tests check
+# signatures and compare fixtures.
+* -text

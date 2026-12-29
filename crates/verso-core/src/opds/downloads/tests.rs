@@ -39,7 +39,7 @@ struct Bench {
 impl Bench {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = crate::disk::real(dir.path()).unwrap();
         let library = root.join("library");
         std::fs::create_dir_all(&library).unwrap();
         let store = Store::at(root.join("data"));
@@ -603,7 +603,6 @@ fn a_cold_load_persists_the_filtered_snapshot_for_a_removed_catalogue() {
 
 #[test]
 fn an_unreadable_records_file_is_neither_set_aside_nor_written_over() {
-    use std::os::unix::fs::PermissionsExt;
     // A records file that exists but can't be read (a permission error,
     // not a broken file) may hold every record: a later download must
     // not replace it with this session's records alone.
@@ -612,10 +611,9 @@ fn an_unreadable_records_file_is_neither_set_aside_nor_written_over() {
     assert_eq!(b.run(&b.job("e1", "First", &[], Some(EPUB.len() as u64))), Ok(()));
     let path = b.store.root().join(FILE);
     let before = std::fs::read(&path).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let locked = crate::disk::testing::lock(&path, 0o000);
     if std::fs::read(&path).is_ok() {
         // Root reads through any mode: nothing to show here.
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         return;
     }
     let fresh_store = Store::at(b.root.join("data"));
@@ -631,7 +629,7 @@ fn an_unreadable_records_file_is_neither_set_aside_nor_written_over() {
     let job = b.job("e2", "Second", &[], Some(EPUB.len() as u64));
     assert_eq!(b.download_and_wait(&fresh, &job), Ok(()));
     assert!(fresh.status().book("cat1", "e2").is_some(), "the session still shows its own download");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    drop(locked);
     assert_eq!(std::fs::read(&path).unwrap(), before, "the file was not written over");
     assert!(!path.with_extension("json.bad").exists(), "the file was not set aside");
 }
@@ -668,7 +666,7 @@ fn jobs_run_one_at_a_time() {
 #[test]
 fn a_download_without_a_worker_stays_for_the_next_scan() {
     let dir = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let root = crate::disk::real(dir.path()).unwrap();
     let library = root.join("library");
     std::fs::create_dir_all(&library).unwrap();
     let store = Store::at(root.join("data"));
@@ -1383,7 +1381,7 @@ fn a_store_made_service_drops_with_its_last_store() {
     // worker slot, the running worker goes with it — rather than the
     // cycle keeping store, service and worker alive.
     let dir = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let root = crate::disk::real(dir.path()).unwrap();
     let library = root.join("library");
     std::fs::create_dir_all(&library).unwrap();
     let store = Store::at(root.join("data"));
@@ -1411,7 +1409,7 @@ fn a_with_service_drops_with_its_store() {
     // primed by that clone's service): dropping the store and the
     // service drops both, with no cycle through the lock.
     let dir = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let root = crate::disk::real(dir.path()).unwrap();
     let library = root.join("library");
     std::fs::create_dir_all(&library).unwrap();
     let store = Store::at(root.join("data"));

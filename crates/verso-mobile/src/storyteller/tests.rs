@@ -327,6 +327,7 @@ struct SyncServerState {
     posted: Vec<serde_json::Value>,
     get_count: usize,
     force_401: bool,
+    hold_post: Option<std::sync::mpsc::Receiver<()>>,
 }
 
 fn sync_server(state: Arc<Mutex<SyncServerState>>, audio_bytes: Option<Vec<u8>>) -> Server {
@@ -377,6 +378,10 @@ fn sync_server(state: Arc<Mutex<SyncServerState>>, audio_bytes: Option<Vec<u8>>)
                 }
                 guard.posted.push(body.clone());
                 guard.remote = Some(body);
+                if let Some(release) = guard.hold_post.take() {
+                    drop(guard);
+                    release.recv_timeout(Duration::from_secs(10)).unwrap();
+                }
                 return Serve::Status(204);
             }
         }
@@ -394,7 +399,7 @@ fn reader_storyteller_sync_pulls_offers_accepts_pushes_401_and_sign_out() {
                 "type": "application/xhtml+xml",
                 "locations": { "totalProgression": 0.65 }
             },
-            "timestamp": 1_700_000_000_000u64
+            "timestamp": 2_000_000_000_000u64
         })),
         ..Default::default()
     }));
@@ -474,7 +479,7 @@ fn reader_storyteller_sync_pulls_offers_accepts_pushes_401_and_sign_out() {
 
     // Open reader -> automatic Pull resolves remote Readium locator and emits SyncOffer.
     let session = app.open_reader(book_id.clone(), crate::reader::tests::SCREEN, false).unwrap();
-    let (_layout, first_page) = crate::reader::tests::laid_out(&session);
+    let (layout, first_page) = crate::reader::tests::laid_out(&session);
     assert!(crate::reader::tests::present(&session, &first_page));
 
     // Backgrounding before turning a page must not push page 0 over the remote position.
@@ -507,7 +512,7 @@ fn reader_storyteller_sync_pulls_offers_accepts_pushes_401_and_sign_out() {
         std::thread::sleep(Duration::from_millis(10));
     };
     assert_eq!(offer.device, "Storyteller");
-    assert_eq!(offer.left_at, 1_700_000_000);
+    assert_eq!(offer.left_at, 2_000_000_000);
     assert!(offer.progress > 0);
 
     // Accept offer -> jumps to offered page.
@@ -525,30 +530,47 @@ fn reader_storyteller_sync_pulls_offers_accepts_pushes_401_and_sign_out() {
     };
     assert!(crate::reader::tests::present(&session, &landed));
 
-    // Turn a page and pause (background) -> triggers Push to Storyteller server.
-    session.turn(true).unwrap();
-    let turned = loop {
-        let events = session.drain().unwrap();
-        if let Some(page) = events.into_iter().find_map(|e| match e {
-            crate::reader::ReaderEvent::Page { page } if page.page != landed.page => Some(page),
-            _ => None,
-        }) {
-            break page;
+    // Leave immediately after crossing chapters, without draining any more
+    // book replies. Each push must describe the page just presented.
+    let last = layout.pages - 1;
+    let mut timestamp = 2_000_000_000_000;
+    for (index, (number, href, title)) in
+        [(0, "one.xhtml", "First chapter"), (last, "two.xhtml", "Second chapter"), (0, "one.xhtml", "First chapter")]
+            .into_iter()
+            .enumerate()
+    {
+        assert!(session.go_to_page(number).unwrap());
+        let page = crate::reader::tests::page_shown(&session, number);
+        assert!(crate::reader::tests::present(&session, &page));
+        match index {
+            0 => {
+                session.background().unwrap();
+            }
+            1 => session.reconnected().unwrap(),
+            _ => session.close_book().unwrap(),
         }
-        assert!(Instant::now() < deadline, "timed out waiting for turned page");
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    assert!(crate::reader::tests::present(&session, &turned));
-    let _ = session.background().unwrap();
-    loop {
-        if !state.lock_unpoisoned().posted.is_empty() {
-            break;
+        while state.lock_unpoisoned().posted.len() <= index {
+            assert!(Instant::now() < deadline, "timed out waiting for Storyteller POST {index}");
+            std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(Instant::now() < deadline, "timed out waiting for Storyteller POST");
-        std::thread::sleep(Duration::from_millis(10));
+        let posted = state.lock_unpoisoned().posted[index].clone();
+        assert_eq!(posted["locator"]["href"], href);
+        assert_eq!(posted["locator"]["title"], title);
+        let next = posted["timestamp"].as_u64().unwrap();
+        assert!(next > timestamp);
+        timestamp = next;
+        if index == 0 {
+            session.foreground(true).unwrap();
+        }
     }
+    crate::reader::tests::closed(&session);
 
-    // Manual sync_now succeeds and returns SyncNowDone.
+    // Reopen so manual sync still checks this book and observes the later 401.
+    let session = app.open_reader(book_id, crate::reader::tests::SCREEN, false).unwrap();
+    let (_, reopened) = crate::reader::tests::laid_out(&session);
+    assert!(crate::reader::tests::present(&session, &reopened));
+    assert_eq!(reopened.page, 0);
+
     let sync_id = storyteller.sync_now().unwrap();
     loop {
         if storyteller
@@ -605,7 +627,6 @@ fn reader_storyteller_sync_pulls_offers_accepts_pushes_401_and_sign_out() {
     assert!(!storyteller.sync_status().unwrap().auth_paused);
     assert!(storyteller.sync_offers().unwrap().is_empty());
     assert_eq!(storyteller.setup().unwrap().server_id, None);
-
     session.close_book().unwrap();
     crate::reader::tests::closed(&session);
 }
@@ -620,7 +641,7 @@ fn audio_storyteller_sync_pulls_offers_accepts_pushes_and_sign_out_clears() {
                 "type": "audio/mpeg",
                 "locations": { "totalProgression": 0.75 }
             },
-            "timestamp": 1_700_000_000_000u64
+            "timestamp": 2_000_000_000_000u64
         })),
         ..Default::default()
     }));
@@ -671,7 +692,7 @@ fn audio_storyteller_sync_pulls_offers_accepts_pushes_and_sign_out_clears() {
     };
 
     // Open AudioSession -> Pull resolves remote totalProgression onto track and emits AudioEvent::SyncOffer.
-    let audio = app.open_audio(book_id).unwrap();
+    let audio = app.open_audio(book_id.clone()).unwrap();
     let mut opened = false;
     let mut offer = None;
     loop {
@@ -689,7 +710,7 @@ fn audio_storyteller_sync_pulls_offers_accepts_pushes_and_sign_out_clears() {
         std::thread::sleep(Duration::from_millis(10));
     }
     let offer = offer.unwrap();
-    assert_eq!(offer.timestamp_ms, 1_700_000_000_000);
+    assert_eq!(offer.timestamp_ms, 2_000_000_000_000);
     assert_eq!(offer.progress, 7500);
     assert!(offer.at.position_ms > 0);
 
@@ -716,7 +737,9 @@ fn audio_storyteller_sync_pulls_offers_accepts_pushes_and_sign_out_clears() {
     }
     assert!(state.lock_unpoisoned().posted.is_empty(), "landing seek after accepting offer must not trigger a POST");
 
-    // Play and pause -> pushes audio position to Storyteller server.
+    // Reopen before the server answers the first push.
+    let (release, hold) = std::sync::mpsc::channel();
+    state.lock_unpoisoned().hold_post = Some(hold);
     audio.playing(0, 6_000, 10_000).unwrap();
     let _ = audio.paused(0, 6_500, 10_000).unwrap();
     loop {
@@ -728,6 +751,21 @@ fn audio_storyteller_sync_pulls_offers_accepts_pushes_and_sign_out_clears() {
     }
     let posted = state.lock_unpoisoned().posted.last().unwrap().clone();
     assert!(posted["locator"]["locations"]["totalProgression"].as_f64().is_some());
+
+    assert!(posted["timestamp"].as_u64().unwrap() > offer.timestamp_ms);
+
+    crate::audio::tests::close(&audio);
+    let (audio, _) = crate::audio::tests::play(&app, &book_id);
+    let before = posted["timestamp"].as_u64().unwrap();
+    assert_eq!(storyteller.session.sync.open_book().unwrap().local.unwrap().timestamp, before);
+    audio.playing(0, 7_000, 10_000).unwrap();
+    audio.paused(0, 7_500, 10_000).unwrap();
+    release.send(()).unwrap();
+    while state.lock_unpoisoned().posted.len() < 2 {
+        assert!(Instant::now() < deadline, "timed out waiting for reopened push");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(state.lock_unpoisoned().posted[1]["timestamp"].as_u64().unwrap() > before);
 
     // Push a newer remote offer via sync_now, then sign_out clears it on AudioSession.
     state.lock_unpoisoned().remote = Some(serde_json::json!({

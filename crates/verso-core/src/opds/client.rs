@@ -35,7 +35,6 @@ use base64::Engine;
 use md5::{Digest, Md5};
 use percent_encoding::percent_decode_str;
 use std::fmt;
-use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -667,12 +666,12 @@ fn digest_response(
     header
 }
 
-/// A random client nonce: 8 bytes from `/dev/urandom`, hex. RNG failure is
+/// A random client nonce: 8 bytes from the system, hex. RNG failure is
 /// not fatal here (unlike a login code, a guessable `cnonce` weakens one
 /// header only): fall back to the time and the count, never panic.
 fn random_cnonce() -> String {
     let mut bytes = [0u8; 8];
-    if std::fs::File::open("/dev/urandom").is_ok_and(|mut f| f.read_exact(&mut bytes).is_ok()) {
+    if crate::entropy::fill(&mut bytes).is_ok() {
         return bytes.iter().map(|b| format!("{b:02x}")).collect();
     }
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());

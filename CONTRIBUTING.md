@@ -97,6 +97,11 @@ cargo install --locked cargo-ndk --version 4.1.2
 sdkmanager 'ndk;29.0.14206865'
 ```
 
+On Windows, the crates the apps share build with MSVC. Files are checked out with
+the line endings they have in Git, so set your editor to LF; if an older checkout
+shows every file as changed, clone again. Some tests make symbolic links, which
+Windows allows only in developer mode or as an administrator.
+
 ---
 
 ## 2. Common commands
@@ -346,10 +351,11 @@ Keep verification focused and fast:
 
 - **What CI checks.** Every pull request that changes more than docs runs the
   format check, `check-core-edges.sh`, Clippy, `cargo test`, the Gradle command in
-  section 2, the launcher tests and the release script guard. It builds the
-  Android APK only when the phone's Rust or native code, or a build file, changed. The Kindle and Kobo
-  builds run after a merge, so build for the Kindle yourself when you change its
-  code.
+  section 2, the launcher tests and the release script guard. It also runs
+  Clippy and the tests of the shared crates on macOS and Windows. It builds the
+  Android APK only when the phone's Rust or native code, or a build file, changed.
+  The Kindle and Kobo builds run after a merge, so build for the Kindle yourself
+  when you change its code.
 
 - **Keep tooling compact:** extend existing shared scripts rather than adding
   large one-off scripts.

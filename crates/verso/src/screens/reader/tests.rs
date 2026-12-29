@@ -34,14 +34,18 @@ fn with_bars(top: bool, bottom: bool) -> Settings {
 
 fn test_reader(name: &str) -> (Reader, std::sync::mpsc::Receiver<Command>) {
     let (worker, commands) = Worker::recording_stub();
+    let store = Store::at(std::env::temp_dir().join(format!("verso-{name}-{}", std::process::id())));
+    // As when a book opens: the reader starts from what is saved.
+    let settings = with_bars(false, false);
+    store.save_settings(&settings).unwrap();
     let reader = Reader::new(
         Rect::new(0, 0, 600, 800),
         150,
         Rc::new(worker),
-        Store::at(std::env::temp_dir().join(format!("verso-{name}-{}", std::process::id()))),
+        store,
         "book".into(),
         1,
-        with_bars(false, false),
+        settings,
         vec![],
         Position::default(),
     );
@@ -66,6 +70,7 @@ fn test_page(generation: u64, number: usize) -> Arc<Page> {
         fixed_frame: None,
         annotation_revision: 0,
         cue_rects: Default::default(),
+        storyteller_locator: Default::default(),
         contrast: 0,
         hinting: Default::default(),
         dark: false,

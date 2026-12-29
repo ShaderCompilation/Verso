@@ -129,11 +129,7 @@ fn the_position_read_last_wins_where_the_order_is_known() {
 /// The phone app started again over the same data.
 fn restarted(phone: Phone) -> Phone {
     let mut t = phone.0;
-    let reach = Box::new(|_, _, _| Ok(None));
-    let mut hooks = hooks(&t.fake, &t.config, &t.stored, &t.opened, reach, &t.readest_base, &t.clock);
-    hooks.newest = true;
-    t.service = Arc::new(Service::with(State::path(&t.data), hooks));
-    t.service.wait_idle();
+    t.restart(true);
     Phone(t)
 }
 
@@ -261,7 +257,7 @@ fn a_round_finds_every_move_on_a_server_without_times() {
             let config = lock(&t.config).clone();
             t.service.offers(&config).pop().map(|(_, remote)| remote)
         };
-        let mut last = 0;
+
         for place in ["/body/p[8]", "/body/p[9]", "/body/p[8]"] {
             t.kindle("b.epub", 0);
             lock(&t.fake.records).get_mut("b.epub").unwrap().position = Some(Position(place.into()));
@@ -269,7 +265,7 @@ fn a_round_finds_every_move_on_a_server_without_times() {
             assert_eq!(found.position, Some(Position(place.into())));
             assert_eq!((found.newest, found.time()), (false, None));
             assert_eq!(offered().as_ref(), Some(&found), "saved={saved}: kept until it is answered");
-            last = found.timestamp;
+
             let seen = Seen::of(&found);
             if saved {
                 *lock(&t.stored) = Some(seen);
@@ -279,7 +275,7 @@ fn a_round_finds_every_move_on_a_server_without_times() {
             assert_eq!(offered(), None, "saved={saved}: answered at {place}");
         }
         lock(&t.config).username = "someone".into();
-        assert!(offered().is_some_and(|found| found.timestamp > last), "saved={saved}: another account's record");
+        assert!(offered().is_some_and(|found| found.timestamp == 1), "saved={saved}: another account's record");
     }
 }
 
@@ -340,7 +336,7 @@ fn an_answer_ends_only_the_undated_record_it_was_for() {
 /// still asks about the others.
 #[test]
 fn sync_now_checks_the_other_books_past_one_it_cant_send() {
-    for error in [SyncError::Unreadable, SyncError::Status(409)] {
+    for error in [SyncError::Unreadable, SyncError::Status(409), SyncError::Status(413)] {
         let t = phone(Preset::BookOrbit);
         // The first *Sync now* queues every book.
         *lock(&t.opened) = Some(Vec::new());
@@ -534,6 +530,18 @@ fn pages_read_while_sync_is_off_go_once_it_is_on() {
     }
 }
 
+/// *Sync now* still sent this page when sync went off and the app was left.
+#[test]
+fn a_page_the_server_has_does_not_wait_while_sync_is_off() {
+    let t = phone(Preset::BookOrbit);
+    t.sent();
+    lock(&t.config).on = false;
+    t.push("/body/p[1]");
+    assert!(t.state().pending.is_empty());
+    t.push("/body/p[2]");
+    assert!(t.state().pending.contains_key("a"));
+}
+
 #[test]
 fn a_connection_is_tested_before_sync_is_switched_on() {
     let t = phone(Preset::BookOrbit);
@@ -545,4 +553,54 @@ fn a_connection_is_tested_before_sync_is_switched_on() {
         assert_eq!(t.service.answer(id), Some(expected));
     }
     assert_eq!(t.sync_now(), Err(SyncError::Off));
+}
+
+/// What a check keeps to offer stopped no send: *Sync now* reports nothing,
+/// after a restart either. A send that was refused stays `stopped` across a
+/// restart until the reader takes the offer, queues a new page, or switches
+/// logins.
+#[test]
+fn an_offer_kept_over_a_restart_is_no_failure() {
+    let t = phone(Preset::BookOrbit);
+    // The first *Sync now* queues every book.
+    *lock(&t.opened) = Some(Vec::new());
+    assert_eq!(t.sync_now(), Ok(()));
+    t.reading(&["b"]);
+    t.kindle("b.epub", 0);
+    assert_eq!(t.sync_now(), Ok(()));
+    let t = restarted(t);
+    assert_eq!(t.offers().len(), 1);
+    assert_eq!((t.sync_now(), t.service.stopped("b")), (Ok(()), false));
+
+    // A refused push on `a` is persisted in `stopped` and restored on restart,
+    // unlike `b`'s check-only offer.
+    t.kindle("a.epub", 0);
+    t.queue(0);
+    t.flush();
+    assert!(t.service.stopped("a") && t.state().stopped.contains("a"));
+    let t = restarted(t);
+    assert!(t.service.stopped("a"), "restored after restart");
+    assert!(!t.service.stopped("b"), "check-only offer stays unstopped");
+
+    // Choosing "Stay here" (`taken: false`) keeps `stopped` even across another
+    // restart so the reader re-sends on close; "Go there" (`taken: true`) clears it.
+    let seen = Seen::of(&t.state().refused["a"]);
+    t.service.send(Job::Settled { book: "a".into(), seen: seen.clone(), taken: false });
+    t.service.wait_idle();
+    let t = restarted(t);
+    assert!(t.service.stopped("a"), "stay here keeps stopped across restart");
+    t.service.send(Job::Settled { book: "a".into(), seen, taken: true });
+    t.service.wait_idle();
+    assert!(!t.service.stopped("a") && !t.state().stopped.contains("a"));
+    let t = restarted(t);
+    assert!(!t.service.stopped("a"), "taken clears stopped persistently");
+
+    // Switching logins clears `Shared::stopped` as well as persisted `stopped`.
+    t.kindle("a.epub", 0);
+    t.queue(0);
+    t.flush();
+    assert!(t.service.stopped("a"));
+    lock(&t.config).username = "other".into();
+    t.flush();
+    assert!(!t.service.stopped("a") && t.state().stopped.is_empty());
 }

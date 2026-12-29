@@ -36,7 +36,7 @@ def scenes(s):
     menu = [*page2, *s.tap(cx, cy)]
     # The top-right corner bookmarks the page; the menu's ribbon is then filled.
     bookmark = [*page2, *s.tap(s.w - s.mm(4), s.mm(4))]
-    # The menu's bottom row: [Contents | Notes] + [Aa | Layout].
+    # The menu's bottom row: [Contents | Notes] + [Aa | Layout | 1].
     margin = s.mm(5)
     hello_x = (max(s.mm(7), (s.w - s.mm(107)) / 2) if s.w > s.h else s.mm(7)) + s.mm(8)
     # The lookup card: a side panel on the right in landscape, else the lower 80%.

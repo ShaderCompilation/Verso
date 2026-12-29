@@ -6,8 +6,6 @@
 //! part of its address, so it starts from nothing; Gutenberg and
 //! Standard Ebooks are finished addresses.
 
-use std::io::Read;
-
 /// One preset a catalogue can be added from.
 #[derive(Clone, Copy)]
 pub struct Preset {
@@ -64,10 +62,10 @@ pub fn is_other(key: &str) -> bool {
 }
 
 /// A fresh catalogue id: random hex, so two catalogues added together
-/// never collide; a `/dev/urandom` failure falls back to the clock.
+/// never collide; without random bytes it falls back to the clock.
 pub fn new_catalog_id() -> String {
     let mut bytes = [0u8; 8];
-    if std::fs::File::open("/dev/urandom").is_ok_and(|mut f| f.read_exact(&mut bytes).is_ok()) {
+    if crate::entropy::fill(&mut bytes).is_ok() {
         return bytes.iter().map(|b| format!("{b:02x}")).collect();
     }
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());

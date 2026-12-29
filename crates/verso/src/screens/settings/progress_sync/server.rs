@@ -238,7 +238,13 @@ impl SyncServerPage {
         let store = &self.env.store;
         let saved = match field {
             Field::Address => match parse_address(&typed) {
-                Ok(address) => save(store, cx, "settings-what-sync-address", |s| s.progress_sync.address = address),
+                Ok(address) => save(store, cx, "settings-what-sync-address", |s| {
+                    // A different server must not receive the saved key.
+                    if !s.progress_sync.address.is_empty() && s.progress_sync.address != address {
+                        s.progress_sync.key.clear();
+                    }
+                    s.progress_sync.address = address;
+                }),
                 Err(why) => return cx.toast(format::sync_address_error(why, cx.l10n), None),
             },
             Field::Username => {
@@ -350,6 +356,10 @@ impl Page for SyncServerPage {
             .keywords(l10n.keywords("sync-server-kw-preset"));
         match sync.preset {
             Preset::Koreader => preset_row = preset_row.note(l10n.t("sync-koreader-note")),
+            // The account exists by the time the login is saved.
+            Preset::CrossPoint if sync.has_login() => {
+                preset_row = preset_row.spare_note(l10n.t("sync-crosspoint-library-note"));
+            }
             Preset::CrossPoint => preset_row = preset_row.note(l10n.t("sync-crosspoint-library-note")),
             Preset::Readest => preset_row = preset_row.note(l10n.t("sync-readest-note")),
             Preset::BookOrbit | Preset::Other => {}
@@ -448,15 +458,18 @@ impl Page for SyncServerPage {
                     .keywords(l10n.keywords("sync-server-kw-address")),
             );
             if is_plain_http(sync.address.trim()) {
-                rows.push(Row::text("http_warning", http_warning(l10n, sync.send_highlights())));
+                let warning = http_warning(l10n, sync.send_highlights());
+                let row = Row::text("http_warning", warning.clone());
+                // Read before the test, it makes room for a long answer to
+                // it on a small screen held sideways.
+                rows.push(if self.tested.is_some() { row.spare_note(warning) } else { row });
             }
         }
         rows.push(Row::custom("login", l10n.t("sync-login")).keywords(l10n.keywords("sync-server-kw-login")));
-        rows.push(
-            Row::custom("test", l10n.t("sync-test-connection"))
-                .keywords(l10n.keywords("sync-server-kw-test"))
-                .note(note),
-        );
+        let test = Row::custom("test", l10n.t("sync-test-connection")).keywords(l10n.keywords("sync-server-kw-test"));
+        // What the test does can go where it doesn't fit; an answer stays.
+        let idle = self.asking.id.is_none() && self.tested.is_none();
+        rows.push(if idle { test.spare_note(note) } else { test.note(note) });
         // Two sections, so the login and the test start the second column
         // on a screen held sideways.
         let login = rows.split_off(rows.len() - 2);
@@ -567,10 +580,18 @@ impl Page for SyncServerPage {
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         match (id, event) {
-            // Only the kind of server changes: the login stays for switching back.
+            // A different server must not receive the saved password hash:
+            // clear `key`, while keeping the username, address and Readest's
+            // own login.
             ("preset", RowEvent::Choose(i)) => {
-                let changed = self.env.store.settings().progress_sync.preset != PRESETS[i];
-                if save(&self.env.store, cx, "settings-what-sync-server", |s| s.progress_sync.preset = PRESETS[i]) {
+                let preset = PRESETS[i];
+                let changed = self.env.store.settings().progress_sync.preset != preset;
+                if save(&self.env.store, cx, "settings-what-sync-server", |s| {
+                    if s.progress_sync.preset != preset {
+                        s.progress_sync.key.clear();
+                    }
+                    s.progress_sync.preset = preset;
+                }) {
                     if changed {
                         self.cancel_sign_in();
                     }

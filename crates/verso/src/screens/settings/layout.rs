@@ -309,14 +309,17 @@ pub(in crate::screens) fn switch_row(
     top + note_h + t.mm(SECTION_GAP_MM)
 }
 
-/// A miniature page: the back zone shaded, the menu box outlined, and the
-/// bookmark corner (`corner` pixels a side, when on) outlined with a ribbon.
+/// A miniature page: the back zone shaded, the menu box outlined, the
+/// bookmark corner (`corner` pixels a side, when on) outlined with a ribbon,
+/// and the bottom strip that switches page layouts (`strip` pixels high, when
+/// on) outlined.
 /// `tried`, the zone last tapped on it (setup), is drawn black.
 pub(in crate::screens) fn draw_zones(
     cx: &mut DrawCx,
     page: Rect,
     zones: TapZones,
     corner: Option<i32>,
+    strip: Option<i32>,
     tried: Option<Zone>,
 ) {
     let t = cx.theme;
@@ -342,9 +345,15 @@ pub(in crate::screens) fn draw_zones(
         cx.canvas.stroke_rounded_rect(square, t.radius, t.hairline as f32, INK2);
         cx.icon(Icon::BookmarkFilled, square, size * 3 / 5, ink(Zone::Bookmark));
     }
+    if let Some(h) = strip {
+        let edge = inner.split_bottom(h).0;
+        cx.canvas.fill_rounded_rect(edge, t.radius, PAPER);
+        cx.canvas.stroke_rounded_rect(edge, t.radius, t.hairline as f32, INK2);
+    }
     cx.canvas.stroke_rounded_rect(page, t.radius, t.border as f32, INK);
-    // Labels sit below the menu box so they never overlap it.
-    let band = Rect::new(page.x, menu.bottom(), page.w, page.bottom() - menu.bottom());
+    // Labels sit below the menu box so they never overlap it, and above the
+    // bottom strip.
+    let band = Rect::new(page.x, menu.bottom(), page.w, page.bottom() - strip.unwrap_or(0) - menu.bottom());
     let forward = if back.x == inner.x { inner.split_left(back.w).1 } else { inner.split_right(back.w).1 };
     cx.line(
         &cx.l10n.t("tap-zone-back"),

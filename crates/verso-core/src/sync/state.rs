@@ -1,15 +1,16 @@
 //! `<data>/sync-state.json`, owned by the sync thread alone: this device's
 //! id, each book's key by library stamp and [`Matching`], the server's timestamp of our last
-//! push per book, the positions still to send with each book's details, and the server records that
+//! push per book and the place it was for, the positions still to send with each book's details, and the server records that
 //! stopped one of our sends (`refused`, answered from memory when an open or
-//! wake doesn't reach the server; `service` drops them). `pushed`, `refused`
+//! wake doesn't reach the server; `service` drops them) plus which books' last
+//! send was stopped (`stopped`). `pushed`, `refused`, `stopped`
 //! and `backfilled` (the first *Sync now*'s backfill ran) belong to `login`;
-//! when it changes ([`State::for_login`]), `refused` and `backfilled` clear
-//! while `pushed` is parked under the old login's fingerprint and given back
+//! when it changes ([`State::for_login`]), `refused`, `stopped` and `backfilled` clear
+//! while `pushed` and `places` are parked under the old login's fingerprint and given back
 //! when that login returns (the last [`MAX_PARKED_PUSHED`] other logins are
 //! kept), so switching servers or accounts keeps our own records ours. The
 //! keys and `pending` stay, as they don't depend on the account. A book's
-//! `pushed` and `refused` are also cleared when its key changes: they were
+//! `pushed`, `refused` and `stopped` are also cleared when its key changes: they were
 //! the old key's; its parked `pushed` entries go too. Everything here can be
 //! rebuilt, so a missing or broken file loads empty (a broken one set aside
 //! as `.bad`) with a new device id; load it once and keep it. One that can't
@@ -18,8 +19,8 @@ use super::{Details, Key, Local, Position, Remote};
 use crate::library::Stamp;
 use crate::sync::config::Matching;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::io::{self, Read};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::path::{Path, PathBuf};
 
 pub const FILE: &str = "sync-state.json";
@@ -42,6 +43,10 @@ pub struct State {
     /// The server's timestamp of our last push, by book id, or its number
     /// when the server gives none ([`super::next_number`]).
     pub pushed: BTreeMap<String, u64>,
+    /// The position of that push, by book id: which books changed since
+    /// `login` last got them. Missing for a push by an older build.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub places: BTreeMap<String, Position>,
     /// Under Readest, the position of that push (see [`Self::pushed_for`]).
     /// Cleared with the login, not parked: without it, `pushed` decides.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -53,6 +58,10 @@ pub struct State {
     pub last_sent: BTreeMap<String, Position>,
     /// Positions not sent yet, by book id: the newest only.
     pub pending: BTreeMap<String, Local>,
+    /// Books in `pending` that *Sync now*'s backfill queued: positions from
+    /// any time ago, which go over nothing (`service`).
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub from_backfill: BTreeSet<String>,
     /// The [`Details`] of books in `pending`, by book id, as they were when
     /// queued.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -63,6 +72,11 @@ pub struct State {
     /// dropped instead of failing the whole file.
     #[serde(deserialize_with = "read_refused")]
     pub refused: BTreeMap<String, Remote>,
+    /// Books whose last send a newer record stopped (kept apart from
+    /// `refused`, which where the newest position wins also holds offers
+    /// from checks that stopped no send). Cleared with the login.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub stopped: BTreeSet<String>,
     /// The [`crate::sync::config::Login::fingerprint`] that `pushed`, `refused`, and
     /// `backfilled` belong to.
     #[serde(alias = "refused_login")]
@@ -75,7 +89,11 @@ pub struct State {
     /// Whether the first *Sync now* for `login` has queued previously opened
     /// syncable books from the library.
     pub backfilled: bool,
-    /// Other logins' `pushed`, oldest first, at most [`MAX_PARKED_PUSHED`].
+    /// `login` was used before and is back: what was read under another one
+    /// since goes with that *Sync now* too.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub returned: bool,
+    /// Other logins' `pushed` and `places`, oldest first, at most [`MAX_PARKED_PUSHED`].
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "read_parked_pushed")]
     parked_pushed: Vec<ParkedPushed>,
 }
@@ -85,6 +103,8 @@ pub struct State {
 struct ParkedPushed {
     login: String,
     pushed: BTreeMap<String, u64>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    places: BTreeMap<String, Position>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -151,6 +171,14 @@ impl State {
             _ => self.pushed.get(id).copied().unwrap_or(0),
         }
     }
+    /// Removes a book's queued position along with its backfill flag and
+    /// details. Returns whether any of them was present.
+    pub fn drop_pending(&mut self, id: &str) -> bool {
+        let pending = self.pending.remove(id).is_some();
+        let from_backfill = self.from_backfill.remove(id);
+        let details = self.details.remove(id).is_some();
+        pending || from_backfill || details
+    }
     /// Remembers the record that stopped a send of book `id`, unless a newer
     /// one is remembered (undated ones can share a number: the last read
     /// stays) or it is over [`MAX_REFUSED_BYTES`], dropping the
@@ -172,9 +200,9 @@ impl State {
     }
     /// Scopes `pushed`, `refused`, and `backfilled` to `login`. When the
     /// login changes, the old login's non-empty `pushed` is parked under its
-    /// fingerprint (keeping the newest [`MAX_PARKED_PUSHED`] logins and
-    /// dropping the oldest) and the new login's parked `pushed` is restored if
-    /// there is one; `refused` and `backfilled` clear. `keys` and `pending`
+    /// fingerprint with its `places` (keeping the newest [`MAX_PARKED_PUSHED`] logins and
+    /// dropping the oldest) and the new login's parked ones are restored if
+    /// there are any (`returned`); `refused` and `backfilled` clear. `keys` and `pending`
     /// stay. Returns `true` when any login-scoped data changed; otherwise the
     /// new login is saved with the next change, so a login change on an empty
     /// state writes nothing.
@@ -184,31 +212,43 @@ impl State {
         }
         let old_login = std::mem::replace(&mut self.login, login.to_owned());
         let old_pushed = std::mem::take(&mut self.pushed);
-        let restored =
-            self.parked_pushed.iter().position(|p| p.login == login).map(|i| self.parked_pushed.remove(i).pushed);
-        let mut changed = !old_pushed.is_empty() || restored.is_some();
+        let old_places = std::mem::take(&mut self.places);
+        let restored = self.parked_pushed.iter().position(|p| p.login == login).map(|i| self.parked_pushed.remove(i));
+        let returned = restored.is_some();
+        let mut changed = !old_pushed.is_empty() || returned;
         if !old_pushed.is_empty() && !old_login.is_empty() {
             self.parked_pushed.retain(|p| p.login != old_login);
-            self.parked_pushed.push(ParkedPushed { login: old_login, pushed: old_pushed });
+            self.parked_pushed.push(ParkedPushed { login: old_login, pushed: old_pushed, places: old_places });
             if self.parked_pushed.len() > MAX_PARKED_PUSHED {
                 let excess = self.parked_pushed.len() - MAX_PARKED_PUSHED;
                 self.parked_pushed.drain(..excess);
             }
         }
-        if let Some(pushed) = restored {
-            self.pushed = pushed;
+        if let Some(parked) = restored {
+            (self.pushed, self.places) = (parked.pushed, parked.places);
         }
-        changed |= !self.refused.is_empty() || self.backfilled;
+        changed |= !self.refused.is_empty() || !self.stopped.is_empty() || self.backfilled;
         self.sent.clear();
         self.refused.clear();
+        self.stopped.clear();
         self.clock = None;
         self.backfilled = false;
+        self.returned = returned;
         changed
     }
+    fn forget_parked(&mut self, id: &str) {
+        for parked in &mut self.parked_pushed {
+            parked.pushed.remove(id);
+            parked.places.remove(id);
+        }
+        self.parked_pushed.retain(|p| !p.pushed.is_empty());
+    }
+
     /// The book's key for the file at `path`, computed when the file's stamp
     /// or `matching` isn't the cached one's (a changed file gets a new key).
     /// A file name key is always computed: a renamed file keeps its stamp.
-    /// A new key forgets the book's `pushed` and `refused`. `compute` is
+    /// A change of matching alone preserves the timestamps parked by login.
+    /// A changed file with a new key forgets the book's `pushed` and `refused`. `compute` is
     /// `Server::book_key`. Returns the key and whether the state changed
     /// (and needs saving): a file name key computed again for the same file
     /// changes nothing.
@@ -220,26 +260,51 @@ impl State {
         matching: Matching,
         compute: impl FnOnce() -> io::Result<Key>,
     ) -> io::Result<(Key, bool)> {
-        if let Some(cached) =
-            self.keys.get(id).filter(|c| c.stamp == *stamp && c.matching == matching && matching == Matching::Contents)
+        if let Some(cached) = self
+            .keys
+            .get_mut(id)
+            .filter(|c| c.stamp == *stamp && c.matching == matching && matching == Matching::Contents)
         {
-            return Ok((cached.key.clone(), false));
+            let key = cached.key.clone();
+            if cached.path.as_deref() == Some(path) {
+                return Ok((key, false));
+            }
+            let renamed = cached.path.as_deref().is_some_and(|old| old.file_name() != path.file_name());
+            cached.path = Some(path.to_owned());
+            if renamed {
+                self.forget_parked(id);
+            }
+            return Ok((key, true));
         }
         let key = compute()?;
         let fresh = CachedKey { stamp: stamp.clone(), key: key.clone(), matching, path: Some(path.to_owned()) };
-        match self.keys.get(id) {
-            Some(cached) if *cached == fresh => return Ok((key, false)),
-            Some(cached) if cached.key != key || cached.matching != matching => {
+        if let Some(cached) = self.keys.get(id) {
+            if *cached == fresh {
+                return Ok((key, false));
+            }
+            let replaced = cached.stamp != *stamp;
+            let renamed = cached.path.as_deref().is_some_and(|old| old.file_name() != path.file_name());
+            let changed = if cached.matching == matching {
+                cached.key != key
+            } else {
+                replaced || (matching == Matching::Filename && renamed)
+            };
+            if changed {
                 self.pushed.remove(id);
+                self.places.remove(id);
                 self.sent.remove(id);
                 self.last_sent.remove(id);
                 self.refused.remove(id);
-                for parked in &mut self.parked_pushed {
-                    parked.pushed.remove(id);
-                }
-                self.parked_pushed.retain(|p| !p.pushed.is_empty());
+                self.stopped.remove(id);
             }
-            _ => {}
+            // A rename can first show up on the switch to Contents, when
+            // the old filename's timestamp has just been parked.
+            if changed
+                || (cached.matching == Matching::Filename && replaced)
+                || (matching == Matching::Contents && renamed)
+            {
+                self.forget_parked(id);
+            }
         }
         self.keys.insert(id.to_owned(), fresh);
         Ok((key, true))
@@ -276,9 +341,9 @@ fn read_refused<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<Strin
 /// 32 random hex digits, as KOReader's device ids.
 fn new_device_id() -> String {
     let mut bytes = [0u8; 16];
-    if let Err(e) = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)) {
+    if let Err(e) = crate::entropy::fill(&mut bytes) {
         // Not a secret: only needs to differ from other devices'.
-        log::warn!("reading /dev/urandom: {e}");
+        log::warn!("reading random bytes: {e}");
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         bytes = (now.as_nanos() ^ (u128::from(std::process::id()) << 64)).to_le_bytes();
     }

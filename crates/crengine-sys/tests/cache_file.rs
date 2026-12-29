@@ -45,7 +45,9 @@ fn book() -> String {
 #[test]
 fn relayouts_keep_the_cache_file_valid() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let dir = std::env::temp_dir().join(format!("verso-cache-file-test-{}", std::process::id()));
+    // Windows takes UTF-16 paths, and refuses 260 characters in the plain form.
+    let base = std::env::temp_dir().join(format!("verso-cache-file-test-{}", std::process::id()));
+    let dir = base.join("Книги 書籍 😀").join("long ".repeat(40) + "name");
     let cache = dir.join("cache");
     std::fs::create_dir_all(&cache).unwrap();
     let path = dir.join("book.html");
@@ -54,7 +56,9 @@ fn relayouts_keep_the_cache_file_valid() {
         verso_cre_set_logger(logger);
         let hyph = format!("{root}/third_party/crengine/cr3gui/data/hyph");
         assert_eq!(verso_cre_init(c(&hyph).as_ptr(), c(cache.to_str().unwrap()).as_ptr(), 64 << 20), 0);
-        assert_eq!(verso_cre_register_font(c(&format!("{root}/assets/fonts/Literata-Regular.ttf")).as_ptr()), 0);
+        let font = dir.join("шрифт.ttf");
+        std::fs::copy(format!("{root}/assets/fonts/Literata-Regular.ttf"), &font).unwrap();
+        assert_eq!(verso_cre_register_font(c(font.to_str().unwrap()).as_ptr()), 0);
         // Before the `writeIndex` fix in build.rs, the 10th layout found a damaged file.
         for round in 0..24 {
             ROUND.store(round, Ordering::Relaxed);
@@ -177,7 +181,13 @@ fn relayouts_keep_the_cache_file_valid() {
             verso_cre_free(d);
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
+    // Each new or reopened book replaced the index that was there.
+    let index = String::from_utf8_lossy(&std::fs::read(cache.join("cr3cache.inx")).unwrap()).into_owned();
+    assert!(index.contains("page-list") && index.contains("book.html"), "{index:?}");
+    assert!(!cache.join("cr3cache.inx.tmp").exists());
+    // The engine still has the font open.
+    std::fs::remove_file(dir.join("шрифт.ttf")).unwrap();
+    let _ = std::fs::remove_dir_all(&base);
     let errors = ERRORS.lock().unwrap();
     let damaged: Vec<_> = errors.iter().filter(|m| m.contains("CRC doesn't match")).collect();
     assert!(damaged.is_empty(), "cache file damaged: {damaged:?}");

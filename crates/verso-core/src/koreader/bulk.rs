@@ -669,7 +669,7 @@ mod tests {
         sidecar(&path(11), "return { summary = { status = 'complete' } }", 2000);
         store.save_book("11", &BookState { finished: true, ..Default::default() })?;
         let history = dir.path().join("history.lua");
-        let file = |i: usize| path(i).display().to_string();
+        let file = |i: usize| path(i).display().to_string().replace('\\', r"\\");
         std::fs::write(
             &history,
             format!("return {{ {{ file = '{}', time = 5000 }}, {{ file = '{}', time = 1 }} }}", file(2), file(8)),

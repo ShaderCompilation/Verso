@@ -171,17 +171,139 @@ fn koreader_page_turns_before_and_after_the_reply() {
     assert!(r.offer.card().is_none());
     assert_eq!(koreader_seen(&mut r), Some(koreader_progress("/k").seen()));
     remove_store("koreader-turn-after");
-    // A page button, and the menu, count as Stay here too.
-    let (mut r, commands) = koreader_reader("koreader-menu", &theme);
+    // So does a page button.
+    let (mut r, _commands) = reader_with_card("koreader-key", &theme, false);
+    r.cache.insert(test_page(1, 1), (0, 0));
     test_cx(&theme, |cx| {
-        r.koreader_checked(Ok(Some((verso_core::koreader::OnOpen::Offer, koreader_progress("/k")))), cx)
+        r.on_key(KeyAction::PageNext, cx);
+    });
+    assert_eq!(r.shown.as_ref().unwrap().number, 1);
+    assert_eq!(koreader_seen(&mut r), Some(koreader_progress("/k").seen()));
+    remove_store("koreader-key");
+}
+
+/// A reader on page 1 with the card for page 10 up: the server's or KOReader's.
+fn reader_with_card(name: &str, theme: &Theme, server: bool) -> (Reader, std::sync::mpsc::Receiver<Command>) {
+    let (mut r, commands) = opened_reader(name, theme, !server);
+    test_cx(theme, |cx| {
+        if server {
+            r.offer_server(remote(Some("/s"), 0.45), 0, cx);
+        } else {
+            r.koreader_checked(Ok(Some((verso_core::koreader::OnOpen::Offer, koreader_progress("/k")))), cx);
+        }
     });
     let (request, _) = locate_sent(&commands).unwrap();
-    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
-    tap_at(&mut r, &theme, Point::new(300, 400));
-    assert!(matches!(r.overlay, Overlay::Menu(_)) && r.offer.card().is_none());
-    assert_eq!(koreader_seen(&mut r), Some(koreader_progress("/k").seen()));
-    remove_store("koreader-menu");
+    test_cx(theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
+    assert!(r.card_visible());
+    (r, commands)
+}
+
+/// Whether the offer was recorded as dealt with, from either source.
+fn offer_recorded(r: &mut Reader) -> bool {
+    sync_seen(r).is_some() || koreader_seen(r).is_some()
+}
+
+#[test]
+fn what_opens_over_the_card_hides_it_without_an_answer() {
+    use verso_core::geom::Point;
+    let theme = Theme::for_dpi(150);
+    for server in [true, false] {
+        for how in ["menu", "menu-swipe", "drawer", "drawer-over-menu"] {
+            let case = format!("card-under-{how}-{server}");
+            let (mut r, commands) = reader_with_card(&case, &theme, server);
+            let (stay, go) = r.offer.card().unwrap().buttons();
+            match how {
+                "menu-swipe" => test_cx(&theme, |cx| {
+                    let (from, to) = (Point::new(300, 795), Point::new(300, 600));
+                    r.on_gesture(Gesture::Down(from), cx);
+                    r.on_gesture(Gesture::Swipe { dir: Direction::Up, from, to }, cx);
+                }),
+                // The app ends the swipe's touch before it opens the drawer.
+                "drawer" => test_cx(&theme, |cx| {
+                    let top = Point::new(300, 5);
+                    r.on_gesture(Gesture::Down(top), cx);
+                    r.on_gesture(Gesture::Cancel(top), cx);
+                }),
+                _ => tap_at(&mut r, &theme, Point::new(300, 400)),
+            }
+            if how.starts_with("drawer") {
+                r.top_drawer_opened();
+            } else {
+                assert!(matches!(r.overlay, Overlay::Menu(_)) && !r.card_visible(), "{case}");
+                // Its buttons are out of reach, wherever the menu's are.
+                for button in [stay, go] {
+                    test_cx(&theme, |cx| {
+                        r.on_gesture(Gesture::Down(button.center()), cx);
+                        r.on_gesture(Gesture::Cancel(button.center()), cx);
+                    });
+                }
+                r.overlay = Overlay::None;
+            }
+            assert!(!offer_recorded(&mut r), "{case}");
+            assert!(r.card_visible(), "{case}: back over the same page");
+            // It still answers.
+            tap_at(&mut r, &theme, stay.center());
+            assert!(offer_recorded(&mut r) && r.offer.card().is_none(), "{case}");
+            assert!(commands.try_iter().all(|c| !matches!(c, Command::Position { .. })), "{case}");
+            remove_store(&case);
+        }
+        // Closing the book, sleep and quit leave it for the next open.
+        for how in ["close", "sleep", "quit"] {
+            let case = format!("card-hidden-{how}-{server}");
+            let (mut r, _commands) = reader_with_card(&case, &theme, server);
+            tap_at(&mut r, &theme, Point::new(300, 400));
+            match how {
+                "close" => r.close().unwrap(),
+                "sleep" => r.on_sleep(),
+                _ => r.on_quit().unwrap(),
+            }
+            assert!(!offer_recorded(&mut r), "{case}");
+            if how == "sleep" && server {
+                // The card is back, and the wake's check doesn't offer its
+                // position a second time in the pill.
+                r.on_wake(Instant::now());
+                assert!(r.card_visible());
+                test_cx(&theme, |cx| r.offer_server(remote(Some("/s"), 0.45), 0, cx));
+                assert!(r.sync.pulled.is_none() && r.sync.lookup.is_none());
+            }
+            remove_store(&case);
+        }
+    }
+}
+
+#[test]
+fn moving_on_other_than_by_a_turn_leaves_the_card_unanswered() {
+    use verso_core::geom::Point;
+    let theme = Theme::for_dpi(150);
+    for server in [true, false] {
+        for how in ["slider", "jump", "layout"] {
+            let case = format!("card-passed-{how}-{server}");
+            let (mut r, commands) = reader_with_card(&case, &theme, server);
+            tap_at(&mut r, &theme, Point::new(300, 400));
+            match how {
+                "slider" => test_cx(&theme, |cx| {
+                    r.go_to(5, false, cx);
+                    r.receive(Reply::Page(test_page(1, 5)), cx);
+                }),
+                // Contents, a search hit, a bookmark or a link.
+                "jump" => {
+                    r.overlay = Overlay::None;
+                    test_cx(&theme, |cx| r.jump_away(None, Position("/c".into()), cx));
+                    assert!(!r.card_visible(), "{case}: not over the page being left");
+                    let jump = r.jump;
+                    test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(1, 5) }, cx));
+                }
+                _ => r.changed(),
+            }
+            assert!(r.offer.card().is_none() && !offer_recorded(&mut r), "{case}");
+            // The server's waits for the pill, KOReader's for the next open.
+            assert_eq!(r.sync.pulled.is_some(), server, "{case}");
+            if how != "layout" {
+                assert_eq!(locate_sent(&commands).is_some_and(|(_, at)| at.0 == "/s"), server, "{case}");
+            }
+            remove_store(&case);
+        }
+    }
 }
 
 #[test]
@@ -401,7 +523,14 @@ fn a_server_offer_shows_the_card_while_on_the_opened_page() {
         assert_eq!(position.0, "/s", "{name}");
         test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
         assert!(r.pill_visible(), "{name}");
-        assert_eq!(r.pill_label(), "Phone: p. 10 · Go there", "{name}");
+        let mut text = crate::gfx::TextRenderer::new();
+        assert_eq!(r.pill_label(&mut text, theme.body, 400), "Phone: p. 10 · Go there", "{name}");
+        // A long name gives way to the page and what a tap does.
+        let pill = r.sync.pill.as_mut().unwrap();
+        pill.remote.device = "The living room tablet with a very long name".into();
+        let label = r.pill_label(&mut text, theme.body, 300);
+        assert!(label.starts_with("The ") && label.ends_with("…: p. 10 · Go there"), "{label}");
+        assert!(text.width(&label, theme.body) <= 300.0, "{label}");
         assert_eq!(sync_seen(&mut r), None, "{name}");
         remove_store(name);
     }
@@ -426,11 +555,11 @@ fn reader_with_pill(
 }
 
 #[test]
-fn the_pills_jump_and_its_dismissal_record_sync_seen() {
+fn the_pill_jumps_and_its_dismissal_records_sync_seen() {
     use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     // A tap jumps there, with the way back.
-    let (mut r, commands, phone) = reader_with_pill("pill-go", &theme);
+    let (mut r, commands, _phone) = reader_with_pill("pill-go", &theme);
     let at = r.sync.rect.center();
     tap_at(&mut r, &theme, at);
     let (position, jump) = commands
@@ -444,7 +573,6 @@ fn the_pills_jump_and_its_dismissal_record_sync_seen() {
     test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(1, 9) }, cx));
     assert!(r.sync.pill.is_none() && r.back_visible());
     assert_eq!(r.back_label(), "Back to p. 2");
-    assert_eq!(sync_seen(&mut r), Some(verso_core::sync::Seen::of(&phone)));
     remove_store("pill-go");
     // The next page turn dismisses it.
     let (mut r, _commands, phone) = reader_with_pill("pill-turn", &theme);
@@ -512,6 +640,5 @@ fn a_percentage_only_remote_locates_by_progress() {
     assert!(commands.try_iter().all(|c| !matches!(c, Command::Position { .. })));
     assert_eq!(r.target, 12);
     assert!(r.back.is_some());
-    assert_eq!(sync_seen(&mut r), Some(verso_core::sync::Seen::of(&phone)));
     remove_store("server-percent");
 }

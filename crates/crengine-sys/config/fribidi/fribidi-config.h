@@ -17,6 +17,10 @@
 #define FRIBIDI_SIZEOF_INT 4
 
 /* Define if fribidi was built with MSVC */
+#ifdef _MSC_VER
+#define FRIBIDI_BUILT_WITH_MSVC
+#else
 #undef FRIBIDI_BUILT_WITH_MSVC
+#endif
 
 #endif /* FRIBIDI_CONFIG_H */

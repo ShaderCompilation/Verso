@@ -635,7 +635,18 @@ mod tests {
         assert!(names("size").contains(&"Text"));
         assert_eq!(names("text files")[0], "Text files");
         assert!(names("txt").contains(&"Text files"));
-        for query in ["margins", "page layout", "header", "footer", "progress line", "two pages"] {
+        for query in [
+            "margins",
+            "page layout",
+            "header",
+            "footer",
+            "progress line",
+            "two pages",
+            "second layout",
+            "comics",
+            "hide bars",
+            "full screen",
+        ] {
             assert_eq!(names(query)[0], "Page layout", "{query}");
         }
         assert!(names("landscape").contains(&"Page layout"));

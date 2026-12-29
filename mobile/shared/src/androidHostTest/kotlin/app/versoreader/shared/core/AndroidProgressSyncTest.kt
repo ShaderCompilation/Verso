@@ -3,8 +3,11 @@ package app.versoreader.shared.core
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import uniffi.verso_mobile.App
@@ -26,6 +29,7 @@ class AndroidProgressSyncTest {
         var on = false
         var events = listOf<RustSyncEvent>()
         var fails = false
+        var readest: RustSyncSignIn = RustSyncSignIn.SignedOut
 
         override fun setup() = RustSyncSetup(
             on = on,
@@ -39,7 +43,7 @@ class AndroidProgressSyncTest {
             canMove = true,
         )
 
-        override fun status() = RustSyncStatus(null, false, false, RustSyncSignIn.SignedOut)
+        override fun status() = RustSyncStatus(null, false, false, readest)
         override fun offers(): List<RustSyncOffer> = emptyList()
         override fun setOn(on: Boolean): ULong {
             this.on = on
@@ -95,6 +99,54 @@ class AndroidProgressSyncTest {
             }
             assertEquals(SyncChange.NotSaved, lost.await())
             sync.returnsOnAFreshObject()
+        }
+    }
+
+    @Test
+    fun aRunningReadestStepFailsWithTheObject() = runBlocking {
+        ready = true
+        val signOutFailed = ReadestSignIn.SignOutFailed(SyncProblem.Storage)
+        val signInFailed = ReadestSignIn.Failed(SyncProblem.Storage)
+        val code = RustSyncSignIn.Code("ABCD", "https://example.org", 1u)
+        val workerGone = {
+            opened.last().events = listOf(RustSyncEvent.WorkerGone)
+            sync.drain()
+        }
+        val cases = listOf(
+            Triple(RustSyncSignIn.SigningOut, workerGone, signOutFailed),
+            Triple(RustSyncSignIn.SigningOut, sync::close, signOutFailed),
+            Triple(RustSyncSignIn.Asking, sync::close, signInFailed),
+            Triple(code, sync::close, signInFailed),
+            Triple(RustSyncSignIn.SignedIn, sync::close, ReadestSignIn.SignedIn),
+        )
+        withTimeout(5_000) {
+            for ((step, end, settled) in cases) {
+                // Unconfined, so it reads the step at the moment it is answered.
+                val woken = async(Dispatchers.Unconfined) {
+                    sync.syncNow()
+                    sync.status.value.readest
+                }
+                val running = CompletableDeferred<ReadestSignIn>()
+                dispatcher.post {
+                    opened.last().readest = step
+                    opened.last().events = listOf(RustSyncEvent.Updated(opened.last().status(), emptyList()))
+                    sync.drain()
+                    running.complete(sync.status.value.readest)
+                }
+                val before = running.await()
+                val ended = async(start = CoroutineStart.UNDISPATCHED) {
+                    sync.status.first { it.readest !is ReadestSignIn.SigningOut }.readest
+                }
+                dispatcher.post { end() }
+                assertEquals(settled, woken.await(), "a caller woken from $before")
+                assertEquals(settled, sync.status.value.readest, "after $before")
+                if (step == RustSyncSignIn.SigningOut) {
+                    assertEquals(ReadestSignIn.SigningOut, before)
+                    assertEquals(settled, ended.await())
+                } else {
+                    ended.cancel()
+                }
+            }
         }
     }
 

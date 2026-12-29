@@ -106,6 +106,23 @@ fn reopen_and_move_to_another_thread() {
     assert_eq!(stems, ["Haus"]);
 }
 
+/// On Windows these paths only open as UTF-8 after \\?\, which must be
+/// absolute.
+#[test]
+fn opens_from_unicode_long_and_relative_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("Словари 辞書 😀").join("long ".repeat(40) + "name").join("long ".repeat(20) + "name");
+    fs::create_dir_all(&dir).unwrap();
+    let (aff, dic) = fixture("de_DE");
+    let (a, d) = (dir.join("de ü.aff"), dir.join("de ü.dic"));
+    fs::copy(aff, &a).unwrap();
+    fs::copy(dic, &d).unwrap();
+    assert_eq!(Hunspell::open(&a, &d).unwrap().stem("Häuser"), ["Haus"]);
+    // Tests run in the crate's folder.
+    let relative = |end| PathBuf::from(format!("tests/../tests/fixtures/de_DE.{end}"));
+    assert_eq!(Hunspell::open(&relative("aff"), &relative("dic")).unwrap().stem("Häuser"), ["Haus"]);
+}
+
 #[test]
 fn missing_files() {
     let (aff, dic) = fixture("de_DE");
