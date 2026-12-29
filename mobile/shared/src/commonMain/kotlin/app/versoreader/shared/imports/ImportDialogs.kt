@@ -49,6 +49,7 @@ internal fun importErrorSpec(error: ImportError): MessageSpec = when (error) {
                 SizeLimit.Markdown -> "markdown"
                 SizeLimit.Fb2OrText -> "fb2-or-text"
                 SizeLimit.EpubOrAudio -> "epub-or-audio"
+                SizeLimit.Comic -> "comic"
                 SizeLimit.Book -> "book"
             },
         ),

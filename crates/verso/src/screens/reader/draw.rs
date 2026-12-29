@@ -74,8 +74,9 @@ impl Reader {
         if let Some(page) = &self.shown
             && page.dark == self.dark
             && self.settings.reading_mark
+            && !self.trying_text()
         {
-            self.reading_mark.draw(cx, self.screen, &geometry, &page.position);
+            self.reading_mark.draw(cx, self.screen, &geometry, page);
         }
         if let Some(bar) = &mut self.extension {
             bar.draw(cx, self.target, self.pages, self.selection.busy() || self.layout.running());

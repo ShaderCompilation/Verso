@@ -28,7 +28,7 @@ use super::model::{Face, Kind, Opt, Page, Row, RowEvent, RowId, Section, Window}
 pub(super) struct SettingsPage<P: Page> {
     top: TopBar,
     content: Rect,
-    /// Landscape: the sections in two columns.
+    /// The sections in two columns: in landscape, or as the page asks.
     two_columns: bool,
     store: Store,
     /// `Store::settings_saves` when last drawn.
@@ -94,7 +94,7 @@ impl<P: Page> SettingsPage<P> {
         Self {
             top,
             content: screen.split_top(t.top_bar).1.inset(t.margin),
-            two_columns: screen.w > screen.h,
+            two_columns: screen.w > screen.h || page.always_two_columns(),
             settings_seen: store.settings_saves(),
             store,
             page,

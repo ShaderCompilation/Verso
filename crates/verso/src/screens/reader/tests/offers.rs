@@ -2,7 +2,7 @@
 //! and the jumps it offers.
 
 use super::*;
-use verso_core::document::thread::LocateRequest;
+use verso_core::document::thread::{LocateRequest, LocatedPage};
 
 fn koreader_progress(position: &str) -> verso_core::koreader::Progress {
     verso_core::koreader::Progress {
@@ -50,9 +50,14 @@ fn opened_reader(name: &str, theme: &Theme, koreader: bool) -> (Reader, std::syn
 
 fn locate_sent(commands: &std::sync::mpsc::Receiver<Command>) -> Option<(LocateRequest, Position)> {
     commands.try_iter().find_map(|c| match c {
-        Command::Locate { request, position } => Some((request, position)),
+        Command::Locate { request, position, .. } => Some((request, position.unwrap_or_default())),
         _ => None,
     })
+}
+
+/// The book thread's answer for a position on `page`.
+fn found(page: usize, progress: u32) -> Option<LocatedPage> {
+    Some(LocatedPage { page, progress, offset: None, by_progress: false })
 }
 
 /// When KOReader's position was saved in `koreader_progress`.
@@ -91,9 +96,9 @@ fn koreader_card_offers_a_newer_position_and_stay_here_records_it() {
     let (request, position) = locate_sent(&commands).expect("the book thread is asked for the page");
     assert_eq!((request.generation, position.0.as_str()), (1, "/k"));
     assert!(r.busy() && r.offer.card().is_none());
-    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
+    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: found(9, 4500) }, cx));
     let card = r.offer.card().expect("the card is up");
-    assert_eq!(card.title, "KOReader: p. 10 · 45%");
+    assert_eq!(r.card_title().unwrap(), "KOReader: p. 10 · 45%");
     assert!(card.detail.ends_with("ahead of this page"), "{}", card.detail);
     assert!(!r.busy());
     assert!(r.card_visible());
@@ -120,7 +125,7 @@ fn koreader_card_go_there_jumps_with_the_way_back() {
         r.koreader_checked(Ok(Some((verso_core::koreader::OnOpen::Offer, koreader_progress("/k")))), cx)
     });
     let (request, _) = locate_sent(&commands).unwrap();
-    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
+    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: found(9, 4500) }, cx));
     let (_, go) = r.offer.card().unwrap().buttons();
     tap_at(&mut r, &theme, go.center());
     assert!(r.offer.card().is_none());
@@ -153,7 +158,7 @@ fn koreader_page_turns_before_and_after_the_reply() {
     r.cache.insert(test_page(1, 1), (0, 0));
     tap_at(&mut r, &theme, Point::new(590, 400));
     assert_eq!(r.shown.as_ref().unwrap().number, 1);
-    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
+    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: found(9, 4500) }, cx));
     assert!(r.offer.card().is_none() && !r.busy());
     assert_eq!(koreader_seen(&mut r), None);
     remove_store("koreader-turn-before");
@@ -163,7 +168,7 @@ fn koreader_page_turns_before_and_after_the_reply() {
         r.koreader_checked(Ok(Some((verso_core::koreader::OnOpen::Offer, koreader_progress("/k")))), cx)
     });
     let (request, _) = locate_sent(&commands).unwrap();
-    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
+    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: found(9, 4500) }, cx));
     assert!(r.offer.card().is_some());
     r.cache.insert(test_page(1, 1), (0, 0));
     tap_at(&mut r, &theme, Point::new(590, 400));
@@ -193,7 +198,7 @@ fn reader_with_card(name: &str, theme: &Theme, server: bool) -> (Reader, std::sy
         }
     });
     let (request, _) = locate_sent(&commands).unwrap();
-    test_cx(theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
+    test_cx(theme, |cx| r.receive(Reply::Located { request, found: found(9, 4500) }, cx));
     assert!(r.card_visible());
     (r, commands)
 }
@@ -310,22 +315,21 @@ fn moving_on_other_than_by_a_turn_leaves_the_card_unanswered() {
 fn positions_without_a_card_are_recorded() {
     let theme = Theme::for_dpi(150);
     // On the page shown: KOReader's, and the server's by position or by
-    // its percentage alone (no lookup).
+    // its percentage alone.
     let (mut r, commands) = koreader_reader("koreader-same-page", &theme);
     test_cx(&theme, |cx| {
         r.koreader_checked(Ok(Some((verso_core::koreader::OnOpen::Offer, koreader_progress("/k")))), cx)
     });
     let (request, _) = locate_sent(&commands).unwrap();
-    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((0, 0)) }, cx));
+    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: found(0, 0) }, cx));
     assert!(r.offer.card().is_none() && !r.busy());
     assert_eq!(koreader_seen(&mut r), Some(koreader_progress("/k").seen()));
     remove_store("koreader-same-page");
     for (name, phone) in [("server-same-page", remote(Some("/s"), 0.02)), ("server-same-percent", remote(None, 0.01))] {
         let (mut r, commands) = opened_reader(name, &theme, false);
         test_cx(&theme, |cx| r.offer_server(phone.clone(), 0, cx));
-        if let Some((request, _)) = locate_sent(&commands) {
-            test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((0, 200)) }, cx));
-        }
+        let (request, _) = locate_sent(&commands).unwrap();
+        test_cx(&theme, |cx| r.receive(Reply::Located { request, found: found(0, 200) }, cx));
         assert!(r.offer.card().is_none() && !r.busy(), "{name}");
         assert_eq!(sync_seen(&mut r), Some(verso_core::sync::Seen::of(&phone)), "{name}");
         remove_store(name);
@@ -340,7 +344,7 @@ fn positions_without_a_card_are_recorded() {
         readest.device = "Readest".into();
         test_cx(&theme, |cx| r.offer_server(readest.clone(), 0, cx));
         let (request, _) = locate_sent(&commands).expect("the pill's page is looked up");
-        test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((found_page, 2000)) }, cx));
+        test_cx(&theme, |cx| r.receive(Reply::Located { request, found: found(found_page, 2000) }, cx));
         assert_eq!(r.sync.pill.is_some(), offered, "{name}");
         assert_eq!(sync_seen(&mut r), (!offered).then(|| verso_core::sync::Seen::of(&readest)), "{name}");
         remove_store(name);
@@ -361,7 +365,7 @@ fn positions_without_a_card_are_recorded() {
     let (request, _) = locate_sent(&commands).unwrap();
     r.changed();
     assert!(!r.offer.busy());
-    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
+    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: found(9, 4500) }, cx));
     assert!(r.offer.card().is_none());
     assert_eq!(koreader_seen(&mut r), None);
     remove_store("koreader-relayout");
@@ -498,8 +502,8 @@ fn a_server_offer_shows_the_card_while_on_the_opened_page() {
     test_cx(&theme, |cx| r.offer_server(phone.clone(), 0, cx));
     let (request, position) = locate_sent(&commands).expect("the book thread is asked for the page");
     assert_eq!(position.0, "/s");
-    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
-    assert_eq!(r.offer.card().expect("the card is up").title, "Phone: p. 10 · 45%");
+    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: found(9, 4500) }, cx));
+    assert_eq!(r.card_title().expect("the card is up"), "Phone: p. 10 · 45%");
     assert!(r.card_visible());
     draw_reader(&mut r, &theme);
     let (stay, _) = r.offer.card().unwrap().buttons();
@@ -521,7 +525,7 @@ fn a_server_offer_shows_the_card_while_on_the_opened_page() {
         assert_eq!(r.sync.pulled.as_ref().map(|(remote, _)| remote), Some(&phone), "{name}");
         let (request, position) = locate_sent(&commands).expect("the pill's page is looked up");
         assert_eq!(position.0, "/s", "{name}");
-        test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
+        test_cx(&theme, |cx| r.receive(Reply::Located { request, found: found(9, 4500) }, cx));
         assert!(r.pill_visible(), "{name}");
         let mut text = crate::gfx::TextRenderer::new();
         assert_eq!(r.pill_label(&mut text, theme.body, 400), "Phone: p. 10 · Go there", "{name}");
@@ -548,7 +552,7 @@ fn reader_with_pill(
     tap_at(&mut r, theme, verso_core::geom::Point::new(590, 400));
     test_cx(theme, |cx| r.offer_server(phone.clone(), 0, cx));
     let (request, _) = locate_sent(&commands).unwrap();
-    test_cx(theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
+    test_cx(theme, |cx| r.receive(Reply::Located { request, found: found(9, 4500) }, cx));
     draw_reader(&mut r, theme);
     assert!(r.pill_visible());
     (r, commands, phone)
@@ -605,10 +609,10 @@ fn with_both_sources_the_newer_one_is_offered() {
     test_cx(&theme, |cx| r.offer_server(remote(Some("/s"), 0.45), 0, cx));
     let (request, position) = locate_sent(&commands).unwrap();
     assert_eq!(position.0, "/s");
-    test_cx(&theme, |cx| r.receive(Reply::Located { request: stale, found: Some((5, 2500)) }, cx));
+    test_cx(&theme, |cx| r.receive(Reply::Located { request: stale, found: found(5, 2500) }, cx));
     assert!(r.offer.card().is_none(), "KOReader's lookup is dropped");
-    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
-    assert_eq!(r.offer.card().unwrap().title, "Phone: p. 10 · 45%");
+    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: found(9, 4500) }, cx));
+    assert_eq!(r.card_title().unwrap(), "Phone: p. 10 · 45%");
     test_cx(&theme, |cx| r.offer_answer(offer::Answer::Stay, Some(cx)));
     assert_eq!((koreader_seen(&mut r), sync_seen(&mut r).is_some()), (None, true), "KOReader's isn't recorded");
     remove_store("both-server-newer");
@@ -616,11 +620,11 @@ fn with_both_sources_the_newer_one_is_offered() {
     let (mut r, commands) = koreader_reader("both-server-older", &theme);
     test_cx(&theme, |cx| r.koreader_checked(koreader(), cx));
     let (request, _) = locate_sent(&commands).unwrap();
-    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((5, 2500)) }, cx));
+    test_cx(&theme, |cx| r.receive(Reply::Located { request, found: found(5, 2500) }, cx));
     let older = verso_core::sync::Remote { timestamp: KOREADER_AT - 60, ..remote(Some("/s"), 0.45) };
     test_cx(&theme, |cx| r.offer_server(older, 0, cx));
     assert!(locate_sent(&commands).is_none());
-    assert!(r.offer.card().unwrap().title.starts_with("KOReader:"));
+    assert!(r.card_title().unwrap().starts_with("KOReader:"));
     test_cx(&theme, |cx| r.offer_answer(offer::Answer::Stay, Some(cx)));
     assert_eq!((koreader_seen(&mut r).is_some(), sync_seen(&mut r)), (true, None), "the server's isn't recorded");
     remove_store("both-server-older");
@@ -632,13 +636,66 @@ fn a_percentage_only_remote_locates_by_progress() {
     let phone = remote(None, 0.62);
     let (mut r, commands) = opened_reader("server-percent", &theme, false);
     test_cx(&theme, |cx| r.offer_server(phone.clone(), 0, cx));
-    assert!(locate_sent(&commands).is_none(), "nothing to look up");
-    let card = r.offer.card().expect("the card is up");
-    assert_eq!((card.title.as_str(), card.page), ("Phone: p. 13 · 62%", 12));
+    let (request, percent) = commands
+        .try_iter()
+        .find_map(|c| match c {
+            Command::Locate { request, position: None, percent } => Some((request, percent)),
+            _ => None,
+        })
+        .expect("the book thread is asked for the page");
+    assert_eq!(percent, Some(0.62));
+    let found = Some(LocatedPage { page: 12, progress: 6200, offset: None, by_progress: true });
+    test_cx(&theme, |cx| r.receive(Reply::Located { request, found }, cx));
+    assert_eq!(r.card_title().expect("the card is up"), "Phone: p. 13 · 62%");
     // Go there turns to that page, with the way back.
     test_cx(&theme, |cx| r.offer_answer(offer::Answer::Go, Some(cx)));
     assert!(commands.try_iter().all(|c| !matches!(c, Command::Position { .. })));
     assert_eq!(r.target, 12);
     assert!(r.back.is_some());
     remove_store("server-percent");
+}
+
+/// The card and the pill number their page as the bars do: by the Page
+/// numbers setting, with none while the text map that generated pages need
+/// is still to come, or before the publisher's first number.
+#[test]
+fn offers_follow_the_page_numbers_setting() {
+    use verso_core::page_layout::PageNumbers;
+    let theme = Theme::for_dpi(150);
+    let mut text = crate::gfx::TextRenderer::new();
+    for pill in [false, true] {
+        let name = format!("offer-page-numbers-{pill}");
+        let (mut r, commands) = opened_reader(&name, &theme, false);
+        r.settings.page_numbers = Some(PageNumbers::Book);
+        if pill {
+            r.sync_on_wake();
+        }
+        test_cx(&theme, |cx| r.offer_server(remote(Some("/s"), 0.45), 0, cx));
+        let (request, _) = locate_sent(&commands).unwrap();
+        let found = Some(LocatedPage { offset: Some(7_200), ..found(9, 4500).unwrap() });
+        test_cx(&theme, |cx| r.receive(Reply::Located { request, found }, cx));
+        assert_eq!((r.card_visible(), r.pill_visible()), (!pill, pill));
+        let mut shows = |r: &Reader, page: &str| {
+            if pill {
+                assert_eq!(r.pill_label(&mut text, theme.body, 600), format!("Phone{page} · Go there"));
+            } else {
+                let expected = if page.is_empty() { "Phone: 45%".into() } else { format!("Phone{page} · 45%") };
+                assert_eq!(r.card_title().unwrap(), expected);
+            }
+        };
+        shows(&r, "");
+        let map = Arc::new(TextMap { length: 40_000, ..Default::default() });
+        let (_, redraw) = refreshes(&theme, |cx| r.receive(Reply::TextMap { generation: 1, map }, cx));
+        assert!(redraw, "the number shows once it's known");
+        shows(&r, ": p. 5");
+        r.settings.page_numbers = Some(PageNumbers::Screen);
+        shows(&r, ": p. 10");
+        r.settings.page_numbers = Some(PageNumbers::Book);
+        for (first, shown) in [(8, ": p. iv"), (15, "")] {
+            let entry = verso_core::document::PageMapEntry { label: "iv".into(), page: first };
+            r.page_map = PageMap { entries: vec![entry] };
+            shows(&r, shown);
+        }
+        remove_store(&name);
+    }
 }

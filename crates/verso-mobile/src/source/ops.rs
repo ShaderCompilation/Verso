@@ -672,7 +672,7 @@ fn provider_matches(source: &Provider, tree_uri: &str, entry: &ProviderDocument,
             let format = BookFormat::from_path(Path::new(&name));
             let size = file.metadata().ok()?.len();
             if fingerprint::is_sampled(format, size) {
-                // Only EPUBs and audiobooks are sampled.
+                // Only EPUBs, comics and audiobooks are sampled.
                 if size > verso_core::library::audiobook::MAX_BYTES {
                     return None;
                 }

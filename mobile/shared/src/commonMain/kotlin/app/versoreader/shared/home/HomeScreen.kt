@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -769,31 +770,33 @@ private fun EmptyHomeSection(
     onOpenLibrary: () -> Unit,
 ) {
     if (hasBooks == null) return
-    Column(Modifier.fillMaxWidth()) {
-        VersoScene(
-            appearance,
-            Modifier.fillMaxWidth().height(sceneHeight).clip(Layout.cardShape),
-        )
-        Spacer(Modifier.height(Space.s))
-        Text(
-            text = tr(if (hasBooks) "home-choose-next-book" else "home-a-book-to-begin"),
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.semantics { heading() },
-        )
-        Spacer(Modifier.height(Space.xs))
-        Text(
-            text = tr(if (hasBooks) "home-nothing-in-progress" else "home-folder-body"),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Spacer(Modifier.height(Space.l))
-        VersoButton(
-            label = tr(if (hasBooks) "home-open-library" else "first-launch-choose-folder"),
-            onClick = emptyHomeAction(hasBooks, onChooseFolder, onOpenLibrary),
-        )
-        if (!hasBooks) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 480.dp).fillMaxWidth()) {
+            VersoScene(
+                appearance,
+                Modifier.fillMaxWidth().height(sceneHeight).clip(Layout.cardShape),
+            )
             Spacer(Modifier.height(Space.s))
-            VersoButton(tr("home-open-file"), secondary = true, onClick = onOpenBookFile)
+            Text(
+                text = tr(if (hasBooks) "home-choose-next-book" else "home-a-book-to-begin"),
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.semantics { heading() },
+            )
+            Spacer(Modifier.height(Space.xs))
+            Text(
+                text = tr(if (hasBooks) "home-nothing-in-progress" else "home-folder-body"),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(Space.l))
+            VersoButton(
+                label = tr(if (hasBooks) "home-open-library" else "first-launch-choose-folder"),
+                onClick = emptyHomeAction(hasBooks, onChooseFolder, onOpenLibrary),
+            )
+            if (!hasBooks) {
+                Spacer(Modifier.height(Space.s))
+                VersoButton(tr("home-open-file"), secondary = true, onClick = onOpenBookFile)
+            }
         }
     }
 }

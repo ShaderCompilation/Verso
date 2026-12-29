@@ -734,6 +734,7 @@ impl Session {
             page,
             colors: theme_colors(self.applied.theme),
             position: self.anchor.clone(),
+            preferred_position: None,
             progress: self.anchor_progress,
             pdf: self.pdf.clone(),
             drm_verified: self.drm_verified.clone(),

@@ -326,7 +326,7 @@ pub(super) fn hooks(
 ) -> Hooks {
     let (server, settings, saved, read, library) =
         (fake.clone(), config.clone(), config.clone(), stored.clone(), opened.clone());
-    let paths = opened.clone();
+    let shelf = opened.clone();
     let readest = readest_base.clone();
     let clock = clock.clone();
     Hooks {
@@ -338,9 +338,9 @@ pub(super) fn hooks(
         reach,
         seen: Box::new(move |_| lock(&read).clone()),
         opened_books: Box::new(move || lock(&library).clone()),
-        book_paths: Box::new(move || {
-            let books = lock(&paths).clone().unwrap_or_default();
-            books.into_iter().map(|b| (b.id, b.path)).collect()
+        library_books: Box::new(move || {
+            let books = lock(&shelf).clone().unwrap_or_default();
+            books.into_iter().map(|b| (b.id, LibraryBook { path: b.path, title: b.details.title })).collect()
         }),
         save_readest: Box::new(move |login| {
             lock(&saved).readest = login;
@@ -2612,6 +2612,32 @@ fn sync_now_still_reports_a_stopped_page_after_a_restart() {
             lock(&t.fake.records).clear();
         }
         assert_eq!(t.sync_now(), if reported { conflict } else { Ok(()) }, "{name}");
+    }
+}
+
+/// A page queued before the scan read the book's title is reported under the
+/// title the library has by then, else under the file name.
+#[test]
+fn a_stopped_page_is_named_by_the_librarys_title() {
+    fn library(t: &Setup, title: &str) {
+        let details = Details { title: title.into(), ..Details::default() };
+        let book = OpenedBook { details, ..opened("a", t.book.path.clone(), "/body/p[1]", 1) };
+        *lock(&t.opened) = Some(vec![book]);
+    }
+    for (at_send, later, first, second) in
+        [("Dune", "Dune", "Dune", "Dune"), ("", "", "a", "a"), ("", "Dune", "a", "Dune")]
+    {
+        let mut t = setup(Some(Direction::Manual));
+        library(&t, at_send);
+        t.record("PHONE", 500);
+        let local = Local { position: Position("/body/p[1]".into()), progress: 700, at: 1 };
+        t.service.send(Job::Queue { book: t.book.clone(), local });
+        t.service.wait_idle();
+        t.restart(false);
+        let conflict = |book: &str| Err(SyncError::Conflict(phone_at_90(book)));
+        assert_eq!(t.sync_now(), conflict(first), "{at_send:?}");
+        library(&t, later);
+        assert_eq!(t.sync_now(), conflict(second), "{at_send:?}, then {later:?}");
     }
 }
 

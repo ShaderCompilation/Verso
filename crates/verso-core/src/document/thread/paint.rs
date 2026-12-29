@@ -250,6 +250,18 @@ pub struct LocateRequest {
     pub generation: u64,
     pub id: u64,
 }
+/// The page a `LocateRequest` found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocatedPage {
+    pub page: usize,
+    /// 0–10000, at the page's top, or the percentage asked for.
+    pub progress: u32,
+    /// The text offset at the page's top, for generated page numbers. None
+    /// in a PDF.
+    pub offset: Option<u64>,
+    /// Found by the percentage, not the position.
+    pub by_progress: bool,
+}
 /// A search session on one book layout; IDs are never reused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SearchRequest {

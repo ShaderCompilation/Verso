@@ -492,13 +492,17 @@ fn phone(position: Option<&str>) -> verso_core::sync::Remote {
     }
 }
 
+fn on_page_9(by_progress: bool) -> verso_core::document::thread::LocatedPage {
+    verso_core::document::thread::LocatedPage { page: 9, progress: 4500, offset: None, by_progress }
+}
+
 /// Offers `source` on page 9 with the card and takes it.
 fn take_card(reader: &mut Reader, source: super::offer::Source, position: Option<&str>) {
     let theme = Theme::for_dpi(150);
     let here = reader.shown.as_ref().map(|p| (p.generation, p.number)).unwrap();
     let l10n = L10n::default();
     let screen = reader.screen;
-    let card = super::offer::Card::new(source, 9, "10", position.is_none(), 45, here, None, &theme, screen, l10n);
+    let card = super::offer::Card::new(source, on_page_9(position.is_none()), here, None, &theme, screen, l10n);
     reader.offer.show(card);
     test_cx(&theme, |cx| reader.offer_answer(super::offer::Answer::Go, Some(cx)));
 }
@@ -511,7 +515,7 @@ fn take_offer(reader: &mut Reader, pill: bool, position: Option<&str>) {
     }
     reader.sync.pill = Some(super::sync_pill::Pill {
         remote: phone(position),
-        page: 9,
+        found: on_page_9(position.is_none()),
         generation: reader.cache.generation,
         jump: position.map(|p| Position(p.into())),
         over: None,
@@ -773,7 +777,7 @@ fn a_check_on_the_way_to_an_offer_brings_only_a_newer_record() {
         check(&mut reader, 500);
         test_cx(&theme, |cx| reader.receive_sync(cx));
         let (request, _) = reader.sync.lookup.clone().unwrap();
-        test_cx(&theme, |cx| reader.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
+        test_cx(&theme, |cx| reader.receive(Reply::Located { request, found: Some(on_page_9(false)) }, cx));
         draw_reader(&mut reader, &theme);
         check(&mut reader, later);
         let at = reader.sync.rect.center();
@@ -982,7 +986,7 @@ fn another_login_drops_the_old_offers_and_checks_again() {
                     let source = Source::Server(remote, pushed);
                     let l10n = L10n::default();
                     let screen = reader.screen;
-                    let card = super::offer::Card::new(source, 9, "10", false, 45, (1, 0), None, &theme, screen, l10n);
+                    let card = super::offer::Card::new(source, on_page_9(false), (1, 0), None, &theme, screen, l10n);
                     reader.offer.show(card);
                 }
                 "pill" => {
@@ -990,8 +994,13 @@ fn another_login_drops_the_old_offers_and_checks_again() {
                     let request = reader.offer.request(1);
                     reader.sync.lookup = Some((request, remote.clone()));
                     reader.sync.pulled = Some((remote.clone(), pushed));
-                    reader.sync.pill =
-                        Some(super::sync_pill::Pill { remote, page: 9, generation: 1, jump: None, over: None });
+                    reader.sync.pill = Some(super::sync_pill::Pill {
+                        remote,
+                        found: on_page_9(true),
+                        generation: 1,
+                        jump: None,
+                        over: None,
+                    });
                 }
                 _ => {}
             }

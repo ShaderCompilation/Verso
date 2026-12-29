@@ -23,14 +23,14 @@ use super::{PageId, SettingsScreen};
 /// touches come back with it.
 pub(super) type RowId = &'static str;
 
-/// Rows that stay together: in landscape a section is never split between
-/// the two columns.
+/// Rows that stay together: a section is never split between a page's two
+/// columns.
 pub(super) struct Section {
     /// A section label above the rows.
     pub(super) label: Option<Cow<'static, str>>,
     pub(super) rows: Vec<Row>,
-    /// In landscape, the page's first section spans both columns, with the
-    /// others in two columns below: for a choice too long for one.
+    /// On a page in two columns, its first or last section spans both, above
+    /// or below the others: for a choice or a note too long for one.
     pub(super) wide: bool,
 }
 
@@ -282,6 +282,11 @@ pub(super) trait Page {
     }
 
     fn sections(&self) -> Vec<Section>;
+
+    /// Two columns in portrait too, as every page has in landscape.
+    fn always_two_columns(&self) -> bool {
+        false
+    }
 
     /// `sections` as shown in `content` (for a paging page, its window's
     /// slice); the default is `sections`. Search uses `sections`, so it

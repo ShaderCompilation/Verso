@@ -118,7 +118,7 @@ impl FrameWatch {
                 let after = now.saturating_duration_since(shown).as_secs_f32();
                 return Some(format!("first touch {after:.1} s after the {} frame", self.after));
             }
-            (TouchPhase::Up, Touch::Counting { lifted, .. }) => *lifted = true,
+            (TouchPhase::Up | TouchPhase::Cancel, Touch::Counting { lifted, .. }) => *lifted = true,
             _ => {}
         }
         None

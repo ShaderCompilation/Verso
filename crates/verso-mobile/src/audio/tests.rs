@@ -132,6 +132,21 @@ pub(crate) fn play(app: &App, id: &str) -> (Arc<AudioSession>, AudioOpened) {
     (session, book)
 }
 
+fn in_minutes(minutes: u64) -> Moment {
+    let now = Moment::now();
+    Moment { mono: now.mono + Duration::from_secs(60 * minutes), unix: now.unix + 60 * minutes }
+}
+
+/// Plays on after a pause of some minutes.
+pub(crate) fn resume_later(session: &AudioSession, track: u32, position_ms: u64, duration_ms: u64) {
+    session.with("resume_later", |s| s.playing(track, position_ms, duration_ms, in_minutes(5))).unwrap();
+}
+
+/// Jumps while paused, some minutes after `resume_later`.
+pub(crate) fn seek_later(session: &AudioSession, track: u32, position_ms: u64, duration_ms: u64) {
+    session.request("seek_later", |s, id| s.seeked(id, track, position_ms, duration_ms, in_minutes(10))).unwrap();
+}
+
 /// Whether the request's flush was saved.
 fn flushed(session: &AudioSession, request: Result<u64, MobileError>) -> bool {
     let request = request.unwrap();

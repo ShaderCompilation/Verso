@@ -395,7 +395,7 @@ impl Session {
                 self.links.next_id += 1;
                 let request = LocateRequest { generation, id: self.links.next_id };
                 found.locating = Some(request);
-                self.send(Command::Locate { request, position });
+                self.send(Command::Locate { request, position: Some(position), percent: None });
             }
             None => self.offer_located(None),
         }

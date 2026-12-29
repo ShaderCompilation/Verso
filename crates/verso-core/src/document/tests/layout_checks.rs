@@ -123,7 +123,12 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     let page = PageLayout::default();
     let base = Typography { size_pt: 12.0, ..Typography::default() };
     let bigger = Typography { size_pt: 16.0, ..base.clone() };
-    let open = |generation, path: &std::path::Path, typography: &Typography, position: Position, storyteller| {
+    let open = |generation,
+                path: &std::path::Path,
+                typography: &Typography,
+                position: Position,
+                preferred_position,
+                storyteller| {
         worker.send(Command::Open {
             readaloud: Default::default(),
             storyteller,
@@ -135,6 +140,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
             page: page.clone(),
             colors: None,
             position,
+            preferred_position,
             progress: 0,
             pdf: None,
             drm_verified: None,
@@ -165,7 +171,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     };
 
     // An Open that beats Start must start the worker and still be handled.
-    open(1, &book, &base, Position::default(), true);
+    open(1, &book, &base, Position::default(), None, true);
     let ((pages, _, chapters), first) = full(until(&is_page));
     #[cfg(feature = "audio")]
     assert_eq!(first.storyteller_locator.as_ref().unwrap().href, "s0.xhtml");
@@ -187,11 +193,26 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     // `Opened`.
     worker.send(Command::Contrast(base.contrast));
     let request = thread::LocateRequest { generation: 1, id: 1 };
-    worker.send(Command::Locate { request, position: anchor.clone() });
+    worker.send(Command::Locate { request, position: Some(anchor.clone()), percent: None });
+    // Not in the book: by percentage, here one inside the same page.
+    let percent = Some((middle.number as f64 + 0.5) / pages as f64);
+    worker.send(Command::Locate { request, position: Some(Position("/nowhere".into())), percent });
     worker.send(Command::Position { generation: 1, position: anchor.clone(), jump: 1 });
     match until(&|r| matches!(r, Reply::Jumped { .. })).as_slice() {
-        [Reply::Located { found: Some(_), .. }, Reply::Jumped { jump: 1, .. }] => {}
-        other => panic!("{} replies, not Located and Jumped", other.len()),
+        [
+            Reply::Located { found: Some(by_position), .. },
+            Reply::Located { found: Some(by_percent), .. },
+            Reply::Jumped { jump: 1, page },
+        ] => {
+            // Both know what the page's bars show.
+            assert!(page.offset.is_some());
+            for (found, by_progress) in [(by_position, false), (by_percent, true)] {
+                let expected = (middle.number, page.offset, by_progress);
+                assert_eq!((found.page, found.offset, found.by_progress), expected);
+            }
+            assert_eq!(by_position.progress, page.progress);
+        }
+        other => panic!("{} replies, not Located twice and Jumped", other.len()),
     }
 
     // Previews reply with their page alone; the closing layout is full.
@@ -226,7 +247,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     // A clean full layout at the final size agrees with the finished one.
     // The reopened page may not be counted: the text map carries the saved
     // position's offset, keyed by it.
-    open(6, &book, &bigger, anchor.clone(), false);
+    open(6, &book, &bigger, anchor.clone(), None, false);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     let (mut replies, mut map) = (Vec::new(), None);
     while map.is_none() || !replies.iter().any(&is_page) {
@@ -249,6 +270,17 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     let map = map.expect("waited for above");
     assert!(map.opened.contains_key(&anchor.0), "the saved position's offset");
     assert!(clean_page.offset.or_else(|| map.opened.get(&clean_page.position.0).copied()).is_some());
+
+    // A mark can move onto a different page. A stale one must never
+    // strand the reader at the beginning or lose the saved page's progress.
+    open(60, &book, &base, Position::default(), Some(anchor.clone()), false);
+    assert_eq!(full(until(&is_page)).1.position, anchor);
+    open(60, &book, &base, anchor.clone(), Some(Position("/missing".into())), false);
+    let replies = until(&is_page);
+    assert!(matches!(replies.first(), Some(Reply::Opened { lost: false, .. })));
+    let restored = full(replies).1;
+    assert_eq!(restored.position, anchor);
+    assert_eq!(restored.offset, None);
 
     // A preview crossing the two-page decision lays out in full: partial
     // layout keeps the page width, and the decision halves or doubles it.
@@ -280,6 +312,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         page: two_pages.clone(),
         colors: None,
         position: anchor.clone(),
+        preferred_position: None,
         progress: 0,
         pdf: None,
         drm_verified: None,
@@ -308,7 +341,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     }
 
     // A single-section book previews with full layouts.
-    open(7, &single, &base, Position::default(), false);
+    open(7, &single, &base, Position::default(), None, false);
     until(&is_page);
     relayout(8, &bigger, &Position::default(), true);
     let (_, p) = full(until(&is_page));
@@ -420,7 +453,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     // A PDF relayout in another view keeps its contents, shared rather
     // than copied, and finds the place of a part named under other bars.
     let pdf = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures/text.pdf");
-    open(9, &pdf, &base, Position::default(), false);
+    open(9, &pdf, &base, Position::default(), None, false);
     let replies = until(&is_page);
     let Some(Reply::Opened { toc: first, .. }) = replies.first() else { panic!("no Opened") };
     let first = std::sync::Arc::clone(first);
@@ -462,7 +495,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
             other => panic!("{} replies, not one page", other.len()),
         }
     };
-    open(11, &book, &base, Position::default(), false);
+    open(11, &book, &base, Position::default(), None, false);
     until(&is_page);
     let automatic = turn(11);
     worker.send(Command::Hinting(FontHinting::FontsOwn));
@@ -474,7 +507,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     // Sent with no book open, it applies to the next one.
     worker.send(Command::Close);
     worker.send(Command::Hinting(FontHinting::FontsOwn));
-    open(12, &book, &base, Position::default(), false);
+    open(12, &book, &base, Position::default(), None, false);
     until(&is_page);
     assert!(turn(12).pixels == own.pixels, "a mode sent between books applies to the next");
     worker.send(Command::Hinting(FontHinting::Automatic)); // the engine's mode is the process's
@@ -495,6 +528,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
                 page: page.clone(),
                 colors: None,
                 position: Position::default(),
+                preferred_position: None,
                 progress: 0,
                 pdf: None,
                 drm_verified: None,

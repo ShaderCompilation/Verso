@@ -3905,4 +3905,94 @@ mod tests {
             serde_json::from_str(r#"{"position":"pdf:1","fixed_offset":{"x":0.25,"y":0.6}}"#).unwrap();
         assert_eq!(good_offset.fixed_offset, Some(crate::store::FixedOffset { x: 0.25, y: 0.6 }));
     }
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn a_zip64_comic_over_4_gb_opens_reads_metadata_and_draws_its_last_page() {
+        use crate::library::source;
+        use std::io::{Read, Seek, SeekFrom, Write};
+
+        const MAX32: u64 = u32::MAX as u64;
+        const PAD: u64 = 1536 << 20; // 1.5 GiB per sparse entry (< MuPDF's 2 GiB per-entry cap)
+        let short = |n: u64| (n.min(MAX32) as u32).to_le_bytes();
+        let long = |fields: &[u64]| {
+            let data: Vec<u8> = fields.iter().filter(|&&n| n >= MAX32).flat_map(|n| n.to_le_bytes()).collect();
+            if data.is_empty() { data } else { [&[1, 0, data.len() as u8, 0][..], &data].concat() }
+        };
+
+        let mut fixture =
+            zip::ZipArchive::new(std::fs::File::open(Path::new(FIXTURES).join("comic.cbz")).unwrap()).unwrap();
+        let mut page = Vec::new();
+        fixture.by_name("page-1.jpg").unwrap().read_to_end(&mut page).unwrap();
+        let xml = b"<ComicInfo><Title>Omnibus</Title><Writer>Jane</Writer></ComicInfo>".to_vec();
+
+        let entries: Vec<(&str, u64, &[u8])> = vec![
+            ("page-1.jpg", page.len() as u64, &page),
+            ("pad0.bin", PAD, &[]),
+            ("pad1.bin", PAD, &[]),
+            ("pad2.bin", PAD, &[]),
+            ("page-2.jpg", page.len() as u64, &page),
+            ("ComicInfo.xml", xml.len() as u64, &xml),
+        ];
+
+        let dir = tempfile::tempdir().unwrap();
+        let huge = dir.path().join("omnibus.cbz");
+        let mut out = std::fs::File::create(&huge).unwrap();
+        let mut directory = Vec::new();
+        for (name, size, bytes) in &entries {
+            let at = out.stream_position().unwrap();
+            let common = [&[45, 0, 0, 0, 0, 0, 0, 0, 33, 0][..], &[0; 4], &short(*size), &short(*size)].concat();
+            let (name_len, extra) = ((name.len() as u16).to_le_bytes(), long(&[*size, *size]));
+            let head = [b"PK\x03\x04", &common[..], &name_len, &(extra.len() as u16).to_le_bytes()].concat();
+            out.write_all(&[&head, name.as_bytes(), &extra, bytes].concat()).unwrap();
+            out.seek(SeekFrom::Current((size - bytes.len() as u64) as i64)).unwrap();
+            let extra = long(&[*size, *size, at]);
+            directory
+                .extend([b"PK\x01\x02\x2d\0", &common[..], &name_len, &(extra.len() as u16).to_le_bytes()].concat());
+            directory.extend([&[0; 10][..], &short(at), name.as_bytes(), &extra].concat());
+        }
+        let (at, count) = (out.stream_position().unwrap(), entries.len() as u64);
+        assert!(at > MAX32, "central directory must sit past 4 GiB: {at}");
+        let size = directory.len() as u64;
+        out.write_all(&directory).unwrap();
+        let fields = [count, count, size, at].map(u64::to_le_bytes).concat();
+        let record = [b"PK\x06\x06", &44u64.to_le_bytes()[..], &[45, 0, 45, 0], &[0; 8], &fields].concat();
+        let locator = [b"PK\x06\x07", &[0; 4][..], &(at + size).to_le_bytes(), &[1, 0, 0, 0]].concat();
+        out.write_all(&[record, locator].concat()).unwrap();
+        let count16 = (count as u16).to_le_bytes();
+        out.write_all(&[b"PK\x05\x06", &[0; 4][..], &count16, &count16, &short(size), &short(at), &[0; 2]].concat())
+            .unwrap();
+        drop(out);
+
+        struct Linked(std::path::PathBuf);
+        impl source::Opener for Linked {
+            fn open(&self, _: &Path) -> std::io::Result<std::fs::File> {
+                std::fs::File::open(&self.0)
+            }
+            fn check(&self, _: &Path, _: &std::fs::File, _: u64, _: bool) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn stamp(&self, _: &Path) -> std::io::Result<crate::library::Stamp> {
+                Ok(Default::default())
+            }
+        }
+        let shelf = Path::new(source::ROOT).join("huge-cbz-checks");
+        let _registered = source::register(shelf.clone(), Arc::new(Linked(huge.clone()))).unwrap();
+        let linked = shelf.join("0/linked.cbz");
+
+        let (w, h) = (600, 800);
+        // Windows' engines take no descriptors, so no linked books.
+        for path in if cfg!(windows) { vec![&huge] } else { vec![&huge, &linked] } {
+            let meta = crate::library::comic::read_metadata(path).unwrap();
+            assert_eq!(meta.title, "Omnibus", "{}", path.display());
+            assert_eq!(meta.authors, "Jane", "{}", path.display());
+
+            let mut d = PdfDocument::open(path, (w, h), 150, &PageLayout::default(), None, 1).unwrap();
+            assert_eq!(d.page_count(), 2, "{}", path.display());
+            d.go_to(1, 0);
+            let mut gray = vec![255u8; (w * h) as usize];
+            d.draw(&mut gray, w as usize, false).unwrap();
+            assert!(gray.iter().any(|&v| v < 128), "{}: last page past 4 GiB draws", path.display());
+        }
+    }
 }

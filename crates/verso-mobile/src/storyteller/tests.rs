@@ -326,7 +326,7 @@ struct SyncServerState {
     remote: Option<serde_json::Value>,
     posted: Vec<serde_json::Value>,
     get_count: usize,
-    force_401: bool,
+    refuse: Option<u16>,
     hold_post: Option<std::sync::mpsc::Receiver<()>>,
 }
 
@@ -359,8 +359,8 @@ fn sync_server(state: Arc<Mutex<SyncServerState>>, audio_bytes: Option<Vec<u8>>)
         }
         if path == format!("/api/v2/books/{UUID}/positions") {
             let mut guard = state.lock_unpoisoned();
-            if guard.force_401 {
-                return Serve::Status(401);
+            if let Some(status) = guard.refuse {
+                return Serve::Status(status);
             }
             if request.method == "GET" {
                 guard.get_count += 1;
@@ -585,8 +585,18 @@ fn reader_storyteller_sync_pulls_offers_accepts_pushes_401_and_sign_out() {
         std::thread::sleep(Duration::from_millis(10));
     }
 
+    // A refused position isn't a refused list of books.
+    state.lock_unpoisoned().refuse = Some(403);
+    let sync_403 = storyteller.sync_now().unwrap();
+    let refused =
+        StorytellerEvent::SyncNowDone { request_id: sync_403, problem: Some(StorytellerProblem::SyncNotAllowed) };
+    while !storyteller.drain().unwrap().contains(&refused) {
+        assert!(Instant::now() < deadline, "timed out waiting for the 403");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
     // 401 pauses automatic sync and emits AuthPaused.
-    state.lock_unpoisoned().force_401 = true;
+    state.lock_unpoisoned().refuse = Some(401);
     let sync_401 = storyteller.sync_now().unwrap();
     let mut saw_auth_paused = false;
     let mut saw_done_401 = false;
@@ -766,6 +776,53 @@ fn audio_storyteller_sync_pulls_offers_accepts_pushes_and_sign_out_clears() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(state.lock_unpoisoned().posted[1]["timestamp"].as_u64().unwrap() > before);
+
+    // The player stays open while another device saves a place: playing on asks, and
+    // nothing goes over that place before the answer.
+    let offered = |timestamp_ms| {
+        crate::audio::tests::wait(
+            &audio,
+            |e| matches!(e, crate::audio::AudioEvent::SyncOffer { offer: Some(o) } if o.timestamp_ms == timestamp_ms),
+        );
+    };
+    // Right after the last push, so earlier than what is heard next.
+    let elsewhere = || {
+        let mut state = state.lock_unpoisoned();
+        let timestamp = state.posted.last().unwrap()["timestamp"].as_u64().unwrap() + 1;
+        state.remote = Some(serde_json::json!({
+            "locator": { "href": "audio.mp3", "type": "audio/mpeg", "locations": { "totalProgression": 0.10 } },
+            "timestamp": timestamp
+        }));
+        timestamp
+    };
+    let synced = || {
+        let id = storyteller.sync_now().unwrap();
+        while !storyteller.drain().unwrap().contains(&StorytellerEvent::SyncNowDone { request_id: id, problem: None }) {
+            assert!(Instant::now() < deadline, "timed out waiting for SyncNowDone");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    synced();
+    let posts = state.lock_unpoisoned().posted.len();
+    let theirs = elsewhere();
+    crate::audio::tests::resume_later(&audio, 0, 8_000, 10_000);
+    offered(theirs);
+    audio.playing(0, 8_200, 10_000).unwrap();
+    audio.paused(0, 8_500, 10_000).unwrap();
+    synced();
+    assert_eq!(state.lock_unpoisoned().posted.len(), posts, "an unanswered place must not be overwritten");
+    assert!(audio.dismiss_sync_offer().unwrap());
+    while state.lock_unpoisoned().posted.len() == posts {
+        assert!(Instant::now() < deadline, "timed out waiting for the push that waited");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    synced();
+
+    // The same from a jump while paused: its time must not hide the other place.
+    let theirs = elsewhere();
+    crate::audio::tests::seek_later(&audio, 0, 9_000, 10_000);
+    offered(theirs);
+    assert!(audio.dismiss_sync_offer().unwrap());
 
     // Push a newer remote offer via sync_now, then sign_out clears it on AudioSession.
     state.lock_unpoisoned().remote = Some(serde_json::json!({

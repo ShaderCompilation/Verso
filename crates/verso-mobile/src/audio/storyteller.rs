@@ -5,6 +5,7 @@
 //! talks to `verso-storyteller-sync` through [`StorytellerSyncHub`].
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use verso_core::audio::smil::{Cue, SmilTimeline};
 use verso_core::stats::tracker::Moment;
@@ -20,6 +21,9 @@ use super::{Phase, Session};
 /// Offers within this many milliseconds of the current listening place are
 /// treated as already there and settled without interrupting the listener.
 const SAME_PLACE_MS: u64 = 5_000;
+
+/// A pause this short, since the server was asked last, doesn't ask again.
+const RECHECK_AFTER: Duration = Duration::from_secs(10);
 
 static NEXT_AUDIO_GEN: AtomicU64 = AtomicU64::new(1);
 
@@ -89,6 +93,12 @@ pub(super) struct StorytellerState {
     sign_out_epoch: u64,
     moved: bool,
     last_at_ms: u64,
+    /// The time of the place before the moves not pushed yet.
+    base_ms: u64,
+    /// Not playing: another device may take over, so the next move asks the server.
+    resting: bool,
+    /// When the server was asked last, on a clock that runs during sleep.
+    checked: Option<Instant>,
     offer: Option<AudioSyncOffer>,
     told: Option<AudioSyncOffer>,
     /// Target of an accepted Storyteller offer; the player's matching seek
@@ -99,6 +109,7 @@ pub(super) struct StorytellerState {
 impl Session {
     fn settle_storyteller(&mut self, timestamp_ms: u64, taken: bool) {
         self.storyteller.last_at_ms = self.storyteller.last_at_ms.max(timestamp_ms);
+        self.storyteller.base_ms = self.storyteller.base_ms.max(timestamp_ms);
         self.storyteller_sync.send(CoreSyncJob::Settled { book_id: self.book.id.clone(), timestamp_ms, taken });
     }
 
@@ -120,6 +131,9 @@ impl Session {
             sign_out_epoch: epoch,
             moved: false,
             last_at_ms,
+            base_ms: last_at_ms,
+            resting: true,
+            checked: None,
             offer: None,
             told: None,
             landing: None,
@@ -131,14 +145,26 @@ impl Session {
             generation,
             local,
         }));
-        if self.suppressed_by_reader() {
+        if !self.suppressed_by_reader() {
+            self.check_storyteller(Moment::now());
+        }
+    }
+
+    /// Asks the server for a newer place than the one before the unpushed
+    /// moves. Playing never waits for the answer: a push that comes first is
+    /// held back by the sync worker until an offer is answered.
+    fn check_storyteller(&mut self, now: Moment) {
+        let Some(source) = self.storyteller.source.clone() else { return };
+        let now = now.with_sleep().mono;
+        if self.storyteller.checked.is_some_and(|at| now.saturating_duration_since(at) < RECHECK_AFTER) {
             return;
         }
+        self.storyteller.checked = Some(now);
         self.storyteller_sync.send(CoreSyncJob::Pull {
             book_id: self.book.id.clone(),
             source,
-            local_timestamp_ms: (last_at_ms > 0).then_some(last_at_ms),
-            generation,
+            local_timestamp_ms: (self.storyteller.base_ms > 0).then_some(self.storyteller.base_ms),
+            generation: self.storyteller.generation,
         });
     }
 
@@ -197,8 +223,18 @@ impl Session {
     }
 
     pub(super) fn storyteller_moved(&mut self, now: Moment) {
-        if self.storyteller.source.is_none() || self.suppressed_by_reader() {
+        if self.storyteller.source.is_none() {
             return;
+        }
+        if self.suppressed_by_reader() {
+            // Asks once the reader is closed.
+            self.storyteller.resting = true;
+            self.storyteller.checked = None;
+            return;
+        }
+        // A jump while paused leaves it resting.
+        if std::mem::replace(&mut self.storyteller.resting, !self.playing) {
+            self.check_storyteller(now);
         }
         self.storyteller.landing = None;
         self.storyteller.moved = true;
@@ -224,14 +260,18 @@ impl Session {
         self.storyteller_moved(now);
     }
 
-    pub(super) fn storyteller_push_or_flush(&mut self, closing: bool) {
+    pub(super) fn storyteller_push_or_flush(&mut self, closing: bool, now: Moment) {
         let Some(source) = self.storyteller.source.clone() else { return };
+        self.storyteller.resting = !self.playing;
         if !self.suppressed_by_reader() {
             if self.storyteller.moved {
                 // Flush the timestamp of the move, even if the clock ticked since.
                 let ts = self.storyteller.last_at_ms;
                 if let Some(position) = self.build_storyteller_position(ts) {
                     self.storyteller.moved = false;
+                    self.storyteller.base_ms = ts;
+                    // A push asks first too.
+                    self.storyteller.checked = Some(now.with_sleep().mono);
                     self.storyteller_sync.send(CoreSyncJob::Push { book_id: self.book.id.clone(), source, position });
                 }
             } else {
@@ -256,6 +296,7 @@ impl Session {
             && let Some(position) = self.build_storyteller_position(self.storyteller.last_at_ms)
         {
             self.storyteller.moved = false;
+            self.storyteller.base_ms = self.storyteller.last_at_ms;
             self.storyteller_sync.send(CoreSyncJob::Push {
                 book_id: self.book.id.clone(),
                 source: source.clone(),
@@ -391,6 +432,8 @@ impl Session {
         let offer = self.storyteller.offer.take()?;
         self.storyteller.moved = false;
         self.storyteller.landing = Some(offer.at);
+        // A manual sync before the next move must not send the place left behind.
+        self.storyteller_sync.forget_audio_position(&self.book.id);
         self.settle_storyteller(offer.timestamp_ms, true);
         self.tell_storyteller_offer();
         Some(offer.at)

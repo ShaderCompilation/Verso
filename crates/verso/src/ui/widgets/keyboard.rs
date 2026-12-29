@@ -23,6 +23,7 @@ pub enum KeyboardLayout {
     En,
     De,
     Es,
+    Hu,
     Da,
     No,
     Sv,
@@ -34,8 +35,8 @@ pub enum KeyboardLayout {
 
 impl KeyboardLayout {
     /// Every layout, in the order the Globe key cycles them.
-    pub const ALL: [KeyboardLayout; 10] =
-        [Self::En, Self::De, Self::Es, Self::Da, Self::No, Self::Sv, Self::Ru, Self::Uk, Self::Ar, Self::He];
+    pub const ALL: [KeyboardLayout; 11] =
+        [Self::En, Self::De, Self::Es, Self::Hu, Self::Da, Self::No, Self::Sv, Self::Ru, Self::Uk, Self::Ar, Self::He];
 
     /// The layout for interface language `code` (a tag like `ru` or
     /// `nb-NO`), None when Verso has none or it is English's.
@@ -44,6 +45,7 @@ impl KeyboardLayout {
         Some(match base.as_str() {
             "de" => Self::De,
             "es" => Self::Es,
+            "hu" => Self::Hu,
             "da" => Self::Da,
             "nb" | "nn" | "no" => Self::No,
             // The Swedish keys are the Finnish ones.
@@ -60,6 +62,7 @@ impl KeyboardLayout {
             Self::En => "English",
             Self::De => "Deutsch",
             Self::Es => "Español",
+            Self::Hu => "Magyar",
             Self::Da => "Dansk",
             Self::No => "Norsk",
             Self::Sv => "Svenska / Suomi",
@@ -83,6 +86,9 @@ impl KeyboardLayout {
             // No dead keys here, so each accented letter has its own key, in
             // alphabetical order down the right side.
             Self::Es => (24, "qwertyuiopáé", "asdfghjklñíó", 0, "zxcvbnmúü", 3),
+            // 35 letters: a 13th column, where the others stop at 12. Hungarian
+            // keyboards have ö, ü and ó on the digit row, which isn't here.
+            Self::Hu => (26, "qwertzuiopőúó", "asdfghjkléáű", 1, "íyxcvbnmöü", 3),
             Self::Da => (22, "qwertyuiopå", "asdfghjklæø", 0, "zxcvbnm", 4),
             Self::No => (22, "qwertyuiopå", "asdfghjkløæ", 0, "zxcvbnm", 4),
             Self::Sv => (22, "qwertyuiopå", "asdfghjklöä", 0, "zxcvbnm", 4),
@@ -792,6 +798,7 @@ mod tests {
             KeyboardLayout::En => latin(),
             KeyboardLayout::De => latin() + "äöüß",
             KeyboardLayout::Es => latin() + "ñáéíóúü",
+            KeyboardLayout::Hu => latin() + "áéíóöőúüű",
             KeyboardLayout::Da | KeyboardLayout::No => latin() + "æøå",
             KeyboardLayout::Sv => latin() + "åäö",
             KeyboardLayout::Ru => ('а'..='я').chain(['ё']).collect(),
@@ -821,11 +828,13 @@ mod tests {
                 let widths: i32 = bottom.iter().map(|key| key.rect.w).sum();
                 assert!((span - gaps - widths).abs() <= 1, "{w}x{h} {layouts:?}: bottom row has a hole");
                 assert!(k.rect.y > t.top_bar + 2 * t.target + t.mm(10.0), "{w}x{h} {language:?} sym={symbols}");
+                // Hungarian's 13 columns are a little narrower on a 6" screen.
+                let min_w = t.mm(if language == KeyboardLayout::Hu && !symbols { 6.0 } else { 6.5 });
                 let rows: BTreeSet<i32> = k.keys.iter().map(|key| key.rect.y).collect();
                 assert_eq!(rows.len(), 4, "{w}x{h} {language:?} sym={symbols} should have 4 rows");
                 for (i, key) in k.keys.iter().enumerate() {
                     assert_eq!(key.rect.h, t.target, "{w}x{h}: 9 mm key height");
-                    assert!(key.rect.w >= t.mm(6.5), "{w}x{h} {language:?}: width {} < 6.5 mm", key.rect.w);
+                    assert!(key.rect.w >= min_w, "{w}x{h} {language:?}: width {} < {min_w}", key.rect.w);
                     assert!(!matches!(key.face, KeyFace::Text("Clear" | "Hide")), "Clear and Hide are removed");
                     for other in &k.keys[i + 1..] {
                         assert!(key.rect.intersect(&other.rect).is_none());

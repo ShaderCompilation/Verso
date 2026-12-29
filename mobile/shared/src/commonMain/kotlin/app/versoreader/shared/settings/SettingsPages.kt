@@ -1884,6 +1884,7 @@ internal fun storytellerProblemText(problem: StorytellerProblem): SettingText = 
     StorytellerProblem.SignInDenied -> key("storyteller-problem-denied")
     StorytellerProblem.SignInExpired -> key("storyteller-problem-expired")
     StorytellerProblem.NotAllowed -> key("storyteller-problem-not-allowed")
+    StorytellerProblem.SyncNotAllowed -> key("storyteller-problem-sync-not-allowed")
     StorytellerProblem.SyncOff -> key("storyteller-problem-sync-off")
     is StorytellerProblem.Busy -> key("sync-problem-busy")
     StorytellerProblem.Offline -> key("sync-problem-offline")

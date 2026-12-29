@@ -146,6 +146,7 @@ fn check_size(format: BookFormat, name: &str, size: u64) -> Result<(), ImportErr
     intake::size_limit(format, name, size).map_err(map_intake)?;
     let (most, limit) = match format {
         BookFormat::Epub | BookFormat::Audio => (audiobook::MAX_BYTES, SizeLimit::EpubOrAudio),
+        BookFormat::Comic => (audiobook::MAX_BYTES, SizeLimit::Comic),
         _ => (intake::MAX_BOOK_BYTES, SizeLimit::Book),
     };
     if size > most {

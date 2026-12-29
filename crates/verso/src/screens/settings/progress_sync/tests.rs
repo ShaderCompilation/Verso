@@ -12,7 +12,7 @@ use crate::screens::settings::screen::SettingsPage;
 use crate::screens::settings::screen::tests::{back, draw, env, settle, tap, with_cx};
 use crate::ui::widgets::Toast;
 use std::time::Duration;
-use verso_core::net::test_server::{Reply as NetReply, Server};
+use verso_core::net::test_server::{Gate, Reply as NetReply, Server};
 use verso_core::sync::config::{Config, Direction, ReadestLogin, WifiRule};
 use verso_core::sync::service::tests::{Setup, setup_with};
 use verso_core::sync::service::{Reply, SignInStep};
@@ -881,8 +881,15 @@ fn readest_rebuild_keeps_the_code_while_leaving_or_switching_cancels() {
 
 #[test]
 fn readest_failed_sign_out_offers_sign_out_anyway() {
-    let server = Server::answering(|r| match (r.method.as_str(), r.path.as_str()) {
-        ("DELETE", _) => NetReply::Status(500),
+    // The 500 waits on the gate, so the sign-out is still running when the
+    // test looks for SigningOut.
+    let gate = Gate::new();
+    let held = gate.clone();
+    let server = Server::answering(move |r| match (r.method.as_str(), r.path.as_str()) {
+        ("DELETE", _) => {
+            held.wait();
+            NetReply::Status(500)
+        }
         _ => NetReply::Status(404),
     });
     let login = ReadestLogin { username: "reader@example.com".into(), key: "saved-key".into(), key_id: KEY_ID.into() };
@@ -893,6 +900,7 @@ fn readest_failed_sign_out_offers_sign_out_anyway() {
     let sign_out = page.control("sign_out");
     tap(&mut page, &theme, screen, sign_out);
     assert_eq!(t.service.sign_in_step(), SignInStep::SigningOut);
+    gate.open();
     t.service.wait_idle();
     assert_eq!(
         t.service.sign_in_step(),

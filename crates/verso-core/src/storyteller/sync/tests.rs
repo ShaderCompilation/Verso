@@ -258,7 +258,7 @@ fn last_update_wins_conflict_resolution_and_http_protocol() {
     let older = pos("ch1.xhtml", Some("s0"), Some(0.05), 900);
     assert_eq!(client.post_position(UUID, &older), Ok(PushOutcome::Conflict));
 
-    // End-to-end worker test: server has newer position (3000), worker pushes older (2000) -> 409 -> GET -> Offer!
+    // End-to-end worker test: server has newer position (3000), worker pushes older (2000) -> GET -> Offer!
     *stored.lock_unpoisoned() = Some(pos("ch2.xhtml", Some("s9"), Some(0.6), 3000));
     let dir = tempfile::tempdir().unwrap();
     let net = ToggleNetwork::new(true);
@@ -273,7 +273,7 @@ fn last_update_wins_conflict_resolution_and_http_protocol() {
         vec![Duration::from_secs(60)],
     );
 
-    // Push older -> 409 -> worker fetches 3000 and emits Offer.
+    // Push older -> worker finds 3000 and emits Offer.
     service.send(SyncJob::Push {
         book_id: "book-1".into(),
         source: source(),
@@ -292,9 +292,9 @@ fn last_update_wins_conflict_resolution_and_http_protocol() {
     );
     assert_eq!(service.status().pending_count, 0);
 
-    // Equal timestamp pull -> no offer.
+    // Equal timestamp pull -> no offer, for a book with none waiting.
     service.send(SyncJob::Pull {
-        book_id: "book-1".into(),
+        book_id: "book-2".into(),
         source: source(),
         local_timestamp_ms: Some(3000),
         generation: 1,
@@ -304,7 +304,7 @@ fn last_update_wins_conflict_resolution_and_http_protocol() {
 
     // Local newer pull -> no offer.
     service.send(SyncJob::Pull {
-        book_id: "book-1".into(),
+        book_id: "book-3".into(),
         source: source(),
         local_timestamp_ms: Some(4000),
         generation: 2,
@@ -455,6 +455,126 @@ fn offline_pending_queue_persists_backs_off_and_flushes_on_reconnect() {
 }
 
 #[test]
+fn a_push_waits_until_a_record_from_another_device_is_answered() {
+    // Like Storyteller's: a later timestamp wins, whatever it goes over.
+    #[derive(Default)]
+    struct Remote {
+        stored: Option<StorytellerPosition>,
+        asked: usize,
+        lose_answer: bool,
+    }
+    let remote: Arc<Mutex<Remote>> = Arc::default();
+    let served = remote.clone();
+    let server = Server::answering(move |r| {
+        let mut remote = served.lock_unpoisoned();
+        if r.method == "GET" {
+            remote.asked += 1;
+            return remote.stored.as_ref().map_or(Reply::Status(404), |p| Reply::Ok(serde_json::to_vec(p).unwrap()));
+        }
+        let incoming: StorytellerPosition = serde_json::from_str(&r.body).unwrap();
+        if remote.stored.as_ref().is_some_and(|p| p.timestamp >= incoming.timestamp) {
+            return Reply::Status(409);
+        }
+        remote.stored = Some(incoming);
+        if std::mem::take(&mut remote.lose_answer) { Reply::Cut(b"  ".into(), 1) } else { Reply::Status(204) }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let net = ToggleNetwork::new(true);
+    let creds = SyncCredentials {
+        login: Login { address: server.base.clone(), token: "tok".into() },
+        server_id: SERVER_ID.into(),
+        enabled: true,
+    };
+    let service = SyncService::with_hooks(
+        SyncState::path(dir.path()),
+        net.clone(),
+        Waker::new(|| {}),
+        Box::new(move || Some(creds.clone())),
+        Box::new(Instant::now),
+        Box::new(|| Duration::ZERO),
+        vec![Duration::from_secs(60)],
+    );
+    let send = |job| {
+        service.send(job);
+        service.drain();
+        let offered = |e| match e {
+            SyncEvent::Offer { position, .. } => Some(position.timestamp),
+            _ => None,
+        };
+        service.take_events().into_iter().filter_map(offered).collect::<Vec<_>>()
+    };
+    let here = |timestamp| SyncJob::Push {
+        book_id: "book".into(),
+        source: source(),
+        position: pos("ch1.xhtml", None, Some(0.1), timestamp),
+    };
+    let elsewhere = |timestamp| {
+        remote.lock_unpoisoned().stored = Some(pos("ch2.xhtml", None, Some(0.6), timestamp));
+    };
+    let settled = |timestamp_ms, taken| SyncJob::Settled { book_id: "book".into(), timestamp_ms, taken };
+    let pull = |local| SyncJob::Pull {
+        book_id: "book".into(),
+        source: source(),
+        local_timestamp_ms: Some(local),
+        generation: 1,
+    };
+    let stored = || remote.lock_unpoisoned().stored.as_ref().unwrap().timestamp;
+
+    // Read on without a network while another device saved an earlier moment.
+    assert!(send(here(1000)).is_empty());
+    assert_eq!(stored(), 1000);
+    net.set(false);
+    assert!(send(here(3000)).is_empty());
+    elsewhere(2000);
+    net.set(true);
+    assert_eq!(send(SyncJob::Reconnected), [2000]);
+    assert_eq!((stored(), service.status().pending_count), (2000, 1), "asked, and kept here");
+
+    // No answer yet: later pushes wait without asking the server, a reopened book asks again.
+    let asked = remote.lock_unpoisoned().asked;
+    assert!(send(here(3500)).is_empty());
+    assert_eq!((stored(), remote.lock_unpoisoned().asked), (2000, asked));
+    assert_eq!(send(pull(3500)), [2000]);
+    assert_eq!(send(SyncJob::SyncNow { request_id: 1, open: None }), [2000]);
+
+    // Declined: the kept place goes out, and the record isn't asked about again.
+    assert!(send(settled(2000, false)).is_empty());
+    assert_eq!((stored(), service.status().pending_count), (3500, 0));
+    assert!(send(pull(3500)).is_empty());
+
+    // Taken: the kept place must not follow.
+    elsewhere(4000);
+    assert_eq!(send(here(5000)), [4000]);
+    assert!(send(settled(4000, true)).is_empty());
+    assert!(send(SyncJob::Flush).is_empty());
+    assert_eq!((stored(), service.status().pending_count), (4000, 0));
+
+    // Its own push isn't another device's when only the answer was lost.
+    remote.lock_unpoisoned().lose_answer = true;
+    assert!(send(here(6000)).is_empty());
+    assert_eq!((stored(), service.status().pending_count), (6000, 1));
+    assert!(send(here(7000)).is_empty());
+    assert!(send(SyncJob::Reconnected).is_empty());
+    assert_eq!((stored(), service.status().pending_count), (7000, 0));
+
+    // Opening the book again isn't an answer, though it counts as read later.
+    elsewhere(7200);
+    assert_eq!(send(pull(7100)), [7200]);
+    assert_eq!(send(pull(7300)), [7200]);
+    assert!(send(here(7400)).is_empty());
+    assert_eq!(stored(), 7200);
+    assert!(send(settled(7200, false)).is_empty());
+    assert_eq!(stored(), 7400);
+
+    // An older record is known once the open book was compared with it.
+    elsewhere(7500);
+    assert!(send(pull(8000)).is_empty());
+    assert!(send(here(9000)).is_empty());
+    assert_eq!(stored(), 9000);
+    service.quit();
+}
+
+#[test]
 fn unauthorized_401_pauses_auto_sync_until_credentials_change() {
     let requests = Arc::new(AtomicUsize::new(0));
     let req_srv = requests.clone();
@@ -523,7 +643,7 @@ fn unauthorized_401_pauses_auto_sync_until_credentials_change() {
     creds.lock_unpoisoned().as_mut().unwrap().login.token = "fresh-token".into();
     service.send(SyncJob::CredentialsChanged);
     service.drain();
-    assert_eq!(requests.load(Ordering::SeqCst), 2);
+    assert_eq!(requests.load(Ordering::SeqCst), 3, "one GET before the POST");
     assert!(!service.status().auth_paused);
     assert_eq!(service.status().pending_count, 0);
 
@@ -541,6 +661,7 @@ fn rejected_books_drop_and_unreadable_books_stay_queued_without_blocking_later_b
             ("3", "GET") => Reply::Ok(b"invalid".to_vec()),
             ("4", "GET") | ("5", "POST") => Reply::Ok(vec![b' '; MAX_POSITION_BYTES as usize + 1]),
             ("6", "POST") => Reply::Status(204),
+            ("5" | "6", "GET") => Reply::Status(404),
             _ => Reply::Status(500),
         }
     });
@@ -621,7 +742,7 @@ fn get_position_rejects_cross_origin_redirect_oversized_body_and_future_timestam
 }
 
 #[test]
-fn sync_now_skips_double_get_on_409_conflict_and_persists_settled_and_sign_out() {
+fn sync_now_skips_double_get_on_a_conflict_and_persists_settled_and_sign_out() {
     let gets = Arc::new(AtomicUsize::new(0));
     let gets_srv = gets.clone();
     let remote = pos("ch2.xhtml", Some("s9"), Some(0.6), 5_000);
@@ -651,7 +772,7 @@ fn sync_now_skips_double_get_on_409_conflict_and_persists_settled_and_sign_out()
         vec![Duration::from_secs(60)],
     );
 
-    // SyncNow with an open book whose local push hits 409 must GET only once (not twice).
+    // SyncNow with an open book whose push finds a newer record must GET only once (not twice).
     service.send(SyncJob::SyncNow {
         request_id: 7,
         open: Some(OpenBookSync {
@@ -662,7 +783,7 @@ fn sync_now_skips_double_get_on_409_conflict_and_persists_settled_and_sign_out()
         }),
     });
     service.drain();
-    assert_eq!(gets.load(Ordering::SeqCst), 1, "409 conflict must not trigger a second GET in SyncNow");
+    assert_eq!(gets.load(Ordering::SeqCst), 1, "a push held back must not trigger a second GET in SyncNow");
     let events = service.take_events();
     assert!(events.contains(&SyncEvent::Offer {
         book_id: "book-1".into(),

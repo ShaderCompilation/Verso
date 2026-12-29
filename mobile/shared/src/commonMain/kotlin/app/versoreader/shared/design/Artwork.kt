@@ -45,7 +45,7 @@ internal fun VersoScene(
     modifier: Modifier = Modifier,
     tone: HomeTone = HomeTone.Sea,
     sun: Boolean = true,
-    /** Keeps the sun round at this size in a scene much wider than it is tall; null stretches it with the scene. */
+    /** Fixed sun radius in dp; null scales a round sun to fit the scene. */
     sunRadius: Dp? = null,
     /** The page the scene fades into, whose lightness the front hill then follows; null keeps the hill dark. */
     page: Color? = null,
@@ -54,11 +54,11 @@ internal fun VersoScene(
     val front = frontHill(colors, page)
     val paths = remember { ScenePaths() }
     Canvas(modifier) {
+        if (size.width <= 0f || size.height <= 0f) return@Canvas
         scale(size.width / 360f, size.height / 270f, pivot = Offset.Zero) {
             drawRect(colors.sky, size = Size(360f, 270f))
             if (sun) {
-                val rx = sunRadius?.let { it.toPx() * 360f / size.width } ?: 48f
-                val ry = sunRadius?.let { it.toPx() * 270f / size.height } ?: 48f
+                val (rx, ry) = sunRadii(size.width, size.height, sunRadius?.toPx())
                 drawOval(colors.sun, topLeft = Offset(268f - rx, 89f - ry), size = Size(rx * 2, ry * 2))
             }
             drawPath(paths.far, colors.far)
@@ -77,6 +77,12 @@ internal fun VersoScene(
             }
         }
     }
+}
+
+/** Sun radii in scene units (`360 × 270`) that draw a circle on a canvas of [width] by [height] px. */
+internal fun sunRadii(width: Float, height: Float, sunRadiusPx: Float?): Pair<Float, Float> {
+    val radiusPx = sunRadiusPx ?: (48f * minOf(width / 360f, height / 270f))
+    return (radiusPx * 360f / width) to (radiusPx * 270f / height)
 }
 
 /** The scene's shapes, in its own 360 by 270 units, which no size or color changes. */

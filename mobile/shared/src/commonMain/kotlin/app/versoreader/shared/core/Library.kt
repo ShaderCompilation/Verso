@@ -284,6 +284,7 @@ enum class SizeLimit {
     Markdown,
     Fb2OrText,
     EpubOrAudio,
+    Comic,
     Book,
 }
 

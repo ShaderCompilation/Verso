@@ -309,6 +309,7 @@ private fun RustStorytellerProblem.toModel(): StorytellerProblem = when (this) {
     RustStorytellerProblem.SignInDenied -> StorytellerProblem.SignInDenied
     RustStorytellerProblem.SignInExpired -> StorytellerProblem.SignInExpired
     RustStorytellerProblem.NotAllowed -> StorytellerProblem.NotAllowed
+    RustStorytellerProblem.SyncNotAllowed -> StorytellerProblem.SyncNotAllowed
     RustStorytellerProblem.SyncOff -> StorytellerProblem.SyncOff
     is RustStorytellerProblem.Busy -> StorytellerProblem.Busy(retryAfter?.toLong())
     RustStorytellerProblem.Offline -> StorytellerProblem.Offline

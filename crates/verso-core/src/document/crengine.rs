@@ -1249,7 +1249,8 @@ impl CreDocument {
         unsafe { sys::verso_cre_progress(self.raw) }.clamp(0, 10000) as u32
     }
 
-    #[cfg(test)]
+    /// The text offset at the top of the current page, counting the book's
+    /// text if it hasn't been yet; None on the saved page before then.
     pub fn text_offset(&mut self) -> Option<u64> {
         if self.current_page() == 0 {
             return Some(0);

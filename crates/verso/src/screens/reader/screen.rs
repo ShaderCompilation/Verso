@@ -150,7 +150,7 @@ impl Screen for Reader {
         if self.card_visible()
             && let Some(card) = self.offer.card()
         {
-            card.draw(cx);
+            card.draw(cx, &self.offer_place(&card.found));
         }
         let shown_off = self.shown_offset();
         let shown_num = self.shown.as_ref().map(|p| p.number);
@@ -306,6 +306,7 @@ impl Screen for Reader {
             || self.link_pending.is_some()
             || self.image_pending.is_some()
             || self.panel_pending.is_some()
+            || self.reading_mark.busy()
             || self.jump != 0
             || self.selection.busy()
             || self.layout.busy()

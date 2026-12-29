@@ -11,7 +11,8 @@
 //! sleep and quit leave it as it is: *Sync now* mustn't overwrite a position
 //! nobody answered.
 //! The reader's side: `koreader_checked`, `offer_server`, `offer_locate`,
-//! `offer_located`, `offer_passed`, `card_visible`, `offer_answer`.
+//! `offer_located`, `offer_place`, `offer_passed`, `card_visible`,
+//! `offer_answer`.
 use super::*;
 use crate::gfx::{HAlign, TextRenderer, TextStyle, Weight};
 use crate::i18n::L10n;
@@ -24,11 +25,11 @@ use std::borrow::Cow;
 use unicode_segmentation::UnicodeSegmentation;
 use verso_core::clock::LocalDateTime;
 use verso_core::document::Position;
-use verso_core::document::thread::LocateRequest;
+use verso_core::document::thread::{LocateRequest, LocatedPage};
 use verso_core::geom::Rect;
 #[cfg(test)]
 use verso_core::koreader::Progress;
-pub(super) use verso_core::reader::offer::{Located, Source, page_by_progress};
+pub(super) use verso_core::reader::offer::{Located, Source};
 use verso_core::sync::Remote;
 
 /// The offer for this open, with its card while it shows.
@@ -79,8 +80,16 @@ pub(super) enum Answer {
     Go,
 }
 
-fn card_title(device: &str, label: &str, percent: u32, l10n: L10n) -> String {
-    l10n.fmt("offer-card-title", &[("device", device.into()), ("page", label.into()), ("percent", percent.into())])
+/// Where an offer leads, as the bars would show it there: its page number,
+/// if it has one (`Reader::offer_place`), and percentage.
+pub(super) type Place = (Option<String>, u32);
+
+fn card_title(device: &str, (label, percent): &Place, l10n: L10n) -> String {
+    let (device, percent) = (("device", device.into()), ("percent", (*percent).into()));
+    match label {
+        Some(label) => l10n.fmt("offer-card-title", &[device, ("page", label.as_str().into()), percent]),
+        None => l10n.fmt("offer-card-title-no-page", &[device, percent]),
+    }
 }
 
 /// The card above the bottom bar: the device, its page and percentage in
@@ -88,17 +97,13 @@ fn card_title(device: &str, label: &str, percent: u32, l10n: L10n) -> String {
 pub(super) struct Card {
     pub source: Source,
     /// The source's page in layout `here.0`.
-    pub page: usize,
+    pub found: LocatedPage,
     /// Where *Go there* jumps: the source's position, or None when it was
     /// located by its percentage (the page then).
     pub jump: Option<Position>,
     /// The page the card is shown over, as (generation, number).
     pub here: (u64, usize),
-    /// The device, page and percentage, the name whole: `title_in` cuts it.
-    pub title: String,
     pub detail: String,
-    label: String,
-    percent: u32,
     stay: Button,
     go: Button,
     rect: Rect,
@@ -106,26 +111,19 @@ pub(super) struct Card {
     touch: bool,
 }
 impl Card {
-    /// `label` and `percent` are Verso's page number and percentage for
-    /// the source's page; `now` the local time.
-    /// `by_progress`: the page came from the percentage. The card is
+    /// `found` is the source's page; `now` the local time. The card is
     /// centred in `area`, at its bottom.
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         source: Source,
-        page: usize,
-        label: &str,
-        by_progress: bool,
-        percent: u32,
+        found: LocatedPage,
         here: (u64, usize),
         now: Option<LocalDateTime>,
         t: &Theme,
         area: Rect,
         l10n: L10n,
     ) -> Self {
-        let title = card_title(&verso_core::gfx::isolate_bidi(&device(&source, l10n)), label, percent, l10n);
         let age = now.zip(source.shown_at()).map(|(now, at)| ago(at, now, l10n));
-        let ahead = page > here.1;
+        let ahead = found.page > here.1;
         let detail = match age {
             Some(age) => l10n.fmt(if ahead { "offer-ahead-at" } else { "offer-behind-at" }, &[("age", age.into())]),
             None => l10n.t(if ahead { "offer-ahead" } else { "offer-behind" }).into_owned(),
@@ -141,17 +139,12 @@ impl Card {
         go.place(Rect::new(rect.right() - pad - button_w, y, button_w, t.button_h), t);
         let mut stay = Button::new(l10n.t("offer-stay-here"), ButtonKind::Secondary);
         stay.place(Rect::new(go.rect().x - t.mm(3.0) - button_w, y, button_w, t.button_h), t);
-        let jump = if by_progress { None } else { source.position().cloned() };
-        let label = label.to_owned();
-        Self { source, page, jump, here, title, detail, label, percent, stay, go, rect, touch: false }
+        let jump = if found.by_progress { None } else { source.position().cloned() };
+        Self { source, found, jump, here, detail, stay, go, rect, touch: false }
     }
-    /// The title as it fits a line `room` wide.
-    fn title_in(&self, text: &mut TextRenderer, style: TextStyle, room: i32, l10n: L10n) -> Cow<'_, str> {
-        if text.width(&self.title, style).ceil() as i32 <= room {
-            return Cow::Borrowed(&self.title);
-        }
-        let name = device(&self.source, l10n);
-        fit_device(text, style, room, &name, |name| card_title(name, &self.label, self.percent, l10n)).into()
+    /// The device and its `place`, as they fit a line `room` wide.
+    fn title_in(&self, text: &mut TextRenderer, style: TextStyle, room: i32, place: &Place, l10n: L10n) -> String {
+        fit_device(text, style, room, &device(&self.source, l10n), |name| card_title(name, place, l10n))
     }
     #[cfg(test)]
     pub fn rect(&self) -> Rect {
@@ -182,7 +175,7 @@ impl Card {
         };
         (true, answer)
     }
-    pub fn draw(&self, cx: &mut DrawCx) {
+    pub fn draw(&self, cx: &mut DrawCx, place: &Place) {
         let t = cx.theme;
         let (r, radius) = (self.rect, t.mm(2.2) as f32);
         cx.canvas.fill_rounded_rect(r.moved(t.mm(1.0), t.mm(1.0)), radius, cx.shadow_gray());
@@ -190,7 +183,7 @@ impl Card {
         cx.canvas.stroke_rounded_rect(r, radius, t.border as f32, INK);
         let inner = Rect { y: r.y + t.mm(3.0), ..r.inset(t.mm(4.0)) };
         let style = t.body.weight(Weight::SemiBold);
-        let title = self.title_in(cx.text, style, inner.w, cx.l10n);
+        let title = self.title_in(cx.text, style, inner.w, place, cx.l10n);
         cx.line(&title, style, Rect::new(inner.x, inner.y, inner.w, t.mm(7.0)), HAlign::Left);
         cx.line(
             &self.detail,
@@ -227,7 +220,7 @@ impl Reader {
         let here = self.shown.as_ref().map(|p| (p.generation, p.number));
         if self.sync.woke || !self.offer.on_opened_page(here) {
             self.sync_later(remote, pushed);
-            self.pill_locate(cx);
+            self.pill_locate();
             return;
         }
         let had_card = self.offer.card().is_some();
@@ -240,44 +233,35 @@ impl Reader {
         if had_card && self.offer.card().is_none() {
             cx.redraw();
         }
-        self.offer_locate(cx);
+        self.offer_locate();
     }
-    /// Asks the book thread for a found position's page, once the book is
-    /// open. Only in the layout it opened with: after a relayout the offer
+    /// Asks the book thread for a found offer's page, once the book is open.
+    /// Only in the layout it opened with: after a relayout the offer
     /// is dropped (KOReader's comes up on the next open, the server's waits).
-    pub(super) fn offer_locate(&mut self, cx: &mut EventCx) {
+    pub(super) fn offer_locate(&mut self) {
         if self.cache.generation != self.bars.opened {
             let dropped = self.offer.abandon();
             self.offer_dropped(dropped);
         } else if self.pages > 0
-            && let Some((request, position)) = self.offer.locate(self.cache.generation)
+            && let Some((request, position, percent)) = self.offer.locate(self.cache.generation)
         {
-            match position {
-                Some(position) => self.worker.send(Command::Locate { request, position }),
-                // A percentage alone needs no lookup.
-                None => self.offer_located(request, None, cx),
-            }
+            self.worker.send(Command::Locate { request, position, percent });
         }
     }
-    pub(super) fn offer_located(&mut self, request: LocateRequest, found: Option<(usize, u32)>, cx: &mut EventCx) {
+    pub(super) fn offer_located(&mut self, request: LocateRequest, found: Option<LocatedPage>, cx: &mut EventCx) {
         // The page on screen, unless a turn is under way.
         let here = (self.shown.as_ref())
             .filter(|p| self.is_target(p) && !self.pending_turn && !self.turn_pending)
             .map(|p| (p.generation, p.number));
-        match self.offer.located(request, found, here, self.cache.generation, self.pages) {
+        match self.offer.located(request, found, here, self.cache.generation) {
             offer::Located::Ignore => {}
             offer::Located::Late(source) => {
                 self.offer_dropped(Some(source));
-                self.pill_locate(cx);
+                self.pill_locate();
             }
             offer::Located::Record(source) => self.offer_record(source),
-            offer::Located::Offer { source, page, page_progress, by_progress, here } => {
+            offer::Located::Offer { source, found, here } => {
                 let t = cx.theme;
-                // Main progress and page numbers, as the bars would show there.
-                let hidden = &self.bars.hidden;
-                let main = self.bars.main_progress(page_progress, None);
-                let percent = reader::book_percent(page, hidden.last_main_page(self.pages), main);
-                let label = hidden.point_label(page);
                 let now = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .ok()
@@ -286,12 +270,26 @@ impl Reader {
                 // Above the bottom bar, or over the bottom margin.
                 let bottom = geometry.bottom_bar.map_or(self.screen.bottom() - t.mm(3.0), |b| b.y - t.mm(1.5));
                 let area = Rect { h: bottom - self.screen.y, ..self.screen };
-                log::info!("{} position offered: p. {} of {}", source.kind(), page + 1, self.pages);
-                let card = offer::Card::new(source, page, &label, by_progress, percent, here, now, t, area, cx.l10n);
+                log::info!("{} position offered: p. {} of {}", source.kind(), found.page + 1, self.pages);
+                let card = offer::Card::new(source, found, here, now, t, area, cx.l10n);
                 self.offer.show(card);
                 cx.redraw();
             }
         }
+    }
+    /// Main progress and the page number for `found`, as the bars would show
+    /// there. Asked at each draw: the text map can come after the offer and
+    /// give it its number, and the settings can change under the card.
+    pub(super) fn offer_place(&self, found: &LocatedPage) -> Place {
+        let label = self.page_numbering().point_label(found.page, found.offset);
+        let main = self.bars.main_progress(found.progress, found.offset);
+        (label, reader::book_percent(found.page, self.bars.hidden.last_main_page(self.pages), main))
+    }
+    /// The card's title, the device's name whole.
+    #[cfg(test)]
+    pub(super) fn card_title(&self) -> Option<String> {
+        let card = self.offer.card()?;
+        Some(card_title(&device(&card.source, self.store.l10n()), &self.offer_place(&card.found), self.store.l10n()))
     }
     /// An offer the reader moved on from: the server's waits for the pill.
     pub(super) fn offer_dropped(&mut self, source: Option<offer::Source>) {
@@ -331,8 +329,8 @@ impl Reader {
     /// (`sync_landed`).
     pub(super) fn offer_answer(&mut self, answer: offer::Answer, cx: Option<&mut EventCx>) {
         let Some(card) = self.offer.take_card() else { return };
-        let offer::Card { source, page, jump, here, .. } = *card;
-        let page = (here.0 == self.cache.generation).then_some(page);
+        let offer::Card { source, found, jump, here, .. } = *card;
+        let page = (here.0 == self.cache.generation).then_some(found.page);
         // A page found by its percentage is only known in its own layout.
         let taken = cx.is_some() && answer == offer::Answer::Go && (jump.is_some() || page.is_some());
         let server = match source {
@@ -361,7 +359,8 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui:
         modified: 100,
         status_day: None,
     };
-    let card = Card::new(Source::Koreader(progress), 213, "214", false, 62, (1, 4), None, t, screen, l10n);
+    let found = LocatedPage { page: 213, progress: 6200, offset: None, by_progress: false };
+    let card = Card::new(Source::Koreader(progress), found, (1, 4), None, t, screen, l10n);
     let (stay, go) = card.buttons();
     vec![crate::ui::fit::Parts::new("Card", card.rect(), [stay, go])]
 }
@@ -380,6 +379,10 @@ mod tests {
         })
     }
 
+    fn found(page: usize, by_progress: bool) -> LocatedPage {
+        LocatedPage { page, progress: 6200, offset: None, by_progress }
+    }
+
     #[test]
     fn the_card_says_where_and_when() {
         let t = Theme::for_dpi(300);
@@ -388,13 +391,18 @@ mod tests {
         let now = at(LocalDateTime::at(100).unwrap().day + 3);
         let area = Rect { h: 1600, ..screen };
         let l10n = L10n::default();
-        let card = Card::new(koreader("/k"), 213, "214", false, 62, (1, 4), now, &t, area, l10n);
-        assert_eq!(card.title, "KOReader: p. 214 · 62%");
+        let mut text = TextRenderer::new();
+        let mut title = |card: &Card, label: Option<&str>| {
+            card.title_in(&mut text, t.body, 2000, &(label.map(str::to_owned), 62), l10n)
+        };
+        let card = Card::new(koreader("/k"), found(213, false), (1, 4), now, &t, area, l10n);
+        assert_eq!(title(&card, Some("214")), "KOReader: p. 214 · 62%");
+        assert_eq!(title(&card, None), "KOReader: 62%");
         assert_eq!(card.detail, "3 days ago · ahead of this page");
         assert_eq!(card.rect().bottom(), 1600);
         let (stay, go) = card.buttons();
         assert!(card.rect().contains(stay.center()) && card.rect().contains(go.center()) && stay.right() < go.x);
-        let card = Card::new(koreader("/k"), 2, "3", false, 1, (1, 4), None, &t, area, l10n);
+        let card = Card::new(koreader("/k"), found(2, false), (1, 4), None, &t, area, l10n);
         assert_eq!(card.detail, "Behind this page");
         // A server's record names its device, or says it has none.
         let mut remote = Remote {
@@ -405,15 +413,15 @@ mod tests {
             timestamp: 100,
             ..Default::default()
         };
-        let card = Card::new(Source::Server(remote.clone(), 0), 213, "214", true, 62, (1, 4), None, &t, area, l10n);
-        assert_eq!((card.title.as_str(), card.jump.as_ref()), ("Phone: p. 214 · 62%", None));
+        let card = Card::new(Source::Server(remote.clone(), 0), found(213, true), (1, 4), None, &t, area, l10n);
+        assert_eq!((title(&card, Some("214")).as_str(), card.jump.as_ref()), ("Phone: p. 214 · 62%", None));
         remote.device.clear();
-        let card = Card::new(Source::Server(remote.clone(), 0), 213, "214", true, 62, (1, 4), now, &t, area, l10n);
-        assert_eq!(card.title, "Another device: p. 214 · 62%");
+        let card = Card::new(Source::Server(remote.clone(), 0), found(213, true), (1, 4), now, &t, area, l10n);
+        assert_eq!(title(&card, Some("214")), "Another device: p. 214 · 62%");
         assert_eq!(card.detail, "3 days ago · ahead of this page");
         // Komga's record has no time to show.
         remote.undated = true;
-        let card = Card::new(Source::Server(remote, 0), 213, "214", true, 62, (1, 4), now, &t, area, l10n);
+        let card = Card::new(Source::Server(remote, 0), found(213, true), (1, 4), now, &t, area, l10n);
         assert_eq!(card.detail, "Ahead of this page");
     }
 
@@ -422,6 +430,7 @@ mod tests {
         let t = Theme::for_dpi(167);
         let mut text = TextRenderer::new();
         let style = t.body.weight(Weight::SemiBold);
+        let place = (Some("214".to_owned()), 62);
         for (name, cut) in [
             ("Phone", false),
             ("The living room tablet with KOReader and a very long name", true),
@@ -431,12 +440,12 @@ mod tests {
             for &l10n in crate::i18n::locales() {
                 let remote = Remote { device: name.into(), percent: Some(0.62), timestamp: 100, ..Default::default() };
                 let area = Rect::new(0, 0, 600, 750);
-                let card = Card::new(Source::Server(remote, 0), 213, "214", true, 62, (1, 4), None, &t, area, l10n);
+                let card = Card::new(Source::Server(remote, 0), found(213, true), (1, 4), None, &t, area, l10n);
                 let room = card.rect().w - 2 * t.mm(4.0);
-                let title = card.title_in(&mut text, style, room, l10n);
+                let title = card.title_in(&mut text, style, room, &place, l10n);
                 assert!(text.width(&title, style).ceil() as i32 <= room, "{title}");
                 // All but the name is as in any other title.
-                let rest = card_title("\n", "214", 62, l10n);
+                let rest = card_title("\n", &place, l10n);
                 let (before, after) = rest.split_once('\n').unwrap();
                 let shown = title.strip_prefix(before).and_then(|s| s.strip_suffix(after)).expect(&title);
                 let shown = shown.trim_start_matches('\u{2068}').trim_end_matches('\u{2069}');

@@ -358,9 +358,9 @@ on), including everything inside it. It defaults to that folder or group, or to
 matter: `di tim` finds *Đi tìm*, and `елка` finds *Ёлка*.
 
 The touch keyboard types in **English** by default. Verso also has **Deutsch**,
-**Español**, **Dansk**, **Norsk**, **Svenska / Suomi** (one layout for Swedish
-and Finnish), **Русский**, **Українська**, **العربية** (Arabic) and **עברית**
-(Hebrew) layouts. Turn the ones you want on in
+**Español**, **Magyar**, **Dansk**, **Norsk**, **Svenska / Suomi** (one layout
+for Swedish and Finnish), **Русский**, **Українська**, **العربية** (Arabic) and
+**עברית** (Hebrew) layouts. Turn the ones you want on in
 **Settings → Display → Interface → Keyboard layouts**. The globe key then
 switches between the layouts you turned on. The keyboard has Shift
 (double-tap it for Caps Lock), `123` and `ABC` to switch to symbols and back,
@@ -567,9 +567,12 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   on the page. You can turn this off in **Settings → Reading → Tap zones**.
 - **Reading mark:** long-press the left or right page margin beside a line to
   place a small dot where you stopped reading. Keep holding and drag up or down
-  to move it, or long-press the dot to remove it. The dot stays across sleep
-  and closing the book, and it does not appear in **Notes**. Following a link
-  or jumping to another page keeps it, so you can come back to it. It clears
+  to move it, or long-press the dot to remove it. The dot stays when the
+  device sleeps or you close the book. In books with reflowable text, Verso
+  tries to follow a word on the marked line when you rotate the screen or
+  change the layout. If Verso can't find a word, the dot stays at its original
+  spot on the original page. The dot does not appear in **Notes**. Following a
+  link or jumping to another page keeps it, so you can come back to it. It clears
   on its own when you turn a page. You can turn this off in **Settings →
   Reading → Tap zones**. Comics have no reading mark: there, a long-press
   zooms into a panel, or into a quarter of the page (see **Page view**).
@@ -1481,7 +1484,8 @@ The **Sync options** page sets when the Automatic directions run:
 
 When another device has a newer position, Verso shows a card like
 *"Phone: p. 214 · 62% · 2 hours ago"*, with **Stay here**
-and **Go there**. Turning the page counts as **Stay here**. Opening the menu
+and **Go there**. The page follows your **Page numbers** setting. Turning the
+page counts as **Stay here**. Opening the menu
 only hides the card: it comes back when you close the menu. If you go to
 another page in a different way, such as from Contents, the offer moves to a
 small pill over the page. An answer that arrives after you've turned the page,
@@ -1764,7 +1768,7 @@ Two pages are worth a note:
   file comes back. Thin fonts can be hard to read at small sizes on e-ink.
 - **Language** (in Display → Interface) sets the language of Verso's menus,
   buttons and messages: English, Russian, Catalan, Brazilian Portuguese,
-  European Portuguese, Bulgarian, Spanish, French, Hungarian, Turkish or
+  European Portuguese, Bulgarian, Spanish, German, French, Hungarian, Turkish or
   Simplified Chinese. The change applies at once, with one full
   refresh. Text that isn't translated yet shows in English. Choosing a
   language also adds its keyboard layout, when Verso has one.

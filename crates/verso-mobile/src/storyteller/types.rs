@@ -58,8 +58,10 @@ pub enum StorytellerProblem {
     SignInDenied,
     /// The browser sign-in wasn't approved in time.
     SignInExpired,
-    /// The account or token may not do this. A token needs full access.
+    /// The account or token may not list books. A token needs full access.
     NotAllowed,
+    /// The account or token may not sync positions.
+    SyncNotAllowed,
     /// Storyteller position sync is turned off in settings.
     SyncOff,
     /// The server asked to wait (`retry_after` seconds if it said).
@@ -158,7 +160,7 @@ impl StorytellerProblem {
             PositionSyncError::Off => Self::SyncOff,
             PositionSyncError::SignedOut => Self::SignedOut,
             PositionSyncError::Unauthorized => Self::LoginRejected,
-            PositionSyncError::Forbidden => Self::NotAllowed,
+            PositionSyncError::Forbidden => Self::SyncNotAllowed,
             PositionSyncError::NotFound => Self::NotFound,
             PositionSyncError::TooManyRequests { retry_after } => Self::Busy { retry_after: *retry_after },
             PositionSyncError::NotSecure => Self::NotSecure,

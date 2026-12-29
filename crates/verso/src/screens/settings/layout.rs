@@ -1,5 +1,5 @@
 //! How settings pages are laid out: a page's sections, measured and placed
-//! in one column, or two in landscape (`page`); and the switch row and the
+//! in one column or two (`page`); and the switch row and the
 //! tap-zone picture, also drawn by setup and the Developer screen.
 use std::borrow::Cow;
 
@@ -27,7 +27,7 @@ pub(super) const SECTION_GAP_MM: f32 = 5.0;
 const ROW_GAP_MM: f32 = 3.0;
 /// A switch's label line, level with its toggle.
 const SWITCH_LINE_MM: f32 = 6.0;
-/// Between a page's two columns in landscape.
+/// Between a page's two columns.
 const COLUMN_GAP_MM: f32 = 10.0;
 
 fn measure_note(t: &Theme, text: &mut TextRenderer, note: &str, w: i32) -> i32 {
@@ -69,9 +69,9 @@ impl Placed {
 }
 
 /// Places a page's `sections` in `area`: top to bottom, or in two columns
-/// (landscape) of about equal height, the first sections on the left and
-/// none split between them; a wide first section spans both, above the
-/// rest. `custom` measures a custom row at a width.
+/// of about equal height, the first sections on the left and none split
+/// between them; a wide first or last section spans both, above or below
+/// the rest. `custom` measures a custom row at a width.
 pub(super) fn page(
     t: &Theme,
     text: &mut TextRenderer,
@@ -95,6 +95,19 @@ pub(super) fn page(
         let below = page(t, text, rest, Rect { y: top, h: area.bottom() - top, ..area }, true, custom);
         out.labels.extend(below.labels);
         out.rows.extend(below.rows);
+        return out;
+    }
+    if let Some((last, rest)) = sections.split_last()
+        && last.wide
+    {
+        // Measured first, so that the columns leave room for it.
+        let mut foot = PageLayout { labels: Vec::new(), rows: Vec::new() };
+        let gap = t.mm(SECTION_GAP_MM);
+        let h = gap + place_section(t, text, last, (area.x, 0, area.w), custom, &mut foot);
+        out = page(t, text, rest, Rect { h: area.h - h, ..area }, true, custom);
+        let y = out.rows.iter().map(|p| p.rect.bottom()).max().unwrap_or(area.y) + gap;
+        out.labels.extend(foot.labels.into_iter().map(|(label, r)| (label, Rect { y: r.y + y, ..r })));
+        out.rows.extend(foot.rows.into_iter().map(|p| p.moved(0, y)));
         return out;
     }
     let w = (area.w - t.mm(COLUMN_GAP_MM)) / 2;
@@ -490,5 +503,15 @@ mod tests {
         assert_eq!(layout.rows[0].rect.w, area.w);
         let below = layout.rows[0].rect.bottom() + t.mm(SECTION_GAP_MM);
         assert_eq!((layout.rows[1].rect.y, layout.rows[2].rect.y), (below, below));
+        // A wide last one spans them too, below the taller column.
+        let sections = [section(&["a", "b"]), section(&["c"]), section(&["d"]).wide()];
+        let layout = lay(&t, &mut text, &sections, area, true);
+        assert_eq!(columns(&layout), [left, left, right, left]);
+        assert_eq!(layout.rows[3].rect.w, area.w);
+        assert_eq!(layout.rows[3].rect.y, layout.rows[1].rect.bottom() + t.mm(SECTION_GAP_MM));
+        // Where room is short, the columns' gaps shrink to keep it on the page.
+        let tight = Rect { h: layout.rows[3].rect.bottom() - area.y - t.mm(1.0), ..area };
+        let layout = lay(&t, &mut text, &sections, tight, true);
+        assert_eq!(layout.rows[3].rect.bottom(), tight.bottom());
     }
 }

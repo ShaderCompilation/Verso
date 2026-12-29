@@ -35,6 +35,8 @@ pub enum SizeLimit {
     Fb2OrText,
     /// EPUBs, which may be readalouds, and audiobooks over 16 GB.
     EpubOrAudio,
+    /// Comics over 16 GB.
+    Comic,
     /// Any other book over 2 GB.
     Book,
 }

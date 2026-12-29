@@ -133,6 +133,7 @@ fn layout_row(layout: KeyboardLayout) -> RowId {
         KeyboardLayout::En => "en",
         KeyboardLayout::De => "de",
         KeyboardLayout::Es => "es",
+        KeyboardLayout::Hu => "hu",
         KeyboardLayout::Da => "da",
         KeyboardLayout::No => "no",
         KeyboardLayout::Sv => "sv",
@@ -161,10 +162,15 @@ impl Page for KeyboardLayoutsPage {
                     .keywords(kw.clone())
             })
             .collect();
-        rows.push(Row::text("keyboard_note", l10n.t("keyboard-layouts-note")));
         let mid = rows.len().div_ceil(2);
         let second = rows.split_off(mid);
-        vec![Section::new(rows), Section::new(second)]
+        let note = Row::text("keyboard_note", l10n.t("keyboard-layouts-note"));
+        vec![Section::new(rows), Section::new(second), Section::new(vec![note]).wide()]
+    }
+
+    /// One column has no room for every layout's switch on a 6" screen.
+    fn always_two_columns(&self) -> bool {
+        true
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {

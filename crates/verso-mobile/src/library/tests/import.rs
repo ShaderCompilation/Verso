@@ -332,6 +332,8 @@ fn over_the_book_cap_is_refused_for_any_format() {
         ("huge.pdf", book, SizeLimit::Book),
         ("huge.epub", long, SizeLimit::EpubOrAudio),
         ("huge.m4b", long, SizeLimit::EpubOrAudio),
+        ("huge.cbz", long, SizeLimit::Comic),
+        ("huge.cbt", long, SizeLimit::Comic),
     ] {
         let path = dir.path().join(name);
         File::create(&path).unwrap().set_len(most + 1).unwrap();

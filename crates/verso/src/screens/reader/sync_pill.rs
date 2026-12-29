@@ -1,7 +1,8 @@
 //! The pill for a server position the card couldn't offer: one that
 //! arrived after the reader turned from the page the book opened at, or
 //! after a wake (`server_sync::State::pulled`). Once the book thread finds
-//! its page in the current layout, "Phone: p. 214 · Go there" shows over the
+//! its page in the current layout, "Phone: p. 214 · Go there" (without the
+//! page when it has no number) shows over the
 //! bottom margin like the back pill (above it when both show), drawn over
 //! the page on screen so `FrameDiff` gives it, and its removal, a `Ui`
 //! update. Its state lives in `server_sync::State`. A tap jumps there with the way back; its ×, or the next page shown
@@ -13,7 +14,7 @@
 //! `draw_pill`, `pill_gesture`.
 use super::*;
 use crate::gfx::{TextRenderer, TextStyle};
-use verso_core::document::thread::LocateRequest;
+use verso_core::document::thread::{LocateRequest, LocatedPage};
 use verso_core::sync::Remote;
 
 /// A server position found in a layout, waiting to be taken or dismissed.
@@ -21,7 +22,7 @@ use verso_core::sync::Remote;
 pub(super) struct Pill {
     pub remote: Remote,
     /// Its page in layout `generation`.
-    pub page: usize,
+    pub found: LocatedPage,
     pub generation: u64,
     /// Where the tap jumps: the position, or None when it was found by its
     /// percentage (the page then).
@@ -33,8 +34,8 @@ pub(super) struct Pill {
 
 impl Reader {
     /// Asks the book thread for the waiting position's page, once per
-    /// remote and layout. A percentage alone needs no lookup.
-    pub(super) fn pill_locate(&mut self, cx: &mut EventCx) {
+    /// remote and layout.
+    pub(super) fn pill_locate(&mut self) {
         let Some((remote, _)) = &self.sync.pulled else { return };
         let generation = self.cache.generation;
         let pill = &self.sync.pill;
@@ -48,12 +49,9 @@ impl Reader {
         }
         let remote = remote.clone();
         let request = self.offer.request(generation);
-        let position = remote.position.clone();
+        let (position, percent) = (remote.position.clone(), remote.percent);
         self.sync.lookup = Some((request, remote));
-        match position {
-            Some(position) => self.worker.send(Command::Locate { request, position }),
-            None => self.pill_located(request, None, cx),
-        }
+        self.worker.send(Command::Locate { request, position, percent });
     }
     /// Whether a book-thread answer is the pill's.
     pub(super) fn pill_lookup(&self, request: LocateRequest) -> bool {
@@ -61,22 +59,18 @@ impl Reader {
     }
     /// The book thread's answer (`found` None: not in the book): the pill,
     /// unless the position falls on the page shown or nowhere.
-    pub(super) fn pill_located(&mut self, request: LocateRequest, found: Option<(usize, u32)>, cx: &mut EventCx) {
+    pub(super) fn pill_located(&mut self, request: LocateRequest, found: Option<LocatedPage>, cx: &mut EventCx) {
         let Some((_, remote)) = self.sync.lookup.take_if(|(r, _)| *r == request) else { return };
         let waiting = self.sync.pulled.as_ref().is_some_and(|(r, _)| *r == remote);
         if !waiting || request.generation != self.cache.generation {
             return;
         }
         let here = (self.shown.as_ref()).filter(|p| p.generation == request.generation).map(|p| p.number);
-        let page = found.map(|(page, _)| page).or_else(|| {
-            let percent = remote.percent?;
-            Some(offer::page_by_progress(percent, self.pages).0)
-        });
-        match page {
-            Some(page) if here.is_none_or(|here| verso_core::sync::elsewhere(Some(&remote), page, here)) => {
-                log::info!("server position waiting in the pill: p. {} of {}", page + 1, self.pages);
-                let jump = found.and(remote.position.clone());
-                self.sync.pill = Some(Pill { remote, page, generation: request.generation, jump, over: None });
+        match found {
+            Some(found) if here.is_none_or(|here| verso_core::sync::elsewhere(Some(&remote), found.page, here)) => {
+                log::info!("server position waiting in the pill: p. {} of {}", found.page + 1, self.pages);
+                let jump = if found.by_progress { None } else { remote.position.clone() };
+                self.sync.pill = Some(Pill { remote, found, generation: request.generation, jump, over: None });
                 cx.redraw();
             }
             _ => {
@@ -88,7 +82,7 @@ impl Reader {
     /// A page reached the reader: one other than the page the pill was
     /// drawn over dismisses it, and a relayout finds its page again. An
     /// unanswered card's position goes on to the pill.
-    pub(super) fn pill_shown(&mut self, cx: &mut EventCx) {
+    pub(super) fn pill_shown(&mut self) {
         let Some(page) = self.shown.clone() else { return };
         let here = (page.generation, page.number);
         if self.offer.card().is_some_and(|card| card.here != here) {
@@ -97,13 +91,13 @@ impl Reader {
         if let Some(pill) = &self.sync.pill {
             if pill.generation != page.generation {
                 self.sync.pill = None;
-            } else if pill.over.is_some_and(|over| over != here) || pill.over.is_none() && pill.page == here.1 {
+            } else if pill.over.is_some_and(|over| over != here) || pill.over.is_none() && pill.found.page == here.1 {
                 // Turned on, or reached its page another way.
                 let Some(pill) = self.sync.pill.take() else { return };
                 self.record_sync_seen(&pill.remote, false);
             }
         }
-        self.pill_locate(cx);
+        self.pill_locate();
     }
     /// The pill shows over a bare page in its layout, other than its own.
     pub(super) fn pill_visible(&self) -> bool {
@@ -117,15 +111,17 @@ impl Reader {
             && !self.card_visible()
             && self.shown.as_ref().is_some_and(|p| {
                 let here = (p.generation, p.number);
-                p.generation == pill.generation && p.number != pill.page && pill.over.is_none_or(|o| o == here)
+                p.generation == pill.generation && p.number != pill.found.page && pill.over.is_none_or(|o| o == here)
             })
     }
     /// The pill's text, the device's name cut short to fit `room`.
     pub(super) fn pill_label(&self, text: &mut TextRenderer, style: TextStyle, room: i32) -> String {
         let Some(pill) = &self.sync.pill else { return String::new() };
         let l10n = self.store.l10n();
-        offer::fit_device(text, style, room, &offer::device_name(&pill.remote, l10n), |device| {
-            l10n.fmt("sync-pill-go-there", &[("device", device.into()), ("page", (pill.page + 1).into())])
+        let (page, _) = self.offer_place(&pill.found);
+        offer::fit_device(text, style, room, &offer::device_name(&pill.remote, l10n), |device| match &page {
+            Some(page) => l10n.fmt("sync-pill-go-there", &[("device", device.into()), ("page", page.as_str().into())]),
+            None => format!("{device} · {}", l10n.t("offer-go-there")),
         })
     }
     /// Draws the pill above `bottom`, and remembers the page under it.
@@ -168,7 +164,7 @@ impl Reader {
                 if self.pending_turn {
                     self.commit_turn(cx);
                 }
-                self.jump_to_offer(Some(pill.page), pill.jump, Some(pill.remote), cx);
+                self.jump_to_offer(Some(pill.found.page), pill.jump, Some(pill.remote), cx);
                 cx.redraw();
             }
         }
