@@ -1,0 +1,43 @@
+Verso 0.7.0 is a big update: two page layouts, four more languages and
+many progress sync fixes.
+
+## New
+- Keep two page layouts, one with bars and one without, say, and choose
+  which one books, PDFs and comics use. Switch from the Reader Menu.
+- Turn on Settings → Reading → Tap zones to switch layouts with a tap on
+  the bottom edge.
+- The interface is now also in German, Hungarian, Turkish and Simplified
+  Chinese, and there is a Hungarian keyboard.
+- Send a problem report straight from Verso: Settings → Help, or Report
+  in the Top Drawer. It's only sent when you tap Send report.
+- Experimental support for the Kobo Sage, Kobo Elipsa and Tolino Epos 3.
+  The user guide says how to turn it on.
+- Progress sync now works with Komga. The user guide says how to set it
+  up.
+- With a Japanese dictionary, looking up a conjugated word finds its
+  dictionary form.
+- Calibre wireless transfer now keeps calibre's subfolders.
+- In Authors, Series and Genres, Recently read and Recently added now
+  order the groups too.
+- Atkinson Hyperlegible is replaced by Atkinson Hyperlegible Next. Pages
+  may shift a little.
+- Highlights are more vivid on color screens.
+- Auto-rotate is now available on the Kindle Scribe (2022).
+
+## Fixed
+- Progress sync no longer overwrites a newer place from another device
+  before you choose, or sends the same page again.
+- One book the server refuses no longer stops Sync now for the others.
+- On Kindle and Kobo, sync and downloads no longer fail on routers that
+  mishandle IPv6 lookups.
+- Calibre connections no longer crash Verso when the device holds
+  thousands of books.
+- Turning the screen or changing the layout no longer moves your place,
+  and the reading mark stays with its line.
+- Text files no longer lose headings, short lines or their first line.
+- Books' own paragraph indents are now respected around titles.
+- Justified lines no longer get very wide gaps between words.
+- Letters missing from the reading font no longer disappear.
+- Reading only a book's notes no longer marks it finished.
+- On Kobo and Tolino, the light now turns off at sleep while plugged in,
+  and the Bluetooth tile that did nothing is gone.
