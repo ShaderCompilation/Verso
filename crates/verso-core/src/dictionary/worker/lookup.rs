@@ -25,8 +25,9 @@ impl Inner {
     /// With a `context` whose selected unit is the query, each dictionary
     /// first tries the longer spans around it: in an all-Han window its split
     /// word (`ContextWindow::split_span`), then `ContextWindow::spans`,
-    /// longest first, both answered from one memo per dictionary; then the
-    /// query alone with base forms and parts.
+    /// longest first, both answered from one memo per dictionary (and when
+    /// Japanese is active on a non-all-Han window, deinflecting longer
+    /// Hiragana-ending spans); then the query alone with base forms and parts.
     ///
     /// With `again`, a search without any match publishes no final
     /// reply and returns true, for the caller to search Default next.

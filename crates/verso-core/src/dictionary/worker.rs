@@ -1018,7 +1018,10 @@ impl Service {
                         // choice must too ("cats " from a selection).
                         let query = query.trim();
                         if inner.ensure_catalog(rescan, &current) {
-                            let mut set = inner.preferences.choose(&selection, query).id.clone();
+                            let valid_context =
+                                context.as_ref().filter(|c| c.selected() == Some(query)).map(|c| c.text.as_str());
+                            let mut set =
+                                inner.preferences.choose_with_context(&selection, query, valid_context).id.clone();
                             let mut again = inner.preferences.tries_default_after(&selection, &set);
                             loop {
                                 inner.apply_set(&set);

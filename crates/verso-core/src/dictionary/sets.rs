@@ -239,6 +239,11 @@ impl Preferences {
         changed
     }
     pub fn choose(&self, selection: &Selection, query: &str) -> &Set {
+        self.choose_with_context(selection, query, None)
+    }
+    /// Like [`Self::choose`], but also checks `context` for kana so a lone Han
+    /// unit in a Japanese sentence prefers a Japanese set over a Chinese one.
+    pub fn choose_with_context(&self, selection: &Selection, query: &str, context: Option<&str>) -> &Set {
         let language = normalize_language(&selection.language);
         let chosen = selection
             .book_set
@@ -252,6 +257,12 @@ impl Preferences {
             || chosen.languages.iter().any(|l| language_scripts(l).is_empty() || language_scripts(l).contains(&script))
         {
             return chosen;
+        }
+        if script == Script::Cjk
+            && (has_kana(query) || context.is_some_and(has_kana))
+            && let Some(ja) = self.sets.iter().find(|s| s.languages.iter().any(|l| l == "ja"))
+        {
+            return ja;
         }
         self.sets
             .iter()
@@ -561,6 +572,16 @@ mod tests {
             .id,
             DEFAULT
         );
+        // When both Chinese and Japanese sets exist (with Chinese first), kana
+        // in the query or valid long-press context prefers the Japanese set,
+        // while all-Han text still falls back to the Chinese set.
+        language_set(&mut p, "chinese", &["zh"]);
+        language_set(&mut p, "japanese", &["ja"]);
+        let en = Selection { book_set: Some("english".into()), language: "en".into(), ..Default::default() };
+        assert_eq!(p.choose(&en, "飲んで").id, "japanese");
+        assert_eq!(p.choose_with_context(&en, "飲", Some("飲んで")).id, "japanese");
+        assert_eq!(p.choose_with_context(&en, "中", Some("中国")).id, "chinese");
+        assert_eq!(p.choose(&en, "中国").id, "chinese");
     }
     #[test]
     fn default_is_tried_after_a_set_a_language_chose() {

@@ -169,6 +169,8 @@ fn japanese_long_press_and_standalone_deinflection() {
         &[
             ("飲む", "to drink"),
             ("貸す", "to lend"),
+            ("ない", "not"),
+            ("戻す", "to return"),
             ("取り戻す", "to take back"),
             ("休む", "to rest"),
             ("休み", "rest; holiday"),
@@ -189,11 +191,19 @@ fn japanese_long_press_and_standalone_deinflection() {
     assert_eq!(definition(&reply), (vec!["飲む"], Some(1)));
     assert_eq!(matched(&reply), vec![("飲んでいた", Some(2..7))]);
 
-    // Compound verb tap after start: 取り戻した tapping 戻 (anchor 2) -> 取り戻す (0..5).
+    // Compound verb tap after start: 取り戻した tapping 戻 (anchor 2) -> 取り戻す (0..5)
+    // even when shorter suffix 戻す is also in the dictionary.
     let compound = ["取", "り", "戻", "し", "た"];
     let reply = lookup_window(&f, window(&compound, "", 2), "ja");
     assert_eq!(definition(&reply), (vec!["取り戻す"], Some(1)));
     assert_eq!(matched(&reply), vec![("取り戻した", Some(0..5))]);
+
+    // Tapping inside an inflection suffix: 貸さなかった tapping な (anchor 2) -> 貸す (0..6)
+    // even when shorter suffix ない is also in the dictionary.
+    let suffix_tap = ["貸", "さ", "な", "か", "っ", "た"];
+    let reply = lookup_window(&f, window(&suffix_tap, "", 2), "ja");
+    assert_eq!(definition(&reply), (vec!["貸す"], Some(1)));
+    assert_eq!(matched(&reply), vec![("貸さなかった", Some(0..6))]);
 
     // Longer deinflected verb beats shorter exact prefix noun: 休みました -> 休む over 休み.
     let polite = ["休", "み", "ま", "し", "た"];

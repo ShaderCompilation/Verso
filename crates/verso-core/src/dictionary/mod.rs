@@ -391,35 +391,50 @@ impl Probe {
             && !context.han_only()
         {
             let anchor = context.anchor;
-            let min_len = exact.as_ref().map_or(0, |(span, _)| span.len());
+            let mut min_len = exact.as_ref().map_or(0, |(span, _)| span.len());
             let mut probed: std::collections::HashSet<String> = Default::default();
             let mut probes = 0usize;
-            let ordered = spans
-                .iter()
-                .filter(|(s, _)| s.start == anchor && s.len() > min_len)
-                .chain(spans.iter().filter(|(s, _)| s.start < anchor && s.len() > min_len));
-            'deinflect: for (span, text) in ordered {
-                if probes >= MAX_DEINFLECT_PROBES {
-                    break;
-                }
-                if !cache.contains_key(*text) {
-                    cache.insert((*text).to_owned(), forms::japanese::candidates(text));
-                }
-                let Some(candidates) = cache.get(*text).and_then(Option::as_ref) else { continue };
-                for candidate in &candidates.rules {
-                    if !probed.insert(candidate.clone()) {
+            let mut best: Option<(std::ops::Range<usize>, Hits)> = None;
+            // Try `start == anchor` first so prefixed mid-sentence spans cannot
+            // starve the tapped verb, then try strictly longer `start < anchor`
+            // spans so compound verbs and stems beat shorter suffix hits.
+            for anchor_only in [true, false] {
+                'pass: for (span, text) in spans {
+                    let matches_group = if anchor_only { span.start == anchor } else { span.start < anchor };
+                    if !matches_group || span.len() <= min_len {
                         continue;
                     }
                     if probes >= MAX_DEINFLECT_PROBES {
-                        break 'deinflect;
+                        break;
                     }
-                    ensure!(current(), "Lookup cancelled");
-                    probes += 1;
-                    let records = self.index.find(candidate, current)?;
-                    if !records.is_empty() {
-                        return Ok(Some((span.clone(), Hits { records, forms: Some(1), parts: false })));
+                    if !cache.contains_key(*text) {
+                        cache.insert((*text).to_owned(), forms::japanese::candidates(text));
+                    }
+                    let Some(candidates) = cache.get(*text).and_then(Option::as_ref) else { continue };
+                    for candidate in &candidates.rules {
+                        if !probed.insert(candidate.clone()) {
+                            continue;
+                        }
+                        if probes >= MAX_DEINFLECT_PROBES {
+                            break 'pass;
+                        }
+                        ensure!(current(), "Lookup cancelled");
+                        probes += 1;
+                        let records = self.index.find(candidate, current)?;
+                        if !records.is_empty() {
+                            let hit = (span.clone(), Hits { records, forms: Some(1), parts: false });
+                            if !anchor_only {
+                                return Ok(Some(hit));
+                            }
+                            min_len = span.len();
+                            best = Some(hit);
+                            break 'pass;
+                        }
                     }
                 }
+            }
+            if best.is_some() {
+                return Ok(best);
             }
         }
         Ok(exact)

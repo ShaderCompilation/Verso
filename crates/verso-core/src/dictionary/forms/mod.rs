@@ -136,7 +136,7 @@ impl Analyzers<'_> {
 /// dictionary is parsed into memory when it opens, so only one is open at a
 /// time and the worker releases it when the reader closes.
 ///
-/// English and pack languages always use their own forms, even with a
+/// Built-in and pack languages always use their own forms, even with a
 /// Hunspell dictionary for the same language installed.
 pub(super) struct WordForms {
     dir: PathBuf,

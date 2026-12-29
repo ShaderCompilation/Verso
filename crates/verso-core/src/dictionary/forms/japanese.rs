@@ -330,6 +330,7 @@ pub(in crate::dictionary) fn candidates(query: &str) -> Option<Candidates> {
     }
 
     let mut rules = Vec::new();
+    let mut suru_stems: Vec<String> = Vec::new();
     let mut visited: HashSet<(String, Cond)> = HashSet::new();
     let mut queue: VecDeque<(String, Cond, usize)> = VecDeque::new();
     visited.insert((normalized.clone(), Cond::START));
@@ -370,12 +371,32 @@ pub(in crate::dictionary) fn candidates(query: &str) -> Option<Candidates> {
                 && next.chars().count() >= 2
                 && !rules.contains(&next)
             {
+                // JMdict indexes most 2+ kanji / katakana suru-verbs under the
+                // bare noun stem (e.g. `コピー`, `勉強`) rather than `<stem>する`.
+                if r.rules_out.intersects(Cond::VS)
+                    && let Some(noun) = next.strip_suffix("する")
+                    && noun != normalized
+                    && noun.chars().count() >= 2
+                    && noun.chars().any(|c| !is_hiragana(c))
+                    && !suru_stems.iter().any(|s| s == noun)
+                {
+                    suru_stems.push(noun.to_owned());
+                }
                 rules.push(next.clone());
                 if rules.len() >= MAX_CANDIDATES {
                     break 'bfs;
                 }
             }
             queue.push_back((next, r.rules_out, depth + 1));
+        }
+    }
+
+    for noun in suru_stems {
+        if rules.len() >= MAX_CANDIDATES {
+            break;
+        }
+        if !rules.contains(&noun) {
+            rules.push(noun);
         }
     }
 
@@ -477,6 +498,9 @@ mod tests {
             ("食べやすい", "食べる"),
             // Katakana + hiragana & iteration mark 々.
             ("コピーした", "コピーする"),
+            ("コピーした", "コピー"),
+            ("勉強しなかった", "勉強する"),
+            ("勉強しなかった", "勉強"),
             ("メモって", "メモる"),
             ("重々しかった", "重々しい"),
         ] {
@@ -485,6 +509,11 @@ mod tests {
         }
         // -いで -> -ぐ precedes -ないで -> -ない so つないで prefers つなぐ.
         assert_eq!(forms("つないで").first().map(String::as_str), Some("つなぐ"));
+        // Bare suru noun stems are lower priority than `<stem>する` and never
+        // emit 1-char stems (話した -> 話す, not 話).
+        let copy = forms("コピーした");
+        assert!(copy.iter().position(|c| c == "コピーする") < copy.iter().position(|c| c == "コピー"));
+        assert!(!forms("話した").iter().any(|c| c == "話"));
     }
 
     #[test]
