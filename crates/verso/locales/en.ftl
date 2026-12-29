@@ -2662,6 +2662,8 @@ end-finished = Finished
 offer-lost = Couldn't find your KOReader position. Opened at the start.
 offer-another-device = Another device
 offer-card-title = { $device }: p. { $page } · { $percent }%
+# The place has no page number: the book's own numbers start after it.
+offer-card-title-no-page = { $device }: { $percent }%
 offer-ahead = Ahead of this page
 offer-behind = Behind this page
 offer-ahead-at = { $age } · ahead of this page

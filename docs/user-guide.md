@@ -1484,7 +1484,8 @@ The **Sync options** page sets when the Automatic directions run:
 
 When another device has a newer position, Verso shows a card like
 *"Phone: p. 214 · 62% · 2 hours ago"*, with **Stay here**
-and **Go there**. Turning the page counts as **Stay here**. Opening the menu
+and **Go there**. The page follows your **Page numbers** setting. Turning the
+page counts as **Stay here**. Opening the menu
 only hides the card: it comes back when you close the menu. If you go to
 another page in a different way, such as from Contents, the offer moves to a
 small pill over the page. An answer that arrives after you've turned the page,

@@ -169,7 +169,7 @@ impl Reader {
                 if lost && generation == self.bars.opened && self.offer.saved_from_koreader() {
                     cx.toast(offer::lost(cx.l10n), None);
                 }
-                self.offer_locate(cx);
+                self.offer_locate();
                 self.annotations.resolve(generation, &self.worker);
                 self.target = current.min(self.pages - 1);
                 self.target_part = part;
@@ -511,7 +511,7 @@ impl Reader {
         }
         self.shown = Some(page.clone());
         self.relocate_reading_mark(&page);
-        self.pill_shown(cx);
+        self.pill_shown();
         if self.adjust_pending {
             // The jump's page, nothing else: navigation (a key, a link) that
             // lands elsewhere ends the edit, showing the paint again, rather

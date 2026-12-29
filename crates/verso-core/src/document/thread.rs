@@ -87,8 +87,8 @@ use crate::lock::MutexExt;
 use crate::page_layout::PageLayout;
 use anyhow::Result;
 pub use paint::{
-    ImageRequest, LinkRequest, LocateRequest, MarkLook, OpeningRequest, Page, PageTextRequest, PageWordsRequest, Paint,
-    PanelRequest, Resolved, SearchRequest, SelectionRequest, SharedFonts,
+    ImageRequest, LinkRequest, LocateRequest, LocatedPage, MarkLook, OpeningRequest, Page, PageTextRequest,
+    PageWordsRequest, Paint, PanelRequest, Resolved, SearchRequest, SelectionRequest, SharedFonts,
 };
 use placement::{Painted, resolve_pdf, restyle, same_checks};
 pub(in crate::document) use placement::{holds, place};
@@ -196,10 +196,12 @@ pub enum Command {
     /// Where a long-press on a comic page zooms (its panel, else its Grid
     /// quarter); replies with `Reply::Panel`.
     Panel(PanelRequest),
-    /// The page holding `position`; replies with `Reply::Located`.
+    /// The page holding `position`, else the one `percent` (0–1) of the
+    /// book falls on; replies with `Reply::Located`.
     Locate {
         request: LocateRequest,
-        position: Position,
+        position: Option<Position>,
+        percent: Option<f64>,
     },
     /// Replaces any running search. Steps interleave with other commands.
     Search {
@@ -431,11 +433,10 @@ pub enum Reply {
         request: PageWordsRequest,
         result: Result<Vec<String>, String>,
     },
-    /// The page holding the position and the progress at its top
-    /// (0–10000), or None when the position isn't in the book.
+    /// None when the position isn't in the book and there was no percentage.
     Located {
         request: LocateRequest,
-        found: Option<(usize, u32)>,
+        found: Option<LocatedPage>,
     },
     Fonts(Vec<FontFace>),
     Opened {
@@ -1135,20 +1136,30 @@ impl EngineLoop {
                     self.out.send(Reply::Panel { request, zoom });
                 }
             }
-            Command::Locate { request, position } => {
+            Command::Locate { request, position, percent } => {
                 if request.generation == self.generation
                     && let Some(d) = &mut self.doc
                 {
                     // Renders always go to their page, so the engine's place
                     // can move here.
-                    let found = match d {
+                    let at = position.and_then(|position| match &mut *d {
                         Book::Cre(d) => d.go_to_position(&position).ok().map(|()| {
                             let page = d.current_page();
                             d.go_to_page(page);
                             (page, d.page_progress())
                         }),
                         Book::Pdf(d) => d.locate(&position),
-                    };
+                    });
+                    let by_progress = at.is_none();
+                    let pages = d.doc().page_count();
+                    let at = at.or_else(|| Some(crate::reader::offer::page_by_progress(percent?, pages)));
+                    let found = at.map(|(page, progress)| {
+                        let offset = d.cre().and_then(|d| {
+                            d.go_to_page(page);
+                            d.text_offset()
+                        });
+                        LocatedPage { page, progress, offset, by_progress }
+                    });
                     self.out.send(Reply::Located { request, found });
                 }
             }

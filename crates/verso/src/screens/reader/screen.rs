@@ -150,7 +150,7 @@ impl Screen for Reader {
         if self.card_visible()
             && let Some(card) = self.offer.card()
         {
-            card.draw(cx);
+            card.draw(cx, &self.offer_place(&card.found));
         }
         let shown_off = self.shown_offset();
         let shown_num = self.shown.as_ref().map(|p| p.number);

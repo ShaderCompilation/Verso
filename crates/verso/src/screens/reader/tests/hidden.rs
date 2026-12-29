@@ -582,7 +582,10 @@ fn contents_the_way_back_and_the_koreader_card_show_main_page_numbers() {
         status_day: None,
     };
     test_cx(&t, |cx| r.koreader_checked(Ok(Some((verso_core::koreader::OnOpen::Offer, progress))), cx));
-    assert_eq!(r.offer.card().expect("the card is up").title, "KOReader: p. 3 · 75%");
+    let request = verso_core::document::thread::LocateRequest { generation: 1, id: 1 };
+    let found = verso_core::document::thread::LocatedPage { page: 4, progress: 6000, offset: None, by_progress: true };
+    test_cx(&t, |cx| r.receive(Reply::Located { request, found: Some(found) }, cx));
+    assert_eq!(r.card_title().expect("the card is up"), "KOReader: p. 3 · 75%");
     drop(r);
     remove_store(name);
 }

@@ -2,7 +2,7 @@
 //! classifying the book thread's answer, and feeding the session's return
 //! history (`history`) with the places jumps leave and the pages presented.
 
-use verso_core::document::thread::{Command, LinkRequest, LocateRequest};
+use verso_core::document::thread::{Command, LinkRequest, LocateRequest, LocatedPage};
 use verso_core::document::{Link, Position};
 use verso_core::geom::{Point, Rect};
 
@@ -225,16 +225,16 @@ impl Session {
         self.links.next_id += 1;
         let request = LocateRequest { generation, id: self.links.next_id };
         self.links.locating = Some((request, position.clone()));
-        self.send(Command::Locate { request, position });
+        self.send(Command::Locate { request, position: Some(position), percent: None });
     }
 
     /// The engine answered `locate_return`.
-    pub(super) fn receive_located(&mut self, request: LocateRequest, found: Option<(usize, u32)>) {
-        if self.receive_offer_located(request, found.map(|(page, _)| page)) {
+    pub(super) fn receive_located(&mut self, request: LocateRequest, found: Option<LocatedPage>) {
+        if self.receive_offer_located(request, found.map(|found| found.page)) {
             return;
         }
         let Some((_, position)) = self.links.locating.as_ref().filter(|(asked, _)| *asked == request) else { return };
-        let Some((page, _)) = found else {
+        let Some(LocatedPage { page, .. }) = found else {
             return log::warn!("the return place isn't in this layout");
         };
         self.links.history.located(position, request.generation, page);

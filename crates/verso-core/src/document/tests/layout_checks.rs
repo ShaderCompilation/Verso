@@ -193,11 +193,26 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     // `Opened`.
     worker.send(Command::Contrast(base.contrast));
     let request = thread::LocateRequest { generation: 1, id: 1 };
-    worker.send(Command::Locate { request, position: anchor.clone() });
+    worker.send(Command::Locate { request, position: Some(anchor.clone()), percent: None });
+    // Not in the book: by percentage, here one inside the same page.
+    let percent = Some((middle.number as f64 + 0.5) / pages as f64);
+    worker.send(Command::Locate { request, position: Some(Position("/nowhere".into())), percent });
     worker.send(Command::Position { generation: 1, position: anchor.clone(), jump: 1 });
     match until(&|r| matches!(r, Reply::Jumped { .. })).as_slice() {
-        [Reply::Located { found: Some(_), .. }, Reply::Jumped { jump: 1, .. }] => {}
-        other => panic!("{} replies, not Located and Jumped", other.len()),
+        [
+            Reply::Located { found: Some(by_position), .. },
+            Reply::Located { found: Some(by_percent), .. },
+            Reply::Jumped { jump: 1, page },
+        ] => {
+            // Both know what the page's bars show.
+            assert!(page.offset.is_some());
+            for (found, by_progress) in [(by_position, false), (by_percent, true)] {
+                let expected = (middle.number, page.offset, by_progress);
+                assert_eq!((found.page, found.offset, found.by_progress), expected);
+            }
+            assert_eq!(by_position.progress, page.progress);
+        }
+        other => panic!("{} replies, not Located twice and Jumped", other.len()),
     }
 
     // Previews reply with their page alone; the closing layout is full.

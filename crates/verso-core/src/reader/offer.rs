@@ -9,7 +9,7 @@
 //! `Check` is the state machine; each app shows the offer and records it.
 use crate::clock::LocalDateTime;
 use crate::document::Position;
-use crate::document::thread::LocateRequest;
+use crate::document::thread::{LocateRequest, LocatedPage};
 use crate::koreader::{OnOpen, Progress, Seen};
 use crate::store::BookState;
 use crate::sync::Remote;
@@ -120,8 +120,8 @@ pub enum Located {
     Late(Source),
     /// The same page, or neither the position nor a percentage found one.
     Record(Source),
-    /// On another page: show the card. `by_progress`: found by percentage.
-    Offer { source: Source, page: usize, page_progress: u32, by_progress: bool, here: (u64, usize) },
+    /// On another page: show the card.
+    Offer { source: Source, found: LocatedPage, here: (u64, usize) },
 }
 impl<C> Check<C> {
     /// `checking`: the KOReader setting is on and the check was sent to the
@@ -208,17 +208,17 @@ impl<C> Check<C> {
     pub fn on_opened_page(&self, here: Option<(u64, usize)>) -> bool {
         self.opened.is_none() || here == self.opened
     }
-    /// The book-thread query for a found position, once. A source with only
-    /// a percentage has no position to look up.
-    pub fn locate(&mut self, generation: u64) -> Option<(LocateRequest, Option<Position>)> {
+    /// The book-thread query for a found position and its percentage
+    /// (`Command::Locate`), once.
+    pub fn locate(&mut self, generation: u64) -> Option<(LocateRequest, Option<Position>, Option<f64>)> {
         if !matches!(self.stage, Stage::Found(_)) {
             return None;
         }
         let Stage::Found(source) = std::mem::take(&mut self.stage) else { unreachable!() };
         let request = self.request(generation);
-        let position = source.position().cloned();
+        let (position, percent) = (source.position().cloned(), source.percent());
         self.stage = Stage::Locating(request, source);
-        Some((request, position))
+        Some((request, position, percent))
     }
     /// A new book-thread query id, for the card's lookups and the pill's.
     pub fn request(&mut self, generation: u64) -> LocateRequest {
@@ -239,14 +239,13 @@ impl<C> Check<C> {
     }
     /// The book thread's answer (`found` None: not in the book). `here`
     /// is the page on screen with no turn under way, `generation` the
-    /// current layout's and `pages` its page count.
+    /// current layout's.
     pub fn located(
         &mut self,
         request: LocateRequest,
-        found: Option<(usize, u32)>,
+        found: Option<LocatedPage>,
         here: Option<(u64, usize)>,
         generation: u64,
-        pages: usize,
     ) -> Located {
         let Stage::Locating(pending, _) = &self.stage else { return Located::Ignore };
         if *pending != request {
@@ -261,11 +260,8 @@ impl<C> Check<C> {
             Source::Server(remote, _) => Some(remote),
             Source::Koreader(_) => None,
         };
-        let by_progress = found.is_none();
-        match found.or_else(|| source.percent().map(|p| page_by_progress(p, pages))) {
-            Some((page, page_progress)) if crate::sync::elsewhere(remote, page, here.1) => {
-                Located::Offer { source, page, page_progress, by_progress, here }
-            }
+        match found {
+            Some(found) if crate::sync::elsewhere(remote, found.page, here.1) => Located::Offer { source, found, here },
             _ => Located::Record(source),
         }
     }
@@ -321,6 +317,10 @@ mod tests {
         )
     }
 
+    fn at(page: usize, progress: u32) -> LocatedPage {
+        LocatedPage { page, progress, offset: None, by_progress: false }
+    }
+
     #[test]
     fn a_found_position_is_located_once_and_answered_by_page() {
         let mut check = Check::<()>::new(&BookState::default(), true);
@@ -329,44 +329,24 @@ mod tests {
         assert!(check.busy(), "waiting for the book to open");
         check.shown(1, 0);
         check.shown(1, 1);
-        let (request, position) = check.locate(1).unwrap();
-        assert_eq!(position.unwrap().0, "/k");
+        let (request, position, percent) = check.locate(1).unwrap();
+        assert_eq!((position.unwrap().0.as_str(), percent), ("/k", Some(0.6)));
         assert!(check.locate(1).is_none(), "asked once");
         // Another request's reply is ignored; this one's offers the card.
         let other = LocateRequest { id: request.id + 1, ..request };
-        assert_eq!(check.located(other, Some((9, 6000)), Some((1, 0)), 1, 20), Located::Ignore);
-        assert!(matches!(
-            check.located(request, Some((9, 6000)), Some((1, 0)), 1, 20),
-            Located::Offer { page: 9, page_progress: 6000, by_progress: false, here: (1, 0), .. }
-        ));
+        assert_eq!(check.located(other, Some(at(9, 6000)), Some((1, 0)), 1), Located::Ignore);
+        let offered = Located::Offer { source: koreader("/k"), found: at(9, 6000), here: (1, 0) };
+        assert_eq!(check.located(request, Some(at(9, 6000)), Some((1, 0)), 1), offered);
         assert!(!check.busy());
-        // The same page, by position or by percentage: recorded. Not in the
-        // book: by percentage. Moved, or relaid out: late.
-        let mut no_percent = progress("/k");
-        no_percent.percent = 0.0;
+        // KOReader's 0 is no percentage to fall back to.
+        let mut check = Check::<()>::default();
+        check.offer(Source::Koreader(Progress { percent: 0.0, ..progress("/k") }));
+        assert_eq!(check.locate(1).unwrap().2, None);
+        // The same page, or not in the book: recorded. Moved, or relaid out:
+        // late.
         for (source, found, here, generation, expected) in [
             (koreader("/k"), Some((0, 0)), Some((1, 0)), 1, Located::Record(koreader("/k"))),
-            (koreader("/k"), None, Some((1, 12)), 1, Located::Record(koreader("/k"))),
-            (
-                Source::Koreader(no_percent.clone()),
-                None,
-                Some((1, 0)),
-                1,
-                Located::Record(Source::Koreader(no_percent)),
-            ),
-            (
-                koreader("/k"),
-                None,
-                Some((1, 0)),
-                1,
-                Located::Offer {
-                    source: koreader("/k"),
-                    page: 12,
-                    page_progress: 6000,
-                    by_progress: true,
-                    here: (1, 0),
-                },
-            ),
+            (koreader("/k"), None, Some((1, 0)), 1, Located::Record(koreader("/k"))),
             (koreader("/k"), Some((9, 0)), Some((1, 1)), 1, Located::Late(koreader("/k"))),
             (koreader("/k"), Some((9, 0)), None, 1, Located::Late(koreader("/k"))),
             (koreader("/k"), Some((9, 0)), Some((1, 0)), 2, Located::Late(koreader("/k"))),
@@ -378,47 +358,32 @@ mod tests {
                 Some((8, 4500)),
                 Some((1, 12)),
                 1,
-                Located::Offer {
-                    source: server("readest"),
-                    page: 8,
-                    page_progress: 4500,
-                    by_progress: false,
-                    here: (1, 12),
-                },
+                Located::Offer { source: server("readest"), found: at(8, 4500), here: (1, 12) },
             ),
             (
                 server("readest"),
                 Some((13, 4500)),
                 Some((1, 12)),
                 1,
-                Located::Offer {
-                    source: server("readest"),
-                    page: 13,
-                    page_progress: 4500,
-                    by_progress: false,
-                    here: (1, 12),
-                },
+                Located::Offer { source: server("readest"), found: at(13, 4500), here: (1, 12) },
             ),
             (
                 server("PHONE"),
                 Some((9, 4500)),
                 Some((1, 12)),
                 1,
-                Located::Offer {
-                    source: server("PHONE"),
-                    page: 9,
-                    page_progress: 4500,
-                    by_progress: false,
-                    here: (1, 12),
-                },
+                Located::Offer { source: server("PHONE"), found: at(9, 4500), here: (1, 12) },
             ),
         ] {
             let mut check = Check::<()>::default();
             assert!(check.offer(source));
             let opened = here.filter(|h| h.1 == 12).unwrap_or((1, 0));
             check.shown(opened.0, opened.1);
-            let (request, _) = check.locate(1).unwrap();
-            assert_eq!(check.located(request, found, here, generation, 20), expected);
+            let (request, ..) = check.locate(1).unwrap();
+            assert_eq!(
+                check.located(request, found.map(|(page, progress)| at(page, progress)), here, generation),
+                expected
+            );
             assert!(!check.busy());
         }
     }
