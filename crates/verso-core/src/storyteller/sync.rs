@@ -1568,11 +1568,13 @@ impl Worker {
     }
 
     /// Whether to ask about a server record: one this device hasn't seen, and
-    /// later than the place here or in the way of a push, whose own timestamp
-    /// says nothing about what it would go over.
+    /// later than the place here, in the way of a push, whose own timestamp
+    /// says nothing about what it would go over, or following an offer still
+    /// unanswered: opening the book again makes the place here later.
     fn asks_about(&self, book_id: &str, remote_ms: u64, local_ms: Option<u64>) -> bool {
         self.unseen(book_id, remote_ms)
-            && (self.state.pending.get(book_id).is_some_and(|p| p.position.timestamp != remote_ms)
+            && (self.offer_waits(book_id)
+                || self.state.pending.get(book_id).is_some_and(|p| p.position.timestamp != remote_ms)
                 || resolve_conflict(local_ms.unwrap_or(0), remote_ms) == Resolution::TakeRemote)
     }
 

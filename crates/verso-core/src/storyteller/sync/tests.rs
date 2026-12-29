@@ -292,9 +292,9 @@ fn last_update_wins_conflict_resolution_and_http_protocol() {
     );
     assert_eq!(service.status().pending_count, 0);
 
-    // Equal timestamp pull -> no offer.
+    // Equal timestamp pull -> no offer, for a book with none waiting.
     service.send(SyncJob::Pull {
-        book_id: "book-1".into(),
+        book_id: "book-2".into(),
         source: source(),
         local_timestamp_ms: Some(3000),
         generation: 1,
@@ -304,7 +304,7 @@ fn last_update_wins_conflict_resolution_and_http_protocol() {
 
     // Local newer pull -> no offer.
     service.send(SyncJob::Pull {
-        book_id: "book-1".into(),
+        book_id: "book-3".into(),
         source: source(),
         local_timestamp_ms: Some(4000),
         generation: 2,
@@ -556,6 +556,15 @@ fn a_push_waits_until_a_record_from_another_device_is_answered() {
     assert!(send(here(7000)).is_empty());
     assert!(send(SyncJob::Reconnected).is_empty());
     assert_eq!((stored(), service.status().pending_count), (7000, 0));
+
+    // Opening the book again isn't an answer, though it counts as read later.
+    elsewhere(7200);
+    assert_eq!(send(pull(7100)), [7200]);
+    assert_eq!(send(pull(7300)), [7200]);
+    assert!(send(here(7400)).is_empty());
+    assert_eq!(stored(), 7200);
+    assert!(send(settled(7200, false)).is_empty());
+    assert_eq!(stored(), 7400);
 
     // An older record is known once the open book was compared with it.
     elsewhere(7500);
