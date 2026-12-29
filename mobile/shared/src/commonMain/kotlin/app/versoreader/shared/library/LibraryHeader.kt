@@ -69,6 +69,7 @@ internal fun LibraryTitleBar(
     onGroupSortChange: (LibraryGroupSort) -> Unit,
     onStartSelection: () -> Unit,
     onImport: () -> Unit,
+    onAddFolder: () -> Unit,
     onBrowseStoryteller: () -> Unit = {},
     onNewCollection: () -> Unit,
     onNewFolder: () -> Unit,
@@ -140,7 +141,20 @@ internal fun LibraryTitleBar(
             onDismiss = close,
         ) {
             Column {
-                VersoRow(tr("import-books"), icon = DesignIcons.File, showArrow = false) { close(); onImport() }
+                VersoRow(
+                    tr("import-books"), hint = tr("library-import-books-hint"),
+                    icon = DesignIcons.File, showArrow = false,
+                ) {
+                    close()
+                    onImport()
+                }
+                VersoRow(
+                    tr("discovery-add-folder"), hint = tr("library-add-folder-hint"),
+                    icon = DesignIcons.Folder, showArrow = false,
+                ) {
+                    close()
+                    onAddFolder()
+                }
                 VersoRow(tr("storyteller-browse"), icon = DesignIcons.Cloud, showArrow = false) {
                     close()
                     onBrowseStoryteller()

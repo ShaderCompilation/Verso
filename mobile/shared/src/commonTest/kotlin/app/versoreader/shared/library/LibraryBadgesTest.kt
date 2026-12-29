@@ -111,6 +111,6 @@ class LibraryBadgesTest {
         val searchMiss = LibraryUiState(browse = LibraryBrowse.AllBooks, searchActive = true, query = "dune")
         assertEquals(EmptyLibrarySpec("library-no-results"), emptyLibrarySpec(searchMiss))
         val emptyAll = LibraryUiState(browse = LibraryBrowse.AllBooks, searchActive = false)
-        assertEquals(EmptyLibrarySpec("library-empty", showImport = true), emptyLibrarySpec(emptyAll))
+        assertEquals(EmptyLibrarySpec("library-empty", showAddFolder = true, showImport = true), emptyLibrarySpec(emptyAll))
     }
 }

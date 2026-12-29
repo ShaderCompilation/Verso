@@ -426,6 +426,7 @@ internal fun LibraryTabHost(
             )
         },
         onImport = onImport,
+        onAddFolder = discoveryViewModel::addFolder,
         onBrowseStoryteller = {
             if (storytellerViewModel.state.value.setup?.signedIn == true) {
                 storytellerBrowserViewModel.open()

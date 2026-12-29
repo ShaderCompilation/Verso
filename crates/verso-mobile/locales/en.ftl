@@ -167,6 +167,8 @@ library-media-on-audiobooks = Showing audiobooks only. Show all
 library-show-all = Show all
 library-empty-audiobooks = No audiobooks here.
 library-add = Add
+library-import-books-hint = Verso keeps its own copy
+library-add-folder-hint = Read books where they are
 
 library-search = Search
 library-search-placeholder = Search books
@@ -1647,7 +1649,7 @@ discovery-books =
         [one] 1 book
        *[other] { $count } books
     }
-discovery-add-folder = Choose a folder
+discovery-add-folder = Add a folder
 discovery-rescan = Scan folders again
 discovery-stop = Stop discovery
 discovery-words-add-folder = add, folder, choose, storage, import, link, scan
@@ -1655,7 +1657,7 @@ discovery-words-rescan = rescan, scan, refresh, update, find books, folder
 discovery-words-stop = stop, cancel, discovery, scan
 discovery-section-folders = Folders
 discovery-section-books = Books
-discovery-no-folders = No folders chosen yet. Choose a folder to read its books where they are.
+discovery-no-folders = No folders added yet. Add a folder to read its books where they are.
 discovery-folder-actions = Folder actions
 discovery-folder-reconnect = Reconnect
 discovery-folder-unlink = Unlink folder…

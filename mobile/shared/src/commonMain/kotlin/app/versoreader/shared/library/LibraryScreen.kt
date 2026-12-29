@@ -47,6 +47,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -107,6 +108,7 @@ import app.versoreader.shared.PagerCoordinator
 import app.versoreader.shared.STANDARD_MS
 import app.versoreader.shared.design.Button
 import app.versoreader.shared.design.IconButton
+import app.versoreader.shared.design.accentButtonColors
 import app.versoreader.shared.isPagerIndexActive
 import app.versoreader.shared.librarySwipeHandoverConnection
 import app.versoreader.shared.pagerPageActive
@@ -176,6 +178,7 @@ fun LibraryScreen(
     onSelectAll: () -> Unit = {},
     onSelectionActions: () -> Unit = {},
     onImport: () -> Unit,
+    onAddFolder: () -> Unit = {},
     onBrowseStoryteller: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     /** Opens the page that lists the books that couldn't be read. */
@@ -236,6 +239,7 @@ fun LibraryScreen(
                             onGroupSortChange = onGroupSortChange,
                             onStartSelection = onStartSelection,
                             onImport = onImport,
+                            onAddFolder = onAddFolder,
                             onBrowseStoryteller = onBrowseStoryteller,
                             onNewCollection = onNewCollection,
                             onNewFolder = onNewFolder,
@@ -375,6 +379,7 @@ fun LibraryScreen(
                                     onToggleSelectBook = onToggleSelectBook,
                                     onToggleSelectGroup = onToggleSelectGroup,
                                     onImport = onImport,
+                                    onAddFolder = onAddFolder,
                                     onShowAll = { onMediaChange(LibraryMediaFilter.All) },
                                 )
                             }
@@ -841,6 +846,7 @@ private fun LibraryContent(
     onToggleSelectBook: (String) -> Unit,
     onToggleSelectGroup: (String) -> Unit,
     onImport: () -> Unit,
+    onAddFolder: () -> Unit,
     onShowAll: () -> Unit,
 ) {
     val books = state.books
@@ -855,6 +861,7 @@ private fun LibraryContent(
             state = state,
             sampleCard = sampleCard,
             onImport = onImport,
+            onAddFolder = onAddFolder,
             onShowAll = onShowAll,
         )
         else -> {
@@ -1135,6 +1142,7 @@ private fun ResetScrollAfterSort(
 internal data class EmptyLibrarySpec(
     val titleId: String,
     val bodyId: String? = null,
+    val showAddFolder: Boolean = false,
     val showImport: Boolean = false,
 )
 
@@ -1149,7 +1157,8 @@ internal fun emptyLibrarySpec(state: LibraryUiState): EmptyLibrarySpec = when {
     state.browse == LibraryBrowse.Collections && state.path.isEmpty() ->
         EmptyLibrarySpec("library-empty-collections-title", "library-empty-collections-body")
     state.path.isNotEmpty() -> EmptyLibrarySpec("library-empty-group", showImport = true)
-    state.browse == LibraryBrowse.AllBooks -> EmptyLibrarySpec("library-empty", showImport = true)
+    state.browse == LibraryBrowse.AllBooks ->
+        EmptyLibrarySpec("library-empty", showAddFolder = true, showImport = true)
     state.browse == LibraryBrowse.Authors -> EmptyLibrarySpec("library-empty-authors")
     state.browse == LibraryBrowse.Series -> EmptyLibrarySpec("library-empty-series")
     else -> EmptyLibrarySpec("library-empty-group")
@@ -1164,6 +1173,7 @@ private fun EmptyLibrary(
     state: LibraryUiState,
     sampleCard: (@Composable () -> Unit)?,
     onImport: () -> Unit,
+    onAddFolder: () -> Unit,
     onShowAll: () -> Unit,
 ) {
     val filtered = state.media != LibraryMediaFilter.All
@@ -1206,8 +1216,19 @@ private fun EmptyLibrary(
                     Text(tr("library-show-all"))
                 }
             }
+            if (spec.showAddFolder) {
+                Button(onClick = onAddFolder, shape = Layout.controlShape) {
+                    Icon(DesignIcons.Folder, contentDescription = null)
+                    Spacer(Modifier.width(Space.s))
+                    Text(tr("discovery-add-folder"))
+                }
+            }
             if (showImport) {
-                Button(onClick = onImport, shape = Layout.controlShape) {
+                Button(
+                    onClick = onImport,
+                    shape = Layout.controlShape,
+                    colors = if (spec.showAddFolder) ButtonDefaults.filledTonalButtonColors() else accentButtonColors(),
+                ) {
                     Icon(UiIcons.Add, contentDescription = null)
                     Spacer(Modifier.width(Space.s))
                     Text(tr("import-books"))
