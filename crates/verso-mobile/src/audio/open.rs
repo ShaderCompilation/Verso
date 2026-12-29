@@ -611,7 +611,7 @@ impl Session {
         // Whatever panics here, the book is let go and `Closed` comes.
         let settled = bridge::call("saving the audio at the end", || {
             self.settle(at);
-            self.storyteller_push_or_flush(true);
+            self.storyteller_push_or_flush(true, at);
             Ok(())
         });
         let closing = Closing {

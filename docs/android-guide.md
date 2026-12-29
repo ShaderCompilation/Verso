@@ -404,7 +404,8 @@ A browser or password sign-in ends if you don't use it for about 30 days. Verso
 then asks you to sign in again.
 
 Verso can also sync your reading and listening position with the server. When
-another device has a newer position, Verso asks before it moves there.
+another device has a newer position, Verso asks before it moves there. It
+doesn't send your own position until you answer.
 
 ---
 

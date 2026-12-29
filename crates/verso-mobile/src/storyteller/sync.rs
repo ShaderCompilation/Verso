@@ -199,6 +199,15 @@ impl StorytellerSyncHub {
         }
     }
 
+    pub(crate) fn forget_audio_position(&self, book_id: &str) {
+        let mut state = self.state.lock_unpoisoned();
+        if let Some(open) = &mut state.open_audio
+            && open.book_id == book_id
+        {
+            open.local = None;
+        }
+    }
+
     pub(crate) fn open_book(&self) -> Option<OpenBookSync> {
         let state = self.state.lock_unpoisoned();
         state.open_reader.clone().or_else(|| state.open_audio.clone())

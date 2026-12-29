@@ -5,10 +5,13 @@
 //! - Positions use Readium locators (`href`, `type`, `locations.totalProgression`,
 //!   `locations.cssSelector` / `locations.fragments`) paired with UTC Unix
 //!   millisecond timestamps (Storyteller v2's wire format).
-//! - Conflicts resolve by last-update-wins ([`resolve_conflict`]): strictly
-//!   newer local wins on push, strictly newer remote is offered to the reader,
-//!   and equal timestamps are a no-op. A `409` on `POST` means the server has a
-//!   newer position, so the worker immediately fetches it with `GET`.
+//! - A pull resolves by last-update-wins ([`resolve_conflict`]): a strictly
+//!   newer remote is offered to the reader, else the local position stands.
+//! - A push never goes over a record this device hasn't seen, however old the
+//!   push is: the server only compares timestamps, so the worker asks with
+//!   `GET` before each `POST`. A record later than the last one pushed or
+//!   settled is offered, and the push waits until the offer is settled. A `409`
+//!   on `POST` means one came in between, and is fetched the same way.
 //!   Unreadable replies leave that book queued without scheduling a retry
 //!   or blocking later books.
 //! - Offline pushes coalesce per book in `storyteller-sync-state.json`
@@ -663,6 +666,11 @@ impl Client {
     }
 }
 
+/// The server answered about a book, but not with a position.
+fn unreadable_reply(error: &PositionSyncError) -> bool {
+    matches!(error, PositionSyncError::TooLarge | PositionSyncError::Malformed)
+}
+
 /// Active Storyteller sync credentials read by the worker. No `Debug` so the
 /// token can never reach a log.
 #[derive(Clone, PartialEq)]
@@ -820,6 +828,7 @@ pub enum SyncJob {
     /// the open book if provided.
     SyncNow { request_id: u64, open: Option<OpenBookSync> },
     /// Reader accepted (`taken = true`) or dismissed (`taken = false`) an offer.
+    /// Taking it drops the push that waited for the answer; dismissing sends it.
     Settled { book_id: String, timestamp_ms: u64, taken: bool },
     /// Network connectivity returned: clears network-error backoff and flushes.
     Reconnected,
@@ -1282,10 +1291,21 @@ impl Worker {
                 if self.state.offers.get(&book_id).is_some_and(|o| o.position.timestamp <= timestamp_ms) {
                     self.state.offers.remove(&book_id);
                 }
-                if taken && self.state.pending.get(&book_id).is_some_and(|p| p.position.timestamp <= timestamp_ms) {
+                let waited = if taken {
                     self.state.pending.remove(&book_id);
-                }
+                    false
+                } else {
+                    self.state.pending.contains_key(&book_id)
+                };
                 self.save();
+                if waited
+                    && let Some(creds) = self.sync_credentials()
+                    && creds.enabled
+                    && !self.auth_paused
+                    && !self.in_backoff()
+                {
+                    let _ = self.flush_pending(&creds, false, None);
+                }
                 self.publish();
             }
             SyncJob::CredentialsChanged => {
@@ -1382,10 +1402,6 @@ impl Worker {
         if self.state.pending.get(&book_id).is_some_and(|existing| existing.position.timestamp > position.timestamp) {
             return;
         }
-        // If we are pushing something strictly newer than a remembered offer, drop that stale offer.
-        if self.state.offers.get(&book_id).is_some_and(|offer| position.timestamp >= offer.position.timestamp) {
-            self.state.offers.remove(&book_id);
-        }
         self.state.record_pending(
             book_id.clone(),
             PendingPush { book_id, book_uuid: source.book_uuid, server_id: source.server_id, position },
@@ -1429,7 +1445,10 @@ impl Worker {
         open_gen: Option<(&str, u64)>,
     ) -> Result<(HashSet<String>, bool), PositionSyncError> {
         let mut conflicted = HashSet::new();
-        if self.state.pending.is_empty() {
+        // A push whose offer still waits for an answer waits too.
+        let ids: Vec<String> =
+            self.state.pending.keys().filter(|id| manual || !self.offer_waits(id)).cloned().collect();
+        if ids.is_empty() {
             return Ok((conflicted, false));
         }
         let _hold = match network::reach(&*self.hooks.network, "Storyteller sync", CONNECT_WAIT, &|| false) {
@@ -1443,7 +1462,6 @@ impl Worker {
         let client = Client::new(&creds.login);
         let mut succeeded = false;
         let mut unreadable = None;
-        let ids: Vec<String> = self.state.pending.keys().cloned().collect();
         for book_id in ids {
             let Some(item) = self.state.pending.get(&book_id).cloned() else {
                 continue;
@@ -1451,6 +1469,26 @@ impl Worker {
             if item.server_id != creds.server_id {
                 self.state.pending.remove(&book_id);
                 self.save();
+                continue;
+            }
+            let remote = match client.get_position(&item.book_uuid) {
+                Ok(remote) => {
+                    remote.filter(|remote| self.asks_about(&book_id, remote.timestamp, Some(item.position.timestamp)))
+                }
+                Err(e) => {
+                    if self.push_failed(&book_id, &e, manual) {
+                        return Err(e);
+                    }
+                    unreadable = Some(e).filter(unreadable_reply).or(unreadable);
+                    continue;
+                }
+            };
+            if let Some(remote) = remote {
+                succeeded = true;
+                self.record_success();
+                conflicted.insert(book_id.clone());
+                let generation = open_gen.and_then(|(id, g)| (id == book_id).then_some(g));
+                self.apply_remote(&book_id, &item.book_uuid, remote, Some(item.position.timestamp), generation);
                 continue;
             }
             let result = match client.post_position(&item.book_uuid, &item.position) {
@@ -1463,7 +1501,15 @@ impl Worker {
                     conflicted.insert(book_id.clone());
                     client.get_position(&item.book_uuid)
                 }
-                Err(e) => Err(e),
+                Err(e) => {
+                    // It may have arrived with only the answer lost: the record
+                    // it left must not look like another device's.
+                    if matches!(e, PositionSyncError::Network(_)) {
+                        self.state.record_seen(book_id.clone(), item.position.timestamp);
+                        self.save();
+                    }
+                    Err(e)
+                }
             };
             match result {
                 Ok(remote) => {
@@ -1476,20 +1522,11 @@ impl Worker {
                         self.apply_remote(&book_id, &item.book_uuid, remote, Some(item.position.timestamp), generation);
                     }
                 }
-                Err(
-                    PositionSyncError::NotFound
-                    | PositionSyncError::BadBook
-                    | PositionSyncError::Status(400 | 413 | 422),
-                ) => {
-                    self.state.pending.remove(&book_id);
-                    self.save();
-                }
-                Err(e @ (PositionSyncError::TooLarge | PositionSyncError::Malformed)) => {
-                    unreadable = Some(e);
-                }
                 Err(e) => {
-                    self.record_error(&e, manual);
-                    return Err(e);
+                    if self.push_failed(&book_id, &e, manual) {
+                        return Err(e);
+                    }
+                    unreadable = Some(e).filter(unreadable_reply).or(unreadable);
                 }
             }
         }
@@ -1501,6 +1538,42 @@ impl Worker {
             return Err(e);
         }
         Ok((conflicted, succeeded))
+    }
+
+    /// Drops a push the server will never take. True when the failure stops
+    /// the other books too.
+    fn push_failed(&mut self, book_id: &str, error: &PositionSyncError, manual: bool) -> bool {
+        match error {
+            PositionSyncError::NotFound | PositionSyncError::BadBook | PositionSyncError::Status(400 | 413 | 422) => {
+                self.state.pending.remove(book_id);
+                self.save();
+                false
+            }
+            e if unreadable_reply(e) => false,
+            e => {
+                self.record_error(e, manual);
+                true
+            }
+        }
+    }
+
+    /// Whether a server record is later than any this device pushed or settled.
+    fn unseen(&self, book_id: &str, timestamp_ms: u64) -> bool {
+        let known = self.state.seen.get(book_id).max(self.state.pushed.get(book_id));
+        timestamp_ms > known.copied().unwrap_or(0)
+    }
+
+    fn offer_waits(&self, book_id: &str) -> bool {
+        self.state.offers.get(book_id).is_some_and(|offer| self.unseen(book_id, offer.position.timestamp))
+    }
+
+    /// Whether to ask about a server record: one this device hasn't seen, and
+    /// later than the place here or in the way of a push, whose own timestamp
+    /// says nothing about what it would go over.
+    fn asks_about(&self, book_id: &str, remote_ms: u64, local_ms: Option<u64>) -> bool {
+        self.unseen(book_id, remote_ms)
+            && (self.state.pending.get(book_id).is_some_and(|p| p.position.timestamp != remote_ms)
+                || resolve_conflict(local_ms.unwrap_or(0), remote_ms) == Resolution::TakeRemote)
     }
 
     fn check_connection(&mut self, creds: &SyncCredentials, manual: bool) -> Result<(), PositionSyncError> {
@@ -1571,52 +1644,38 @@ impl Worker {
         local_timestamp_ms: Option<u64>,
         generation: Option<u64>,
     ) {
-        let pending_ts = self.state.pending.get(book_id).map(|p| p.position.timestamp).unwrap_or(0);
-        let pushed_ts = self.state.pushed.get(book_id).copied().unwrap_or(0);
-        let effective_local = local_timestamp_ms.unwrap_or(0).max(pending_ts).max(pushed_ts);
-        match resolve_conflict(effective_local, remote.timestamp) {
-            Resolution::TakeRemote => {
-                let seen_ts = self.state.seen.get(book_id).copied().unwrap_or(0);
-                if remote.timestamp <= seen_ts {
-                    return;
-                }
-                // Drop any older pending push for this book.
-                if self.state.pending.get(book_id).is_some_and(|p| p.position.timestamp < remote.timestamp) {
-                    self.state.pending.remove(book_id);
-                }
-                let offer = SyncOffer {
-                    book_id: book_id.to_owned(),
-                    book_uuid: book_uuid.to_owned(),
-                    position: remote.clone(),
-                };
-                self.state.record_offer(offer);
+        if !self.asks_about(book_id, remote.timestamp, local_timestamp_ms) {
+            // The place here is as late: from now on this record is known.
+            if self.unseen(book_id, remote.timestamp) || self.state.offers.contains_key(book_id) {
+                self.state.record_seen(book_id.to_owned(), remote.timestamp);
+                self.state.offers.remove(book_id);
                 self.save();
-                self.emit(SyncEvent::Offer {
-                    book_id: book_id.to_owned(),
-                    book_uuid: book_uuid.to_owned(),
-                    generation,
-                    position: Box::new(remote),
-                });
             }
-            Resolution::PushLocal | Resolution::Equal => {
-                if self.state.offers.remove(book_id).is_some() {
-                    self.save();
-                }
-            }
+            return;
         }
+        // Drop any older pending push for this book.
+        if self.state.pending.get(book_id).is_some_and(|p| p.position.timestamp < remote.timestamp) {
+            self.state.pending.remove(book_id);
+        }
+        self.state.record_offer(SyncOffer {
+            book_id: book_id.to_owned(),
+            book_uuid: book_uuid.to_owned(),
+            position: remote.clone(),
+        });
+        self.save();
+        self.emit(SyncEvent::Offer {
+            book_id: book_id.to_owned(),
+            book_uuid: book_uuid.to_owned(),
+            generation,
+            position: Box::new(remote),
+        });
     }
 
     fn serve_remembered_offer(&self, book_id: &str, local_timestamp_ms: Option<u64>, generation: Option<u64>) {
         let Some(offer) = self.state.offers.get(book_id) else {
             return;
         };
-        let pending_ts = self.state.pending.get(book_id).map(|p| p.position.timestamp).unwrap_or(0);
-        let pushed_ts = self.state.pushed.get(book_id).copied().unwrap_or(0);
-        let effective_local = local_timestamp_ms.unwrap_or(0).max(pending_ts).max(pushed_ts);
-        let seen_ts = self.state.seen.get(book_id).copied().unwrap_or(0);
-        if resolve_conflict(effective_local, offer.position.timestamp) == Resolution::TakeRemote
-            && offer.position.timestamp > seen_ts
-        {
+        if self.asks_about(book_id, offer.position.timestamp, local_timestamp_ms) {
             self.emit(SyncEvent::Offer {
                 book_id: offer.book_id.clone(),
                 book_uuid: offer.book_uuid.clone(),

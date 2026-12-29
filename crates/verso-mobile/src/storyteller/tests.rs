@@ -767,6 +767,53 @@ fn audio_storyteller_sync_pulls_offers_accepts_pushes_and_sign_out_clears() {
     }
     assert!(state.lock_unpoisoned().posted[1]["timestamp"].as_u64().unwrap() > before);
 
+    // The player stays open while another device saves a place: playing on asks, and
+    // nothing goes over that place before the answer.
+    let offered = |timestamp_ms| {
+        crate::audio::tests::wait(
+            &audio,
+            |e| matches!(e, crate::audio::AudioEvent::SyncOffer { offer: Some(o) } if o.timestamp_ms == timestamp_ms),
+        );
+    };
+    // Right after the last push, so earlier than what is heard next.
+    let elsewhere = || {
+        let mut state = state.lock_unpoisoned();
+        let timestamp = state.posted.last().unwrap()["timestamp"].as_u64().unwrap() + 1;
+        state.remote = Some(serde_json::json!({
+            "locator": { "href": "audio.mp3", "type": "audio/mpeg", "locations": { "totalProgression": 0.10 } },
+            "timestamp": timestamp
+        }));
+        timestamp
+    };
+    let synced = || {
+        let id = storyteller.sync_now().unwrap();
+        while !storyteller.drain().unwrap().contains(&StorytellerEvent::SyncNowDone { request_id: id, problem: None }) {
+            assert!(Instant::now() < deadline, "timed out waiting for SyncNowDone");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    synced();
+    let posts = state.lock_unpoisoned().posted.len();
+    let theirs = elsewhere();
+    crate::audio::tests::resume_later(&audio, 0, 8_000, 10_000);
+    offered(theirs);
+    audio.playing(0, 8_200, 10_000).unwrap();
+    audio.paused(0, 8_500, 10_000).unwrap();
+    synced();
+    assert_eq!(state.lock_unpoisoned().posted.len(), posts, "an unanswered place must not be overwritten");
+    assert!(audio.dismiss_sync_offer().unwrap());
+    while state.lock_unpoisoned().posted.len() == posts {
+        assert!(Instant::now() < deadline, "timed out waiting for the push that waited");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    synced();
+
+    // The same from a jump while paused: its time must not hide the other place.
+    let theirs = elsewhere();
+    crate::audio::tests::seek_later(&audio, 0, 9_000, 10_000);
+    offered(theirs);
+    assert!(audio.dismiss_sync_offer().unwrap());
+
     // Push a newer remote offer via sync_now, then sign_out clears it on AudioSession.
     state.lock_unpoisoned().remote = Some(serde_json::json!({
         "locator": {
