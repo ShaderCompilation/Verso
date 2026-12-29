@@ -126,6 +126,8 @@ const RULES: &[Rule] = &[
     rule("じゃう", "で", Cond::V5, Cond::TE),
     rule("ちゃ", "て", Cond::TOP, Cond::TE),
     rule("じゃ", "で", Cond::TOP, Cond::TE),
+    rule("てください", "て", Cond::TOP, Cond::TE),
+    rule("でください", "で", Cond::TOP, Cond::TE),
     rule("とく", "て", Cond::V5, Cond::TE),
     rule("どく", "で", Cond::V5, Cond::TE),
     // Progressive & te-form auxiliaries.
@@ -492,6 +494,8 @@ mod tests {
             ("食べていく", "食べる"),
             ("食べてくる", "食べる"),
             ("食べながら", "食べる"),
+            ("飲んでください", "飲む"),
+            ("食べないでください", "食べる"),
             ("食べなさい", "食べる"),
             ("食べすぎる", "食べる"),
             ("食べにくい", "食べる"),
