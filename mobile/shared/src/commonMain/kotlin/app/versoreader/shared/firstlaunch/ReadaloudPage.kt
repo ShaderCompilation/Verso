@@ -1,8 +1,5 @@
 package app.versoreader.shared.firstlaunch
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,11 +29,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.ClipOp
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -45,6 +39,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.LayoutDirection
@@ -60,6 +55,7 @@ import app.versoreader.shared.core.CueLine
 import app.versoreader.shared.core.DemoAudioPlayer
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReadaloudHighlight
+import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.Samples
 import app.versoreader.shared.core.SelectionRect
 import app.versoreader.shared.design.Layout
@@ -70,11 +66,14 @@ import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.narrationInk
 import app.versoreader.shared.design.paperPreviewColors
 import app.versoreader.shared.i18n.tr
-import app.versoreader.shared.reader.LINE_CORNER_DP
 import app.versoreader.shared.reader.LineShapePath
 import app.versoreader.shared.reader.NARRATION_LINE
 import app.versoreader.shared.reader.NARRATION_PADDING
+import app.versoreader.shared.reader.NarrationMotion
 import app.versoreader.shared.reader.NarrationPaint
+import app.versoreader.shared.reader.ReaderViewport
+import app.versoreader.shared.reader.drawNarration
+import app.versoreader.shared.reader.markSlideMillis
 import app.versoreader.shared.reader.narrationMark
 import app.versoreader.shared.settings.bookTextStyle
 import app.versoreader.shared.settings.readingTheme
@@ -98,8 +97,6 @@ internal fun activeCueIndex(positionMs: Int, cues: List<DemoCue> = ReadaloudDemo
 /** Builds the tappable English demo passage and records each cue's character range. */
 internal fun readaloudDemoPassage(
     cues: List<DemoCue>,
-    activeIndex: Int,
-    activeTextColor: Color?,
     onCueTap: (Int) -> Unit,
 ): DemoPassage {
     val spans = mutableListOf<CueSpan>()
@@ -107,12 +104,7 @@ internal fun readaloudDemoPassage(
         cues.forEachIndexed { index, cue ->
             if (index > 0) append(if (cue.startsParagraph) '\n' else ' ')
             val start = length
-            val style = if (index == activeIndex && activeTextColor != null) {
-                SpanStyle(color = activeTextColor)
-            } else {
-                SpanStyle()
-            }
-            withLink(LinkAnnotation.Clickable("cue-$index", TextLinkStyles(style)) { onCueTap(index) }) {
+            withLink(LinkAnnotation.Clickable("cue-$index", TextLinkStyles(SpanStyle())) { onCueTap(index) }) {
                 append(cue.text)
             }
             spans += CueSpan(start, length)
@@ -192,28 +184,28 @@ internal fun ReadaloudPage(
     val highlight = settings.readaloudHighlight
     val color = settings.readaloudColor
     val paint = remember(color, accent, paper) { NarrationPaint(color, accent, paper.background, paper.text) }
-    val targetInk = if (highlight == ReadaloudHighlight.Text) {
-        narrationInk(color, accent, paper.background)
-    } else {
-        paper.text
-    }
-    val activeInk by animateColorAsState(
-        targetValue = targetInk,
-        animationSpec = if (reducedMotion) snap() else tween(durationMillis = 180),
-        label = "demo-readaloud-ink",
-    )
+    val ink = narrationInk(color, accent, paper.background)
 
-    val passage = remember(activeIndex, highlight, activeInk, player) {
-        readaloudDemoPassage(
-            cues = ReadaloudDemo.cues,
-            activeIndex = activeIndex,
-            activeTextColor = activeInk.takeIf { highlight == ReadaloudHighlight.Text },
-            onCueTap = { index ->
-                ReadaloudDemo.cues.getOrNull(index)?.let { player.seekAndPlay(it.startMs) }
-            },
-        )
+    val passage = remember(player) {
+        readaloudDemoPassage(ReadaloudDemo.cues) { index ->
+            ReadaloudDemo.cues.getOrNull(index)?.let { player.seekAndPlay(it.startMs) }
+        }
     }
     var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val density = LocalDensity.current
+    val mark = remember(textLayout, passage, activeIndex, highlight, density) {
+        val layout = textLayout ?: return@remember null
+        val span = passage.spans.getOrNull(activeIndex) ?: return@remember null
+        with(density) {
+            narrationMark(
+                demoCueGeometry(layout, activeIndex, span.start, span.end),
+                highlight, NARRATION_LINE.toPx(), NARRATION_PADDING.toPx(),
+            )
+        }
+    }
+    val motion = remember { NarrationMotion() }
+    val slideMs = markSlideMillis(settings.readaloudMotionMs, reducedMotion)
+    LaunchedEffect(motion, mark, slideMs) { motion.show(mark, slideMs) }
     val lineShape = remember { LineShapePath() }
 
     Column(
@@ -228,37 +220,18 @@ internal fun ReadaloudPage(
                 Text(
                     text = passage.text,
                     modifier = Modifier.fillMaxWidth().drawWithContent {
-                        val layout = textLayout
-                        val span = passage.spans.getOrNull(activeIndex)
-                        val areas = if (layout != null && span != null) {
-                            narrationMark(
-                                demoCueGeometry(layout, activeIndex, span.start, span.end),
-                                highlight, NARRATION_LINE.toPx(), NARRATION_PADDING.toPx(),
-                            ).areas
-                        } else {
-                            emptyList()
-                        }
-                        fun merged(grow: Float): Path {
-                            lineShape.lines.clear()
-                            areas.forEach {
-                                lineShape.lines.add(it.left - grow, it.top - grow, it.right + grow, it.bottom + grow)
-                            }
-                            return lineShape.build(LINE_CORNER_DP.dp.toPx())
-                        }
                         drawContent()
-                        if (areas.isEmpty()) return@drawWithContent
-                        // As the reader's drawNarration paints them.
-                        when (highlight) {
-                            // Blended over the letters.
-                            ReadaloudHighlight.Tint -> drawPath(merged(0f), paint.fill, blendMode = paint.fillBlend)
-                            ReadaloudHighlight.Underline -> areas.forEach {
-                                drawRoundRect(paint.line, it.topLeft, it.size, CornerRadius(it.height / 2))
+                        val layout = textLayout ?: return@drawWithContent
+                        val screen = ReaderScreen(layout.size.width, layout.size.height, (density.density * 160).roundToInt())
+                        drawNarration(motion, ReaderViewport(screen), paint, page = null, lineShape)
+                        // The reader recolors its picture of the page; here the text itself is drawn again.
+                        if (motion.style == ReadaloudHighlight.Text) {
+                            motion.forEachArea { left, top, right, bottom ->
+                                clipRect(left, top, right, bottom) {
+                                    drawRect(paper.background)
+                                    drawText(layout, color = ink)
+                                }
                             }
-                            ReadaloudHighlight.Dim -> clipPath(merged(2.dp.toPx()), ClipOp.Difference) {
-                                drawRect(paper.background.copy(alpha = 0.6f))
-                            }
-                            // The passage's own color.
-                            ReadaloudHighlight.Text -> Unit
                         }
                     },
                     color = paper.text,

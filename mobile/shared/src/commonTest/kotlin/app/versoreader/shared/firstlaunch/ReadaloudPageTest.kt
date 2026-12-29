@@ -9,7 +9,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -90,8 +89,6 @@ class ReadaloudPageTest {
         val player = FakeDemoAudioPlayer(ReadaloudDemo.DURATION_MS)
         val passage = readaloudDemoPassage(
             cues = ReadaloudDemo.cues,
-            activeIndex = 0,
-            activeTextColor = Color.Blue,
             onCueTap = { index -> player.seekAndPlay(ReadaloudDemo.cues[index].startMs) },
         )
         val links = passage.text.getLinkAnnotations(0, passage.text.length)
@@ -100,8 +97,6 @@ class ReadaloudPageTest {
         val paragraphs = passage.text.text.split('\n')
         assertEquals(5, paragraphs.size)
         assertEquals(ReadaloudDemo.cues.takeLast(2).joinToString(" ") { it.text }, paragraphs.last())
-        assertEquals(Color.Blue, (links[0].item as LinkAnnotation.Clickable).styles?.style?.color)
-        assertEquals(Color.Unspecified, (links[1].item as LinkAnnotation.Clickable).styles?.style?.color)
 
         val second = links[1].item as LinkAnnotation.Clickable
         second.linkInteractionListener!!.onClick(second)
