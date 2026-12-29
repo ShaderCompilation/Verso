@@ -21,7 +21,12 @@ sealed interface StorytellerProblem {
     data object NoBrowserSignIn : StorytellerProblem
     data object SignInDenied : StorytellerProblem
     data object SignInExpired : StorytellerProblem
+
+    /** The account or token may not list books. */
     data object NotAllowed : StorytellerProblem
+
+    /** The account or token may not sync positions. */
+    data object SyncNotAllowed : StorytellerProblem
     data object SyncOff : StorytellerProblem
     data class Busy(val retryAfter: Long?) : StorytellerProblem
     data object Offline : StorytellerProblem

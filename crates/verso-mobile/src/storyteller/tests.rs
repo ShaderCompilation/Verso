@@ -326,7 +326,7 @@ struct SyncServerState {
     remote: Option<serde_json::Value>,
     posted: Vec<serde_json::Value>,
     get_count: usize,
-    force_401: bool,
+    refuse: Option<u16>,
     hold_post: Option<std::sync::mpsc::Receiver<()>>,
 }
 
@@ -359,8 +359,8 @@ fn sync_server(state: Arc<Mutex<SyncServerState>>, audio_bytes: Option<Vec<u8>>)
         }
         if path == format!("/api/v2/books/{UUID}/positions") {
             let mut guard = state.lock_unpoisoned();
-            if guard.force_401 {
-                return Serve::Status(401);
+            if let Some(status) = guard.refuse {
+                return Serve::Status(status);
             }
             if request.method == "GET" {
                 guard.get_count += 1;
@@ -585,8 +585,18 @@ fn reader_storyteller_sync_pulls_offers_accepts_pushes_401_and_sign_out() {
         std::thread::sleep(Duration::from_millis(10));
     }
 
+    // A refused position isn't a refused list of books.
+    state.lock_unpoisoned().refuse = Some(403);
+    let sync_403 = storyteller.sync_now().unwrap();
+    let refused =
+        StorytellerEvent::SyncNowDone { request_id: sync_403, problem: Some(StorytellerProblem::SyncNotAllowed) };
+    while !storyteller.drain().unwrap().contains(&refused) {
+        assert!(Instant::now() < deadline, "timed out waiting for the 403");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
     // 401 pauses automatic sync and emits AuthPaused.
-    state.lock_unpoisoned().force_401 = true;
+    state.lock_unpoisoned().refuse = Some(401);
     let sync_401 = storyteller.sync_now().unwrap();
     let mut saw_auth_paused = false;
     let mut saw_done_401 = false;

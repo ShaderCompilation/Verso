@@ -318,6 +318,12 @@ class StorytellerSettingsTest {
         advanceUntilIdle()
         assertEquals(1, core.storyteller.syncNowCalls)
         assertEquals("sync-now-synced", (vm.notice.value?.message as SettingText.Key).id)
+
+        // A refused position says so, and nothing about listing books.
+        core.storyteller.syncNowAnswer = StorytellerAnswer(StorytellerProblem.SyncNotAllowed)
+        vm.onAction(SettingIds.StorytellerSyncNow)
+        advanceUntilIdle()
+        assertEquals("storyteller-problem-sync-not-allowed", (vm.notice.value?.message as SettingText.Key).id)
     }
 
     @Test

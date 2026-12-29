@@ -1982,6 +1982,7 @@ storyteller-problem-no-browser = This server doesn’t offer browser sign-in. Ch
 storyteller-problem-denied = The sign-in was denied on the server’s page.
 storyteller-problem-expired = The sign-in wasn’t approved in time. Try again.
 storyteller-problem-not-allowed = This token doesn’t have permission to list books. Create an API token with full access in Storyteller.
+storyteller-problem-sync-not-allowed = Storyteller refused to sync your position. Check your account’s permissions on the server.
 storyteller-problem-sync-off = Storyteller position sync is off.
 storyteller-problem-not-secure = Couldn’t verify the server’s secure connection.
 storyteller-problem-redirected = The server redirected to another address. Check the server address, including https://.
