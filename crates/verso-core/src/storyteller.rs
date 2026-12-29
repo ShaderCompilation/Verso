@@ -16,6 +16,16 @@ mod tests;
 
 use serde::{Deserialize, Serialize};
 
+/// Whether `uuid` has a UUID's form, so it can't add a path, a query or
+/// anything else to an address it is put in.
+pub fn is_uuid(uuid: &str) -> bool {
+    uuid.len() == 36
+        && uuid.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+}
+
 /// The Storyteller book and edition a library book was downloaded from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct StorytellerSource {

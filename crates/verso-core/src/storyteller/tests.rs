@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use super::client::*;
 use super::downloads::*;
-use super::{Edition, StorytellerSource};
+use super::{Edition, StorytellerSource, is_uuid};
 use crate::device::Waker;
 use crate::library::format::AudioBooks;
 use crate::library::intake::FREE_SPACE_RESERVE;

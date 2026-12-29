@@ -34,7 +34,8 @@ use std::time::Instant;
 
 use zip::ZipArchive;
 
-use super::client::{Client, Error, Login, is_uuid};
+use super::client::{Client, Error, Login};
+use super::is_uuid;
 use super::{Edition, StorytellerSource};
 use crate::device::Waker;
 use crate::download::Pacer;

@@ -464,9 +464,7 @@ pub(super) fn storyteller_owned(book: &crate::library::Book, active_server_id: O
     let Some(server_id) = active_server_id else {
         return false;
     };
-    book.storyteller
-        .as_ref()
-        .is_some_and(|s| s.server_id == server_id && crate::storyteller::client::is_uuid(&s.book_uuid))
+    book.storyteller.as_ref().is_some_and(|s| s.server_id == server_id && crate::storyteller::is_uuid(&s.book_uuid))
 }
 
 struct StorytellerBookCache {

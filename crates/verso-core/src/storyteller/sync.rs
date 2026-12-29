@@ -31,7 +31,8 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 use super::StorytellerSource;
-use super::client::{Client, Error as ClientHttpError, Login, MAX_CATALOG_BYTES, is_uuid};
+use super::client::{Client, Error as ClientHttpError, Login, MAX_CATALOG_BYTES};
+use super::is_uuid;
 use crate::device::Waker;
 use crate::document::{CreDocument, Document, Position};
 use crate::lock::MutexExt;
