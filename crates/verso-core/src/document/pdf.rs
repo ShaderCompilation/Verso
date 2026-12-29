@@ -3978,9 +3978,11 @@ mod tests {
         }
         let shelf = Path::new(source::ROOT).join("huge-cbz-checks");
         let _registered = source::register(shelf.clone(), Arc::new(Linked(huge.clone()))).unwrap();
+        let linked = shelf.join("0/linked.cbz");
 
         let (w, h) = (600, 800);
-        for path in [&huge, &shelf.join("0/linked.cbz")] {
+        // Windows' engines take no descriptors, so no linked books.
+        for path in if cfg!(windows) { vec![&huge] } else { vec![&huge, &linked] } {
             let meta = crate::library::comic::read_metadata(path).unwrap();
             assert_eq!(meta.title, "Omnibus", "{}", path.display());
             assert_eq!(meta.authors, "Jane", "{}", path.display());
