@@ -222,15 +222,7 @@ internal class LinkedScanner(
                 folders.remove(folderUri)
                 if (folders.isEmpty()) listedIn.remove(key)
             }
-            val dropped = failureFolders.mapNotNull { (key, folders) ->
-                folders.remove(folderUri)
-                key.takeIf { folders.isEmpty() }
-            }
-            for (key in dropped) {
-                failureFolders.remove(key)
-                failures.remove(key)
-                if (failedKeys.remove(key)) failedTotal = (failedTotal - 1).coerceAtLeast(0)
-            }
+            dropFailures(setOf(folderUri), unplaced = true)
             stateFlow.update { state ->
                 val left = state.folders.filterNot { it.folder.uri == folderUri }
                 if (left.isEmpty()) {
@@ -297,22 +289,38 @@ internal class LinkedScanner(
         if (targets.isEmpty()) return
         val run = Run(known, request.retry, request.automatic)
         current = run
-        failures.clear()
-        failedKeys.clear()
-        failedTotal = 0
-        failureFolders.clear()
-        stateFlow.update { LinkedScan(running = true, unread = it.unread, automatic = request.automatic) }
+        // The folders this scan leaves alone keep what their last one found.
+        val listed = targets.mapTo(HashSet()) { it.uri }
+        dropFailures(listed, unplaced = true)
+        val others = known.mapTo(HashSet()) { it.uri } - listed
+        stateFlow.update { state ->
+            LinkedScan(
+                running = true,
+                unread = state.unread,
+                automatic = request.automatic,
+                folders = state.folders.filter { it.folder.uri in others },
+                failures = currentFailures(),
+                failed = failedTotal,
+            )
+        }
         walk(run, targets)
         // A file with a known book's content may be that book, moved from any other folder.
         if (run.waiting + run.unreadable > 0) {
-            walk(run, known.filter { folder -> targets.none { it.uri == folder.uri } })
+            dropFailures(others, unplaced = false)
+            walk(run, known.filter { it.uri in others })
         }
         finish(run)
     }
 
     private suspend fun walk(run: Run, folders: List<LinkedFolder>) = coroutineScope {
         run.ahead += folders.map { it.uri }
-        stateFlow.update { it.copy(folders = it.folders + folders.map(::LinkedFolderScan)) }
+        stateFlow.update { state ->
+            state.copy(
+                folders = state.folders.filter { it.folder.uri !in run.ahead } + folders.map(::LinkedFolderScan),
+                failures = currentFailures(),
+                failed = failedTotal,
+            )
+        }
         val turns = Semaphore(FOLDERS)
         run.walks += folders.map { folder -> async { turns.withPermit { folder to walk(run, folder) } } }.awaitAll()
     }
@@ -452,6 +460,19 @@ internal class LinkedScanner(
                     listedKeys.getOrPut(uri) { HashSet() }.add(key)
                 }
             }
+        }
+    }
+
+    /** Drops the failures that came only from [folderUris], and with [unplaced] those of no known folder. */
+    private fun dropFailures(folderUris: Set<String>, unplaced: Boolean) {
+        val dropped = failureFolders.mapNotNull { (key, folders) ->
+            val changed = folders.removeAll(folderUris)
+            key.takeIf { folders.isEmpty() && (changed || unplaced) }
+        }
+        for (key in dropped) {
+            failureFolders.remove(key)
+            failures.remove(key)
+            if (failedKeys.remove(key)) failedTotal = (failedTotal - 1).coerceAtLeast(0)
         }
     }
 

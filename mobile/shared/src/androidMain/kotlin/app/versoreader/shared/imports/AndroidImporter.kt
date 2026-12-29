@@ -48,6 +48,9 @@ class AndroidImporter(context: Context) : Importer {
     private var pendingPick: CancellableContinuation<List<ImportSource>>? = null
     private var pendingFolder: CancellableContinuation<Uri?>? = null
 
+    /** Whether a system picker opened from here hasn't answered yet. */
+    val pickerOpen: Boolean get() = pendingPick != null || pendingFolder != null
+
     /** The activity registers its picker launchers here before it is started. */
     fun attachPicker(owner: Any, launch: () -> Unit, launchFolder: () -> Unit = {}) {
         pickerOwner = owner

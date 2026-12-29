@@ -431,6 +431,30 @@ class LinkedScannerTest {
     }
 
     @Test
+    fun aScanOfOneFolderKeepsWhatTheOthersFound() = runTest {
+        library.known += a
+        tree.put("a", file("bad"))
+        tree.put("b", file("worse"))
+        library.refuses["bad"] = ImportError.InvalidBook("zip")
+        library.refuses["worse"] = ImportError.InvalidBook("zip")
+        val scanner = scanner()
+        scanner.scan(null, retry = false)
+        advanceUntilIdle()
+
+        // Twice: its own results are replaced, not added to.
+        repeat(2) {
+            tree.asked.clear()
+            scanner.scan(listOf(b), retry = true)
+            advanceUntilIdle()
+            val state = scanner.state.value
+            assertEquals(listOf("b"), tree.asked)
+            assertEquals(listOf(a, b).map { LinkedFolderScan(it, LinkedStep.Done, files = 1) }, state.folders)
+            assertEquals(listOf("bad", "worse"), state.failures.map { it.id })
+            assertEquals(2, state.failed)
+        }
+    }
+
+    @Test
     fun forgettingAnUnlinkedFolderDropsItsSkippedFiles() = runTest {
         library.known += listOf(a, b)
         tree.put("a", file("bad"))

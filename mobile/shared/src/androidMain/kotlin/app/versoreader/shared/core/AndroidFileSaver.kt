@@ -41,6 +41,9 @@ class AndroidFileSaver(context: Context) : FileSaver {
     private val lost = Channel<Unit>(Channel.CONFLATED)
     override val lostSaves: Flow<Unit> = lost.receiveAsFlow()
 
+    /** Whether the system picker hasn't answered yet. */
+    val pickerOpen: Boolean get() = pending != null
+
     /** The activity registers its create-document launcher here before it is started. */
     fun attach(owner: Any, launch: (SaveRequest) -> Unit) {
         this.owner = owner

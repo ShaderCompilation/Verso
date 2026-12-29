@@ -141,13 +141,19 @@ class VersoApplication : Application(), AudioPlaybackHost {
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             private var startedOnce = false
 
+            /** Verso went out of sight behind a system picker it opened itself. */
+            private var behindPicker = false
+
             override fun onStart(owner: LifecycleOwner) {
                 pageDecoder.onHidden(false)
                 // First, as what follows may ask where the audio is.
                 if (::playerSleepTimer.isInitialized) showPlayer(true)
                 val core = androidCore
-                // Returning to the app may find files changed or a folder's grant gone.
-                if (startedOnce && core != null && !core.linked.linkedScan.value.running) {
+                // Returning to the app may find files changed or a folder's grant gone. Verso's own
+                // pickers cover it too, but closing one is no reason to list every folder again.
+                val fromPicker = behindPicker
+                behindPicker = false
+                if (startedOnce && !fromPicker && core != null && !core.linked.linkedScan.value.running) {
                     core.linked.scanLinkedFolders(automatic = true)
                 }
                 // The open book is checked first, then the others; a start does it by itself.
@@ -162,6 +168,7 @@ class VersoApplication : Application(), AudioPlaybackHost {
             // Not in onTrimMemory: Android doesn't call that while the audio plays on, as its service
             // keeps the process important. This comes 700 ms late, so a rotation doesn't get here.
             override fun onStop(owner: LifecycleOwner) {
+                behindPicker = importer.pickerOpen || fileSaver.pickerOpen
                 pageDecoder.onHidden(true)
                 if (::imageLoader.isInitialized) imageLoader.memoryCache?.trimCovers(TRIM_MEMORY_UI_HIDDEN)
                 if (androidCore == null) return
