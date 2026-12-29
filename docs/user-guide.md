@@ -1764,7 +1764,7 @@ Two pages are worth a note:
   file comes back. Thin fonts can be hard to read at small sizes on e-ink.
 - **Language** (in Display → Interface) sets the language of Verso's menus,
   buttons and messages: English, Russian, Catalan, Brazilian Portuguese,
-  European Portuguese, Bulgarian, Spanish, French, Turkish or Simplified
+  European Portuguese, Bulgarian, Spanish, German, French, Turkish or Simplified
   Chinese. The change applies at once, with one full
   refresh. Text that isn't translated yet shows in English. Choosing a
   language also adds its keyboard layout, when Verso has one.

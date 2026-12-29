@@ -39,9 +39,9 @@ impl Selection {
         let width = screen.w - 2 * t.margin;
         // Proportional button widths matching the Paperwhite mockup while keeping
         // every label untruncated on 6" panels alongside the selection count.
-        let (all_w, move_w, del_w, cancel_w) = (t.mm(17.5), t.mm(13.5), t.mm(17.5), t.mm(18.0));
+        let (all_w, move_w, del_w, cancel_w) = (t.mm(17.5), t.mm(13.5), t.mm(17.0), t.mm(20.5));
         let buttons_total = all_w + move_w + del_w + cancel_w + 3 * gap;
-        let max_buttons = (width - t.mm(10.5)).max(1);
+        let max_buttons = (width - t.mm(9.0)).max(1);
         let scale = |w: i32| if buttons_total > max_buttons { w * max_buttons / buttons_total } else { w };
         let (all_w, move_w, del_w, cancel_w) = (scale(all_w), scale(move_w), scale(del_w), scale(cancel_w));
         let button_h = t.mm(8.5).min(t.button_h);

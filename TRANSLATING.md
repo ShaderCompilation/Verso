@@ -11,7 +11,7 @@ Verso's interface text lives in [`crates/verso/locales/`](crates/verso/locales),
 one file per language, in the [Fluent](https://projectfluent.org/) format.
 `en.ftl` is English, `ru.ftl` is Russian, `ca.ftl` is Catalan, `pt-BR.ftl`
 is Brazilian Portuguese, `pt-PT.ftl` is European Portuguese, `bg.ftl` is
-Bulgarian, `es.ftl` is Spanish, `fr.ftl` is French, `tr.ftl` is Turkish and
+Bulgarian, `es.ftl` is Spanish, `de.ftl` is German, `fr.ftl` is French, `tr.ftl` is Turkish and
 `zh-CN.ftl` is Simplified Chinese. English is the source: every other file translates the messages in `en.ftl`.
 
 Each line such as `action-save = Save` is one message. The part before the `=`
