@@ -130,6 +130,11 @@ Aliases (`sim`, `kindle-build`, `kobo-build`) live in `.cargo/config.toml`.
 
 ### Using the simulator
 
+The simulator keeps its state in `$XDG_DATA_HOME/verso-sim` (by default
+`~/.local/share/verso-sim`). Older ones used `verso`, which now belongs to the
+desktop app: if yours has data there, the simulator prints the command that
+moves it.
+
 Copy any test EPUBs into the gitignored `testbooks/` folder (or pass
 `VERSO_BOOKS=/path/to/books`).
 

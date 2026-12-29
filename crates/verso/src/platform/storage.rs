@@ -196,6 +196,29 @@ fn device() -> DevicePaths {
     let data_home = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.clone().unwrap_or_default().join(".local/share"));
+    // Older simulators used `verso`, which is the desktop app's folder. Refuse
+    // to start a new library while their data is still there.
+    let old = data_home.join("verso");
+    if !cfg!(test)
+        && std::env::var_os("VERSO_DATA").is_none()
+        && !data_home.join("verso-sim").exists()
+        && (data_home.join("verso-sim.migrating").exists()
+            || (!old.join(".desktop").exists()
+                // The desktop app counts the same names as not the simulator's.
+                && std::fs::read_dir(&old).is_ok_and(|items| {
+                    items.flatten().any(|item| {
+                        !matches!(item.file_name().to_str(), Some("android-symbols" | ".instance" | ".DS_Store"))
+                    })
+                })))
+    {
+        let (from, to) = (old.display(), data_home.join("verso-sim"));
+        eprintln!(
+            "The simulator's data moved to {to}. Close any older simulator, then move yours once:\n\
+             mkdir '{to}' && find '{from}' -mindepth 1 -maxdepth 1 ! -name android-symbols ! -name .instance -exec mv {{}} '{to}/' \\;",
+            to = to.display()
+        );
+        std::process::exit(1);
+    }
     DevicePaths {
         library_folders: vec![storage.as_ref().map_or_else(|| repo.join("testbooks"), |s| s.join("documents"))],
         storage,
@@ -205,7 +228,7 @@ fn device() -> DevicePaths {
         app_folders: &KINDLE_APP_FOLDERS,
         browse_root: "/".into(),
         browse_start: home.unwrap_or_else(|| "/".into()),
-        data: data_home.join("verso"),
+        data: data_home.join("verso-sim"),
         // The packs `scripts/build-wordforms.sh` writes.
         wordforms: repo.join("target/wordforms"),
         dictionary_downloads: data_home.join("verso-dictionaries"),
@@ -226,7 +249,7 @@ fn device() -> DevicePaths {
         store_books: None,
         temp: std::env::temp_dir().join("verso-simulator"),
         // Inside Verso's own folders, not loose in the XDG data folder.
-        sleep: data_home.join("verso/sleep"),
+        sleep: data_home.join("verso-sim/sleep"),
         sleep_cache: std::env::temp_dir().join("verso-cache/sleep"),
     }
 }

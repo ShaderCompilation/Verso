@@ -196,7 +196,7 @@ drops queued refreshes and fast debt.
 
 ## 5. Persistence and file formats
 
-All user data lives under `/mnt/us/verso/data/` on Kindle (`$XDG_DATA_HOME/verso`
+All user data lives under `/mnt/us/verso/data/` on Kindle (`$XDG_DATA_HOME/verso-sim`
 or `VERSO_DATA` on desktop). Every durable write goes through
 `store::atomic_bytes` (write `<path>.tmp`, `sync_all`, `rename`, sync parent dir
 tolerating `EINVAL`/`ENOSYS` on FAT/FUSE; each folder's existence and dir-sync
