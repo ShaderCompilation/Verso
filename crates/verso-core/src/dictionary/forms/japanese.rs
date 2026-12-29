@@ -98,7 +98,7 @@ const RULES: &[Rule] = &[
     rule("ました", "", Cond::TOP, Cond::MASU),
     rule("ません", "", Cond::TOP, Cond::MASU),
     rule("ましょう", "", Cond::TOP, Cond::MASU),
-    rule("まして", "", Cond::TOP, Cond::MASU),
+    rule("まして", "", Cond::TOP.or(Cond::TE), Cond::MASU),
     rule("ます", "", Cond::TOP, Cond::MASU),
     rule("なさい", "", Cond::TOP, Cond::MASU),
     rule("ながら", "", Cond::TOP, Cond::MASU),
@@ -198,6 +198,7 @@ const RULES: &[Rule] = &[
     rule("らない", "る", Cond::ADJ_I, Cond::V5),
     rule("ない", "る", Cond::ADJ_I, Cond::V1),
     rule("じない", "ずる", Cond::ADJ_I, Cond::VZ),
+    rule("ないで", "ない", Cond::TOP.or(Cond::TE), Cond::ADJ_I),
     rule("せず", "する", Cond::TOP, Cond::VS),
     rule("せぬ", "する", Cond::TOP, Cond::VS),
     rule("せん", "する", Cond::TOP, Cond::VS),
@@ -321,7 +322,10 @@ pub(in crate::dictionary) fn candidates(query: &str) -> Option<Candidates> {
     if normalized.is_empty() || normalized.len() > MAX_QUERY_BYTES {
         return None;
     }
-    if !normalized.chars().all(is_allowed_char) || !normalized.chars().next_back().is_some_and(is_hiragana) {
+    if !normalized.chars().all(is_allowed_char)
+        || normalized.chars().count() < 2
+        || !normalized.chars().next_back().is_some_and(is_hiragana)
+    {
         return None;
     }
 
@@ -448,6 +452,14 @@ mod tests {
             ("食べたくなかった", "食べる"),
             // Polite & colloquial forms.
             ("休みました", "休む"),
+            ("食べましたら", "食べる"),
+            ("終わりましたら", "終わる"),
+            ("食べましたり", "食べる"),
+            ("食べないで", "食べる"),
+            ("行かないで", "行く"),
+            ("しないで", "する"),
+            ("来ないで", "来る"),
+            ("食べないでいた", "食べる"),
             ("食べちゃう", "食べる"),
             ("食べちゃった", "食べる"),
             ("飲んじゃった", "飲む"),
@@ -471,6 +483,8 @@ mod tests {
             let list = forms(input);
             assert!(list.iter().any(|c| c == expected), "{input} -> expected {expected}, got {list:?}");
         }
+        // -いで -> -ぐ precedes -ないで -> -ない so つないで prefers つなぐ.
+        assert_eq!(forms("つないで").first().map(String::as_str), Some("つなぐ"));
     }
 
     #[test]
@@ -492,9 +506,11 @@ mod tests {
                 assert!(cand.chars().count() >= 2, "{input} emitted 1-char {cand:?}");
             }
         }
-        // Single-char stem + suffix that would only produce 1-char outputs yields None.
-        assert!(candidates("た").is_none());
-        assert!(candidates("て").is_none());
+        // Single-char inputs can never be inflected words (even with rules
+        // whose replacement is two chars, such as ん/ず/ぬ -> ない).
+        for single in ["た", "て", "ん", "ず", "ぬ"] {
+            assert!(candidates(single).is_none(), "expected None for {single:?}");
+        }
     }
 
     #[test]
