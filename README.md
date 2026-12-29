@@ -52,7 +52,7 @@ back when you exit.
   previews, search with an on-screen keyboard, finished-book tracking and
   one-way KOReader progress and highlight import.
 - **Offline dictionaries:** StarDict lookup with sets, language routing,
-  built-in English and Russian word forms, and optional Hunspell dictionaries
+  built-in English and Japanese word forms, Russian ones to download, and optional Hunspell dictionaries
   for other languages. Reuses KOReader's dictionary folder automatically.
 - **Wikipedia and Translate:** tabs on the same lookup card, over your Wi-Fi,
   only when you ask.

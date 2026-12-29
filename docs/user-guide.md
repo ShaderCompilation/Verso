@@ -1017,6 +1017,13 @@ something in layout 2, it is layout 1 with both bars and the progress line off.
   word. Each dictionary can match a
   different length, so the selection follows the dictionary you pick. Words
   you tap inside a definition are looked up the same way.
+- **Japanese verbs and adjectives:** long-press a conjugated word, such as 飲
+  in 飲んでいた, and the card shows its dictionary form, 飲む. The word you
+  press must end within eight characters of where Verso starts reading it,
+  which can be up to two characters before your finger. For a longer form, drag
+  across the whole word, without the punctuation after it. When the part you
+  press is a word by itself, such as 戻 in 取り戻した, the card can show that
+  word (戻す) instead of the compound (取り戻す).
 - **Passage:** long-press and drag across the text, or adjust the handles after
   you lift your finger, to open the floating bar: **Highlight**, **Note**,
   **Search**, **Dict**, **Wiki**, **Translate** and **Extend**. To select
@@ -1139,6 +1146,8 @@ Verso matches inflected words (such as *ran* or *mice*) to their dictionary
 headwords automatically:
 
 - **English:** built-in rules, plus WordNet 3.0's list of irregular forms.
+- **Japanese:** built-in rules for verb and adjective endings, such as
+  貸さなかった to 貸す.
 - **Russian:** the OpenCorpora pack from [Downloads](#downloads), which handles
   `ё`/`е` and stress marks.
 - **Arabic and Hebrew:** vowel marks are ignored, so fully vocalized text

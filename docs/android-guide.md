@@ -278,6 +278,10 @@ translation** and tap **Download** next to the ones you want. Once installed,
 they work offline. Downloading needs the internet, and at least 20% battery or
 a charger.
 
+With a Japanese StarDict dictionary, Verso also finds conjugated words. Holding
+飲 in 飲んでいた shows the entry for 飲む. For a very long form, select the whole
+word instead.
+
 Verso shows the definition from the first dictionary in your list that has the
 word. Move dictionaries up or down to change the order. **Dictionary groups**
 give certain languages their own set. You can also make the definition text

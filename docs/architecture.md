@@ -294,7 +294,9 @@ pictures are in `sleep/`; prepared copies and the last shown are in
 - A long-press on a word sends the text around it too (`verso_cre.h` has the
   limits); a dragged selection sends none. Each dictionary tries, in order, an
   all-Han window's split word, the longest phrase over or after the tap, then
-  the tapped word: exact, then base forms.
+  the tapped word: exact, then base forms. Japanese also deinflects each span
+  ending in Hiragana, those starting at the tap first; the window's eight
+  clusters bound what it can reach.
 - Each match records its range and query, and the reader refits the highlight
   (`SelectionQuery::Geometry`) whenever the dictionary shown changes it.
 - Compound parts are a second pass, after every dictionary has missed the word
