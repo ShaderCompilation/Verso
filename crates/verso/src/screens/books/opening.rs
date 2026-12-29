@@ -246,6 +246,7 @@ impl Books {
         self.clear_thumbnails();
         let settings = self.store.settings();
         let font_hinting = settings.font_hinting;
+        let reading_mark_on = settings.reading_mark;
         self.worker.set_dark(settings.dark_mode);
         let (mut layout, typography, page) = self.open_settings(&settings, BookGroup::of(&path), t);
         let language = verso_core::library::language::resolve(&book.metadata.language, saved.language.as_ref());
@@ -275,7 +276,13 @@ impl Books {
         self.reader.as_mut().unwrap().saved_pdf_view(saved.pdf.clone());
         self.reader.as_mut().unwrap().hide_notes(saved.hide_notes);
         self.reader.as_mut().unwrap().hidden_sections(saved.hidden_sections.clone());
-        self.reader.as_mut().unwrap().reading_mark(saved.reading_mark.clone());
+        let preferred_position = saved
+            .reading_mark
+            .as_ref()
+            .filter(|m| reading_mark_on && saved.pdf.is_none() && m.page_position == saved.position)
+            .and_then(|m| m.anchor.as_ref())
+            .map(|range| range.start.clone());
+        self.reader.as_mut().unwrap().reading_mark(saved.reading_mark);
         self.worker.send(Command::Hinting(font_hinting));
         self.worker.send(Command::Open {
             readaloud: Default::default(),
@@ -288,6 +295,7 @@ impl Books {
             page,
             colors: None,
             position: saved.position,
+            preferred_position,
             progress: raw_progress,
             pdf: saved.pdf,
             drm_verified: None,

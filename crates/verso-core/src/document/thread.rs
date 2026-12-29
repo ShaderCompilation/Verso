@@ -236,6 +236,9 @@ pub enum Command {
         /// Theme colours on a color screen; None keeps the default.
         colors: Option<ThemeColors>,
         position: Position,
+        /// Prefer this text location after reflow. Keep the original page
+        /// for fallback and for reusing its progress without counting text.
+        preferred_position: Option<Position>,
         /// The progress saved with `position`.
         progress: u32,
         /// How a PDF is shown (the defaults when None); ignored for books.
@@ -1261,6 +1264,7 @@ impl EngineLoop {
                 page,
                 colors,
                 position,
+                preferred_position,
                 progress,
                 pdf,
                 drm_verified,
@@ -1274,6 +1278,7 @@ impl EngineLoop {
                     &page,
                     colors,
                     &position,
+                    preferred_position.as_ref(),
                     progress,
                     pdf,
                     drm_verified,
@@ -1609,6 +1614,7 @@ impl EngineLoop {
         page: &PageLayout,
         colors: Option<ThemeColors>,
         position: &Position,
+        preferred_position: Option<&Position>,
         progress: u32,
         pdf: Option<PdfView>,
         drm_verified: Option<Stamp>,
@@ -1636,8 +1642,10 @@ impl EngineLoop {
             d.remember_progress(position.clone(), progress);
             Book::Cre(d)
         };
+        let preferred = preferred_position.is_some_and(|p| book.doc().go_to_position(p).is_ok());
         let mut lost = false;
-        if !position.0.is_empty()
+        if !preferred
+            && !position.0.is_empty()
             && let Err(e) = book.doc().go_to_position(position)
         {
             log::warn!("{e}");

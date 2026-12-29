@@ -66,6 +66,9 @@ impl Reader {
                     Err(message) => log::warn!("search highlight: {message}"),
                 }
             }
+            Reply::Selection { request, result } if self.reading_mark.is_pending(request) => {
+                self.reading_mark_selection(request, result, cx);
+            }
             Reply::Selection { request, result } => {
                 let context = self.selection_context();
                 self.selection.receive(request, result, context, &self.worker, cx);
@@ -507,6 +510,7 @@ impl Reader {
             self.target_part = page.part;
         }
         self.shown = Some(page.clone());
+        self.relocate_reading_mark(&page);
         self.pill_shown(cx);
         if self.adjust_pending {
             // The jump's page, nothing else: navigation (a key, a link) that
@@ -642,12 +646,18 @@ impl Reader {
         if !preview {
             self.language.pending_relayout = false;
         }
+        let position = if self.settings.reading_mark && self.pdf.is_none() {
+            self.reading_mark.layout_anchor(self.shown.as_deref(), preview)
+        } else {
+            None
+        }
+        .unwrap_or_else(|| self.anchor.clone());
         self.worker.send(Command::Layout {
             generation: self.cache.generation,
             typography: self.settings.typography.clone(),
             page: self.active_layout(),
             colors: None,
-            position: self.anchor.clone(),
+            position,
             position_layout: self.anchor_layout.clone(),
             pdf: self.pdf.clone(),
             preview,
@@ -666,6 +676,8 @@ impl Reader {
     pub(super) fn close_text(&mut self) {
         self.overlay = Overlay::None;
         if !self.layout.trying() && self.layout.due().is_none() && !self.language.pending_relayout {
+            // A preview can arrive as a full layout. No final request will clear its pin.
+            self.reading_mark.finish_preview();
             return;
         }
         self.language.pending_relayout = false;
@@ -673,6 +685,7 @@ impl Reader {
         // a panel or image query still waiting on one.
         self.panel_pending = None;
         self.image_pending = None;
+        self.reading_mark.cancel_pending();
         self.cache.reset(self.cache.generation + 1);
         self.layout = LayoutState::Finalizing { pending_step: None };
         self.send_layout(false);

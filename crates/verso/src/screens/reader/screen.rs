@@ -306,6 +306,7 @@ impl Screen for Reader {
             || self.link_pending.is_some()
             || self.image_pending.is_some()
             || self.panel_pending.is_some()
+            || self.reading_mark.busy()
             || self.jump != 0
             || self.selection.busy()
             || self.layout.busy()

@@ -18,7 +18,7 @@ mod home;
 pub mod position;
 mod synopsis;
 use crate::config::{CoreConfig, SharedConfig};
-use crate::document::Position;
+use crate::document::{Position, TextRange};
 use crate::host::Host;
 use crate::library::LibraryIndex;
 use crate::library::collections::normalize;
@@ -240,6 +240,10 @@ pub struct ReadingMark {
     pub y_bp: u16,
     /// Start position of the page where the mark was placed (`Page::position`).
     pub page_position: Position,
+    /// Anchored text on the marked line (reflowable books), so screen rotation
+    /// or relayout relocates the dot to the same text line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<TextRange>,
 }
 /// Fractional pan/offset within the leading page of a continuous fixed-page
 /// book (`0..=1` on both axes), persisted so reopening lands on the same spot.
@@ -1600,7 +1604,15 @@ mod tests {
         let state = BookState { koreader_seen: Some(seen.clone()), ..Default::default() };
         let restored: BookState = serde_json::from_str(&serde_json::to_string(&state)?)?;
         assert_eq!(restored.koreader_seen, Some(seen));
-        let mark = ReadingMark { side: MarginSide::Left, y_bp: 4250, page_position: Position("/body/p[5]".into()) };
+        let mark = ReadingMark {
+            side: MarginSide::Left,
+            y_bp: 4250,
+            page_position: Position("/body/p[5]".into()),
+            anchor: Some(TextRange {
+                start: Position("/body/p[5]/text().10".into()),
+                end: Position("/body/p[5]/text().15".into()),
+            }),
+        };
         let state = BookState { reading_mark: Some(mark.clone()), ..Default::default() };
         let restored: BookState = serde_json::from_str(&serde_json::to_string(&state)?)?;
         assert_eq!(restored.reading_mark, Some(mark));

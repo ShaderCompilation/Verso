@@ -318,6 +318,7 @@ impl Reader {
         // doesn't wait on it forever.
         self.panel_pending = None;
         self.image_pending = None;
+        self.reading_mark.cancel_pending();
         // A short debounce makes several quick taps one layout.
         self.annotations.invalidate_import(verso_core::reader::annotations::ImportError::TextChanged);
         self.cache.reset(self.cache.generation + 1);
@@ -367,7 +368,11 @@ impl Reader {
         self.settings.tap_zones = saved.tap_zones;
         self.settings.bookmark_corner = saved.bookmark_corner;
         self.settings.footer_layout_tap = saved.footer_layout_tap;
+        let marks_enabled = saved.reading_mark && !self.settings.reading_mark;
         self.settings.reading_mark = saved.reading_mark;
+        if marks_enabled && let Some(page) = self.shown.clone() {
+            self.relocate_reading_mark(&page);
+        }
         self.settings.rtl_page_turns = saved.rtl_page_turns;
         self.sync_overlay_rtl();
         let page_numbers_changed = self.settings.page_numbers() != saved.page_numbers();
