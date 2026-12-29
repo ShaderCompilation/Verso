@@ -507,6 +507,7 @@ class ImportViewModelTest {
             ImportError.TooLarge(SizeLimit.Markdown),
             ImportError.TooLarge(SizeLimit.Fb2OrText),
             ImportError.TooLarge(SizeLimit.EpubOrAudio),
+            ImportError.TooLarge(SizeLimit.Comic),
             ImportError.TooLarge(SizeLimit.Book),
             ImportError.HiddenText,
             ImportError.Drm,
@@ -521,7 +522,7 @@ class ImportViewModelTest {
         val specs = errors.map { importErrorSpec(it) } + importFailureSpec(ImportFailure.Unreadable)
         assertEquals(specs.size, specs.toSet().size)
         assertEquals(
-            setOf("markdown", "fb2-or-text", "epub-or-audio", "book"),
+            setOf("markdown", "fb2-or-text", "epub-or-audio", "comic", "book"),
             errors.filterIsInstance<ImportError.TooLarge>().map { importErrorSpec(it).args["limit"] }.toSet(),
         )
     }

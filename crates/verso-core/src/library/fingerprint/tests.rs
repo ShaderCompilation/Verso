@@ -35,6 +35,8 @@ fn audio_and_large_epubs_are_sampled_and_other_books_hash_whole() {
         (BookFormat::Epub, 4096, false),
         (BookFormat::Epub, SAMPLED_OVER, false),
         (BookFormat::Epub, LARGE, true),
+        (BookFormat::Comic, SAMPLED_OVER, false),
+        (BookFormat::Comic, LARGE, true),
         (BookFormat::Pdf, LARGE, false),
         (BookFormat::Audio, 10, true),
         (BookFormat::Audio, 200 << 10, true),
@@ -65,42 +67,43 @@ fn audio_and_large_epubs_are_sampled_and_other_books_hash_whole() {
 #[test]
 fn a_stored_whole_hash_still_matches_a_file_that_is_sampled() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("book.epub");
-    file(&path, LARGE, 0, 1);
-    let format = Some(BookFormat::Epub);
-    let full = whole_hash(&path);
-    let of = |books: &[Book]| {
-        let value = of_file(&path, format, books, &|| false).unwrap();
-        assert_eq!(of_stream(full.clone(), &path, format, books).unwrap(), value, "a received copy");
-        value
-    };
-    let sample = of(&[]);
-    assert_ne!(sample, full);
-    let other = "f".repeat(64);
-    for (what, books, expected) in [
-        ("stored whole", vec![stored(LARGE, &full)], &full),
-        ("stored whole among others", vec![stored(LARGE, &other), stored(LARGE, &full)], &full),
-        ("stored sampled", vec![stored(LARGE, &sample)], &sample),
-        ("another book's", vec![stored(LARGE, &other)], &sample),
-        ("another size", vec![stored(LARGE + 1, &full)], &sample),
-    ] {
-        assert_eq!(&of(&books), expected, "{what}");
+    for (name, format) in [("book.epub", Some(BookFormat::Epub)), ("book.cbz", Some(BookFormat::Comic))] {
+        let path = dir.path().join(name);
+        file(&path, LARGE, 0, 1);
+        let full = whole_hash(&path);
+        let of = |books: &[Book]| {
+            let value = of_file(&path, format, books, &|| false).unwrap();
+            assert_eq!(of_stream(full.clone(), &path, format, books).unwrap(), value, "{name}: a received copy");
+            value
+        };
+        let sample = of(&[]);
+        assert_ne!(sample, full, "{name}");
+        let other = "f".repeat(64);
+        for (what, books, expected) in [
+            ("stored whole", vec![stored(LARGE, &full)], &full),
+            ("stored whole among others", vec![stored(LARGE, &other), stored(LARGE, &full)], &full),
+            ("stored sampled", vec![stored(LARGE, &sample)], &sample),
+            ("another book's", vec![stored(LARGE, &other)], &sample),
+            ("another size", vec![stored(LARGE + 1, &full)], &sample),
+        ] {
+            assert_eq!(&of(&books), expected, "{name}: {what}");
+        }
+        // An index that was lost has none, but the book's annotations do.
+        let store = Store::at(dir.path().join(format!("data-{name}")));
+        let book = Book { path: path.clone(), annotation_id: "notes".into(), ..stored(LARGE, "") };
+        let found = || of_library_book(&store, &book, [&book], &|| false).unwrap();
+        assert_eq!(found(), sample, "{name}");
+        let mut notes = Collection::load(&store, "notes").unwrap();
+        notes.add(crate::annotations::Annotation::audio_bookmark("notes", &full, &Default::default(), String::new()));
+        notes.commit(&store, "notes").unwrap();
+        assert_eq!(found(), full, "{name}");
+        let mut reader = File::open(&path).unwrap();
+        for (expected, held) in [(&full, true), (&sample, true), (&other, false)] {
+            reader.seek(SeekFrom::Start(0)).unwrap();
+            assert_eq!(matches(&mut reader, LARGE, format, expected).unwrap(), held, "{name}: {expected}");
+        }
+        assert!(of_file(&path, format, [], &|| true).unwrap_err().is::<Cancelled>(), "{name}");
     }
-    // An index that was lost has none, but the book's annotations do.
-    let store = Store::at(dir.path().join("data"));
-    let book = Book { path: path.clone(), annotation_id: "notes".into(), ..stored(LARGE, "") };
-    let found = || of_library_book(&store, &book, [&book], &|| false).unwrap();
-    assert_eq!(found(), sample);
-    let mut notes = Collection::load(&store, "notes").unwrap();
-    notes.add(crate::annotations::Annotation::audio_bookmark("notes", &full, &Default::default(), String::new()));
-    notes.commit(&store, "notes").unwrap();
-    assert_eq!(found(), full);
-    let mut reader = File::open(&path).unwrap();
-    for (expected, held) in [(&full, true), (&sample, true), (&other, false)] {
-        reader.seek(SeekFrom::Start(0)).unwrap();
-        assert_eq!(matches(&mut reader, LARGE, format, expected).unwrap(), held, "{expected}");
-    }
-    assert!(of_file(&path, format, [], &|| true).unwrap_err().is::<Cancelled>());
 }
 
 #[test]

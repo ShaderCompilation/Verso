@@ -3,7 +3,7 @@
 //! the value it has: every path that makes or checks one comes through here.
 //!
 //! Most books hash whole, to their SHA-256. With `audio`, audiobooks and EPUBs
-//! over [`SAMPLED_OVER`] (readalouds) hash their size and three slices instead,
+//! or comics over [`SAMPLED_OVER`] hash their size and three slices instead,
 //! and a folder audiobook its tracks' names, sizes and first bytes: no dates,
 //! nothing of the folder's own name or place. An audiobook only a listing tells
 //! of hashes that ([`of_listing`]). All are 64 hex characters.
@@ -24,7 +24,7 @@ use std::collections::BTreeSet;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-/// An EPUB larger than this is sampled.
+/// An EPUB or comic larger than this is sampled.
 pub const SAMPLED_OVER: u64 = 64 << 20;
 /// The bytes of one slice.
 const SLICE: u64 = 64 << 10;
@@ -45,7 +45,7 @@ pub fn is_sampled(format: Option<BookFormat>, size: u64) -> bool {
     cfg!(feature = "audio")
         && match format {
             Some(BookFormat::Audio) => true,
-            Some(BookFormat::Epub) => size > SAMPLED_OVER,
+            Some(BookFormat::Epub | BookFormat::Comic) => size > SAMPLED_OVER,
             _ => false,
         }
 }
@@ -74,7 +74,8 @@ pub fn of_library_book<'a>(
 ) -> Result<String> {
     let mut annotated = Vec::new();
     // Audiobooks were never hashed whole.
-    if book.format() == Some(BookFormat::Epub) && is_sampled(book.format(), book.stamp.size) {
+    if matches!(book.format(), Some(BookFormat::Epub | BookFormat::Comic)) && is_sampled(book.format(), book.stamp.size)
+    {
         let key = if book.annotation_id.is_empty() { &book.id } else { &book.annotation_id };
         // Annotations that can't be read are reported where they are shown.
         let records = Collection::load(store, key).map(|c| c.records).unwrap_or_default();
