@@ -281,7 +281,7 @@ fun HomeScreen(
                                 Spacer(Modifier.weight(1f))
                             }
                         }
-                        if (state.others.isEmpty()) {
+                        if (state.offersAnotherBook) {
                             Spacer(Modifier.height(rowGap + Space.m))
                             HomeBanner(
                                 icon = DesignIcons.Plus,
@@ -345,7 +345,7 @@ fun HomeScreen(
                             onOpenLibrary = onOpenLibrary,
                         )
                     }
-                    if (state.current != null && state.others.isEmpty()) {
+                    if (state.offersAnotherBook) {
                         Spacer(Modifier.height(Space.m))
                         HomeBanner(
                             icon = DesignIcons.Plus,

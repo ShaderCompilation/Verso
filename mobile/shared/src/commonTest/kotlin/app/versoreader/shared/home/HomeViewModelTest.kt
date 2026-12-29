@@ -230,6 +230,27 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun homeOffersAnotherBookOnlyWhenTheCurrentOneIsAlone() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val a = book("a", "A")
+        core.library.homeSnapshot.value = HomeSnapshot(current = HomeBook(a, progress = 100, lastOpened = 10))
+        val viewModel = HomeViewModel(core)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.offersAnotherBook, "the library isn't known yet")
+        val steps = listOf(
+            LibrarySnapshot(1, partial = true, cached = false, books = listOf(a)) to false,
+            LibrarySnapshot(2, partial = false, cached = false, books = listOf(a)) to true,
+            LibrarySnapshot(3, partial = false, cached = false, books = listOf(a, book("b", "B"))) to false,
+        )
+        for ((snapshot, offered) in steps) {
+            core.library.librarySnapshot.value = snapshot
+            advanceUntilIdle()
+            assertEquals(offered, viewModel.state.value.offersAnotherBook, "revision ${snapshot.revision}")
+        }
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun homeSearchUsesHomeSourceIndependentlyOfLibrarySearch() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val homeGate = CompletableDeferred<LibraryListing>()

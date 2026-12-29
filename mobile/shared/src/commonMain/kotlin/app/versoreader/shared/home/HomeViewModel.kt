@@ -42,14 +42,22 @@ data class HomeUiState(
     val discoveryFailed: Boolean = false,
     /** Whether the library has any book; null until that is known, so a start never claims it is empty. */
     val hasBooks: Boolean? = null,
+    /** The library holds exactly one book; false until that is known. */
+    val singleBook: Boolean = false,
     /** Home's weekly statistics card, once loaded; null while the first request is in flight. */
     val reading: StatsHome? = null,
     /** Home's global search state. */
     val search: HomeSearchState = HomeSearchState(),
-)
+) {
+    /** Home offers to add a book only when the library has nothing else to read. */
+    val offersAnotherBook: Boolean get() = current != null && others.isEmpty() && singleBook
+}
 
 /** A partial listing may still be empty although the install has books. */
 private fun LibrarySnapshot.knownBooks(): Boolean? = if (books.isEmpty() && partial) null else books.isNotEmpty()
+
+/** A partial listing of one book or none doesn't say how many there are. */
+private fun LibrarySnapshot.knownSingleBook(): Boolean? = if (books.size <= 1 && partial) null else books.size == 1
 
 class HomeViewModel(
     private val core: VersoCore,
@@ -67,6 +75,7 @@ class HomeViewModel(
             current = core.library.homeSnapshot.value?.current,
             others = core.library.homeSnapshot.value?.others.orEmpty(),
             hasBooks = core.library.librarySnapshot.value?.knownBooks(),
+            singleBook = core.library.librarySnapshot.value?.knownSingleBook() ?: false,
         ),
     )
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
@@ -93,7 +102,12 @@ class HomeViewModel(
         }
         viewModelScope.launch {
             core.library.librarySnapshot.collect { snapshot ->
-                _state.update { it.copy(hasBooks = snapshot?.knownBooks() ?: it.hasBooks) }
+                _state.update {
+                    it.copy(
+                        hasBooks = snapshot?.knownBooks() ?: it.hasBooks,
+                        singleBook = snapshot?.knownSingleBook() ?: it.singleBook,
+                    )
+                }
                 searchChanged()
             }
         }
