@@ -4,7 +4,7 @@ use crate::gfx::{HAlign, Icon, TextRenderer, TextStyle};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::button::IconButton;
+use crate::ui::widgets::button::{IconButton, shrink_to_fit};
 use verso_core::geom::{Point, Rect};
 
 pub struct TopBar {
@@ -81,6 +81,12 @@ impl TopBar {
         }
     }
 
+    /// A screen's own title shrinks a little before it is cut short; a book's
+    /// keeps its size.
+    pub fn fit_style(&self, text: &mut TextRenderer, label: &str, style: TextStyle, room: Rect) -> TextStyle {
+        if self.serif { shrink_to_fit(text, label, style, room.w) } else { style }
+    }
+
     pub fn draw(&self, cx: &mut DrawCx) {
         let t = cx.theme;
         if let Some(b) = &self.back {
@@ -89,6 +95,7 @@ impl TopBar {
         let style = if self.serif { t.title } else { t.button };
         let title = self.title_rect(t, self.show_battery && cx.battery.is_some());
         let label = self.title_for(cx.text, style, title);
+        let style = self.fit_style(cx.text, label, style, title);
         cx.line(label, style, title, HAlign::Left);
         if self.show_battery {
             cx.battery_indicator_right(self.rect.right() - t.margin, self.rect.y, self.rect.h);

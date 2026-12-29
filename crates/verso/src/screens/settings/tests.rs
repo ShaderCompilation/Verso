@@ -228,6 +228,18 @@ fn the_list_fits_one_column_upright() {
             assert!(row.h >= t.row, "{w}x{h}: row {i} {row:?}");
         }
     }
+    // Its title beside the battery and search, in every language; the Nia's
+    // is the least room.
+    let mut text = crate::gfx::TextRenderer::new();
+    for &l10n in crate::i18n::locales() {
+        store.update_settings(|s| s.language = l10n.code().into()).unwrap();
+        for (w, h, dpi) in SCREENS.into_iter().chain([(758, 1024, 212)]) {
+            let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
+            let list = list::SettingsList::new(&t, screen, env(&store));
+            let (title, width, room) = list.title_width(&mut text, &t);
+            assert!(width <= room, "{w}x{h}: {title} cut short ({width} in {room})");
+        }
+    }
 }
 
 /// `parent`'s link `row` opens page `id`, whose back arrow pops it.

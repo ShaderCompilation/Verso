@@ -1129,6 +1129,7 @@ mod tests {
             (1696, 1272, 300),
             (600, 800, 167),
             (800, 600, 167),
+            (758, 1024, 212),
             (1448, 1072, 300),
             (1860, 2480, 300),
             (2480, 1860, 300),
@@ -1244,6 +1245,13 @@ mod tests {
                         text.width(&two_lbl, t.caption) <= view.two_label.w as f32,
                         "{size:?}: {two_lbl} cut short ({})",
                         view.two_label.w
+                    );
+                    let reset_lbl = lang.t("layout-reset");
+                    let reset_w = text.width(&reset_lbl, t.caption.weight(Weight::SemiBold));
+                    assert!(
+                        reset_w <= view.reset_pill.w as f32,
+                        "{size:?}: {reset_lbl} cut short ({reset_w} in {})",
+                        view.reset_pill.w
                     );
                 }
                 let reset_w = text.width(&l10n.t("layout-reset"), t.caption.weight(Weight::SemiBold));

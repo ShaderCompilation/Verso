@@ -157,6 +157,14 @@ impl SettingsList {
     pub(super) fn columns(&self) -> usize {
         self.columns.len()
     }
+
+    /// The title, how wide it draws and its room, for tests.
+    #[cfg(test)]
+    pub(super) fn title_width(&self, text: &mut crate::gfx::TextRenderer, t: &Theme) -> (&str, f32, f32) {
+        let room = self.top.title_rect(t, true);
+        let style = self.top.fit_style(text, &self.top.title, t.title, room);
+        (&self.top.title, text.width(&self.top.title, style), room.w as f32)
+    }
 }
 
 impl Screen for SettingsList {
