@@ -1,0 +1,6 @@
+/* Text files (layered over epub.css, under Reader overrides). crengine marks
+   any short line between blank lines as a `title`, often wrongly (dialogue), and
+   html5.css hides `title`. So show it, and keep it looking like the text. */
+title {
+  display: block;
+}

@@ -1910,6 +1910,13 @@ static bool isIndentDropped( css_style_ref_t style, bool is_rtl ) {
         "        lString32 line = reader.ReadLine( 4096, flags );\n",
         "        lString32 line = reader.ReadLine( 4096, flags );\n        if ( reader.Eof() && !line.empty() && line[line.length()-1] == 0 )\n            line.erase( line.length()-1, 1 );\n",
     ),
+    // A text file of 30 lines or fewer, with long paragraphs between blank
+    // lines, lost its first line: only a refill keeps one line already used.
+    (
+        "crengine/src/lvxml.cpp",
+        "                if ( pos )\n                    RemoveLines( pos - 1 );\n                ReadLines( MAX_BUF_LINES );\n                pos = 1;\n",
+        "                if ( pos ) {\n                    RemoveLines( pos - 1 );\n                    pos = 1;\n                }\n                ReadLines( MAX_BUF_LINES );\n",
+    ),
     // ---- Windows (MSVC). Other systems compile what they did. ----
     // long is 32-bit there, so crengine typed its 32-bit integers with it. As
     // int, overloads, formats and symbol names are the same on every system.

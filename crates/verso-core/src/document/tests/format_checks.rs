@@ -84,13 +84,25 @@ pub(super) fn fb2_txt_checks(engine: &CreEngine, layout: &Layout, cache_dir: &st
     let mut prose = engine.open(&fixtures.join("prose.txt"), layout, None)?;
     assert!(prose.page_count() > 10);
     assert_eq!(prose.toc()?[0].title, "A Lighthouse Letter");
-    assert_eq!(search_all(&mut prose, "lighthouse", std::time::Duration::from_secs(1)).0.len(), 240);
+    assert_eq!(search_all(&mut prose, "lighthouse", std::time::Duration::from_secs(1)).0.len(), 241, "its title too");
     drop(prose);
     let mut russian = engine.open(&fixtures.join("russian.txt"), layout, None)?;
     assert_eq!(russian.toc()?[0].title, "Письмо смотрителя", "read as windows-1251");
     let hits = search_all(&mut russian, "достопримечательностях", std::time::Duration::from_secs(1)).0;
     assert_eq!(hits.len(), 240);
     drop(russian);
+
+    // Every paragraph of a TXT is drawn: the short ones crengine takes for
+    // titles, and the first of a file of 30 lines or fewer.
+    let long = "walked slowly along the quiet river bank while the evening light faded over the distant hills.";
+    for (name, count, text) in [("short", 30, "walked home."), ("long", 12, long)] {
+        let path = dir.path().join(format!("{name}-paragraphs.txt"));
+        let paragraphs: Vec<_> = (1..=count).map(|i| format!("Zebra {i} {text}")).collect();
+        std::fs::write(&path, paragraphs.join("\n\n"))?;
+        let mut doc = engine.open(&path, layout, None)?;
+        let hits = search_all(&mut doc, "zebra", std::time::Duration::from_secs(1)).0;
+        assert_eq!(hits.len(), count, "{name} paragraphs");
+    }
 
     // A position survives reopening, and the reopen reads the `.cr3`
     // written on close without writing it again.
