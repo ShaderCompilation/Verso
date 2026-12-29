@@ -109,6 +109,9 @@ pub enum Action {
 pub struct RelayoutState {
     /// The open book's id.
     pub open_book: Option<String>,
+    /// The open book's place when the page at the new size may start before
+    /// it (`Reader::held_place`): the saved position is that page's start.
+    pub book_place: Option<verso_core::document::Position>,
     /// The open book's next-in-folder book, preserved across relayout.
     pub next_book: Option<verso_core::library::Book>,
     /// Library (its saved folder and page) rather than Home.

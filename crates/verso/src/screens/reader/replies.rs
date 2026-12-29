@@ -165,6 +165,7 @@ impl Reader {
                     self.saved_pdf = Some(view.clone());
                     self.persistence.save_pdf_view(view.clone());
                 }
+                self.anchor_held &= !lost;
                 // Not lost progress: a KOReader position that doesn't fit.
                 if lost && generation == self.bars.opened && self.offer.saved_from_koreader() {
                     cx.toast(offer::lost(cx.l10n), None);
@@ -485,12 +486,15 @@ impl Reader {
                 if anchor_page != Some(page.number) {
                     self.anchor = pdf::position(page.number, 0);
                 }
-            } else if !(layout_changed && self.shown.is_some() && (self.pdf.is_none() || self.anchor_layout.is_some()))
+            } else if !(layout_changed
+                && (self.shown.is_some() || self.anchor_held)
+                && (self.pdf.is_none() || self.anchor_layout.is_some()))
             {
                 // A relayout keeps the anchor: the page it shows can start
                 // earlier, so relayouts there and back would drift back
                 // through the book. The opening page still sets it, as a new
-                // book has none and a lost place isn't one. A PDF's pages don't
+                // book has none and a lost place isn't one, unless the book
+                // reopened because the screen turned. A PDF's pages don't
                 // move, but their parts do when the page layout changes.
                 self.anchor = page.position.clone();
                 self.anchor_layout = None;

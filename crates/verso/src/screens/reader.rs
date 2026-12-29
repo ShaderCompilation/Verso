@@ -142,6 +142,9 @@ pub struct Reader {
     /// that relayouts leave it put (a PDF's only when they change the page
     /// layout), so steps back and forth don't drift. A turn or jump moves it on.
     anchor: Position,
+    /// The book reopened after the screen turned, at the `anchor` its reader
+    /// had: the first page leaves it put, as a relayout's does.
+    anchor_held: bool,
     /// The page layout a PDF's `anchor` names a part of, since a switch to
     /// another one; None when that is the layout on screen.
     anchor_layout: Option<PageLayout>,
@@ -512,6 +515,7 @@ impl Reader {
             overlay: Overlay::None,
             layout: LayoutState::Running { trying: false, notice: Notice::Hidden },
             anchor,
+            anchor_held: false,
             anchor_layout: None,
             turn_pending: false,
             turn_direction: None,
@@ -574,6 +578,19 @@ impl Reader {
             stats_turn: Turn::Jump,
             covered: false,
         }
+    }
+    /// Keeps the reader's place across a turn of the screen (`held_place`).
+    pub fn hold_place(&mut self, place: Position) {
+        self.anchor = place;
+        self.anchor_held = true;
+    }
+    /// The place to come back to when the screen turns: the page at the new
+    /// size can start earlier, so taking that page's start instead would
+    /// drift back through the book with each turn. None before a page showed
+    /// and for a PDF, whose pages don't move.
+    pub fn held_place(&self) -> Option<&Position> {
+        (self.pdf.is_none() && (self.shown.is_some() || self.anchor_held) && !self.anchor.0.is_empty())
+            .then_some(&self.anchor)
     }
     /// The book's saved reading speed and the average carried over from
     /// previous books, for the time-left items.

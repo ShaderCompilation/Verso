@@ -155,6 +155,7 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
         state,
         RelayoutState {
             open_book: Some(id.clone()),
+            book_place: None,
             next_book: expected_next,
             library_open: true,
             settings: Vec::new(),
@@ -242,6 +243,124 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     let reader = stack[0].take_reader().expect("the kept reader").reader;
     assert_eq!(reader.kept_text().as_deref(), Some("Все"));
     drop(stack);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn turning_the_screen_there_and_back_keeps_the_place_in_the_book() -> anyhow::Result<()> {
+    use verso_core::document::Position;
+    let (store, root) = collection_fixture("turn-place")?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let b = book(1);
+    store.save_book(&b.id, &BookState { position: Position("saved".into()), progress: 2500, ..Default::default() })?;
+    // The layout under way, or with `opened` false a turn, shows the page
+    // that starts at `position`.
+    let show = |books: &mut Books, opened: bool, lost: bool, number: usize, position: &str| {
+        let reader = books.reader.as_mut().unwrap();
+        let generation = reader.generation();
+        with_cx(&t, screen, |cx| {
+            if opened {
+                reader.receive(
+                    Reply::Opened {
+                        columns: 1,
+                        contents_pending: false,
+                        generation,
+                        metadata: Default::default(),
+                        toc: Default::default(),
+                        page_map: Default::default(),
+                        pages: 20,
+                        current: number,
+                        part: 0,
+                        pdf: None,
+                        lost,
+                        flows: vec![],
+                        starts: vec![],
+                    },
+                    cx,
+                );
+            } else {
+                reader.on_key(KeyAction::PageNext, cx);
+            }
+            reader.receive(
+                Reply::Page(Arc::new(verso_core::document::thread::Page {
+                    generation,
+                    number,
+                    part: 0,
+                    parts: 1,
+                    color: verso_core::gfx::ColorMode::Gray8,
+                    pixels: vec![255; 1272 * 1696].into(),
+                    position: Position(position.into()),
+                    progress: 0,
+                    offset: None,
+                    images: false,
+                    panels: false,
+                    grid: false,
+                    part_at: None,
+                    fixed_frame: None,
+                    annotation_revision: 0,
+                    cue_rects: Default::default(),
+                    storyteller_locator: Default::default(),
+                    contrast: 0,
+                    hinting: Default::default(),
+                    dark: false,
+                    annotations: vec![],
+                    painted: vec![],
+                    links: vec![],
+                    image_rects: vec![],
+                })),
+                cx,
+            );
+        });
+    };
+    let place = |books: &Books| {
+        let mut state = RelayoutState::default();
+        books.relayout_state(&mut state);
+        state.book_place.map(|p| p.0)
+    };
+    // Reopens the book as a turn of the screen does, with what it is sent.
+    let turn = |books: Books| {
+        let mut state = RelayoutState::default();
+        books.relayout_state(&mut state);
+        drop(books);
+        let (worker, commands) = Worker::recording_stub();
+        let mut books = browsing_books(&t, screen, Rc::new(worker), store.clone());
+        books.reopen_after_relayout(&state, &t, None);
+        let sent = commands.try_iter().find_map(|c| match c {
+            Command::Open { position, preferred_position, .. } => Some((position.0, preferred_position.map(|p| p.0))),
+            _ => None,
+        });
+        (books, sent.expect("the book reopens"))
+    };
+    // The saved position stays the fallback, paired with its progress.
+    let at = |place: &str| ("saved".to_owned(), Some(place.to_owned()));
+
+    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+    books.open_book(b, &t)?;
+    assert_eq!(place(&books), None, "no page yet: the saved position");
+    show(&mut books, true, false, 5, "portrait-5");
+
+    // The landscape page starts earlier; turning back asks for the place
+    // itself, also when the screen turned again before a page came.
+    let (mut books, sent) = turn(books);
+    assert_eq!(sent, at("portrait-5"));
+    show(&mut books, true, false, 7, "landscape-7");
+    let (books, sent) = turn(books);
+    assert_eq!(sent, at("portrait-5"));
+    let (mut books, sent) = turn(books);
+    assert_eq!(sent, at("portrait-5"));
+
+    // A page turn moves it on.
+    show(&mut books, true, false, 7, "landscape-7");
+    show(&mut books, false, false, 8, "landscape-8");
+    let (mut books, sent) = turn(books);
+    assert_eq!(sent, at("landscape-8"));
+
+    // A place the book no longer has isn't kept.
+    show(&mut books, true, true, 0, "start");
+    assert_eq!(place(&books).as_deref(), Some("start"));
+    drop(books);
     std::fs::remove_dir_all(root)?;
     Ok(())
 }

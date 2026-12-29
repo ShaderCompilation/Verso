@@ -3,6 +3,7 @@
 use super::*;
 use crate::app_store::{BookGroup, PrelayoutMode};
 use verso_core::device::Battery;
+use verso_core::document::Position;
 
 pub(super) fn prelayout_allowed(mode: PrelayoutMode, battery: Option<Battery>) -> bool {
     match mode {
@@ -85,7 +86,8 @@ impl Books {
     }
     /// A fresh `Books` after the display turned: back to the Library folder
     /// and page `Navigation` saved, or Home, and the open book reopened at
-    /// the position its reader saved on the way out.
+    /// the place its reader had (`RelayoutState::book_place`), else the
+    /// position it saved on the way out.
     /// A reader `kept` from before (`Screen::take_reader`, same screen
     /// size) is adopted as it is when it shows that book: no reopen.
     pub fn reopen_after_relayout(&mut self, state: &RelayoutState, t: &Theme, kept: Option<KeptReader>) {
@@ -109,7 +111,7 @@ impl Books {
         }
         // The guide is outside the library: opened again by its path.
         if crate::guide::is(id) {
-            if let Err(e) = self.open_guide(t) {
+            if let Err(e) = self.open_book_at(crate::guide::book(), state.book_place.clone(), t) {
                 log::warn!("not reopening the guide: {e:#}");
             }
             return;
@@ -123,7 +125,7 @@ impl Books {
             .or_else(|| find(&self.store.library()));
         match book {
             Some(book) => {
-                if let Err(e) = self.open_book(book, t) {
+                if let Err(e) = self.open_book_at(book, state.book_place.clone(), t) {
                     log::warn!("not reopening book {id}: {e:#}");
                     return;
                 }
@@ -223,6 +225,10 @@ impl Books {
     /// state can't be read: a passing read error must not open it at the
     /// start, whose first presented page would then be saved over its place.
     pub(super) fn open_book(&mut self, book: Book, t: &Theme) -> anyhow::Result<()> {
+        self.open_book_at(book, None, t)
+    }
+    /// `open_book`, at the `place` a reader held before the screen turned.
+    fn open_book_at(&mut self, book: Book, place: Option<Position>, t: &Theme) -> anyhow::Result<()> {
         // Only an unreadable record is an error; one that doesn't parse is
         // set aside (lost either way) and the book opens fresh.
         let saved = self.store.book_state_to_edit(&book.id)?.unwrap_or_default();
@@ -281,7 +287,11 @@ impl Books {
             .as_ref()
             .filter(|m| reading_mark_on && saved.pdf.is_none() && m.page_position == saved.position)
             .and_then(|m| m.anchor.as_ref())
-            .map(|range| range.start.clone());
+            .map(|range| range.start.clone())
+            .or_else(|| place.clone());
+        if let Some(place) = place {
+            self.reader.as_mut().unwrap().hold_place(place);
+        }
         self.reader.as_mut().unwrap().reading_mark(saved.reading_mark);
         self.worker.send(Command::Hinting(font_hinting));
         self.worker.send(Command::Open {
