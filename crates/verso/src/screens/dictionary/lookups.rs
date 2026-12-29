@@ -118,7 +118,6 @@ impl Lookup {
         self.picker = None;
         self.chooser = None;
         self.word_press = None;
-        self.folded = false;
         self.reset_layout();
         self.restore_page = Some(self.tab_pages[tab.index()]);
         if tab == Tab::Dictionary && !self.asked {
@@ -164,7 +163,6 @@ impl Lookup {
             snapshot,
             online: self.tabs.take_replies(),
         });
-        self.folded = false;
         if self.history.len() > HISTORY {
             self.history.remove(0);
         }
@@ -188,7 +186,6 @@ impl Lookup {
         // A reply still coming is for the word being left.
         self.forget_dictionary();
         self.tabs.restore(visit.tab, visit.online);
-        self.folded = false;
         self.word_press = None;
         self.picker = None;
         self.chooser = None;

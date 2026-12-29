@@ -6,11 +6,10 @@ use super::*;
 use lookups::target_rows;
 
 impl Lookup {
-    /// Portrait: at 80% height, as ⤢ left the card, or because the tab, the
-    /// picker or the keyboard needs the room.
+    /// Portrait: at 80% height, as ⤢ left the card, or because the picker or
+    /// the keyboard needs the room.
     pub(super) fn tall(&self) -> bool {
-        let tab = if self.on_wikipedia() { !self.folded } else { self.expanded };
-        tab || self.picking() || self.tabs.needs_target() || self.keyboard.visible
+        self.expanded || self.picking() || self.tabs.needs_target() || self.keyboard.visible
     }
     /// Portrait: compact (~54%) or 80%, at the edge away from the word in
     /// every state, so the tabs stay under the finger. Landscape: a
@@ -283,12 +282,12 @@ impl Lookup {
                 None => target_rows(languages, self.l10n),
             })
         });
-        // Two matches a page even on a short side panel. Languages are dense,
-        // as in the chooser.
+        // Two matches a page even on a compact card or short side panel.
+        // Languages are dense, as in the chooser.
         let row = match matches {
             Some(_) if self.body_paged.h >= 2 * t.row2 => t.row2,
-            Some(_) => t.row,
-            None => t.target,
+            Some(_) if self.body_paged.h >= 2 * t.row => t.row,
+            _ => t.target,
         };
         list.place(self.body_full, row, 0);
         self.paged = list.paging().pages() > 1 && !self.keyboard.visible;

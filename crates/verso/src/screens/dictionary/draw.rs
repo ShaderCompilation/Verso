@@ -278,12 +278,7 @@ impl Lookup {
             // field: grow once to the expanded card rather than squeezing it.
             if matches!(&result, Ok((_, true, _))) && !roomy && !self.landscape() && !self.tall() && !self.grew {
                 self.grew = true;
-                // As ⤢ does: Wikipedia's size isn't the card's.
-                if self.on_wikipedia() {
-                    self.folded = false;
-                } else {
-                    self.expanded = true;
-                }
+                self.expanded = true;
                 self.place(t);
                 continue;
             }

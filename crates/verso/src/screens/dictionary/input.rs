@@ -123,12 +123,6 @@ impl Lookup {
             return None;
         }
         if self.expand.on_gesture(g) {
-            if self.on_wikipedia() {
-                // Only for now: its size isn't the card's.
-                self.restore_page = Some(self.restore_page.unwrap_or(self.pager.page));
-                self.folded = !self.folded;
-                return None;
-            }
             // The resized card lays out again as far as this page.
             self.restore_page = Some(self.restore_page.unwrap_or(self.pager.page));
             self.expanded = !self.expanded;

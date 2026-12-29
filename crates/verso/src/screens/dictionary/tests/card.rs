@@ -89,16 +89,19 @@ fn the_compact_card_stands_away_from_the_word_and_expands_on_demand() {
                 tap(&mut lookup, p, &t, screen)
             };
             assert_eq!(lookup.rect(&t), expected, "collapsing restores the original edge");
-            // Wikipedia opens tall at the same edge; pickers and typing stay there.
+            // Wikipedia keeps the card's size; pickers and typing expand at the same edge.
             let wikipedia = lookup.tab_point(Tab::Wikipedia);
             tap(&mut lookup, wikipedia, &t, screen);
+            assert_eq!(lookup.rect(&t), expected);
+            let expand = lookup.expand.rect().center();
+            assert!(matches!(tap(&mut lookup, expand, &t, screen), Some(LookupEvent::Resized(true))));
             assert_eq!(lookup.rect(&t), tall);
             let collapse = lookup.expand.rect().center();
-            assert!(tap(&mut lookup, collapse, &t, screen).is_none(), "its size isn't saved");
+            assert!(matches!(tap(&mut lookup, collapse, &t, screen), Some(LookupEvent::Resized(false))));
             assert_eq!(lookup.rect(&t), expected);
             let dictionary = lookup.tab_point(Tab::Dictionary);
             tap(&mut lookup, dictionary, &t, screen);
-            assert_eq!(lookup.rect(&t), expected, "Dictionary keeps its own size");
+            assert_eq!(lookup.rect(&t), expected);
             lookup.open_picker(&t);
             assert_eq!(lookup.rect(&t), tall);
             lookup.picker = None;

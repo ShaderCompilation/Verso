@@ -31,11 +31,11 @@ fn tabs_ask_when_first_shown_and_once_per_word() {
     draw_hints(&mut lookup, &t, screen, &mut text);
     assert_eq!((lookup.pager.page, hits()), (1, 0), "Dictionary stays offline");
     let (compact, request) = (lookup.rect(&t), lookup.request);
-    // Wikipedia asks, and grows the card; Dictionary comes back as it was.
+    // Wikipedia asks and keeps the card's size; Dictionary comes back as it was.
     go(&mut lookup, Tab::Wikipedia);
     assert_eq!(hits(), 1);
     assert_eq!(online_text(&lookup, &t), "First match\nSecond match");
-    assert_eq!(lookup.rect(&t).h, 1696 * 4 / 5);
+    assert_eq!(lookup.rect(&t), compact);
     capture(&mut lookup, &t, screen, "wikipedia");
     draw_hints(&mut lookup, &t, screen, &mut text);
     go(&mut lookup, Tab::Dictionary);
@@ -306,17 +306,15 @@ fn a_late_wikipedia_reply_never_replaces_newer_words_or_languages() {
 }
 
 #[test]
-fn a_folded_wikipedia_grows_for_a_long_error_without_expanding_the_card() {
+fn a_compact_wikipedia_grows_for_a_long_error() {
     let (t, screen) = (Theme::for_dpi(167), Rect::new(0, 0, 600, 800));
     let error = r#"{"error":{"code":"internal_api_error_Wikimedia\\RequestTimeout\\RequestTimeoutException"}}"#;
     let server = Server::answering(move |_| Http::Ok(error.into()));
     let mut lookup = wikipedia_card("usa", &server, &Arc::new(AtomicU64::new(2)), &t, screen);
     lookup.place(&t);
-    let fold = lookup.expand_point();
-    tap(&mut lookup, fold, &t, screen);
     answered(&mut lookup, &t, screen);
     draw_hints(&mut lookup, &t, screen, &mut TextRenderer::new());
-    assert!(lookup.grew && !lookup.folded && !lookup.expanded);
+    assert!(lookup.grew && lookup.expanded);
 }
 
 #[test]

@@ -75,8 +75,6 @@ pub struct Lookup {
     word: Option<Rect>,
     /// Portrait only: the compact card was expanded to 80% height.
     expanded: bool,
-    /// Wikipedia, which opens at 80%, was collapsed. Until the tab changes.
-    folded: bool,
     /// The card already grew once by itself for content that needed it.
     grew: bool,
     sheet: Sheet,
@@ -253,7 +251,6 @@ impl Lookup {
             l10n,
             word,
             expanded: false,
-            folded: false,
             grew: false,
             sheet: Sheet::panel(Rect::default(), screen),
             worker,
