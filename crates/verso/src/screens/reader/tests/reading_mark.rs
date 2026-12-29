@@ -279,10 +279,26 @@ fn two_page_reading_mark_snaps_to_its_own_page() {
     remove_store("reading-mark-two-pages");
 }
 
+use verso_core::document::{Selection, SelectionQuery, TextRange};
+
+fn word(range: &TextRange, page: usize, rect: Rect) -> Selection {
+    Selection {
+        range: range.clone(),
+        text: String::new(),
+        start_page: page,
+        end_page: page,
+        start_visible: true,
+        end_visible: true,
+        start_rtl: false,
+        end_rtl: false,
+        rects: vec![rect],
+        context: None,
+        offset: None,
+    }
+}
+
 #[test]
 fn anchored_reading_mark_captures_word_with_retry_and_relocates_after_rotation() {
-    use verso_core::document::{Selection, SelectionQuery, TextRange};
-
     let (mut r, commands, theme) = ready_reader("reading-mark-rotate");
     let geometry = r.page_geometry(theme.dpi);
     let mut page = (*test_page(1, 5)).clone();
@@ -325,21 +341,21 @@ fn anchored_reading_mark_captures_word_with_retry_and_relocates_after_rotation()
     // Reply with the anchored TextRange: stored on the mark and persisted.
     let anchor =
         TextRange { start: Position("/body/p[10]/text().0".into()), end: Position("/body/p[10]/text().5".into()) };
-    let word_sel = Selection {
-        range: anchor.clone(),
-        text: "Hello".into(),
-        start_page: 5,
-        end_page: 5,
-        start_visible: true,
-        end_visible: true,
-        start_rtl: false,
-        end_rtl: false,
-        rects: vec![Rect::new(100, 200, 50, 15)],
-        context: None,
-        offset: None,
-    };
+    let word_sel = word(&anchor, 5, Rect::new(100, 200, 50, 15));
+    let mut split = word_sel.clone();
+    split.rects.insert(0, Rect::new(500, 170, 40, 15));
     test_cx(&theme, |cx| {
-        r.receive(Reply::Selection { request: retry_req.0, result: Ok(Some(word_sel)) }, cx);
+        r.receive(Reply::Selection { request: retry_req.0, result: Ok(Some(split)) }, cx);
+    });
+    let request = commands
+        .try_iter()
+        .find_map(|c| match c {
+            Command::Select { request, query: SelectionQuery::Word(p) } if p.y == 207 => Some(request),
+            _ => None,
+        })
+        .expect("skip a word starting on the previous line");
+    test_cx(&theme, |cx| {
+        r.receive(Reply::Selection { request, result: Ok(Some(word_sel)) }, cx);
     });
     r.flush_position().expect("flush anchored mark");
     let saved = r.store.book("book").reading_mark.expect("anchored mark persisted");
@@ -379,19 +395,7 @@ fn anchored_reading_mark_captures_word_with_retry_and_relocates_after_rotation()
         })
         .expect("should relocate anchored mark via Geometry query");
 
-    let geo_sel = Selection {
-        range: anchor.clone(),
-        text: String::new(),
-        start_page: 6,
-        end_page: 6,
-        start_visible: true,
-        end_visible: true,
-        start_rtl: false,
-        end_rtl: false,
-        rects: vec![Rect::new(120, 360, 50, 15)],
-        context: None,
-        offset: None,
-    };
+    let geo_sel = word(&anchor, 6, Rect::new(120, 360, 50, 15));
     test_cx(&theme, |cx| {
         rotated.receive(Reply::Selection { request: geo_req, result: Ok(Some(geo_sel)) }, cx);
         assert!(*cx.needs_redraw);
@@ -421,8 +425,6 @@ fn anchored_reading_mark_captures_word_with_retry_and_relocates_after_rotation()
 
 #[test]
 fn font_size_relayout_anchors_at_reading_mark_and_relocates_dot() {
-    use verso_core::document::{Selection, SelectionQuery, TextRange};
-
     let (mut r, commands, theme) = ready_reader("reading-mark-relayout");
     let geometry = r.page_geometry(theme.dpi);
     let anchor =
@@ -433,7 +435,7 @@ fn font_size_relayout_anchors_at_reading_mark_and_relocates_dot() {
         page_position: Position("page-5".into()),
         anchor: Some(anchor.clone()),
     };
-    r.reading_mark(Some(mark.clone()));
+    r.reading_mark(Some(mark));
 
     let mut page = (*test_page(1, 5)).clone();
     let mut pixels = vec![255u8; 600 * 800];
@@ -442,6 +444,17 @@ fn font_size_relayout_anchors_at_reading_mark_and_relocates_dot() {
     page.pixels = pixels.clone().into();
     r.shown = Some(Arc::new(page));
     r.anchor = Position("page-5".into());
+    r.reading_mark.maybe_relocate(r.shown.as_ref().unwrap(), &r.worker);
+    let request = commands
+        .try_iter()
+        .find_map(|c| match c {
+            Command::Select { request, .. } => Some(request),
+            _ => None,
+        })
+        .unwrap();
+    let initial = word(&anchor, 5, Rect::new(120, 140, 50, 15));
+    test_cx(&theme, |cx| r.receive(Reply::Selection { request, result: Ok(Some(initial)) }, cx));
+    let mark = r.reading_mark.mark.clone().unwrap();
 
     // 1. Both preview and finalized layouts anchor at anchor.start on the marked page,
     // and draw() hides the stale dot while trying_text().
@@ -476,7 +489,6 @@ fn font_size_relayout_anchors_at_reading_mark_and_relocates_dot() {
     assert_eq!(final_pos, anchor.start);
 
     // 2. Delivering the finalized page relocates and draws the dot on the anchored line.
-    r.layout = LayoutState::Idle { trying: false };
     let mut relaid = (*test_page(final_gen, 5)).clone();
     relaid.position = Position("relaid-page-5".into());
     relaid.pixels = pixels.clone().into();
@@ -490,19 +502,7 @@ fn font_size_relayout_anchors_at_reading_mark_and_relocates_dot() {
             _ => None,
         })
         .expect("relocate query sent");
-    let geo_sel = Selection {
-        range: anchor.clone(),
-        text: String::new(),
-        start_page: 5,
-        end_page: 5,
-        start_visible: true,
-        end_visible: true,
-        start_rtl: false,
-        end_rtl: false,
-        rects: vec![Rect::new(120, 240, 50, 15)],
-        context: None,
-        offset: None,
-    };
+    let geo_sel = word(&anchor, 5, Rect::new(120, 240, 50, 15));
     test_cx(&theme, |cx| {
         r.receive(Reply::Selection { request: geo_req, result: Ok(Some(geo_sel)) }, cx);
         assert!(*cx.needs_redraw);
@@ -517,7 +517,11 @@ fn font_size_relayout_anchors_at_reading_mark_and_relocates_dot() {
 
     // 2b. A second consecutive relayout still anchors at anchor.start even
     // though display() keeps self.anchor at the original page start.
-    r.send_layout(false);
+    r.layout = LayoutState::Idle { trying: true };
+    r.send_layout(true);
+    test_cx(&theme, |cx| r.receive(Reply::Preview(test_page(final_gen, 7)), cx));
+    assert_eq!(r.shown.as_ref().unwrap().number, 7);
+    r.close_text();
     let second_pos = commands
         .try_iter()
         .find_map(|c| match c {
@@ -527,7 +531,13 @@ fn font_size_relayout_anchors_at_reading_mark_and_relocates_dot() {
         .expect("second layout sent");
     assert_eq!(second_pos, anchor.start);
 
-    // 3. On a different page, send_layout keeps self.anchor (does not jump to the mark).
+    // A preview can also finish as a full layout. After closing the sheet
+    // and jumping elsewhere its pin must no longer override that page.
+    r.shown = Some(Arc::new(Page { position: relocated.page_position.clone(), ..(*test_page(final_gen, 5)).clone() }));
+    r.layout = LayoutState::Idle { trying: true };
+    r.send_layout(true);
+    r.layout.landed(true);
+    r.close_text();
     let generation = r.cache.generation;
     r.shown = Some(Arc::new(Page {
         position: Position("other-page-9".into()),
@@ -552,6 +562,7 @@ fn font_size_relayout_anchors_at_reading_mark_and_relocates_dot() {
         pixels: pixels.into(),
         ..(*test_page(generation, 5)).clone()
     });
+    r.layout = LayoutState::Idle { trying: false };
     r.shown = Some(same_pos_page.clone());
     r.reading_mark(Some(relocated));
     r.reading_mark.maybe_relocate(&same_pos_page, &r.worker);
@@ -582,5 +593,17 @@ fn font_size_relayout_anchors_at_reading_mark_and_relocates_dot() {
     r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, crate::i18n::L10n::english(), &mut hints));
     assert_ne!(canvas.gray_data()[(new_center.y * 600 + new_center.x) as usize], INK);
 
+    // The invisible mark must not intercept a press at its old coordinates.
+    test_cx(&theme, |cx| {
+        assert!(r.margin_long_press(new_center, cx));
+    });
+    assert!(r.reading_mark.mark.as_ref().unwrap().anchor.is_none());
+    // A relayout while holding the mark must not leave an obsolete word
+    // request waiting for a reply that the book thread will never send.
+    r.relayout();
+    test_cx(&theme, |cx| {
+        r.reading_mark_touch(&Gesture::End(new_center), cx);
+    });
+    assert!(!r.reading_mark.busy());
     remove_store("reading-mark-relayout");
 }

@@ -2,6 +2,8 @@
 //! long-pressing the margin, snapped to the optical middle of the nearest text
 //! line from the rendered page pixels, optionally dragged while holding,
 //! toggled off by long-pressing the same line, and auto-cleared on page turn.
+//! On release, ask the book thread for a word on that line. Its range
+//! follows reflow, while the original coordinates still work without text.
 use super::*;
 use verso_core::document::thread::SelectionRequest;
 use verso_core::document::{Selection, SelectionQuery};
@@ -67,11 +69,9 @@ enum PendingQuery {
     /// Capturing a text anchor (`SelectionQuery::Word`) for a newly placed or moved mark.
     Anchor {
         request: SelectionRequest,
-        page_position: Position,
-        y_bp: u16,
         y: i32,
         /// Remaining candidate `x` coordinates on the snapped line if `Word` hits punctuation/space.
-        remaining_xs: Vec<i32>,
+        remaining_xs: std::array::IntoIter<i32, 3>,
     },
     /// Relocating an anchored mark (`SelectionQuery::Geometry`) after rotation or relayout.
     Relocate { request: SelectionRequest },
@@ -79,10 +79,14 @@ enum PendingQuery {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ResolvedMark {
-    /// Already resolved (or unresolvable) for this layout generation.
-    OnGeneration(u64),
+    /// The saved coordinates are valid for this layout.
+    Located(u64),
+    Missing(u64),
     /// In this layout generation, the anchor lives on `page` (not the currently viewed one).
-    AtPage { generation: u64, page: usize },
+    AtPage {
+        generation: u64,
+        page: usize,
+    },
 }
 
 #[derive(Default)]
@@ -97,6 +101,9 @@ pub(super) struct ReadingMarkState {
     pending: Option<PendingQuery>,
     /// Layout generation where `mark` was placed or last resolved.
     resolved: Option<ResolvedMark>,
+    /// Previews replace the displayed page. Retain the original choice
+    /// of anchor until the full layout is requested.
+    preview_pinned: bool,
     /// Monotonic counter for `SelectionRequest::id`.
     next_id: u64,
 }
@@ -130,6 +137,23 @@ impl ReadingMarkState {
         self.pending = None;
     }
 
+    fn visible_on(&self, page: &Page) -> Option<&ReadingMark> {
+        self.mark.as_ref().filter(|m| {
+            m.page_position == page.position
+                && (m.anchor.is_none() || self.resolved == Some(ResolvedMark::Located(page.generation)))
+        })
+    }
+
+    pub fn layout_anchor(&mut self, shown: Option<&Page>, preview: bool) -> Option<Position> {
+        let follow = self.preview_pinned || shown.is_some_and(|page| self.visible_on(page).is_some());
+        self.preview_pinned = preview && follow;
+        self.mark.as_ref().filter(|_| follow)?.anchor.as_ref().map(|range| range.start.clone())
+    }
+
+    pub fn finish_preview(&mut self) {
+        self.preview_pinned = false;
+    }
+
     /// Clears any active mark and persists the removal if one was set.
     pub fn clear(&mut self, persistence: &Writer) {
         self.touch = None;
@@ -137,6 +161,7 @@ impl ReadingMarkState {
         self.lines_cache = None;
         self.pending = None;
         self.resolved = None;
+        self.preview_pinned = false;
         if self.mark.take().is_some() {
             persistence.save_reading_mark(None);
         }
@@ -146,7 +171,8 @@ impl ReadingMarkState {
     pub fn stop_pending(&mut self, persistence: &Writer) {
         self.touch = None;
         self.lines_cache = None;
-        self.pending = None;
+        // Sleep keeps the reader and its book thread. A pending selection
+        // can still finish on wake. Closing drops the entire reader.
         if std::mem::take(&mut self.dirty) {
             persistence.save_reading_mark(self.mark.clone());
         }
@@ -192,19 +218,26 @@ impl ReadingMarkState {
     fn request_anchor(&mut self, page: &Page, screen: Rect, geometry: &PageGeometry, t: &Theme, worker: &Worker) {
         let Some(mark) = &self.mark else { return };
         let center_y = dot_center(mark, screen, geometry, t).y;
-        let page_position = mark.page_position.clone();
-        let y_bp = mark.y_bp;
         let line =
             self.lines_cache.as_ref().and_then(|(_, lines)| snap_to_nearest_line(center_y, lines, t.mm(MAX_SNAP_MM)));
         let Some(line) = line else { return };
-        let mut xs = line_sample_xs(line);
-        if xs.is_empty() {
-            return;
-        }
-        let first_x = xs.remove(0);
-        let request = SelectionRequest { generation: page.generation, page: page.number, id: self.next_request_id() };
-        self.pending = Some(PendingQuery::Anchor { request, page_position, y_bp, y: line.y, remaining_xs: xs });
-        worker.send(Command::Select { request, query: SelectionQuery::Word(Point::new(first_x, line.y)) });
+        let span = line.x_max - line.x_min;
+        let xs = [line.x_min + span / 8, line.x_min + span / 2, line.x_max - span / 8];
+        self.sample_word(page.generation, page.number, line.y, xs.into_iter(), worker);
+    }
+
+    fn sample_word(
+        &mut self,
+        generation: u64,
+        page: usize,
+        y: i32,
+        mut remaining_xs: std::array::IntoIter<i32, 3>,
+        worker: &Worker,
+    ) {
+        let Some(x) = remaining_xs.next() else { return };
+        let request = SelectionRequest { generation, page, id: self.next_request_id() };
+        self.pending = Some(PendingQuery::Anchor { request, y, remaining_xs });
+        worker.send(Command::Select { request, query: SelectionQuery::Word(Point::new(x, y)) });
     }
 
     /// Relocates an anchored mark onto `page` after a rotation or relayout.
@@ -212,9 +245,10 @@ impl ReadingMarkState {
         if self.touch.is_some() {
             return;
         }
-        let Some(anchor) = self.mark.as_ref().and_then(|m| m.anchor.clone()) else { return };
         let already_resolved = match self.resolved {
-            Some(ResolvedMark::OnGeneration(generation)) => generation == page.generation,
+            Some(ResolvedMark::Located(generation) | ResolvedMark::Missing(generation)) => {
+                generation == page.generation
+            }
             Some(ResolvedMark::AtPage { generation, page: p }) => generation == page.generation && p != page.number,
             None => false,
         };
@@ -227,100 +261,10 @@ impl ReadingMarkState {
         ) {
             return;
         }
+        let Some(anchor) = self.mark.as_ref().and_then(|m| m.anchor.clone()) else { return };
         let request = SelectionRequest { generation: page.generation, page: page.number, id: self.next_request_id() };
         self.pending = Some(PendingQuery::Relocate { request });
         worker.send(Command::Select { request, query: SelectionQuery::Geometry(anchor) });
-    }
-
-    /// Handles a `Reply::Selection` for an in-flight anchor or relocation query.
-    #[allow(clippy::too_many_arguments)]
-    pub fn receive_selection(
-        &mut self,
-        request: SelectionRequest,
-        result: Result<Option<Selection>, String>,
-        page: Option<&Page>,
-        screen: Rect,
-        geometry: &PageGeometry,
-        persistence: &Writer,
-        worker: &Worker,
-        cx: &mut EventCx,
-        columns: u32,
-        font_px: i32,
-    ) {
-        let Some(pending) = self.pending.take() else { return };
-        match pending {
-            PendingQuery::Anchor { request: expected, page_position, y_bp, y, mut remaining_xs }
-                if expected == request =>
-            {
-                let matches_mark =
-                    self.mark.as_ref().is_some_and(|m| m.page_position == page_position && m.y_bp == y_bp);
-                if !matches_mark {
-                    return;
-                }
-                match result {
-                    Ok(Some(sel)) => {
-                        if let Some(mark) = &mut self.mark {
-                            mark.anchor = Some(sel.range);
-                            persistence.save_reading_mark(self.mark.clone());
-                        }
-                    }
-                    Ok(None) if !remaining_xs.is_empty() => {
-                        let next_x = remaining_xs.remove(0);
-                        let next_req = SelectionRequest {
-                            generation: request.generation,
-                            page: request.page,
-                            id: self.next_request_id(),
-                        };
-                        self.pending =
-                            Some(PendingQuery::Anchor { request: next_req, page_position, y_bp, y, remaining_xs });
-                        worker.send(Command::Select {
-                            request: next_req,
-                            query: SelectionQuery::Word(Point::new(next_x, y)),
-                        });
-                    }
-                    Ok(None) => {}
-                    Err(message) => log::warn!("reading mark anchor: {message}"),
-                }
-            }
-            PendingQuery::Relocate { request: expected } if expected == request => {
-                let Some(page) = page.filter(|p| p.generation == request.generation && p.number == request.page) else {
-                    return;
-                };
-                match result {
-                    Ok(Some(sel)) if !sel.rects.is_empty() => {
-                        self.resolved = Some(ResolvedMark::OnGeneration(request.generation));
-                        let first = sel.rects[0];
-                        let raw_y = first.y + first.h / 2;
-                        let margin = if columns >= 2 {
-                            if first.x + first.w / 2 < screen.w / 2 { MarginSide::Left } else { MarginSide::Right }
-                        } else {
-                            self.mark.as_ref().map_or(MarginSide::Left, |m| m.side)
-                        };
-                        let (y, _) = self.snap_y(raw_y, page, screen, geometry, cx.theme, margin, columns, font_px);
-                        let y_bp = y_to_bp(y, screen, geometry);
-                        if let Some(mark) = &mut self.mark {
-                            mark.side = margin;
-                            mark.y_bp = y_bp;
-                            mark.page_position = page.position.clone();
-                            persistence.save_reading_mark(self.mark.clone());
-                            cx.redraw();
-                        }
-                    }
-                    Ok(Some(sel)) => {
-                        self.resolved =
-                            Some(ResolvedMark::AtPage { generation: request.generation, page: sel.start_page });
-                    }
-                    Ok(None) => {
-                        self.resolved = Some(ResolvedMark::OnGeneration(request.generation));
-                    }
-                    Err(message) => {
-                        log::warn!("reading mark relocate: {message}");
-                        self.resolved = Some(ResolvedMark::OnGeneration(request.generation));
-                    }
-                }
-            }
-            other => self.pending = Some(other),
-        }
     }
 
     /// Handles a touch continuation (`Move`, `End`, `Cancel`) while a margin
@@ -355,7 +299,7 @@ impl ReadingMarkState {
                     let moved = self.mark.as_ref().is_none_or(|m| m.side != touch.side || m.y_bp != y_bp);
                     if moved {
                         self.pending = None;
-                        self.resolved = Some(ResolvedMark::OnGeneration(page.generation));
+                        self.resolved = Some(ResolvedMark::Located(page.generation));
                         self.mark = Some(ReadingMark {
                             side: touch.side,
                             y_bp,
@@ -411,8 +355,8 @@ impl ReadingMarkState {
             return false;
         };
         let (y, snapped) = self.snap_y(p.y, page, screen, geometry, cx.theme, side, columns, font_px);
-        let hit_existing = self.mark.as_ref().is_some_and(|m| {
-            m.page_position == page.position && m.side == side && {
+        let hit_existing = self.visible_on(page).is_some_and(|m| {
+            m.side == side && {
                 let c = dot_center(m, screen, geometry, cx.theme);
                 let tol = if snapped { 2 } else { cx.theme.mm(TOGGLE_HIT_MM) };
                 (y - c.y).abs() <= tol
@@ -425,7 +369,7 @@ impl ReadingMarkState {
         } else {
             let y_bp = y_to_bp(y, screen, geometry);
             self.mark = Some(ReadingMark { side, y_bp, page_position: page.position.clone(), anchor: None });
-            self.resolved = Some(ResolvedMark::OnGeneration(page.generation));
+            self.resolved = Some(ResolvedMark::Located(page.generation));
         }
         self.touch = Some(MarkTouch { side, dragging: false, removed: hit_existing });
         self.dirty = false;
@@ -436,16 +380,7 @@ impl ReadingMarkState {
 
     /// Draws the margin dot when the current page matches its saved position.
     pub fn draw(&self, cx: &mut DrawCx, screen: Rect, geometry: &PageGeometry, page: &Page) {
-        let relocating = matches!(self.pending, Some(PendingQuery::Relocate { .. }));
-        let elsewhere = matches!(
-            self.resolved,
-            Some(ResolvedMark::AtPage { generation, page: p }) if generation == page.generation && p != page.number
-        );
-        if !relocating
-            && !elsewhere
-            && let Some(mark) = &self.mark
-            && mark.page_position == page.position
-        {
+        if let Some(mark) = self.visible_on(page) {
             let t = cx.theme;
             let radius = dot_radius(t);
             let center = dot_center(mark, screen, geometry, t);
@@ -594,18 +529,6 @@ fn detect_lines(page: &Page, screen: Rect, geometry: &PageGeometry, t: &Theme, s
     lines
 }
 
-fn line_sample_xs(line: DetectedLine) -> Vec<i32> {
-    let span = (line.x_max - line.x_min).max(0);
-    let candidates = [line.x_min + span / 8, line.x_min + span / 2, line.x_max - span / 8];
-    let mut out = Vec::with_capacity(3);
-    for x in candidates {
-        if !out.contains(&x) {
-            out.push(x);
-        }
-    }
-    out
-}
-
 fn snap_to_nearest_line(raw_y: i32, lines: &[DetectedLine], max_snap: i32) -> Option<DetectedLine> {
     let best = match lines.binary_search_by_key(&raw_y, |l| l.y) {
         Ok(i) => Some(lines[i]),
@@ -690,7 +613,9 @@ impl Reader {
             return false;
         }
         let geometry = self.page_geometry(cx.theme.dpi);
-        let page = self.shown.as_deref().filter(|p| p.dark == self.dark);
+        // Language detection can start a new layout during a held press.
+        // A word query for the old generation would never get a reply.
+        let page = self.shown.as_deref().filter(|p| p.dark == self.dark && p.generation == self.cache.generation);
         let is_pdf = self.pdf.is_some();
         self.reading_mark.handle_active_touch(
             g,
@@ -727,7 +652,12 @@ impl Reader {
     }
 
     pub(super) fn relocate_reading_mark(&mut self, page: &Page) {
-        if self.pdf.is_some() || !self.settings.reading_mark || self.trying_text() || self.layout.running() {
+        if self.pdf.is_some()
+            || !self.settings.reading_mark
+            || self.layout.trying()
+            || self.layout.busy()
+            || page.generation != self.cache.generation
+        {
             return;
         }
         self.reading_mark.maybe_relocate(page, &self.worker);
@@ -739,19 +669,83 @@ impl Reader {
         result: Result<Option<Selection>, String>,
         cx: &mut EventCx,
     ) {
+        let Some(pending) = self.reading_mark.pending.take() else { return };
+        let selection = match result {
+            Ok(selection) => selection,
+            Err(message) => {
+                log::warn!("reading mark: {message}");
+                None
+            }
+        };
+        match pending {
+            PendingQuery::Anchor { y, remaining_xs, .. } => {
+                // A hyphenated word may start on the previous line or page.
+                // Following its start would move the mark backwards.
+                if let Some(sel) = selection
+                    && sel.start_visible
+                    && sel.start_page == request.page
+                    && sel.rects.first().is_some_and(|r| r.y <= y && y < r.y + r.h)
+                {
+                    if let Some(mark) = &mut self.reading_mark.mark {
+                        mark.anchor = Some(sel.range);
+                        self.persistence.save_reading_mark(Some(mark.clone()));
+                    }
+                } else {
+                    self.reading_mark.sample_word(request.generation, request.page, y, remaining_xs, &self.worker);
+                }
+            }
+            PendingQuery::Relocate { .. } => self.relocate_reply(request, selection, cx),
+        }
+    }
+
+    fn relocate_reply(&mut self, request: SelectionRequest, selection: Option<Selection>, cx: &mut EventCx) {
+        let Some(page) =
+            self.shown.as_deref().filter(|p| p.generation == request.generation && p.number == request.page)
+        else {
+            return;
+        };
+        let Some(mark) = &self.reading_mark.mark else { return };
+        let Some(sel) = selection else {
+            self.reading_mark.resolved = Some(ResolvedMark::Missing(page.generation));
+            return;
+        };
+        if sel.start_page != page.number {
+            self.reading_mark.resolved =
+                Some(ResolvedMark::AtPage { generation: page.generation, page: sel.start_page });
+            return;
+        }
+        let Some(first) = sel.rects.first().filter(|_| sel.start_visible) else {
+            self.reading_mark.resolved = Some(ResolvedMark::Missing(page.generation));
+            return;
+        };
+        let margin = if self.columns < 2 {
+            mark.side
+        } else if first.x + first.w / 2 < self.screen.w / 2 {
+            MarginSide::Left
+        } else {
+            MarginSide::Right
+        };
         let geometry = self.page_geometry(cx.theme.dpi);
-        let page = self.shown.as_deref();
-        self.reading_mark.receive_selection(
-            request,
-            result,
+        let (y, _) = self.reading_mark.snap_y(
+            first.y + first.h / 2,
             page,
             self.screen,
             &geometry,
-            &self.persistence,
-            &self.worker,
-            cx,
+            cx.theme,
+            margin,
             self.columns,
             self.font_px(),
         );
+        let y_bp = y_to_bp(y, self.screen, &geometry);
+        self.reading_mark.resolved = Some(ResolvedMark::Located(page.generation));
+        if let Some(mark) = &mut self.reading_mark.mark
+            && (mark.side != margin || mark.y_bp != y_bp || mark.page_position != page.position)
+        {
+            mark.side = margin;
+            mark.y_bp = y_bp;
+            mark.page_position = page.position.clone();
+            self.persistence.save_reading_mark(Some(mark.clone()));
+        }
+        cx.redraw();
     }
 }

@@ -646,21 +646,12 @@ impl Reader {
         if !preview {
             self.language.pending_relayout = false;
         }
-        // Keep the reading mark's anchored line on screen across in-book
-        // relayouts (e.g. larger font size pushing a bottom line off the page).
         let position = if self.settings.reading_mark && self.pdf.is_none() {
-            self.reading_mark
-                .mark
-                .as_ref()
-                .filter(|m| {
-                    self.shown.as_ref().is_some_and(|p| p.position == m.page_position) || m.page_position == self.anchor
-                })
-                .and_then(|m| m.anchor.as_ref())
-                .map(|r| r.start.clone())
-                .unwrap_or_else(|| self.anchor.clone())
+            self.reading_mark.layout_anchor(self.shown.as_deref(), preview)
         } else {
-            self.anchor.clone()
-        };
+            None
+        }
+        .unwrap_or_else(|| self.anchor.clone());
         self.worker.send(Command::Layout {
             generation: self.cache.generation,
             typography: self.settings.typography.clone(),
@@ -685,6 +676,8 @@ impl Reader {
     pub(super) fn close_text(&mut self) {
         self.overlay = Overlay::None;
         if !self.layout.trying() && self.layout.due().is_none() && !self.language.pending_relayout {
+            // A preview can arrive as a full layout. No final request will clear its pin.
+            self.reading_mark.finish_preview();
             return;
         }
         self.language.pending_relayout = false;
