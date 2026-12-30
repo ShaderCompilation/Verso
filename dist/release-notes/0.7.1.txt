@@ -1,0 +1,5 @@
+Verso 0.7.1 fixes justified text alignment.
+
+## Fixed
+- Justified text now fills the full width of each line again, instead of
+  leaving lines uneven when word spacing grows wide.
