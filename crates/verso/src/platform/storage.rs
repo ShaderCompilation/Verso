@@ -211,10 +211,17 @@ fn device() -> DevicePaths {
                     })
                 })))
     {
-        let (from, to) = (old.display(), data_home.join("verso-sim"));
+        // The files go to `verso-sim.migrating` first, and it is renamed only
+        // once nothing is left behind: until then this check stops the start,
+        // and running the command again goes on from where it stopped.
+        let to = data_home.join("verso-sim");
+        let quote = |path: &Path| format!("'{}'", path.display().to_string().replace('\'', r"'\''"));
+        let (from, staging, published) = (quote(&old), quote(&data_home.join("verso-sim.migrating")), quote(&to));
+        let left = format!("find {from} -mindepth 1 -maxdepth 1 ! -name android-symbols ! -name .instance");
         eprintln!(
             "The simulator's data moved to {to}. Close any older simulator, then move yours once:\n\
-             mkdir '{to}' && find '{from}' -mindepth 1 -maxdepth 1 ! -name android-symbols ! -name .instance -exec mv {{}} '{to}/' \\;",
+             mkdir -p {staging} && {{ [ ! -d {from} ] || {left} -exec mv {{}} {staging}/ \\; ; }} \
+             && ! {left} 2>/dev/null | grep -q . && mv {staging} {published}",
             to = to.display()
         );
         std::process::exit(1);
