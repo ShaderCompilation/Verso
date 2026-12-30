@@ -1,3 +1,8 @@
+# Reference.reachabilityFence is Android 9's: without this, every call into
+# Rust crashes on Android 8, the oldest the app supports.
+[bindings.kotlin]
+java_8_compatible = true
+
 # Kotlin names that would collide with java.lang.Throwable/AutoCloseable
 # members or the JNA types imported by the generated wrapper.
 [bindings.kotlin.rename]
