@@ -101,32 +101,29 @@ asleep.
   installed with KPM, you can run `;kpm uninstall verso` instead; it keeps
   `/mnt/us/verso/data/`. Verso never touches system files or your books.
 
-### Kobo Sage, Elipsa and Tolino Epos 3 (experimental)
+### Kobo and Tolino models nobody has tested yet
 
-Verso's support for the Kobo Sage, the Kobo Elipsa and the Tolino Epos 3 is
-experimental. Nobody has tested it on these devices yet. The screen may show
-leftovers or flash in odd places, and sleep may drain the battery. For that
-reason Verso doesn't run on them until you turn it on.
+Verso starts on every Kobo and Tolino it might work on, including models
+nobody has tried it on. On those it shows a note the first time you start it.
+The screen may show leftovers or flash in odd places, and sleep may drain the
+battery. If Verso stops responding, hold the power button until the device
+restarts.
 
-To turn it on:
+Some models have known limits:
 
-1. Install Verso on the device as on any other Kobo.
-2. Connect it to your computer over USB.
-3. Open the `.adds` folder on its drive, and then the `verso` folder inside.
-   You may need to show hidden files to see `.adds`.
-4. Make an empty file there named `try-allwinner`. The name
-   `try-allwinner.txt` works too, because Windows may add `.txt` without
-   showing it.
-5. Eject the device and start Verso.
+- **Kobo Sage, Kobo Elipsa and Tolino Epos 3:** the stylus does nothing in
+  Verso, and touching the screen with it doesn't turn pages. Verso doesn't show
+  the battery of the PowerCover. The Elipsa has no warm light.
+- **Kobo models from before 2018:** the warm light can't be changed. On the
+  Aura ONE and the Aura H2O Edition 2, the brightness may not change either.
+- **Kobo Touch, Mini, Glo and Aura HD:** Verso can't run on these, because it
+  can't read their touchscreens. The Touch 2.0 and the Glo HD are different
+  models, and Verso starts on them.
 
-Delete the file to turn it off again.
-
-The stylus does nothing in Verso, and touching the screen with it doesn't turn
-pages. Verso doesn't show the battery of the PowerCover. The Elipsa has no
-warm light.
-
-If you try it, please create a problem report from **Settings → Help** and say
-how it went. Watch the battery level before and after a night's sleep.
+If you try an untested model, please create a problem report from
+**Settings → Help** and say how it went. If Verso doesn't get that far, look
+for a report in `.adds/verso/reports` over USB. Watch the battery level before
+and after a night's sleep.
 
 ---
 

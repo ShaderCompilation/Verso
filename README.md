@@ -94,8 +94,8 @@ problem report** (or **KUAL → Verso → Create problem report**) writes a
 redacted hardware and log report to `verso/reports/` that helps mark your
 model tested.
 
-**Kobo:** no jailbreak is needed. Verso runs on a Kobo from 2018 or later, on
-firmware **4.x**, **5.x** or the **6.0 beta**. Install
+**Kobo:** no jailbreak is needed. Verso starts on every Kobo with a
+multitouch screen, on firmware **4.x**, **5.x** or the **6.0 beta**. Install
 [NickelMenu](https://pgaskin.net/NickelMenu/) (recommended) or
 [KFMon](https://github.com/NiLuJe/kfmon) first, to start it from. Kobo support
 is still experimental: owners have reported the **Libra Colour** and
@@ -106,8 +106,8 @@ yet.
 | --- | --- |
 | **Reported working** | Kobo Libra Colour, Kobo Clara BW |
 | **Untested (device profiles included)** | Clara HD, Clara 2E, Clara Colour, Forma, Libra H2O, Libra 2, Nia, Elipsa 2E; Tolino Shine 5, Shine Color, Vision Color |
-| **Experimental, opt-in** | Kobo Sage, Kobo Elipsa, Tolino Epos 3 ([how to turn it on](docs/user-guide.md#kobo-sage-elipsa-and-tolino-epos-3-experimental)) |
-| **Not supported** | Kobo models from before 2018 |
+| **Untested, most likely to have problems** | Kobo Sage, Kobo Elipsa, Tolino Epos 3; Aura, Aura H2O, Aura H2O Edition 2, Aura Edition 2, Aura ONE, Glo HD, Touch 2.0 ([known limits](docs/user-guide.md#kobo-and-tolino-models-nobody-has-tested-yet)) |
+| **Not supported** | Kobo Touch, Mini, Glo, Aura HD (single-touch screens) |
 
 ## Install and update
 

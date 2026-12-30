@@ -191,7 +191,6 @@ mod tests {
     fn warmth_is_inverted_except_on_the_sage_and_each_profile_finds_its_mixer() {
         for p in PROFILES {
             let Some(w) = p.light.warmth else {
-                assert!(["Kobo Nia (2020)", "Kobo Elipsa (2021)"].contains(&p.model), "{}", p.model);
                 assert_eq!(mixer_path(&p.light, |_| true), None);
                 continue;
             };
