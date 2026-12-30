@@ -157,7 +157,8 @@ against the previous frame in **16×16 tiles**:
 - **Hints & ordering:** changed tiles take the strongest overlapping widget
   hint (default `Ui`), merge into rectangles, drop rects subsumed by stronger
   forced updates, and sort **non-flashing before `Clean` and `Full`** so
-  non-blocking flashes never stall same-frame chrome updates.
+  non-blocking flashes never stall same-frame chrome updates. On i.MX Kobos
+  `Display` sends a frame's `Ui` rects as one refresh (`waveform::merge_ui`).
 - **`Fast` is binarized** where it changed (`FrameDiff::binarize_fast`; why is in
   `ui/damage.rs`). A gray-only mark (a `LINE` slider track) vanishes under
   `Fast`, so widgets draw it black while pressed.

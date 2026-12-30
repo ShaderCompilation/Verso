@@ -23,7 +23,8 @@
 //! rotation and depth found. Until it has, marker files in `/tmp` hold them
 //! for the launcher (`--restore-fb-rotate`, `--restore-fb-bpp`).
 //!
-//! Kobo's rules: the waveform column (`waveform::Column::Kobo`), regions
+//! Kobo's rules: the waveform column (`waveform::Column::Kobo`), a frame's
+//! `Ui` areas sent as one refresh on i.MX (`waveform::merge_ui`), regions
 //! aligned to 16 px on MediaTek, a short sleep instead of the wait-for ioctl
 //! on models where it times out for no reason, and driver night mode through
 //! the global `/proc/hwtcon/cmd` switch.
@@ -45,7 +46,7 @@ use crate::platform::flash::FlashFence;
 use crate::platform::framebuffer::{Format, Layout, Writer, wrap_words};
 use crate::platform::waveform::{
     Column, DarkRefresh, DarkRendering, GRAYSCALE_8BIT, GRAYSCALE_8BIT_INVERTED, GrayscaleFlag, KOBO_MTK_ALIGN,
-    NoMerge, PanelCaps, Swipe, SwipeDir, align_region, plan_refresh,
+    NoMerge, PanelCaps, Swipe, SwipeDir, align_region, merge_ui, plan_refresh,
 };
 use crate::platform::{FrameCheck, Orientation, RefreshMode, TurnDirection, Unsupported, Update};
 
@@ -813,6 +814,8 @@ impl Display {
         let rendering = self.rendering.for_frame(self.grayscale.is_some_and(|g| g.night()));
         let full_screen = [Update { rect: canvas_bounds, mode: RefreshMode::Full }];
         let updates = if polarity_changed { &full_screen[..] } else { updates };
+        let ui = plan_refresh(RefreshMode::Ui, dark, self.caps, rendering, self.dark_refresh);
+        let updates = &*merge_ui(updates, self.caps, ui);
         let mut swipe = self.swipe.plan(
             updates,
             canvas_bounds,
