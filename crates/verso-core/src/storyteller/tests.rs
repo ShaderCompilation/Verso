@@ -528,7 +528,7 @@ fn a_bad_archive_or_answer_leaves_nothing_behind() {
 fn a_book_in_one_file_may_be_as_large_as_one_of_many() {
     let bench = Bench::new();
     bench.serve("readaloud", Reply::Ok(EPUB.to_vec()));
-    let largest = crate::library::audiobook::MAX_BYTES;
+    let largest = crate::library::intake::MAX_EPUB_BYTES;
     let over = bench.start_sized(Edition::Readaloud, "Dune", Some(largest + 1));
     assert_eq!(bench.wait(over), Err(DownloadError::TooLarge));
     let id = bench.start_sized(Edition::Readaloud, "Dune", Some(largest));

@@ -52,6 +52,9 @@ val defaultCrashReports = providers.gradleProperty("verso.defaultCrashReports").
 /** The cargo profile of a release's native code; shared/build.gradle.kts has the same default. */
 val nativeProfile = providers.gradleProperty("verso.rustProfile").getOrElse("mobile")
 
+/** The ABIs in the APK, also of the libraries' native code; shared/build.gradle.kts has the same default. */
+val nativeAbis = (providers.gradleProperty("verso.abis").orNull ?: "arm64-v8a,x86_64").split(",")
+
 // Where a debug build's scenarios send their reports. A release build has no such field.
 val reportUrl = providers.gradleProperty("verso.reportUrl").getOrElse("")
 
@@ -168,7 +171,7 @@ android {
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += nativeAbis
         }
     }
 

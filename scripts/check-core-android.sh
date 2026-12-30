@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks that the native libraries (crengine, MuPDF, Hunspell) build and link
-# for Android, for phones (arm64) and the emulator (x86_64), and that
-# verso-core builds there:
+# for Android, for phones (arm64), the emulator (x86_64) and 32-bit devices
+# (armv7), and that verso-core builds there:
 #
 #   scripts/check-core-android.sh [cargo build options, e.g. --release]
 #
@@ -18,7 +18,7 @@ cd "$(dirname "$0")/.."
 # shellcheck source=../mobile/toolchain.env
 source mobile/toolchain.env
 API=26 # the app's minSdk
-TARGETS=(aarch64-linux-android x86_64-linux-android)
+TARGETS=(aarch64-linux-android x86_64-linux-android armv7-linux-androideabi)
 PACKAGES=(crengine-sys mupdf-sys hunspell-sys)
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -35,7 +35,8 @@ echo "==> NDK $NDK, API $API"
 
 for target in "${TARGETS[@]}"; do
     rustc --print target-libdir --target "$target" | xargs test -d || die "run: rustup target add $target"
-    clang="$BIN/$target$API-clang"
+    # The NDK names its 32-bit ARM compiler armv7a, Rust the target armv7.
+    clang="$BIN/${target/#armv7-/armv7a-}$API-clang"
     [ -x "$clang" ] || die "the NDK has no $clang"
     var="${target//-/_}"
     export "CC_$var=$clang" "CXX_$var=$clang++" "AR_$var=$BIN/llvm-ar" "CARGO_TARGET_${var^^}_LINKER=$clang"

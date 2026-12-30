@@ -426,7 +426,8 @@ impl Downloads {
             return Err(DownloadError::Frozen);
         }
         let audiobook = source.edition == Edition::Audiobook;
-        if size.is_some_and(|size| size > MAX_BYTES) {
+        let most = if audiobook { MAX_BYTES } else { intake::MAX_EPUB_BYTES };
+        if size.is_some_and(|size| size > most) {
             return Err(DownloadError::TooLarge);
         }
         let dir = self.folder()?;
@@ -447,7 +448,7 @@ impl Downloads {
             &source.book_uuid,
             source.edition,
             part.path(),
-            MAX_BYTES,
+            most,
             &mut |bytes, _| {
                 let missing = HEAD.saturating_sub(head.len()).min(bytes.len());
                 head.extend_from_slice(&bytes[..missing]);

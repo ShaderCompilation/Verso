@@ -701,7 +701,8 @@ fn write_huge_epub(from: &std::path::Path, to: &std::path::Path, audio: u64, crc
 
 /// A readaloud over 2 GB, and one over 4 GB with ZIP64 records, opens like any
 /// book, by path or linked: again with its cached layout, without one once it
-/// changed, and without pushing other books out of the cache.
+/// changed, and without pushing other books out of the cache. A 32-bit build
+/// refuses both.
 fn huge_epub_checks(engine: &CreEngine, original_cache: &std::path::Path, layout: &Layout) {
     use crate::library::source;
     let dir = tempfile::tempdir().unwrap();
@@ -735,6 +736,10 @@ fn huge_epub_checks(engine: &CreEngine, original_cache: &std::path::Path, layout
         for audio in [3 << 30, 5 << 30] {
             let what = format!("{audio} bytes at {}", path.display());
             write_huge_epub(&small, &huge, audio, 1);
+            if cfg!(target_pointer_width = "32") {
+                assert!(engine.open(path, layout, None).is_err(), "{what}");
+                continue;
+            }
             assert_eq!(open(path), (pages, false), "{what}");
             assert_eq!(open(path), (pages, true), "{what}, again");
             write_huge_epub(&small, &huge, audio, 2);

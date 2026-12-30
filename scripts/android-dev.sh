@@ -16,7 +16,8 @@
 #   --optimized                use the optimized build type (release code, debug key)
 #   --fast                     with --optimized: build the native code with the quick
 #                              mobile-dev profile; don't measure speed with it
-#   --abi <abi>                build native code only for this ABI (default: arm64-v8a and x86_64)
+#   --abi <abi>                build native code only for this ABI: arm64-v8a, x86_64 or armeabi-v7a
+#                              (default: arm64-v8a and x86_64)
 #
 # Deterministic comparison options (for `run` and `capture`):
 #   --scenario <name>          debug scenario: home (default), empty, single, first-launch, last-pages, folders, stats, audio, listening, readaloud, normal
@@ -54,7 +55,7 @@ WAIT_SECS=""
 HAS_LAUNCH_OPTS=0
 
 usage() {
-    sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -296,8 +297,8 @@ case "${1:-}" in
                 --abi)
                     [ $# -ge 2 ] || die "--abi requires a value"
                     case "$2" in
-                        arm64-v8a|x86_64) gradle_args+=("-Pverso.abis=$2") ;;
-                        *) die "unsupported --abi '$2' (expected arm64-v8a or x86_64)" ;;
+                        arm64-v8a|x86_64|armeabi-v7a) gradle_args+=("-Pverso.abis=$2") ;;
+                        *) die "unsupported --abi '$2' (expected arm64-v8a, x86_64 or armeabi-v7a)" ;;
                     esac
                     shift 2
                     ;;

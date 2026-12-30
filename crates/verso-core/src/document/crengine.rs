@@ -522,15 +522,20 @@ impl CreEngine {
         } else {
             let c_lang = CString::new(language)?;
             match crate::library::source::descriptor(path)? {
-                None => unsafe { sys::verso_cre_load(raw, cstr(path)?.as_ptr(), c_lang.as_ptr()) },
+                None => {
+                    check_engine_size(|| std::fs::metadata(path))?;
+                    unsafe { sys::verso_cre_load(raw, cstr(path)?.as_ptr(), c_lang.as_ptr()) }
+                }
                 #[cfg(windows)]
                 Some(never) => match never {},
                 #[cfg(unix)]
                 Some(fd) => {
+                    let file = std::fs::File::from(fd);
+                    check_engine_size(|| file.metadata())?;
                     let name = path.file_name().context("the book has no file name")?;
                     let name = CString::new(name.as_encoded_bytes())?;
                     // The engine owns the descriptor from here on.
-                    unsafe { sys::verso_cre_load_fd(raw, fd.into_raw_fd(), name.as_ptr(), c_lang.as_ptr()) }
+                    unsafe { sys::verso_cre_load_fd(raw, file.into_raw_fd(), name.as_ptr(), c_lang.as_ptr()) }
                 }
             }
         };
@@ -1201,6 +1206,15 @@ impl Drop for CreDocument {
         // Also writes the document cache.
         unsafe { sys::verso_cre_free(self.raw) };
     }
+}
+
+/// A 32-bit crengine cuts a file's size to 32 bits, and would show what is
+/// left of a larger book as if it were all of it.
+fn check_engine_size(file: impl FnOnce() -> std::io::Result<std::fs::Metadata>) -> Result<()> {
+    if cfg!(target_pointer_width = "32") && file().is_ok_and(|file| file.len() > i32::MAX as u64) {
+        bail!("the book is over 2 GB, too large for a 32-bit device");
+    }
+    Ok(())
 }
 
 fn cstr(path: &Path) -> Result<CString> {

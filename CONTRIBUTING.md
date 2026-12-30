@@ -88,11 +88,12 @@ Compose and the Android Gradle plugin are in
 host tests and compiles need JDK 25, the Android SDK (`ANDROID_HOME`) and the
 desktop setup above, because Gradle runs `cargo` to generate the Kotlin bindings.
 Building the APK or running `scripts/check-core-android.sh` also needs the NDK,
-`cargo-ndk` and both Android Rust targets:
+`cargo-ndk` and the Android Rust targets (`armv7` is for the 32-bit APK, which
+local builds leave out by default):
 
 ```sh
 # Android native build prerequisites (pinned in mobile/toolchain.env)
-rustup target add aarch64-linux-android x86_64-linux-android
+rustup target add aarch64-linux-android x86_64-linux-android armv7-linux-androideabi
 cargo install --locked cargo-ndk --version 4.1.2
 sdkmanager 'ndk;29.0.14206865'
 ```
