@@ -905,7 +905,8 @@ mod tests {
             let split = [menu[0], update(20, 10, Fast), menu[1]];
             assert_eq!(*merge_ui(&split, caps, light(caps)), split);
         }
-        for caps in [PW6, CLARA_BW, ELIPSA_2E] {
+        let imx_kindle = PanelCaps { is_mtk: false, ..PW6 };
+        for caps in [PW6, imx_kindle, CLARA_BW, ELIPSA_2E, SUNXI] {
             assert_eq!(*merge_ui(&menu, caps, light(caps)), menu, "{caps:?}");
         }
         // Dark mode merges too, unless it redraws every pixel of the area.
