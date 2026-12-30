@@ -56,12 +56,12 @@ instead.
   permission or database error, run each one as
   `/var/local/kmc/bin/su -c "<command>"` instead.
 - **KPM without Wi-Fi:** this needs kTerm already installed, or SSH. Download
-  the `.kpkg` file from the release, such as `verso-0.7.0.kpkg`. Copy it over
+  the `.kpkg` file from the release, such as `verso-0.7.1.kpkg`. Copy it over
   USB to the top folder of the Kindle drive, next to the `documents` folder,
   not inside it. Keep its name exactly as it is; some browsers add `.gz` or
   `.tar` to it, so remove anything added. Eject the Kindle, open kTerm and run
   the command with the real file name, for example
-  `/var/local/kmc/bin/kpm install file:///mnt/us/verso-0.7.0.kpkg`.
+  `/var/local/kmc/bin/kpm install file:///mnt/us/verso-0.7.1.kpkg`.
 - **KUAL:** the same zip adds a KUAL entry. Open **KUAL → Verso → Start Verso**.
 
 **Copying from Windows to newer Kindles:** newer Kindles connect to a
@@ -822,8 +822,6 @@ one for each kind of book.
   - **Format tab:** **Word spacing** (50 to 200%), **Alignment** (the book's
     own, *Left* or *Justify*) and **Paragraphs** (the book's own, *Indent*,
     *Spaced* or *Both*). Hold `−` or `+` beside a number to keep changing it.
-    When justifying a line would more than double the spaces between words,
-    Verso keeps normal spacing on that line and leaves the far edge uneven.
     *Indent* and *Both* indent a paragraph only when it follows another one,
     as printed books do. The first paragraph after a heading stays flush.
     Centered and right-aligned lines are never indented, so chapter numbers and

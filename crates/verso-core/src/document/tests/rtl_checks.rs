@@ -129,17 +129,6 @@ pub(super) fn rtl_checks(engine: &CreEngine, layout: &Layout, cache_dir: &std::p
         min_x as i32
     };
 
-    // At 12 pt the long next word leaves too much space to justify. The
-    // fallback should keep the right edge and the natural space widths.
-    let loose = line_min_x(&mut full_doc, "بدايةضبط");
-    full_doc
-        .set_typography(&Typography { alignment: Alignment::Left, ..base.clone() }, 300, &PageLayout::default(), None)
-        .unwrap();
-    assert_eq!(loose, line_min_x(&mut full_doc, "بدايةضبط"));
-
-    // Wider spaces leave room for ordinary justification.
-    let aligned = Typography { word_spacing: 200, ..base.clone() };
-    full_doc.set_typography(&aligned, 300, &PageLayout::default(), None).unwrap();
     // Book: inherited dir="rtl" right-aligned paragraph is ragged on the left;
     // justified RTL paragraph reaches the left margin; LTR right-aligned epigraph is ragged on the left;
     // a one-line left-aligned RTL signature sits on the left (its end side).
@@ -161,7 +150,7 @@ pub(super) fn rtl_checks(engine: &CreEngine, layout: &Layout, cache_dir: &std::p
     // paragraphs without moving end-aligned ones: LTR right-aligned epigraphs, RTL left-aligned signatures.
     full_doc
         .set_typography(
-            &Typography { alignment: Alignment::Justify, ..aligned.clone() },
+            &Typography { alignment: Alignment::Justify, ..base.clone() },
             300,
             &PageLayout::default(),
             None,
@@ -185,12 +174,7 @@ pub(super) fn rtl_checks(engine: &CreEngine, layout: &Layout, cache_dir: &std::p
 
     // Left: DOC_FLAG_VERSO_ALIGN_LEFT maps justify to start (right-aligned in RTL).
     full_doc
-        .set_typography(
-            &Typography { alignment: Alignment::Left, ..aligned.clone() },
-            300,
-            &PageLayout::default(),
-            None,
-        )
+        .set_typography(&Typography { alignment: Alignment::Left, ..base.clone() }, 300, &PageLayout::default(), None)
         .unwrap();
     let rtl_just_left = line_min_x(&mut full_doc, "بدايةضبط");
     let rtl_just_word = word_rect(&mut full_doc, "بدايةضبط");
