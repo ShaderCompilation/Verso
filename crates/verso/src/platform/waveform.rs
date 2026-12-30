@@ -7,6 +7,7 @@
 //! hardware or FBInk bindings.
 
 use crate::platform::{Orientation, RefreshMode, Update};
+use std::borrow::Cow;
 use std::time::{Duration, Instant};
 use verso_core::geom::Rect;
 
@@ -58,6 +59,31 @@ pub fn align_region(r: Rect, to: i32, width: u32, height: u32) -> Rect {
     let x1 = up(r.x + r.w).min(width as i32);
     let y1 = up(r.y + r.h).min(height as i32);
     Rect::new(x0, y0, x1 - x0, y1 - y0)
+}
+
+/// `updates` as the panel should get them. An i.MX Kobo gets its `Ui` areas
+/// as one refresh: the driver handles refreshes one by one, so a menu sent in
+/// pieces (22 for Contents) shows piece by piece, and FBInk warns that
+/// several in a short time can confuse it (`refresh_kobo_mk7`). Left apart
+/// when `ui`, their plan, is FULL (`DarkRefresh::full_updates`), which would
+/// redraw the unchanged pixels between them too, or when their box would run
+/// into an update of another mode.
+#[cfg_attr(not(any(feature = "kindle", feature = "kobo", test)), allow(dead_code))]
+pub fn merge_ui(updates: &[Update], caps: PanelCaps, ui: RefreshPlan) -> Cow<'_, [Update]> {
+    let is_ui = |u: &&Update| u.mode == RefreshMode::Ui;
+    let imx_kobo = matches!(caps.column, Column::Kobo { .. }) && !caps.is_mtk;
+    if !imx_kobo || ui.is_flashing || updates.iter().filter(is_ui).count() < 2 {
+        return Cow::Borrowed(updates);
+    }
+    let Some(rect) = updates.iter().filter(is_ui).map(|u| u.rect).reduce(|a, b| a.union(&b)) else {
+        return Cow::Borrowed(updates);
+    };
+    let others = || updates.iter().filter(|u| u.mode != RefreshMode::Ui);
+    if others().any(|u| u.rect.intersect(&rect).is_some()) {
+        return Cow::Borrowed(updates);
+    }
+    // First, so flashes stay last (`ui/damage.rs`).
+    Cow::Owned(std::iter::once(Update { rect, mode: RefreshMode::Ui }).chain(others().copied()).collect())
 }
 
 /// Waveform mode requested from FBInk for one refresh.
@@ -866,6 +892,30 @@ mod tests {
     const ELIPSA_2E: PanelCaps = kobo(false, false, true, false);
     const CLARA_BW: PanelCaps = kobo(false, true, true, true);
     const LIBRA_COLOUR: PanelCaps = kobo(true, true, true, true);
+
+    #[test]
+    fn imx_kobos_get_a_menu_as_one_refresh() {
+        use RefreshMode::{Fast, Full, Ui};
+        let update = |y, h, mode| Update { rect: Rect::new(0, y, 100, h), mode };
+        let menu = [update(0, 10, Ui), update(40, 20, Ui), update(80, 10, Fast), update(90, 10, Full)];
+        let light = |caps| plan_refresh(Ui, false, caps, Light, DarkRefresh::default());
+        for caps in [MK7, MK9] {
+            assert_eq!(*merge_ui(&menu, caps, light(caps)), [update(0, 60, Ui), menu[2], menu[3]]);
+            // Around another mode's area, they stay apart.
+            let split = [menu[0], update(20, 10, Fast), menu[1]];
+            assert_eq!(*merge_ui(&split, caps, light(caps)), split);
+        }
+        let imx_kindle = PanelCaps { is_mtk: false, ..PW6 };
+        for caps in [PW6, imx_kindle, CLARA_BW, ELIPSA_2E, SUNXI] {
+            assert_eq!(*merge_ui(&menu, caps, light(caps)), menu, "{caps:?}");
+        }
+        // Dark mode merges too, unless it redraws every pixel of the area.
+        for full_updates in [false, true] {
+            let dark = DarkRefresh { full_updates, ..Default::default() };
+            let merged = merge_ui(&menu, MK9, plan_refresh(Ui, true, MK9, Eclipse, dark));
+            assert_eq!(merged.len(), if full_updates { 4 } else { 3 });
+        }
+    }
 
     #[test]
     fn kobo_waveforms_and_update_modes_follow_the_family() {
