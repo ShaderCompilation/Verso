@@ -822,8 +822,6 @@ one for each kind of book.
   - **Format tab:** **Word spacing** (50 to 200%), **Alignment** (the book's
     own, *Left* or *Justify*) and **Paragraphs** (the book's own, *Indent*,
     *Spaced* or *Both*). Hold `−` or `+` beside a number to keep changing it.
-    When justifying a line would more than double the spaces between words,
-    Verso keeps normal spacing on that line and leaves the far edge uneven.
     *Indent* and *Both* indent a paragraph only when it follows another one,
     as printed books do. The first paragraph after a heading stays flush.
     Centered and right-aligned lines are never indented, so chapter numbers and
