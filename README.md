@@ -129,12 +129,13 @@ yet.
 3. Eject the Kobo, then tap **NickelMenu → Verso**, or open **Verso.png** in
    the library (KFMon).
 
-**On Android** (8.0 or later, 64-bit):
+**On Android** (8.0 or later):
 
 1. Download `verso-<version>.apk` from
    [GitHub Releases](https://github.com/ShaderCompilation/Verso/releases) and
    open it. The Android app has its own releases, named **Verso for Android**.
-   Android asks you to allow installs from your browser or files app.
+   If your device is 32-bit, as many older e-readers are, take
+   `verso-<version>-armv7.apk` instead. Android asks you to allow installs from your browser or files app.
 2. To update, install the newer APK over the old one, or add
    `https://github.com/ShaderCompilation/Verso` to
    [Obtainium](https://github.com/ImranR98/Obtainium), which can do it for you.

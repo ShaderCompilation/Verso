@@ -8,16 +8,27 @@ audiobooks and keeping your reading safe.
 
 ## 1. Install, update and uninstall
 
-**Requirements:** Android **8.0** or later on a 64-bit phone or tablet. Most
-devices from recent years are 64-bit.
+**Requirements:** a phone, tablet or e-reader with Android **8.0** or later.
+
+**Which file to choose:** most devices need the main file,
+`verso-<version>.apk`. It is for 64-bit devices, as most from recent years are.
+Older devices, and many e-readers, are 32-bit and won't install it. They need
+`verso-<version>-armv7.apk`. If you aren't sure, try the main file first: nothing
+happens to your device if it doesn't fit. The 32-bit version does the same
+things, but it can't open an EPUB larger than 2 GB.
 
 1. On your phone or tablet, open
    [verso-reader.app/download](https://verso-reader.app/download) and download
-   the Verso APK. It comes from Verso's release on GitHub.
+   the Verso APK. It comes from Verso's release on GitHub. The link to the
+   32-bit file is under the main button.
 2. Open the downloaded file.
 3. Android asks you to allow installs from this source, usually your browser
    or your files app. Allow it, go back and tap **Install**. The wording of
    these screens differs between devices.
+
+**On an e-ink device:** Verso works, but it doesn't control how the screen
+refreshes, so you may see traces of earlier pages. Turn off animations during the
+setup, or later in **Settings → Appearance**.
 
 **First launch:** a short setup lets you choose a folder of books, pick how
 Verso looks, set up your text, try word lookup and a short readaloud demo (with
@@ -31,7 +42,8 @@ To hear about new versions, you can use
 [Obtainium](https://github.com/ImranR98/Obtainium), a free app that updates
 other apps from their release pages. Add
 `https://github.com/ShaderCompilation/Verso` to it, and it can download and
-install new versions of Verso for you.
+install new versions of Verso for you. If it asks which file to install, choose
+the one that fits your device, as above.
 To see which version you have, go to **Settings → Help and About →
 Version**.
 
@@ -491,9 +503,11 @@ app. Your message and contact details are sent as you write them.
 
 ## 14. Troubleshooting
 
-- **Verso won't install:** check that your device has Android 8.0 or later and
-  is 64-bit, and that you allowed installs from the app you opened the file
-  with.
+- **Verso won't install:** check that your device has Android 8.0 or later, and
+  that you allowed installs from the app you opened the file with. If Android
+  says that the app isn't compatible with your device, or only that it wasn't
+  installed, try the other file: a 32-bit device needs
+  `verso-<version>-armv7.apk`.
 - **You can't choose a folder:** Android doesn't let apps use your whole
   storage or the Download folder itself. Choose or make a folder inside, such
   as a **Books** folder. Some online storage apps only give temporary access.
