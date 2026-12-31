@@ -187,6 +187,14 @@ impl Reader {
                     view.refresh_keep(&self.annotations, numbering);
                     cx.redraw();
                 } else if matches!(self.overlay, Overlay::Menu(_)) {
+                    // Opened before the first page: built without the title,
+                    // and as a text book's.
+                    if self.shown.is_none() {
+                        self.menu(cx);
+                    }
+                    cx.redraw();
+                } else if matches!(self.overlay, Overlay::Layout(_)) && self.shown.is_none() {
+                    self.open_layout(cx.theme, cx.l10n);
                     cx.redraw();
                 }
             }
