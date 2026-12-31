@@ -309,3 +309,71 @@ fn history_keeps_24_steps_and_the_newest_6_replies() {
     drop(worker);
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn stale_wikipedia_page_is_not_restored_for_new_match_text() {
+    let (root, store) = words(&[("china", "他是中国人。"), ("中国人", "Chinese person"), ("国", "country")]);
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let worker = Rc::new(Worker::new(store.core().clone(), Waker::new(|| {})));
+    let server = Server::answering(|request| {
+        if request.param("srsearch").is_some() {
+            let hits: Vec<String> =
+                (0..40).map(|i| format!(r#"{{"ns":0,"title":"Match {i}","snippet":""}}"#)).collect();
+            return Http::Ok(format!(r#"{{"query":{{"search":[{}]}}}}"#, hits.join(",")).into_bytes());
+        }
+        let title = request.param("titles").unwrap_or_default();
+        let text = "A paragraph long enough to take several lines of the card. ".repeat(40);
+        let extract = format!("About {title}. {text}");
+        Http::Ok(format!(r#"{{"query":{{"pages":[{{"title":"{title}","extract":"{extract}","canonicalurl":"https://en.wikipedia.org/wiki/X"}}]}}}}"#).into_bytes())
+    });
+    let service = Service::for_test(&server.base, Duration::from_secs(5), Box::new(|| Ok(Link::Connected)));
+    let tabs =
+        Tabs::new(Tab::Dictionary, &service, Waker::new(|| {}), Languages::for_test(None, None), L10n::default());
+    let mut lookup = Lookup::new("china", worker.clone(), &t, screen, None, Default::default(), tabs);
+    wait(&mut lookup, &t, screen);
+    let mut text = TextRenderer::new();
+    draw_hints(&mut lookup, &t, screen, &mut text);
+    let character = find_word(&mut lookup, "国", &mut text);
+    tap(&mut lookup, character, &t, screen);
+    draw_hints(&mut lookup, &t, screen, &mut text);
+    wait(&mut lookup, &t, screen);
+    assert_eq!(lookup.shown_query(), "中国人", "control: longer-span match shown first");
+    assert_eq!(
+        lookup.matches.len(),
+        2,
+        "control: longer and shorter matches: {:?}",
+        lookup.matches.iter().map(|m| &m.query).collect::<Vec<_>>()
+    );
+    let before = lookup.shown_query().to_owned();
+    draw_hints(&mut lookup, &t, screen, &mut text);
+    let p = lookup.tab_point(Tab::Wikipedia);
+    tap(&mut lookup, p, &t, screen);
+    answered(&mut lookup, &t, screen);
+    draw_hints(&mut lookup, &t, screen, &mut text);
+    let swipe = Gesture::Swipe { dir: Direction::Left, from: screen.center(), to: screen.center() };
+    for _ in 0..10 {
+        if lookup.pager.page >= 3 {
+            break;
+        }
+        cx(&t, screen, |cx| lookup.on_gesture(&swipe, cx));
+        draw_hints(&mut lookup, &t, screen, &mut text);
+    }
+    assert_eq!(lookup.pager.page, 3, "control: Wikipedia list paged to 3");
+    let p = lookup.tab_point(Tab::Dictionary);
+    tap(&mut lookup, p, &t, screen);
+    wait(&mut lookup, &t, screen);
+    assert_eq!(lookup.tab_pages[Tab::Wikipedia.index()], 3, "control: saved page for the old text");
+    let other = lookup.matches.iter().position(|m| m.query != before).expect("a match with different text");
+    lookup.choose(other);
+    assert_ne!(lookup.shown_query(), before, "match text changed");
+    wait(&mut lookup, &t, screen);
+    let p = lookup.tab_point(Tab::Wikipedia);
+    tap(&mut lookup, p, &t, screen);
+    assert_eq!(lookup.restore_page, Some(0), "stale Wikipedia page from the old match text must not be restored");
+    answered(&mut lookup, &t, screen);
+    worker.flush().unwrap();
+    drop(lookup);
+    drop(worker);
+    let _ = fs::remove_dir_all(root);
+}

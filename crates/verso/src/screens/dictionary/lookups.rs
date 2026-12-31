@@ -54,6 +54,13 @@ impl Lookup {
             return;
         }
         self.tabs.take_replies();
+        // The saved pages and an open Other matches chooser held the old
+        // text's answers, like the replies just dropped.
+        self.tab_pages = [0; 3];
+        self.restore_page = None;
+        if matches!(self.chooser, Some((Choosing::Match, _))) {
+            self.chooser = None;
+        }
         if !self.on_dictionary() {
             self.reset_layout();
             self.ask_online();
