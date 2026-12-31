@@ -19,6 +19,8 @@ data class SettingsSearchEntry(
     val value: String = "",
     val toggle: Boolean = false,
     val checked: Boolean = false,
+    /** False for a switch its own page shows greyed out. */
+    val enabled: Boolean = true,
     val keywords: List<String> = emptyList(),
 ) {
     val pageId: String
@@ -226,6 +228,7 @@ internal fun settingsSearchEntries(
             value = row.searchValue(strings),
             toggle = row is SettingSwitch,
             checked = (row as? SettingSwitch)?.checked == true,
+            enabled = (row as? SettingSwitch)?.enabled != false,
             keywords = resolveWords(row.words) + options,
         )
     }
