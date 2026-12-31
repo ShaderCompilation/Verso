@@ -781,3 +781,53 @@ fn sleep_over_the_text_sheet_lays_out_tried_settings_without_waiting() {
     assert!(commands.try_iter().any(|c| matches!(c, Command::Layout { preview: false, .. })));
     remove_store("text-sleep");
 }
+
+#[test]
+fn the_bookmark_ribbon_stays_through_text_previews() {
+    use verso_core::document::{Opening, TextRange};
+    use verso_core::geom::Point;
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("preview-ribbon");
+    r.pages = 20;
+    r.layout = LayoutState::Idle { trying: false };
+    r.target = 5;
+    r.shown = Some(test_page(1, 5));
+    r.cache.insert(test_page(1, 5), (5, 0));
+    r.annotations.ready = true;
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(Point::new(598, 2)), cx);
+        r.on_gesture(Gesture::Tap(Point::new(598, 2)), cx);
+    });
+    let request = commands
+        .try_iter()
+        .find_map(|c| match c {
+            Command::Opening(request) => Some(request),
+            _ => None,
+        })
+        .expect("corner tap asks for opening words");
+    test_cx(&theme, |cx| {
+        r.receive(
+            Reply::Opening {
+                request,
+                result: Ok(Opening {
+                    range: TextRange { start: Position("/anchor".into()), end: Position("/anchor/1".into()) },
+                    text: "Opening words".into(),
+                    offset: None,
+                }),
+            },
+            cx,
+        );
+    });
+    r.annotations.pending = false;
+    assert!(r.annotations.bookmarked(5) && r.page_bookmarked(), "page 5 bookmarked before preview");
+    assert!(!r.annotations.bookmarked(3), "page 3 not bookmarked in old layout");
+    r.text(&theme);
+    let layout = step_size(&mut r, &theme, &commands);
+    assert!(matches!(layout, Command::Layout { preview: true, .. }), "partial preview layout");
+    test_cx(&theme, |cx| r.receive(Reply::Preview(test_page(2, 3)), cx));
+    assert_eq!(r.shown.as_ref().unwrap().number, 3, "preview page on screen");
+    assert!(r.layout.trying(), "text settings being tried");
+    assert!(r.page_bookmarked(), "the ribbon stays");
+    drop(r);
+    remove_store("preview-ribbon");
+}

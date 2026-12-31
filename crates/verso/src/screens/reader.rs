@@ -201,6 +201,8 @@ pub struct Reader {
     search_redraw: Option<Instant>,
     /// The opened search hit on the displayed page, drawn inverted.
     highlight: Option<(SelectionRequest, Vec<Rect>)>,
+    /// The ribbon while text previews are on screen (`page_bookmarked`).
+    preview_bookmarked: bool,
     highlight_pending: Option<SelectionRequest>,
     /// A hit's rectangles that arrived before its page was on screen (the
     /// page is drawn again after a polarity change); `display` applies them.
@@ -566,6 +568,7 @@ impl Reader {
             search_bar: None,
             search_redraw: None,
             highlight: None,
+            preview_bookmarked: false,
             highlight_pending: None,
             highlight_found: None,
             hit_queued: None,

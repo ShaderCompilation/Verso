@@ -628,6 +628,7 @@ impl Reader {
     /// that follows closing the sheet is.
     fn show_preview(&mut self, page: Arc<Page>, cx: &mut EventCx) {
         self.layout.landed(false);
+        self.preview_bookmarked = self.page_bookmarked();
         self.bars.pages_stale = true;
         self.error = None;
         self.shown = Some(page);
