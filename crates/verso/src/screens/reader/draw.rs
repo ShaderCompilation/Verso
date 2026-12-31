@@ -146,6 +146,7 @@ pub(super) fn bar_data<'a>(
         // else a typical one: time left shows from the first page.
         speed: Some(measured.unwrap_or(verso_core::reader::speed::TYPICAL_CHARS_PER_SEC)),
         speed_estimated: measured.is_none(),
+        fixed: bars.fixed,
         page_map: Some(page_map),
         stable,
         clock: bars.clock,

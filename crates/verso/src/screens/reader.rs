@@ -319,6 +319,8 @@ struct BarState {
     live_due: bool,
     /// The last draw showed the bare page, with no overlay.
     drawn_bare: bool,
+    /// A PDF or comic is open.
+    fixed: bool,
     /// The page on screen is a preview in partial layout: the page count,
     /// page numbers and contents are the layout's before, until the full
     /// layout lands, so the bars hide the items built on them.

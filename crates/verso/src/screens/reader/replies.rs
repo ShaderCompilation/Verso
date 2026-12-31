@@ -155,6 +155,7 @@ impl Reader {
                 self.columns = columns;
                 self.bars.flows = flows;
                 self.bars.starts = starts;
+                self.bars.fixed = pdf.is_some();
                 self.pdf = pdf;
                 self.rebuild_hidden();
                 // The crop computed on first open, or a view the book thread
