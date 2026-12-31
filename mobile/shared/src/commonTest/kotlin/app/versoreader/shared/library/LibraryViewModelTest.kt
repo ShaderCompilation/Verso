@@ -1689,6 +1689,20 @@ class LibraryViewModelTest {
         model.viewModelScope.cancel()
     }
 
+    @Test
+    fun openDetailsShowsTheFreshBookNotTheListingsPlaceholder() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val listed = book("a", "Working title").copy(authors = "", coverKey = null)
+        val fresh = listed.copy(title = "Real Title", authors = "Real Author", coverKey = "cover-a")
+        core.library.detailsById["a"] = BookDetails(fresh, BookStatus.Unread, progress = 0, lastOpened = 0, finished = false)
+        val model = LibraryViewModel(core, SettingsStore(core))
+        advanceUntilIdle()
+        model.openBook(listed)
+        advanceUntilIdle()
+        assertEquals(fresh, model.state.value.detailsBook)
+        model.viewModelScope.cancel()
+    }
+
     private fun book(
         id: String,
         title: String,
