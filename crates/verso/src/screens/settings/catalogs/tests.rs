@@ -765,7 +765,7 @@ fn page_turn_key_moves_the_catalogs_slice() {
     draw(&mut wrapped, &t, screen);
     assert_eq!(wrapped.page.page, 0, "control: starts on the first page");
     let content0 = screen.split_top(t.top_bar).1.inset(t.margin);
-    assert!(wrapped.page.window(&t, content0).map_or(false, |w| w.pages > 1), "control: the list pages");
+    assert!(wrapped.page.window(&t, content0).is_some_and(|w| w.pages > 1), "control: the list pages");
     let mut redraw = false;
     super::super::screen::tests::with_cx(&t, screen, &mut redraw, |cx| {
         wrapped.on_key(crate::platform::KeyAction::PageNext, cx);
