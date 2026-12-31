@@ -711,6 +711,11 @@ impl Platform for Kobo {
         // Touches made while asleep are dropped.
         self.touch.resync()?;
         self.queue.clear();
+        // The gyro reports only turns, so the held orientation is sent
+        // again, as switching auto-rotate on does.
+        if let Some(held) = self.held_orientation().filter(|_| self.auto_rotate) {
+            self.queue.push_back(Event::Turned(held));
+        }
         Ok(())
     }
 
