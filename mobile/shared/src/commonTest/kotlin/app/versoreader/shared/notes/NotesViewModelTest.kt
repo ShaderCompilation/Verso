@@ -722,6 +722,20 @@ class NotesViewModelTest {
     }
 
     @Test
+    fun theBooksTabOffersNoExport() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = viewModel(core)
+        viewModel.onShown()
+        advanceUntilIdle()
+        core.notes.answer(1, entries(list = 1, total = 1, items = listOf(entry("one"))))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.canExport)
+        viewModel.setTab(NotesTab.Books)
+        assertFalse(viewModel.state.value.canExport)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun aLargeExportIsSharedAsAFileAndRefusalsAreShown() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = viewModel(core)

@@ -192,7 +192,7 @@ fun NotesScreen(
         BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(padding).statusBarsPadding()) {
             val gutter = Layout.gutter(maxWidth)
             Column(modifier = Modifier.fillMaxSize()) {
-                NotesHeader(state.searchOpen, actions, canExport = state.entries.entries.isNotEmpty())
+                NotesHeader(state.searchOpen, actions, canExport = state.canExport)
                 VersoSwap(target = state.searchOpen, modifier = Modifier.fillMaxWidth()) { open ->
                     if (open) {
                         NotesSearchField(

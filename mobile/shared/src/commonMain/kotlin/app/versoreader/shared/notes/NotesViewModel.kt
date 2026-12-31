@@ -128,7 +128,10 @@ data class NotesUiState(
     val covers: Map<String, BookItem> = emptyMap(),
     /** A short message to show once; the app's notice host takes it. */
     val notice: NotesNotice? = null,
-)
+) {
+    /** Only the All list can be exported from the Notes tab; Books has no one list. */
+    val canExport: Boolean get() = tab == NotesTab.All && entries.entries.isNotEmpty()
+}
 
 /** The note being written in the list [view], kept here so that rotation doesn't close it. */
 data class NotesEditing(
