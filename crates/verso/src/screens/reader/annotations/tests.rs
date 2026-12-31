@@ -200,6 +200,13 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
             0,
             "before every entry"
         );
+        // Opened while the entries were still being located.
+        let mut located = with_bookmarks();
+        let resolved = std::mem::take(&mut located.resolved);
+        let mut early = View::new(&t, screen, &located, empty, None, Some(6), &[], false, l10n);
+        located.resolved = resolved;
+        early.refresh_keep(&located, empty);
+        assert_eq!(early.pager.page, early.list.paging().page_of(4), "{w}x{h}: placed once located");
     }
     let t = Theme::for_dpi(300);
     let l10n = L10n::default();

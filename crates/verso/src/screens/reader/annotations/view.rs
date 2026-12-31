@@ -144,6 +144,7 @@ impl View {
             list_rect: Rect::default(),
             row_h: t.row2,
             here,
+            unplaced: false,
             detail_body,
             highlight_body,
             detail_pages: vec![],
@@ -178,6 +179,7 @@ impl View {
         let row = self.here.and_then(|here| {
             located.iter().rev().find(|(_, p)| *p <= here).or_else(|| located.first()).map(|(k, _)| *k)
         });
+        self.unplaced = located.is_empty();
         let page = self.list.paging().page_of(row.unwrap_or(0));
         self.pager.set(page, self.list.paging().pages());
         self.list.page = self.pager.page;
@@ -251,6 +253,11 @@ impl View {
         let ids =
             self.subset.then(|| self.ids.iter().copied().filter(|i| *i < state.collection.records.len()).collect());
         self.refresh(state, numbering, ids);
+        // Opened before any entry's page was known: find the place now,
+        // unless the list was paged since.
+        if self.unplaced && matches!(self.mode, Mode::List) && self.pager.page == 0 {
+            self.show_here(state);
+        }
     }
     pub fn refresh(&mut self, state: &State, numbering: PageNumbering<'_>, ids: Option<Vec<usize>>) {
         self.detail_pages.clear();
