@@ -348,8 +348,12 @@ impl Books {
                 self.restore_group();
                 self.home.set_library_counts(self.collections.top_level_counts(&self.roots));
             }
-            if old_folder != place(&self.navigation) && !self.carrying() {
-                self.end_selection(cx);
+            if old_folder != place(&self.navigation) {
+                if !self.carrying() {
+                    self.end_selection(cx);
+                }
+            } else if !snapshot.partial {
+                self.resync_group_scope();
             }
             let page = self.pager.page;
             self.pager.page = self.search.as_ref().map_or_else(|| self.navigation.page(), |s| s.page);

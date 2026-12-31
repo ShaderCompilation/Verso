@@ -374,6 +374,40 @@ fn search_starts_where_it_was_opened_and_names_the_place() -> anyhow::Result<()>
 }
 
 #[test]
+fn group_search_takes_in_a_book_added_while_it_is_open() -> anyhow::Result<()> {
+    let (store, root) = browse_fixture("search-group-live")?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
+    with_cx(&t, screen, |cx| {
+        books.set_browse(Browse::Authors, cx);
+        let tile = books.tiles.iter().find(|t| t.name == "Ann Leckie").unwrap();
+        let (group, series) = (tile.group.clone(), tile.series.clone());
+        books.open_group(Some(group), series, cx);
+        books.toggle_search(cx);
+        let shown = |b: &Books| b.shown_books().map(|b| b.id.clone()).collect::<Vec<_>>();
+        assert!(matches!(books.search.as_ref().unwrap().scope, Scope::Group(..)), "control: group scope");
+        assert_eq!(shown(&books), ["16"], "control: This-author results before the rescan");
+        // A rescan finds another book of the author.
+        let mut index = (*books.index).clone();
+        let mut added = index.books.iter().find(|b| b.id == "16").unwrap().clone();
+        added.id = "99".into();
+        added.path = PathBuf::from("/books/Leckie/ancillary-justice-2.epub");
+        added.metadata.title = "Ancillary Justice 2".into();
+        added.metadata.authors = "Ann Leckie".into();
+        index.books.push(added);
+        books.pending = Some(Snapshot { index: Arc::new(index), ..Default::default() });
+        books.apply_pending(cx);
+        let mut ids = shown(&books);
+        ids.sort();
+        assert_eq!(ids, ["16", "99"], "group-scoped results include a book added while search is open");
+    });
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn folder_search_picks_the_store_folders_books_by_the_tree() -> anyhow::Result<()> {
     let (store, root) = store_books_fixture("search-store")?;
     let t = Theme::for_dpi(300);
