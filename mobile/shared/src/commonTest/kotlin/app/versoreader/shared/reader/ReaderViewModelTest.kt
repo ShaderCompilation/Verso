@@ -741,6 +741,7 @@ class ReaderViewModelTest {
         val turns = read.session.turnCalls
         vm.readaloud.play()
         runCurrent()
+        val narrated = read.session.page.value!!
         fun press(x: Int, y: Int, tap: Boolean = true, heldMs: Long = 100) {
             vm.onPress(x, y)
             advanceTimeBy(heldMs)
@@ -769,6 +770,19 @@ class ReaderViewModelTest {
         // Beyond the slack nothing waits.
         press(360, 420)
         assertEquals(listOf(true, true, true), turns)
+
+        // Only the link or highlight a second tap lands on acts, not the first tap as well.
+        read.session.page.value = narrated
+        read.session.updateAnnotations(snapshot(listOf(highlight())))
+        runCurrent()
+        for (hit in listOf(ReaderTap.Link, ReaderTap.Highlight("h1"))) {
+            read.session.tapResult = ReaderTap.None
+            press(360, 300)
+            read.session.tapResult = hit
+            press(365, 310)
+            advanceTimeBy(1_000)
+            assertEquals(listOf(true, true, true), turns, "$hit")
+        }
     }
 
     @Test

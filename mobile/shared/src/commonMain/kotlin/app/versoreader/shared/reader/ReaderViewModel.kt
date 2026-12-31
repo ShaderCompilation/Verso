@@ -903,6 +903,10 @@ class ReaderViewModel(
         if (bound !== session || leaving) return
         // A faster tap, menu or popup may have appeared while Rust answered.
         if (closeOpenOverlay()) return
+        // Near a waiting tap, the link or highlight is all the pair does.
+        if (decision != ReaderTap.None && waitingTap?.let { nearTap(it, tap.pageX, tap.pageY) } == true) {
+            dropWaitingTap()
+        }
         when (decision) {
             is ReaderTap.Highlight -> annotationController.openHighlightMenu(decision.id, tap.pageX, tap.pageY)
             ReaderTap.Link -> pendingLinkTap = tap.pageX to tap.pageY
