@@ -85,7 +85,8 @@ int vm_metadata(vm_ctx *ctx, vm_doc *doc, const char *key, char *buf, int size);
 int vm_page_text(vm_ctx *ctx, vm_doc *doc, int page, char **text, size_t *len);
 void vm_free(void *p);
 
-/* Finds needle on the page, ignoring case. Stores up to max quads (8 floats
+/* Finds needle on the page, ignoring case, and accents and other non-spacing
+ * marks too when ignore_marks isn't 0. Stores up to max quads (8 floats
  * each: upper-left, upper-right, lower-left, lower-right x,y in page points)
  * and, in marks, the number of the hit each quad belongs to (a hit across
  * lines has several quads; marks may be NULL). *count gets the number of
@@ -93,8 +94,8 @@ void vm_free(void *p);
  * the same pass goes in *text and *len as vm_page_text gives it, except that
  * a word hyphenated across lines is joined without its hyphen, as the search
  * sees it (else *text is NULL). */
-int vm_search(vm_ctx *ctx, vm_doc *doc, int page, const char *needle, float *quads, int *marks, int max,
-              int *count, char **text, size_t *len);
+int vm_search(vm_ctx *ctx, vm_doc *doc, int page, const char *needle, int ignore_marks, float *quads,
+              int *marks, int max, int *count, char **text, size_t *len);
 
 /* Reads the entry called name from the ZIP or TAR archive at path (UTF-8),
  * matching its name without regard to case, into a malloc'ed buffer in *data
