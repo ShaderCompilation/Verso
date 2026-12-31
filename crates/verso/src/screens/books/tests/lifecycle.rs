@@ -889,6 +889,34 @@ fn home_sleep_cover_follows_a_finished_book_read_last() -> anyhow::Result<()> {
 }
 
 #[test]
+fn finishing_the_last_book_home_can_continue_rebuilds_home() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("finish-last-candidate")?;
+    let id = store.library().books[0].id.clone();
+    let mut state = BookState {
+        position: verso_core::document::Position("mid".into()),
+        progress: 5000,
+        last_opened: 10,
+        ..Default::default()
+    };
+    store.save_book(&id, &state)?;
+    store.rebuild_home_summary(&store.library())?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books =
+        Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
+    for finished in [false, true] {
+        with_cx(&t, screen, |cx| books.open(id.clone(), cx));
+        state.finished = finished;
+        store.save_book(&id, &state)?;
+        with_cx(&t, screen, |cx| books.returned(cx));
+        assert_eq!(books.library.home_requested(), finished);
+    }
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Result<()> {
     use crate::app_store::{SleepOrder, SleepShow};
     use verso_core::library::app_work::{Pictures, Ready};

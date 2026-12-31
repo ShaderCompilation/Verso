@@ -587,11 +587,14 @@ impl Books {
         // is the only cached state that can be stale.
         self.reader_path = None;
         let mut guide = false;
+        let mut done = false;
         if let Some(r) = self.reader.take() {
             self.generation = r.generation();
             let id = r.book_id();
             guide = crate::guide::is(id);
-            self.set_book_state(id.to_owned(), self.store.book(id));
+            let state = self.store.book(id);
+            done = state.did_not_finish || (state.finished && !state.rereading);
+            self.set_book_state(id.to_owned(), state);
             // The book now leads the opened order, unless it already did.
             if !guide && !self.previews.leads(id) {
                 self.previews.forget_order();
@@ -601,6 +604,11 @@ impl Books {
         // The reader is dropped, which joined its writer: the summary is current.
         if !guide {
             self.reload_stats_card();
+            // Home only updates the books it holds. Finishing the last of them
+            // in progress needs a full rebuild to find an older one.
+            if done && self.store.home_summary().is_some_and(|summary| summary.resume().is_none()) {
+                self.library.refresh_home();
+            }
         }
         if !self.apply_pending(cx) {
             self.refresh(cx.theme);
