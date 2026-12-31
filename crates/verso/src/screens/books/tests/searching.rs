@@ -117,6 +117,22 @@ fn turning_the_screen_in_a_book_opened_from_search_keeps_the_search() -> anyhow:
 }
 
 #[test]
+fn home_from_a_book_opened_in_search_lands_on_home() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("search-home")?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
+    with_cx(&t, screen, |cx| {
+        books.toggle_search(cx);
+        books.open_home(cx);
+        assert!(books.is_home() && books.search.is_none());
+    });
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn search_snapshots_capture_touches_update_matches_and_never_broaden_missing_scope() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("search-scan")?;
     let t = Theme::for_dpi(300);

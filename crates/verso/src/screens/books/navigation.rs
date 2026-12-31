@@ -19,7 +19,12 @@ impl Books {
             return;
         }
         self.end_selection(cx);
-        if self.search.is_none() {
+        // Home from a book opened in Search ends that search. Its opening
+        // saved the place underneath.
+        if let Some(search) = self.search.take() {
+            self.search_cache = search.cache;
+            self.search_action.icon = Icon::Search;
+        } else {
             self.save_navigation();
         }
         self.home_active = true;
