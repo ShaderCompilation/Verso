@@ -562,6 +562,23 @@ mod tests {
         find(index, query).into_iter().map(|i| (index[i].page, index[i].row)).collect()
     }
 
+    #[test]
+    fn save_books_to_appears_once_and_opens_under_catalogs() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        let t = Theme::for_dpi(300);
+        let index = index(&t, SCREEN, &env(&store));
+        let hits: Vec<_> =
+            found(&index, "save books to").into_iter().filter(|(p, _)| *p == PageId::CatalogFolder).collect();
+        assert!(!hits.is_empty(), "control: search finds Save books to");
+        assert_eq!(hits.len(), 1, "Save books to must appear exactly once in search results, got {hits:?}");
+        assert_eq!(
+            PageId::CatalogFolder.path(),
+            vec![PageId::Library, PageId::Catalogs, PageId::CatalogFolder],
+            "Save books to opens over Catalogs (the only page linking to it), so Back lands on Catalogs"
+        );
+    }
+
     /// Every page and every named row is found by its own name, with every
     /// row kind among them. Three folders (Library links to their page),
     /// developer mode, page buttons, a motion sensor and DeepL without a

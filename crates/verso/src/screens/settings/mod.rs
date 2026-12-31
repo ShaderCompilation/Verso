@@ -319,7 +319,8 @@ impl PageId {
                 Some(Self::Library)
             }
             Self::HomeCard => Some(Self::Home),
-            Self::Catalogs | Self::CatalogFolder => Some(Self::Library),
+            Self::Catalogs => Some(Self::Library),
+            Self::CatalogFolder => Some(Self::Catalogs),
             Self::Calibre => Some(Self::Library),
             Self::CalibreFolder => Some(Self::Calibre),
             Self::SyncServer | Self::ProgressSyncOptions => Some(Self::ProgressSync),
