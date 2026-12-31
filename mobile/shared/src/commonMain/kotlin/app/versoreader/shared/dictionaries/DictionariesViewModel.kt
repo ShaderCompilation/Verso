@@ -199,12 +199,13 @@ class DictionariesViewModel(
     }
 
     fun close() {
+        // The Undo offer leaves with the page.
+        undoDismissed()
         _state.update {
             it.copy(
                 visible = false,
                 editingGroupId = null,
                 confirmRemove = null,
-                removed = null,
                 keySheetOpen = false,
                 keyError = null,
                 confirmRemoveKey = false,

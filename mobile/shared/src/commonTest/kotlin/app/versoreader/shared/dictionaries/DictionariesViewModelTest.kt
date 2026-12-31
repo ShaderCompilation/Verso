@@ -262,6 +262,14 @@ class DictionariesViewModelTest {
         assertNull(viewModel.state.value.removed)
         assertTrue(core.dictionaries.undonePacks.size == 1)
         assertEquals(listOf("en-de"), core.dictionaries.discardedPacks)
+
+        // Leaving the page while Undo is offered does the same.
+        viewModel.askRemove("en-de")
+        viewModel.confirmRemove()
+        viewModel.close()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.removed)
+        assertEquals(listOf("en-de", "en-de"), core.dictionaries.discardedPacks)
         viewModel.viewModelScope.cancel()
     }
 
