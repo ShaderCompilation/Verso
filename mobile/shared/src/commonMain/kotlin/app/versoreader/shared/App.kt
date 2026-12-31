@@ -1271,6 +1271,8 @@ private fun rememberNotesActions(
             onOpenBook = { book -> notesViewModel.openScoped(NotesScope.Book(book.key), book) },
             onJump = openNote,
             capNote = notesViewModel::capNote,
+            onEditNote = notesViewModel::editNote,
+            onCloseNote = notesViewModel::closeNote,
             onSetNote = notesViewModel::setNote,
             onSetStyle = notesViewModel::setStyle,
             onRemove = notesViewModel::remove,
