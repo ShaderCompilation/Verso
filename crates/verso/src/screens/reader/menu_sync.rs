@@ -380,6 +380,8 @@ impl Reader {
         let page_chars_changed = self.settings.page_chars() != saved.page_chars();
         self.settings.page_chars = saved.page_chars;
         if page_numbers_changed || page_chars_changed {
+            // Home shows the page's label too.
+            self.save_pending = true;
             let shown_off = self.shown_offset();
             match &mut self.overlay {
                 Overlay::Contents(contents) => {
