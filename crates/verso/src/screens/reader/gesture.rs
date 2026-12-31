@@ -467,8 +467,9 @@ impl Reader {
                         // screen's place it stands for that page (as drawn).
                         let hidden = &self.bars.hidden;
                         let here = (self.shown.as_ref()).filter(|p| hidden.main_index(p.number, self.pages) == index);
-                        let page = here.map_or_else(|| hidden.main_page(index, self.pages), |p| p.number);
-                        self.go_to(page, false, cx);
+                        let (page, part) =
+                            here.map_or_else(|| (hidden.main_page(index, self.pages), 0), |p| (p.number, p.part));
+                        self.go_to_part(page, part, false, None, cx);
                         self.back = origin;
                     }
                     Some(MenuEvent::Chapter(delta)) => {

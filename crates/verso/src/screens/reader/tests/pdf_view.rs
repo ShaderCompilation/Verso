@@ -662,3 +662,25 @@ fn a_comics_direction_switch_wins_over_comic_info_both_ways_and_reanchors() {
     assert!(!r.is_rtl());
     remove_store("pdf-direction");
 }
+
+#[test]
+fn releasing_the_slider_on_the_page_being_read_keeps_the_part() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, _commands) = test_reader("slider-part");
+    r.pages = 5;
+    r.pdf = Some(PdfView { view: pdf::View::Width, ..PdfView::default() });
+    let mut page = (*test_page(1, 2)).clone();
+    (page.part, page.parts, page.position) = (2, 3, pdf::position(2, 2));
+    let page = Arc::new(page);
+    r.shown = Some(page.clone());
+    (r.target, r.target_part) = (2, 2);
+    r.cache.insert(page, (2, 2));
+    test_cx(&theme, |cx| r.menu(cx));
+    let Overlay::Menu(menu) = &r.overlay else { panic!("menu opens") };
+    let slider = menu.progress.rect();
+    // Page 2 of 0..=4 is at the middle.
+    tap_at(&mut r, &theme, verso_core::geom::Point::new(slider.x + slider.w / 2, slider.center().y));
+    assert_eq!((r.target, r.target_part), (2, 2));
+    drop(r);
+    remove_store("slider-part");
+}
