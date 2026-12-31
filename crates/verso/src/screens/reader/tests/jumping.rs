@@ -733,7 +733,10 @@ fn a_turn_of_the_screen_keeps_the_way_back_and_a_jump_under_way() {
     });
     let origin = test_page(1, 3).position.clone();
     let place = r.held_place().unwrap();
-    assert_eq!(place, HeldPlace { position: Position("note".into()), jump: true, back: Some(origin.clone()) });
+    assert_eq!(
+        place,
+        HeldPlace { position: Position("note".into()), parts: None, jump: true, back: Some(origin.clone()) }
+    );
     // A jump waiting for a layout is under way too.
     r.relayout();
     assert_eq!(r.held_place(), Some(place.clone()));

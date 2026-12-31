@@ -140,14 +140,16 @@ pub struct Reader {
     layout: LayoutState,
     /// Where layouts keep the reader's place: the page shown last, except
     /// that relayouts leave it put (a PDF's only when they change the page
-    /// layout), so steps back and forth don't drift. A turn or jump moves it on.
+    /// layout or the screen turned), so steps back and forth don't drift. A
+    /// turn or jump moves it on.
     anchor: Position,
     /// The book reopened after the screen turned, at the `anchor` its reader
     /// had: the first page leaves it put, as a relayout's does.
     anchor_held: bool,
-    /// The page layout a PDF's `anchor` names a part of, since a switch to
-    /// another one; None when that is the layout on screen.
-    anchor_layout: Option<PageLayout>,
+    /// The screen and page layout a PDF's `anchor` names a part of, since a
+    /// turn of the screen or a switch to another layout; None when they are
+    /// the ones shown.
+    anchor_layout: Option<pdf::PartsLayout>,
     turn_pending: bool,
     /// The way the pending turn goes, for its animation; `None` for a jump.
     turn_direction: Option<TurnDirection>,
@@ -474,6 +476,8 @@ enum Overlay {
 pub struct HeldPlace {
     /// The place read, or where a jump still under way leads.
     pub position: Position,
+    /// For a PDF, what `position` names a part of.
+    pub parts: Option<pdf::PartsLayout>,
     /// `position` is a jump's.
     pub jump: bool,
     /// Where the back pill leads.
@@ -599,6 +603,7 @@ impl Reader {
     /// Keeps the reader's place across a turn of the screen (`held_place`).
     pub fn hold_place(&mut self, place: HeldPlace) {
         self.anchor = place.position;
+        self.anchor_layout = place.parts;
         self.anchor_held = true;
         // From a layout that is gone (generations start at 1): only the
         // position still says where it is.
@@ -606,20 +611,23 @@ impl Reader {
     }
     /// The place to come back to when the screen turns: the page at the new
     /// size can start earlier, so taking that page's start instead would
-    /// drift back through the book with each turn. A PDF's pages don't move:
-    /// its place is the part shown. None before a page showed, unless a jump
-    /// waits for one.
+    /// drift back through the book with each turn. A PDF's pages don't move,
+    /// but the parts it cuts them into do. None before a page showed, unless
+    /// a jump waits for one.
     pub fn held_place(&self) -> Option<HeldPlace> {
         let jump = if self.jump != 0 { self.jump_destination.as_ref() } else { self.pending_position.as_ref() };
-        let here = match &self.shown {
-            Some(page) if self.pdf.is_some() => &page.position,
-            _ => &self.anchor,
-        };
         let position = jump
-            .or((self.shown.is_some() || self.anchor_held).then_some(here))
+            .or((self.shown.is_some() || self.anchor_held).then_some(&self.anchor))
             .filter(|position| !position.0.is_empty())?;
+        // A jump's part is one of the layout shown.
+        let parts = self
+            .anchor_layout
+            .clone()
+            .filter(|_| jump.is_none())
+            .or_else(|| self.pdf.is_some().then(|| self.parts_layout(self.active_layout())));
         Some(HeldPlace {
             position: position.clone(),
+            parts,
             jump: jump.is_some(),
             back: self.back.as_ref().map(|origin| origin.position.clone()),
         })
@@ -836,6 +844,10 @@ impl Reader {
     /// The page layout this book uses.
     pub(super) fn active_layout(&self) -> PageLayout {
         self.settings.page_layout_for(self.group)
+    }
+    /// What a PDF's pages are cut into parts for on this screen in `page`.
+    fn parts_layout(&self, page: PageLayout) -> pdf::PartsLayout {
+        pdf::PartsLayout { screen: (self.screen.w as u32, self.screen.h as u32), page }
     }
     /// Whether this screen shows two pages for the current settings, book
     /// and screen: `PageLayout::effective_two_pages` with this reader's

@@ -25,9 +25,9 @@
 //!   panels and puts the right half first in `Columns`.
 //! - **Positions:** `pdf:<page>` or `pdf:<page>.<part>` (0-based), the same
 //!   for any view, crop or screen. A part that no longer exists reads as the
-//!   page's first. Bars change how many parts a page has, so a relayout
-//!   that knows the layout a part was named in finds the part now showing
-//!   its top ([`PdfDocument::go_to_same_place`]).
+//!   page's first. The screen and the bars change how many parts a page
+//!   has, so a relayout or reopening that knows the layout a part was named
+//!   in finds the part now showing its top ([`PdfDocument::go_to_same_place`]).
 //! - **Drawing:** the part is rendered straight into the screen buffer, gray
 //!   or RGBA, in light polarity (dark mode flips it like text, so photos
 //!   become negatives; a comic's pages are drawn pre-flipped, so they show
@@ -1254,6 +1254,15 @@ pub fn parse_position(p: &Position) -> Option<(usize, usize)> {
     Some((page.parse().ok()?, part.parse().ok()?))
 }
 
+/// What pages were cut into parts for, besides the view: a position's part
+/// number means another part on another screen or between other bars.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartsLayout {
+    /// Width and height.
+    pub screen: (u32, u32),
+    pub page: PageLayout,
+}
+
 /// The area of a `width` × `height` screen pages are drawn in: all of its
 /// width, and between any enabled top and bottom bars or progress line
 /// (ignoring reflowable text margins).
@@ -2245,13 +2254,13 @@ impl PdfDocument {
         self.part = part.min(parts - 1);
     }
 
-    /// Moves to the part that shows the top of the one `p` named when the
-    /// bars were `layout`'s. Panels and Grid quarters are the same ones in
-    /// any viewport, so there the number stands.
-    pub fn go_to_same_place(&mut self, p: &Position, dpi: u32, layout: &PageLayout) -> Result<()> {
+    /// Moves to the part that shows the top of the one `p` named on the
+    /// screen and with the bars of `named_in`. Panels and Grid quarters are
+    /// the same ones in any viewport, so there the number stands.
+    pub fn go_to_same_place(&mut self, p: &Position, dpi: u32, named_in: &PartsLayout) -> Result<()> {
         self.go_to_position(p)?;
         let now = self.viewport;
-        let before = viewport(self.screen.0, self.screen.1, dpi, layout);
+        let before = viewport(named_in.screen.0, named_in.screen.1, dpi, &named_in.page);
         if before == now || self.view.view == View::Grid || self.view.panels && self.comic {
             return Ok(());
         }

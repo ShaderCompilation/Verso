@@ -294,7 +294,7 @@ impl Books {
             .and_then(|m| m.anchor.as_ref())
             .map(|range| range.start.clone())
             .or_else(|| place.as_ref().map(|p| p.position.clone()));
-        if let Some(place) = place {
+        if let Some(place) = place.clone() {
             self.reader.as_mut().unwrap().hold_place(place);
         }
         self.reader.as_mut().unwrap().reading_mark(saved.reading_mark);
@@ -311,6 +311,7 @@ impl Books {
             colors: None,
             position: saved.position,
             preferred_position,
+            position_layout: place.and_then(|p| p.parts),
             progress: raw_progress,
             pdf: saved.pdf,
             drm_verified: None,

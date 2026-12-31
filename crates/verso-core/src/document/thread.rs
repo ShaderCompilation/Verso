@@ -241,6 +241,8 @@ pub enum Command {
         /// Prefer this text location after reflow. Keep the original page
         /// for fallback and for reusing its progress without counting text.
         preferred_position: Option<Position>,
+        /// As in `Layout`, for a PDF's `preferred_position`.
+        position_layout: Option<pdf::PartsLayout>,
         /// The progress saved with `position`.
         progress: u32,
         /// How a PDF is shown (the defaults when None); ignored for books.
@@ -258,10 +260,10 @@ pub enum Command {
         /// Theme colours on a color screen; None keeps the default.
         colors: Option<ThemeColors>,
         position: Position,
-        /// The page layout a PDF `position` was named in, when it may have
-        /// other parts than `page`: the part showing the same place opens.
-        /// None takes the part's number as it is.
-        position_layout: Option<PageLayout>,
+        /// The screen and page layout a PDF `position` was named in, when
+        /// pages may have other parts now: the part showing the same place
+        /// opens. None takes the part's number as it is.
+        position_layout: Option<pdf::PartsLayout>,
         /// A PDF's new view, crop or contrast; ignored for books.
         pdf: Option<PdfView>,
         /// Trying text settings: where the book allows partial layout, lays
@@ -1276,6 +1278,7 @@ impl EngineLoop {
                 colors,
                 position,
                 preferred_position,
+                position_layout,
                 progress,
                 pdf,
                 drm_verified,
@@ -1290,6 +1293,7 @@ impl EngineLoop {
                     colors,
                     &position,
                     preferred_position.as_ref(),
+                    position_layout.as_ref(),
                     progress,
                     pdf,
                     drm_verified,
@@ -1626,6 +1630,7 @@ impl EngineLoop {
         colors: Option<ThemeColors>,
         position: &Position,
         preferred_position: Option<&Position>,
+        position_layout: Option<&pdf::PartsLayout>,
         progress: u32,
         pdf: Option<PdfView>,
         drm_verified: Option<Stamp>,
@@ -1653,7 +1658,10 @@ impl EngineLoop {
             d.remember_progress(position.clone(), progress);
             Book::Cre(d)
         };
-        let preferred = preferred_position.is_some_and(|p| book.doc().go_to_position(p).is_ok());
+        let preferred = preferred_position.is_some_and(|p| match (&mut book, position_layout) {
+            (Book::Pdf(d), Some(named_in)) => d.go_to_same_place(p, self.dpi, named_in).is_ok(),
+            (book, _) => book.doc().go_to_position(p).is_ok(),
+        });
         let mut lost = false;
         if !preferred
             && !position.0.is_empty()
@@ -1692,7 +1700,7 @@ impl EngineLoop {
         page: PageLayout,
         colors: Option<ThemeColors>,
         position: &Position,
-        position_layout: Option<&PageLayout>,
+        position_layout: Option<&pdf::PartsLayout>,
         pdf: Option<PdfView>,
         preview: bool,
         shaping: Option<TextShaping>,

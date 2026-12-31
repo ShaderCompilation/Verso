@@ -379,7 +379,7 @@ fn turning_the_screen_there_and_back_keeps_the_place_in_the_book() -> anyhow::Re
         let position = Position("note".into());
         let state = RelayoutState {
             open_book: Some(b.id.clone()),
-            book_place: Some(crate::screens::reader::HeldPlace { position, jump, back: None }),
+            book_place: Some(crate::screens::reader::HeldPlace { position, parts: None, jump, back: None }),
             ..Default::default()
         };
         let (worker, commands) = Worker::recording_stub();

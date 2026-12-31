@@ -215,8 +215,8 @@ impl Reader {
     /// The page layout is changing from `before`: a PDF's place stays the part
     /// it was read at there, through any number of changes until the next turn.
     fn keep_part(&mut self, before: PageLayout) {
-        if self.pdf.is_some() {
-            self.anchor_layout.get_or_insert(before);
+        if self.pdf.is_some() && self.anchor_layout.is_none() {
+            self.anchor_layout = Some(self.parts_layout(before));
         }
     }
     /// Puts this kind of book on the other page layout.
