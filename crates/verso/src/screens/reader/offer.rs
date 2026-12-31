@@ -7,7 +7,8 @@
 //! answer it, and only an answer records it. A menu, sheet, selection or
 //! search over the page hides it until the bare page is back; the Top Drawer
 //! covers it like the rest of the page. Going to another page any other way,
-//! or a new layout, passes it by unanswered (`offer_passed`), and close,
+//! or a new layout, passes it by unanswered (`offer_passed`: KOReader's
+//! comes up again unless the reader read on, `Reader::read_on`), and close,
 //! sleep and quit leave it as it is: *Sync now* mustn't overwrite a position
 //! nobody answered.
 //! The reader's side: `koreader_checked`, `offer_server`, `offer_locate`,

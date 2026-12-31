@@ -50,6 +50,7 @@ pub fn presented(
         speed: (speed.samples > 0).then_some(speed),
         fixed_offset: None,
         reading_info: None,
+        untouched: false,
         at,
     }
 }

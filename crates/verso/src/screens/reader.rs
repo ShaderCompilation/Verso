@@ -157,6 +157,9 @@ pub struct Reader {
     pending_turn: bool,
     /// A page turn was drawn since the last `take_page_turn`.
     turned: bool,
+    /// A page was turned or jumped to since the book opened, once any offer
+    /// had arrived: the book is being read (`BookState::read_at`).
+    read_on: bool,
     save_pending: bool,
     persistence: Writer,
     save_error: Option<String>,
@@ -522,6 +525,7 @@ impl Reader {
             batching: false,
             pending_turn: false,
             turned: false,
+            read_on: false,
             save_pending: false,
             save_error: None,
             group: BookGroup::default(),

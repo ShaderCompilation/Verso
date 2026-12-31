@@ -32,6 +32,9 @@ pub struct Presented {
     pub speed: Option<ReadingSpeed>,
     /// Fractional offset within the leading fixed page in Continuous mode.
     pub fixed_offset: Option<FixedOffset>,
+    /// No page was turned or jumped to since the book opened: this save
+    /// doesn't count as reading it (`BookState::read_at`).
+    pub untouched: bool,
     pub at: u64,
 }
 /// Something chosen for the book in the lookup card.
@@ -736,6 +739,7 @@ mod tests {
             hidden_sections: None,
             speed: None,
             fixed_offset: None,
+            untouched: false,
             at: 42,
         }
     }
@@ -1194,6 +1198,7 @@ mod tests {
             hidden_sections: None,
             speed: None,
             fixed_offset: None,
+            untouched: false,
             at,
         };
         // First presented save of the session updates home.json so the book becomes resume.
@@ -1404,6 +1409,7 @@ mod tests {
             hidden_sections: None,
             speed: None,
             fixed_offset: None,
+            untouched: false,
             at: 0,
         }
     }
@@ -1417,6 +1423,7 @@ mod tests {
             hidden_sections: sections,
             speed: None,
             fixed_offset: None,
+            untouched: false,
             at: 42,
         }
     }

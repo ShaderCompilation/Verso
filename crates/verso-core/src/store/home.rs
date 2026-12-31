@@ -600,6 +600,7 @@ mod tests {
             hidden_sections: None,
             speed: None,
             fixed_offset: None,
+            untouched: false,
             at: 99,
         })?;
         writer.flush()?;

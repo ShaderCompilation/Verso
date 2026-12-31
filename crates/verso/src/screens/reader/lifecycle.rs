@@ -28,6 +28,7 @@ impl Reader {
             self.bars.speed,
             SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
         );
+        position.untouched = !self.read_on;
         // Without the Contents the chapter would read as the whole book.
         // Their arrival asks for another save, made with the next frame that
         // changes something: with the bars off, often the next page turn.
