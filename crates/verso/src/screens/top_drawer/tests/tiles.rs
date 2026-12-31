@@ -373,6 +373,25 @@ fn a_tap_on_a_slider_label_switches_it_off_and_back_on() {
 }
 
 #[test]
+fn sleep_cancel_keeps_the_dragged_light_level() {
+    let (t, mut d) = drawer(net(Some(true), false));
+    let light = row_parts(&t, d.layout().sliders[0], false).slider;
+    let right = Point::new(light.right() - 2, light.center().y);
+    assert_eq!(
+        d.on_gesture(&Gesture::Down(right)),
+        Some(DrawerEvent::Light(Frontlight { brightness: 24, warmth: Some(6) }))
+    );
+    // app.rs on_sleep cancels the in-flight touch at (0,0) before dropping the drawer.
+    let event = d.on_gesture(&Gesture::Cancel(Point::default()));
+    assert_ne!(
+        event,
+        Some(DrawerEvent::Light(Frontlight { brightness: 0, warmth: Some(6) })),
+        "a sleep cancel must not release the slider at the left end (level 0)"
+    );
+    assert_eq!(d.light_value(), Some(24.0), "the dragged level is kept through a sleep cancel");
+}
+
+#[test]
 fn warmth_restore_saved_when_brightness_never_on() {
     let t = Theme::for_dpi(300);
     let open = |initial: Frontlight, saved: Option<KeptLight>| {
