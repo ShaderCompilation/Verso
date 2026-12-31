@@ -541,6 +541,7 @@ contents-loading = Loading contents…
 contents-empty = This book has no table of contents
 contents-count-in = Count in progress
 contents-leave-out = Leave out of progress
+contents-keep-one = Keep at least one section in progress.
 contents-page-position = p. { $label }
 footnote-title = Note
 footnote-title-numbered = Note { $label }

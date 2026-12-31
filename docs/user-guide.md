@@ -763,7 +763,8 @@ read. Verso can leave them out.
   **Leave out of progress**. This leaves out everything up to the next entry at
   the same level or higher, so a part takes its chapters with it. The entry
   turns gray. Long-press it again and tap **Count in progress** to undo. This
-  works whether the switch is on or off. PDFs and comics don't have it.
+  works whether the switch is on or off. PDFs and comics don't have it. At
+  least one section always counts, so Verso won't leave out the last one.
 - **What changes:** the percentage, the progress line, the time left, and the
   page numbers and totals count only the rest of the book. The book is marked
   **Finished** when you reach the last page that counts. Turning pages in

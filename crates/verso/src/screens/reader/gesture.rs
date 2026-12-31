@@ -671,16 +671,8 @@ impl Reader {
                         self.overlay = Overlay::None;
                         self.jump_away(None, position, cx);
                     }
-                    Some(ContentsEvent::HideNotes(on)) => {
-                        self.set_hide_notes(on);
-                    }
-                    Some(ContentsEvent::LeaveOut(section, hide)) => {
-                        if self.set_section_hidden(&section, hide)
-                            && let Overlay::Contents(contents) = &mut self.overlay
-                        {
-                            contents.set_left_out(&section, hide);
-                        }
-                    }
+                    Some(ContentsEvent::HideNotes(on)) => self.contents_hide_notes(on, cx),
+                    Some(ContentsEvent::LeaveOut(section, hide)) => self.contents_leave_out(&section, hide, cx),
                     None => {}
                 }
             }

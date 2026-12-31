@@ -786,6 +786,22 @@ fn a_left_out_chapter_is_out_of_the_counts_until_counted_in_again() {
 }
 
 #[test]
+fn the_last_section_that_counts_cannot_be_left_out() {
+    let name = "hidden-sections-last";
+    let mut r = sections_reader(name, BookState::default());
+    let t = Theme::for_dpi(150);
+    test_cx(&t, |cx| {
+        for entry in ["one", "two", "appendix"] {
+            r.contents_leave_out(&section(entry), true, cx);
+        }
+        assert!(cx.toast.is_some());
+    });
+    assert_eq!(r.hidden_sections, [section("one"), section("two")]);
+    drop(r);
+    remove_store(name);
+}
+
+#[test]
 fn a_left_out_entry_that_no_longer_resolves_is_ignored_and_dropped_at_the_next_save() {
     let name = "hidden-sections-gone";
     let saved = BookState { hidden_sections: vec![section("gone"), section("appendix")], ..Default::default() };

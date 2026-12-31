@@ -660,16 +660,8 @@ impl Reader {
     /// open Contents, updates the menu slider bounds, and asks for the pages
     /// turns now land on. Returns whether `bars.hidden` changed.
     pub(super) fn rebuild_hidden(&mut self) -> bool {
-        let laid = reader::hidden::Laid {
-            toc: &self.toc,
-            text: self.bars.text.as_deref(),
-            flows: &self.bars.flows,
-            starts: &self.bars.starts,
-            pages: self.pages,
-            columns: self.columns as usize,
-            fixed: self.pdf.is_some(),
-        };
-        let (hidden, pruned) = reader::hidden::left_out(self.effective_hide_notes(), &self.hidden_sections, &laid);
+        let (hidden, pruned) =
+            reader::hidden::left_out(self.effective_hide_notes(), &self.hidden_sections, &self.laid());
         if let Some(kept) = pruned {
             self.hidden_sections = kept;
             self.sections_pruned = true;
@@ -699,6 +691,47 @@ impl Reader {
             }
         }
         changed
+    }
+    /// The open book in its current layout, for what progress leaves out.
+    fn laid(&self) -> reader::hidden::Laid<'_> {
+        reader::hidden::Laid {
+            toc: &self.toc,
+            text: self.bars.text.as_deref(),
+            flows: &self.bars.flows,
+            starts: &self.bars.starts,
+            pages: self.pages,
+            columns: self.columns as usize,
+            fixed: self.pdf.is_some(),
+        }
+    }
+    /// The Contents' notes switch. Refused when nothing would count toward
+    /// progress, as on the phone.
+    pub(super) fn contents_hide_notes(&mut self, on: bool, cx: &mut EventCx) {
+        if on && reader::hidden::hides_all(true, &self.hidden_sections, &self.laid()) {
+            if let Overlay::Contents(contents) = &mut self.overlay {
+                contents.set_hide_notes(false);
+            }
+            cx.toast(cx.l10n.t("contents-keep-one").into_owned(), None);
+        } else {
+            self.set_hide_notes(on);
+        }
+    }
+    /// The Contents' *Leave out of progress* and *Count in progress*, refusing
+    /// the last section that counts.
+    pub(super) fn contents_leave_out(&mut self, section: &HiddenSection, hide: bool, cx: &mut EventCx) {
+        if hide {
+            let mut sections = self.hidden_sections.clone();
+            sections.push(section.clone());
+            if reader::hidden::hides_all(self.effective_hide_notes(), &sections, &self.laid()) {
+                cx.toast(cx.l10n.t("contents-keep-one").into_owned(), None);
+                return;
+            }
+        }
+        if self.set_section_hidden(section, hide)
+            && let Overlay::Contents(contents) = &mut self.overlay
+        {
+            contents.set_left_out(section, hide);
+        }
     }
     /// Asks again for the pages the next turns land on, once the target is on
     /// screen with no turn, jump or layout under way (else they ask anyway).
