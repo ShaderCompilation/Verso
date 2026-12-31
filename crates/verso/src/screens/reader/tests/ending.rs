@@ -610,7 +610,7 @@ fn the_finished_sheet_counts_saved_and_unwritten_reading() {
         if secs > 0 {
             let unix = time_from_noon(&mut r);
             let at = Moment { mono: Instant::now() - Duration::from_secs(secs), unix };
-            r.stats.show(at, PageMark { generation: 1, number: 4, offset: None, pages: 1 }, Turn::Jump);
+            r.stats.show(at, PageMark { generation: 1, number: 4, part: 0, offset: None, pages: 1 }, Turn::Jump);
         }
         tap_side(&mut r, &theme, true, 4);
         let Overlay::End(sheet) = &r.overlay else { panic!("the sheet opens") };

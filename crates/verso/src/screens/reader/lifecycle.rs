@@ -81,6 +81,7 @@ impl Reader {
                 let mark = PageMark {
                     generation: page.generation,
                     number: page.number,
+                    part: page.part,
                     offset: page.offset,
                     // A two-page screen counts as the pages it shows.
                     pages: u64::from(self.columns),

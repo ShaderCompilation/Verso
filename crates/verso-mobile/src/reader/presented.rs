@@ -283,6 +283,7 @@ impl Session {
                 let mark = PageMark {
                     generation: page.generation,
                     number: page.number,
+                    part: page.part,
                     offset: page.offset,
                     pages: u64::from(self.columns),
                 };
