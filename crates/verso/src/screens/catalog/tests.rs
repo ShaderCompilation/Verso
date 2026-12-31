@@ -1756,6 +1756,14 @@ fn a_progress_revision_keeps_an_armed_touch_on_an_unchanged_row() {
     let l10n = crate::i18n::L10n::english();
     page.update_row_values(&status, l10n);
     assert_eq!(page.list.rows[0].value.as_deref(), Some("Downloading 40%"));
+    // No size known (total 0): progress without a percent, not 0% throughout.
+    let status = DlStatus {
+        working: Some((Key { catalog: "home".into(), entry: "b1".into() }, Step::Downloading { done: 40, total: 0 })),
+        revision: page.seen_revision + 1,
+        ..DlStatus::default()
+    };
+    page.update_row_values(&status, l10n);
+    assert_eq!(page.list.rows[0].value.as_deref(), Some("Downloading…"));
     assert!(page.list.is_pressed(0), "an unchanged-identity row keeps its armed touch");
 }
 

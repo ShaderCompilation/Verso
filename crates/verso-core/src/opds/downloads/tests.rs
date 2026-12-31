@@ -888,6 +888,34 @@ fn a_competing_reservation_between_check_and_write_finds_the_room_held() {
 }
 
 #[test]
+fn unknown_length_download_reports_done_with_no_total() {
+    let b = Bench::new();
+    let gate = Gate::new();
+    b.serve_book("/book.epub", Serve::Gated(EPUB.to_vec(), 512, gate.clone()));
+    let job = b.job("unknown", "Unknown Length", &[], None);
+    b.downloads.download(job, &Waker::new(|| {}));
+    let started = std::time::Instant::now();
+    let (done, total) = loop {
+        if let Some((_, Step::Downloading { done, total })) = b.downloads.status().working {
+            break (done, total);
+        }
+        assert!(started.elapsed() < Duration::from_secs(10), "download never reached Downloading");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    gate.open();
+    let started = std::time::Instant::now();
+    loop {
+        if b.downloads.status().working.is_none() && b.downloads.status().queued.is_empty() {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10), "download never settled");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(done > 0, "bytes are transferring (done={done})");
+    assert_eq!(total, 0, "no stated length: the total is unknown (0), not the format cap");
+}
+
+#[test]
 fn an_unknown_length_download_probes_free_space_per_stride_not_per_chunk() {
     // No stated length: the room is held in strides across chunks, so a
     // multi-megabyte body asks the free-space hook once for the initial

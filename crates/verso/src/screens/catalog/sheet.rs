@@ -552,9 +552,10 @@ pub(super) enum SheetChoice {
 pub(super) fn state_line(step: &Step, l10n: L10n) -> String {
     match step {
         Step::Preparing => l10n.t("catalog-state-preparing").into_owned(),
-        Step::Downloading { done, total } => {
+        Step::Downloading { done, total } if *total > 0 => {
             l10n.fmt("catalog-state-downloading", &[("percent", (*done * 100 / (*total).max(1)).into())])
         }
+        Step::Downloading { .. } => l10n.t("catalog-state-downloading-unknown").into_owned(),
         Step::Finishing => l10n.t("catalog-state-finishing").into_owned(),
     }
 }
