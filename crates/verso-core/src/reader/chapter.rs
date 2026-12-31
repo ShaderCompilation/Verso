@@ -6,9 +6,11 @@ use crate::document::TocEntry;
 
 /// The chapter around `page`: the last contents entry that starts on or before
 /// it. Contents run in page order, so a binary search finds where the page
-/// falls.
+/// falls. An entry with no position points at nothing in the book (its page
+/// is 0), so it is never the one.
 pub fn chapter(toc: &[TocEntry], page: usize) -> Option<usize> {
-    toc.partition_point(|c| c.page <= page).checked_sub(1)
+    let after = toc.partition_point(|c| c.page <= page);
+    toc[..after].iter().rposition(|c| !c.position.0.is_empty())
 }
 
 /// The first contents entry that starts after `page`.
@@ -159,4 +161,22 @@ fn to_roman(mut n: u32) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_entry_with_a_missing_target_is_never_the_current_chapter() {
+        let entry = |title: &str, page, position: &str| TocEntry {
+            title: title.into(),
+            level: 1,
+            page,
+            position: crate::document::Position(position.into()),
+            y: None,
+        };
+        let toc = [entry("One", 0, "a"), entry("Lost", 0, ""), entry("Two", 5, "b")];
+        assert_eq!((chapter(&toc, 0), chapter(&toc, 5)), (Some(0), Some(2)));
+    }
 }

@@ -317,7 +317,7 @@ mod tests {
             title: title.into(),
             level,
             page,
-            position: Position::default(),
+            position: Position("/p".into()),
             y: None,
         };
         vec![entry("One", 1, 2), entry("Detail", 3, 4), entry("Two", 2, 10), entry("Three", 1, 15)]

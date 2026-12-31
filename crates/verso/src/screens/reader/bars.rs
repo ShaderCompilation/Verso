@@ -164,7 +164,7 @@ mod tests {
                 title: title.into(),
                 level: 1,
                 page,
-                position: Position::default(),
+                position: Position("/p".into()),
                 y: None,
             })
             .collect();
@@ -307,7 +307,7 @@ mod tests {
                 title: title.into(),
                 level: 1,
                 page,
-                position: Position::default(),
+                position: Position("/p".into()),
                 y: None,
             })
             .collect();
