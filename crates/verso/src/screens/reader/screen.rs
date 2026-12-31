@@ -558,6 +558,9 @@ impl Screen for Reader {
         // Sleep interrupts reading; after wake the bars show the new time.
         self.bars.sampler.reset();
         self.bars.live_due = true;
+        if let Overlay::Search(view) = &self.overlay {
+            self.search.keep_draft(view);
+        }
         // Dropping the controls cancels held steppers and slider drags. An open
         // note editor stays, so typed text survives sleep.
         if !matches!(&self.overlay, Overlay::Highlights(view) if view.editing_note()) {

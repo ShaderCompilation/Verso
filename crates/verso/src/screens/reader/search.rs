@@ -41,6 +41,8 @@ pub(super) struct Session {
     pub current: Option<usize>,
     pub origin: Option<Origin>,
     pub list_page: usize,
+    /// What the field held, unsent, when sleep closed the list.
+    draft: Option<String>,
 }
 
 impl std::ops::Deref for Session {
@@ -57,6 +59,10 @@ impl std::ops::DerefMut for Session {
 }
 
 impl Session {
+    /// Sleep is closing `view`: keeps what was typed and not sent.
+    pub fn keep_draft(&mut self, view: &SearchView) {
+        self.draft = Some(view.field.value().to_owned()).filter(|typed| *typed != self.search.query);
+    }
     /// Starts a new query from the beginning of the book, from the top of
     /// the list.
     pub fn start(&mut self, query: &str, generation: u64, worker: &Worker) {
@@ -127,7 +133,7 @@ impl SearchView {
         let submit_w = t.mm(22.0);
         let mut field = TextField::new(l10n.t("search-placeholder"));
         field.place(Rect { w: content.w - submit_w - gap, ..content });
-        field.edit(&TextInput::Insert(session.query.clone()));
+        field.edit(&TextInput::Insert(session.draft.as_ref().unwrap_or(&session.query).clone()));
         field.focused = focus;
         let mut submit = Button::new(l10n.t("search-submit"), ButtonKind::Primary);
         submit.place(Rect::new(content.right() - submit_w, content.y, submit_w, t.target), t);
@@ -899,6 +905,10 @@ impl Reader {
     pub(super) fn open_search(&mut self, prefill: Option<&str>, cx: &mut EventCx) {
         let generation = self.cache.generation;
         let query = prefill.map(|q| q.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        // A query handed in replaces whatever was being typed.
+        if !query.is_empty() {
+            self.search.draft = None;
+        }
         if !query.is_empty() && query != self.search.query {
             self.start_query(&query);
         } else {
@@ -914,6 +924,7 @@ impl Reader {
             cx.l10n,
         );
         view.reveal(&mut self.search);
+        self.search.draft = None;
         self.overlay = Overlay::Search(Box::new(view));
         cx.redraw();
     }

@@ -444,3 +444,21 @@ fn the_search_bars_left_arrow_is_next_in_a_right_to_left_book() {
     drop(r);
     remove_store("search-rtl");
 }
+
+#[test]
+fn a_typed_search_not_yet_sent_survives_sleep() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, _commands) = test_reader("search-draft");
+    let typed = |r: &Reader| match &r.overlay {
+        Overlay::Search(view) => view.visual_state().3,
+        _ => panic!("search opens"),
+    };
+    test_cx(&theme, |cx| r.open_search(None, cx));
+    let Overlay::Search(view) = &mut r.overlay else { panic!("search opens") };
+    view.on_text_input(&crate::TextInput::Insert("Ada".into()));
+    r.on_sleep();
+    test_cx(&theme, |cx| r.open_search(None, cx));
+    assert_eq!(typed(&r), "Ada");
+    drop(r);
+    remove_store("search-draft");
+}
