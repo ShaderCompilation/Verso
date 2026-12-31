@@ -501,6 +501,7 @@ impl PageId {
             ($page:expr) => {{
                 let mut page = SettingsPage::new(t, screen, env.store.clone(), $page);
                 page.mark = mark;
+                page.show_marked(t);
                 Box::new(page)
             }};
         }

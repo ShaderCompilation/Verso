@@ -110,6 +110,13 @@ impl<P: Page> SettingsPage<P> {
         }
     }
 
+    /// A search result's marked row shows: a paged page opens on its page.
+    pub(super) fn show_marked(&mut self, t: &Theme) {
+        if let Some(row) = self.mark {
+            self.page.show_row(row, t, self.content, self.screen);
+        }
+    }
+
     /// The page's window, if it pages: its pager strip is reserved under
     /// the rows, so the rows are laid out in what is left.
     fn paged(&self, t: &Theme) -> Option<(Window, Rect)> {
@@ -372,6 +379,7 @@ impl<P: Page> Screen for SettingsPage<P> {
             self.page.overlay_key(key, cx);
             self.stale = true;
         } else if self.pager.visible() && self.pager.on_key(key).is_some() {
+            self.page.set_window_page(self.pager.page);
             self.stale = true;
             cx.redraw();
         }
@@ -399,6 +407,7 @@ impl<P: Page> Screen for SettingsPage<P> {
                 _ => matches!(self.pager.on_gesture(&g), Some(PagerEvent::Changed(_))),
             };
             if paged {
+                self.page.set_window_page(self.pager.page);
                 self.stale = true;
                 cx.redraw();
                 return Action::None;
