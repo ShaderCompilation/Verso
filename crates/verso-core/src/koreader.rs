@@ -345,26 +345,36 @@ pub struct Import {
     pub state: Option<BookState>,
 }
 
-/// Whether a `complete` sidecar KOReader saved at `modified` marks the
-/// book finished. Finished is a lasting label, so
+/// Whether KOReader's status is newer than Verso's last change to the book's:
+/// its sidecar saved after it, and the status set (`date`,
+/// `summary.modified` as local midnight, else the file's time) not before it.
+/// KOReader rewrites the sidecar when a book is only opened and closed, so
+/// the file's time alone doesn't say when the status was set. A change later
+/// on Verso's own day can't be ordered and counts as older.
+fn status_newer(state: &BookState, modified: u64, date: u64) -> bool {
+    modified > state.status_at && date >= state.status_at
+}
+
+/// Whether a `complete` sidecar KOReader saved at `modified`, its status
+/// dated `date`, marks the book finished. Finished is a lasting label, so
 /// KOReader's must be newer than Verso's last change to it (`status_at`): a
 /// book marked unfinished in Verso since is left alone. A book being re-read
 /// in Verso is only marked again when KOReader saved after Verso's last save
 /// too, so an old sidecar doesn't end the re-read. Already finished and not
 /// re-read, there is nothing to change.
-pub fn marks_finished(state: &BookState, modified: u64) -> bool {
+pub fn marks_finished(state: &BookState, modified: u64, date: u64) -> bool {
     if state.done() {
         return false;
     }
-    modified > state.status_at && (!state.rereading || modified > state.last_opened)
+    status_newer(state, modified, date) && (!state.rereading || modified > state.last_opened)
 }
 
-/// Whether an `abandoned` sidecar KOReader saved at `modified` marks the
+/// Whether an `abandoned` sidecar (`modified`, `date` as above) marks the
 /// book did not finish. Nothing is ever unmarked (a finished book stays
 /// finished, re-read or not), and KOReader's must be newer than Verso's last
 /// change to the book's status (`status_at`).
-pub fn marks_did_not_finish(state: &BookState, modified: u64) -> bool {
-    !state.did_not_finish && !state.finished && modified > state.status_at
+pub fn marks_did_not_finish(state: &BookState, modified: u64, date: u64) -> bool {
+    !state.did_not_finish && !state.finished && status_newer(state, modified, date)
 }
 
 /// Decides one book of the bulk import. `opened` is KOReader's time for the
@@ -375,8 +385,10 @@ pub fn marks_did_not_finish(state: &BookState, modified: u64) -> bool {
 /// at all, when [`marks_finished`] or [`marks_did_not_finish`] allows it; the
 /// date is KOReader's. Nothing is ever unmarked.
 pub fn import(state: &BookState, sidecar: &Sidecar, opened: Option<u64>) -> Import {
-    let finish = sidecar.completed().filter(|&(modified, _)| marks_finished(state, modified)).map(|(_, at)| at);
-    let abandon = sidecar.abandoned().filter(|&(modified, _)| marks_did_not_finish(state, modified)).map(|(_, at)| at);
+    let finish =
+        sidecar.completed().filter(|&(modified, date)| marks_finished(state, modified, date)).map(|(_, at)| at);
+    let abandon =
+        sidecar.abandoned().filter(|&(modified, date)| marks_did_not_finish(state, modified, date)).map(|(_, at)| at);
     let progress = match sidecar {
         Sidecar::Progress(p) => p,
         Sidecar::Complete { .. } => {
@@ -794,6 +806,9 @@ mod tests {
         assert!(unmarked.mark_finished(false, 3000));
         let i = imp(&unmarked, &done, None);
         assert_eq!((i.found, i.state.is_none()), (Found::NewerInVerso, true));
+        // Only opened and closed there since: the status is as old as before.
+        let rewritten = Progress { modified: 3500, ..done.clone() };
+        assert!(imp(&unmarked, &rewritten, None).state.is_none_or(|s| !s.finished));
         // KOReader saved the sidecar after that (read there again): marked again.
         let mut again = done.clone();
         again.modified = 4000;
