@@ -845,6 +845,50 @@ fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() ->
 }
 
 #[test]
+fn home_sleep_cover_follows_a_finished_book_read_last() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("sleep-finished-last")?;
+    let mut index = store.library();
+    // A was read last and finished; B is an older in-progress book. Twenty
+    // other books are unopened, so finished A falls out of Home's summary.
+    index.books[0].metadata.title = "Finished LastRead".into();
+    index.books[1].metadata.title = "Older InProgress".into();
+    store.save_library(&index)?;
+    store.save_book(
+        &index.books[0].id,
+        &BookState {
+            position: verso_core::document::Position("end".into()),
+            progress: 10_000,
+            last_opened: 100,
+            finished: true,
+            ..Default::default()
+        },
+    )?;
+    store.save_book(
+        &index.books[1].id,
+        &BookState {
+            position: verso_core::document::Position("mid".into()),
+            progress: 5000,
+            last_opened: 10,
+            ..Default::default()
+        },
+    )?;
+    store.rebuild_home_summary(&index)?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books = Books::with_store(&t, screen, Rc::new(Worker::stub()), store.clone());
+    assert!(books.is_home(), "control: on Home");
+    // No prepared sleep covers, so the picked book shows as its title.
+    let shown = match books.sleep_art(600, 800) {
+        Some(SleepArt::Title { title, .. }) => title,
+        _ => String::new(),
+    };
+    assert_eq!(shown, "Finished LastRead", "sleep cover on Home is the last-read (finished) book A");
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Result<()> {
     use crate::app_store::{SleepOrder, SleepShow};
     use verso_core::library::app_work::{Pictures, Ready};
