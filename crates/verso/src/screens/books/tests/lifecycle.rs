@@ -158,6 +158,7 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
             book_place: None,
             next_book: expected_next,
             library_open: true,
+            search: None,
             settings: Vec::new(),
             in_stats: None,
             setup: None,

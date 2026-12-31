@@ -116,6 +116,8 @@ pub struct RelayoutState {
     pub next_book: Option<verso_core::library::Book>,
     /// Library (its saved folder and page) rather than Home.
     pub library_open: bool,
+    /// Library search, open over Home or Library.
+    pub search: Option<books::SearchResume>,
     /// The settings screens open over the other screens, bottom first.
     pub settings: Vec<settings::SettingsScreen>,
     /// Reading Stats was open over Home, showing this.
@@ -144,10 +146,11 @@ impl RelayoutState {
             })
             .collect();
         format!(
-            "book {}, next {}, library {}, settings [{}], stats {}, setup {}, generation {}",
+            "book {}, next {}, library {}, search {}, settings [{}], stats {}, setup {}, generation {}",
             self.open_book.as_deref().unwrap_or("-"),
             self.next_book.as_ref().map_or("-", |b| b.id.as_str()),
             self.library_open,
+            self.search.is_some(),
             settings.join(", "),
             self.in_stats.is_some(),
             self.setup.is_some(),
@@ -457,7 +460,7 @@ mod relayout_state_tests {
         let line = state.summary();
         assert_eq!(
             line,
-            "book abc, next 7, library false, settings [List, Search], stats false, setup false, generation 2"
+            "book abc, next 7, library false, search false, settings [List, Search], stats false, setup false, generation 2"
         );
         for leak in ["Title 7", "Some Author", "Some Series", "private words", "/books/"] {
             assert!(!line.contains(leak), "{leak} in {line}");

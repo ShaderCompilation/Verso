@@ -401,50 +401,76 @@ impl Books {
             self.save_navigation();
         } else {
             self.save_navigation();
-            self.prepare_browsing();
-            let mut cache = std::mem::take(&mut self.search_cache);
-            let started = std::time::Instant::now();
-            cache.sync(&self.index);
-            log::info!("search cache: {} books in {:?}", self.index.books.len(), started.elapsed());
-            // At the top of a view, "here" is the whole library.
-            let here = if self.home_active || self.is_top_level() {
-                None
-            } else if self.in_groups() {
-                self.group_scope()
-            } else {
-                self.navigation.folder.clone().map(|folder| self.collection_scope(folder))
-            };
-            let key = match self.navigation.browse {
-                _ if here.is_none() => "library-scope-folder",
-                Browse::Folders => "library-scope-folder",
-                _ if self.in_series() => "library-scope-series",
-                Browse::Authors => "library-scope-author",
-                Browse::Genres => "library-scope-genre",
-                _ => "library-scope-group",
-            };
-            let mut current = Button::new(cx.l10n.t(key), ButtonKind::Secondary);
-            current.enabled = here.is_some();
-            let mut keyboard = Keyboard::new(&self.store.settings().keyboard_layouts);
-            keyboard.visible = true;
-            keyboard.place(self.screen, cx.theme);
-            let mut field = TextField::new(cx.l10n.t("library-search-placeholder"));
-            field.focused = true;
-            self.search = Some(SearchSession {
-                field,
-                folded: String::new(),
-                debounce_at: None,
-                scope: here.clone().unwrap_or(Scope::All),
-                here,
-                page: 0,
-                cache,
-                all: Button::new(cx.l10n.t("browse-all-books"), ButtonKind::Primary),
-                current,
-                keyboard,
-            });
-            self.search_action.icon = Icon::Close;
-            self.pager.page = 0;
-            self.refresh(cx.theme);
+            self.open_search(cx.theme);
         }
+    }
+    /// Starts an empty search in the folder or group shown.
+    fn open_search(&mut self, t: &Theme) {
+        self.prepare_browsing();
+        let mut cache = std::mem::take(&mut self.search_cache);
+        let started = std::time::Instant::now();
+        cache.sync(&self.index);
+        log::info!("search cache: {} books in {:?}", self.index.books.len(), started.elapsed());
+        // At the top of a view, "here" is the whole library.
+        let here = if self.home_active || self.is_top_level() {
+            None
+        } else if self.in_groups() {
+            self.group_scope()
+        } else {
+            self.navigation.folder.clone().map(|folder| self.collection_scope(folder))
+        };
+        let key = match self.navigation.browse {
+            _ if here.is_none() => "library-scope-folder",
+            Browse::Folders => "library-scope-folder",
+            _ if self.in_series() => "library-scope-series",
+            Browse::Authors => "library-scope-author",
+            Browse::Genres => "library-scope-genre",
+            _ => "library-scope-group",
+        };
+        let mut current = Button::new(self.l10n.t(key), ButtonKind::Secondary);
+        current.enabled = here.is_some();
+        let mut keyboard = Keyboard::new(&self.store.settings().keyboard_layouts);
+        keyboard.visible = true;
+        keyboard.place(self.screen, t);
+        let mut field = TextField::new(self.l10n.t("library-search-placeholder"));
+        field.focused = true;
+        self.search = Some(SearchSession {
+            field,
+            folded: String::new(),
+            debounce_at: None,
+            scope: here.clone().unwrap_or(Scope::All),
+            here,
+            page: 0,
+            cache,
+            all: Button::new(self.l10n.t("browse-all-books"), ButtonKind::Primary),
+            current,
+            keyboard,
+        });
+        self.search_action.icon = Icon::Close;
+        self.pager.page = 0;
+        self.refresh(t);
+    }
+    /// The search open now, for `resume_search`.
+    pub(super) fn search_resume(&self) -> Option<SearchResume> {
+        self.search.as_ref().map(|search| SearchResume {
+            query: search.field.value().to_owned(),
+            scope: search.scope.clone(),
+            here: search.here.clone(),
+            page: search.page,
+            typing: search.keyboard.visible,
+        })
+    }
+    /// Opens the search a turn of the screen interrupted, as it was.
+    pub(super) fn resume_search(&mut self, resume: &SearchResume, t: &Theme) {
+        self.open_search(t);
+        let Some(search) = &mut self.search else { return };
+        search.field.edit(&TextInput::Insert(resume.query.clone()));
+        search.folded = search::fold(resume.query.trim());
+        (search.scope, search.here) = (resume.scope.clone(), resume.here.clone());
+        search.current.enabled = search.here.is_some();
+        (search.keyboard.visible, search.field.focused) = (resume.typing, resume.typing);
+        self.pager.page = resume.page;
+        self.refresh(t);
     }
 
     pub(super) fn apply_search(&mut self, cx: &mut EventCx) {

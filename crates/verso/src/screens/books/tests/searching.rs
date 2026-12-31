@@ -77,6 +77,46 @@ fn search_preserves_scope_query_result_page_and_underlying_navigation() -> anyho
 }
 
 #[test]
+fn turning_the_screen_in_a_book_opened_from_search_keeps_the_search() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("search-turn")?;
+    let t = Theme::for_dpi(300);
+    let (portrait, landscape) = (Rect::new(0, 0, 1272, 1696), Rect::new(0, 0, 1696, 1272));
+    let worker = Rc::new(Worker::stub());
+    let mut books = browsing_books(&t, portrait, worker.clone(), store.clone());
+    with_cx(&t, portrait, |cx| {
+        books.navigate(Some("/books/Fiction".into()), cx);
+        books.toggle_search(cx);
+        books.edit_search(&TextInput::Insert("Title".into()), cx);
+        books.edit_search(&TextInput::Submit, cx);
+        let next = books.pager.rect().split_right(t.target).0.center();
+        tap(&mut books, next, cx);
+        let id = books.grid_book(books.grid.cells()[0].0).unwrap().id.clone();
+        books.open(id, cx);
+    });
+    let mut state = RelayoutState::default();
+    books.relayout_state(&mut state);
+    books.on_quit()?;
+    let navigation = store.navigation();
+    drop(books);
+    let mut books = Books::with_library(&t, landscape, worker, store.clone(), Some(LibraryWorker::stub()));
+    books.reopen_after_relayout(&state, &t, None);
+    assert!(books.reader.is_some());
+    with_cx(&t, landscape, |cx| {
+        books.returned(cx);
+        let search = books.search.as_ref().expect("closing the book goes back to the search");
+        assert_eq!((search.field.value(), search.keyboard.visible), ("Title", false));
+        assert_eq!(search.scope, Scope::Collection { folder: "/books/Fiction".into(), store_books: None });
+        assert_eq!((books.books.len(), books.pager.page), (20, 1));
+        // Closing the search shows the folder it was opened in.
+        books.toggle_search(cx);
+        assert_eq!(books.navigation, navigation);
+    });
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn search_snapshots_capture_touches_update_matches_and_never_broaden_missing_scope() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("search-scan")?;
     let t = Theme::for_dpi(300);

@@ -169,6 +169,7 @@ impl Screen for Books {
         state.book_place = self.reader.as_ref().and_then(Reader::held_place);
         state.next_book = self.reader.as_ref().and_then(Reader::cached_next_book).cloned();
         state.library_open = self.is_in_library();
+        state.search = self.search_resume();
         state.book_generation = self.reader.as_ref().map_or(self.generation, Reader::generation);
     }
     /// Home and Library in their normal states: no book, sheet, menu,

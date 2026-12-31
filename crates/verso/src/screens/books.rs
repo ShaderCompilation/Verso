@@ -133,6 +133,17 @@ struct SearchSession {
     keyboard: Keyboard,
 }
 
+/// Library search as it was before the display turned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchResume {
+    query: String,
+    scope: Scope,
+    here: Option<Scope>,
+    page: usize,
+    /// The keyboard is up.
+    typing: bool,
+}
+
 impl SearchSession {
     /// Focus, keyboard and scope buttons, for `NormalVisual`.
     fn visual_state(&self) -> (bool, bool, bool, bool, bool) {

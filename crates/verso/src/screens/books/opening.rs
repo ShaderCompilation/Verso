@@ -85,9 +85,10 @@ impl Books {
         !self.home_active
     }
     /// A fresh `Books` after the display turned: back to the Library folder
-    /// and page `Navigation` saved, or Home, and the open book reopened at
-    /// the place its reader had (`RelayoutState::book_place`), else the
-    /// position it saved on the way out.
+    /// and page `Navigation` saved, or Home, Library search over them, and
+    /// the open book reopened at the place its reader had
+    /// (`RelayoutState::book_place`), else the position it saved on the way
+    /// out.
     /// A reader `kept` from before (`Screen::take_reader`, same screen
     /// size) is adopted as it is when it shows that book: no reopen.
     pub fn reopen_after_relayout(&mut self, state: &RelayoutState, t: &Theme, kept: Option<KeptReader>) {
@@ -97,6 +98,9 @@ impl Books {
             self.prepare_browsing();
             self.pager.page = self.navigation.page();
             self.refresh(t);
+        }
+        if let Some(search) = &state.search {
+            self.resume_search(search, t);
         }
         let Some(id) = &state.open_book else { return };
         if let Some(KeptReader { mut reader, path }) = kept.filter(|k| k.reader.book_id() == id) {
