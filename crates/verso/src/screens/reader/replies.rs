@@ -454,7 +454,9 @@ impl Reader {
         // does count, as quick turns can skip showing it.
         let last_main = self.bars.hidden.last_main_page(self.pages);
         let in_notes = shown_page.is_some_and(|from| from > last_main);
-        self.status.turned(turn == Turn::Forward && !in_notes);
+        // The tap's direction, not `turn`: that reads skipped pages as a jump.
+        let forward = stepped && shown_page.is_some() && self.turn_direction == Some(TurnDirection::Forward);
+        self.status.turned(forward && !in_notes);
         if let Some(sample) = self.bars.sampler.shown(cx.now, page.offset, turn) {
             self.bars.speed.add(sample);
             self.bars.global_speed.add(sample);

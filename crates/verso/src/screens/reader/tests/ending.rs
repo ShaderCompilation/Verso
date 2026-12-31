@@ -765,3 +765,22 @@ fn an_untitled_book_is_named_by_its_file() {
     test_cx(&theme, |cx| r.receive(opened("A Quiet Test Book"), cx));
     assert_eq!(r.metadata.title, "A Quiet Test Book");
 }
+
+#[test]
+fn quick_taps_that_skip_to_the_last_page_finish_the_book() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, _commands) = end_reader("batch-finish", 20, 16, BookState::default());
+    tap_side(&mut r, &theme, true, 17);
+    test_cx(&theme, |cx| {
+        r.begin_batch();
+        for _ in 0..2 {
+            r.on_gesture(Gesture::Tap(verso_core::geom::Point::new(550, 400)), cx);
+        }
+        r.finish_batch(cx);
+        r.receive(Reply::Page(test_page(1, 19)), cx);
+    });
+    r.after_present();
+    assert!(r.status.finished() && saved_state(&mut r).finished);
+    drop(r);
+    remove_store("batch-finish");
+}
