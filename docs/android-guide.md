@@ -344,6 +344,10 @@ A readaloud is an EPUB with narration built in (EPUB Media Overlays), such as
 those made with Storyteller. Verso reads it aloud and marks the sentence being
 spoken. Double-tap any sentence to start listening from there.
 
+The pages turn with the narration. If you go to another page, the book stays
+where you put it while the audio plays on. It follows the audio again when you
+return to the page being read, or when the audio reaches the page you are on.
+
 **Readaloud options** and **Settings → Audio** set the speed, how the sentence
 is marked and **Double-tap to play**.
 

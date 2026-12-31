@@ -2492,7 +2492,7 @@ class ReaderViewModel(
         // A turn past either end leaves it following.
         val from = slide?.to?.page ?: current?.page
         val pastEnd = from != null && if (forward) from.atEnd else from.page == 0 && from.part == 0
-        if (!pastEnd) readaloud.browse()
+        if (!pastEnd) readaloud.browse(from)
         // A turn ends the search trip: the slim bar closes with it.
         if (_state.value.search?.view == ReaderSearchView.Bar) closeSearch()
         annotationController.onTurnStarted()
@@ -2765,7 +2765,7 @@ class ReaderViewModel(
         val session = bound ?: return null
         if (leaving) return null
         dropWaitingTap()
-        readaloud.browse()
+        readaloud.browse(slide?.to?.page ?: current?.page)
         closeFinish()
         cancelTurnWork()
         chapterStep = null
@@ -2889,7 +2889,7 @@ class ReaderViewModel(
         browsing: Boolean = false,
     ) {
         if (bound === session) {
-            if (browsing) readaloud.browse()
+            if (browsing) readaloud.browse(slide?.to?.page ?: current?.page)
             if (!_state.value.visible) _state.update { it.copy(visible = true) }
             resizeBoundToLatest(session)
             applyPendingOrLatestAppDark(session)
@@ -2899,7 +2899,8 @@ class ReaderViewModel(
         bound = session
         // Also on: the session may have been left off by a screen that is gone.
         session.keepNeighbours(!_state.value.neighboursDropped)
-        if (browsing) readaloud.browse()
+        // One already open may still show the page it had before its jump.
+        if (browsing) readaloud.browse(session.page.value)
         annotationController.bind(session)
         leaving = false
         sessionOpenedScreen = openedScreen
@@ -3733,6 +3734,8 @@ class ReaderViewModel(
         val key = keyOf(page)
         val latest = session.page.value
         if (latest != null && keyOf(latest) != key) return
+        // Not between quick turns, nor while the next one is awaited.
+        if (pendingTurns.isEmpty() && (turnWaiter == null || turnWaiterBefore != key)) readaloud.rested()
         val stamp = key to page.revision
         if (presented == stamp) return
         presented = stamp

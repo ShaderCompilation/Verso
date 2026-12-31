@@ -427,6 +427,67 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun browsingEndsWhereThePageAndTheAudioMeet() = readaloudTest {
+        for (animated in listOf(false, true)) {
+            val read = openReadaloud { it.copy(pageAnimation = animated) }
+            val vm = read.vm
+            val session = read.session
+            session.splitFirstSentence()
+            session.sentences[3] = listOf(sentences[1])
+            fun away() = vm.readaloud.state.value!!.offersSync
+            fun settle() {
+                runCurrent()
+                vm.state.value.slide?.let { vm.onSlideFinished(it.id) }
+                runCurrent()
+            }
+            fun turn(forward: Boolean) {
+                vm.turn(forward)
+                settle()
+            }
+            vm.readaloud.play()
+            runCurrent()
+
+            // The other part of the sentence isn't the audio's place; going back to it is.
+            turn(true)
+            assertTrue(away())
+            turn(false)
+            assertFalse(away())
+
+            // Quick turns past the audio's page don't stop there.
+            turn(true)
+            read.player.seekTo(AudioPoint(0, 6_000))
+            runCurrent()
+            assertTrue(away())
+            vm.turn(true)
+            vm.turn(true)
+            settle()
+            assertEquals(3, session.page.value?.page)
+            assertTrue(away())
+            assertNull(session.cueLookup)
+
+            // The audio comes to the page, and takes it along from there.
+            read.backend.playTo(10_000)
+            advanceTimeBy(1_001)
+            assertFalse(away())
+            read.backend.playTo(20_000)
+            advanceTimeBy(1_001)
+            assertEquals(2, session.cueLookup?.cue)
+
+            // Paused, Play goes on from where it stood.
+            read.player.pause()
+            read.player.seekTo(AudioPoint(0, 12_000))
+            runCurrent()
+            turn(false)
+            assertTrue(away())
+            turn(true)
+            assertFalse(away())
+            vm.readaloud.play()
+            runCurrent()
+            assertEquals(AudioPoint(0, 12_000), read.backend.at)
+        }
+    }
+
+    @Test
     fun aPausedPlayerMovesTheReaderOnlyToWhatWasHeardLastOrWhenAsked() = readaloudTest {
         // Opened again after reading on, after listening on, and from the player.
         // The last page has only the end of the sentence, which the audio hasn't reached.
