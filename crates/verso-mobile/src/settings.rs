@@ -1395,7 +1395,7 @@ impl SettingsFile {
         self.translate_language = settings.translate_language.clone();
         self.translate_provider = settings.translate_provider.into();
         self.sync_auto = settings.sync_auto;
-        self.storyteller_sync = settings.storyteller_sync;
+        // Not storyteller_sync: its switch writes it here, and Kotlin's copy goes stale.
         self.count_listening_in_goal = settings.count_listening_in_goal;
         self.playback_speed = settings.playback_speed;
         self.skip_silence = settings.skip_silence;

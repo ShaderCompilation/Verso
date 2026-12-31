@@ -571,6 +571,19 @@ fn invalid_appearance_field_resets_only_that_field() {
 }
 
 #[test]
+fn a_stale_cached_copy_does_not_turn_storyteller_sync_back_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let saved = SavedSettings::load(paths);
+    let cached = crate::settings::PhoneSettings::from(&saved.get());
+    assert!(cached.storyteller_sync);
+    saved.update(|file| file.storyteller_sync = false).unwrap();
+    saved.update(|file| file.apply(&cached)).unwrap();
+    assert!(!saved.get().storyteller_sync);
+}
+
+#[test]
 fn progress_settings_round_trip() {
     let dir = tempfile::tempdir().unwrap();
     let paths = phone_test_paths(dir.path());
