@@ -622,6 +622,8 @@ pub(super) struct SearchBar {
     pressed: Option<FoldedPart>,
     previous: IconButton,
     next: IconButton,
+    /// Set by `set_rtl` before each draw: the next hit is then on the left.
+    rtl: bool,
     counter: Rect,
     results: Button,
     back: Button,
@@ -671,6 +673,7 @@ impl SearchBar {
             pressed: None,
             previous,
             next,
+            rtl: false,
             counter,
             results,
             back,
@@ -688,6 +691,17 @@ impl SearchBar {
         self.folded = folded;
     }
 
+    /// As the menu's chapter arrows do, forward points left in a
+    /// right-to-left book: ‹ and › swap places.
+    pub fn set_rtl(&mut self, rtl: bool) {
+        if rtl != self.rtl {
+            self.rtl = rtl;
+            let (previous, next) = (self.previous.rect(), self.next.rect());
+            self.previous.place(next);
+            self.next.place(previous);
+            std::mem::swap(&mut self.previous.icon, &mut self.next.icon);
+        }
+    }
     /// Where the folded bar shows: the page's bottom bar band, or the edge
     /// line when that bar is off. Call before each `draw`.
     pub fn place_folded(&mut self, bottom_bar: Option<Rect>) {
@@ -839,9 +853,14 @@ impl SearchBar {
         let counter_x = previous.right() + gap;
         let next = square(counter_x + counter_w + gap, chevron);
         let gray = |enabled: bool| if enabled { INK } else { INK3 };
-        cx.icon(Icon::ChevronLeft, previous, chevron, gray(self.previous.enabled));
+        let mut parts = [(FoldedPart::Previous, self.previous.enabled), (FoldedPart::Next, self.next.enabled)];
+        if self.rtl {
+            parts.reverse();
+        }
+        let [left, right] = parts;
+        cx.icon(Icon::ChevronLeft, previous, chevron, gray(left.1));
         cx.line_measured(&counter, bold, Rect::new(counter_x, band.y, band.right() - counter_x, band.h));
-        cx.icon(Icon::ChevronRight, next, chevron, gray(self.next.enabled));
+        cx.icon(Icon::ChevronRight, next, chevron, gray(right.1));
 
         // Right: Show bar ⌃.
         let label = cx.l10n.t("search-show-bar");
@@ -867,8 +886,8 @@ impl SearchBar {
         let around = |r: Rect| target(r.center().x - t.target / 2, t.target);
         let show_x = label_x - gap;
         self.band_touch = [
-            (FoldedPart::Previous, around(previous)),
-            (FoldedPart::Next, around(next)),
+            (left.0, around(previous)),
+            (right.0, around(next)),
             (FoldedPart::Show, target(show_x, band.right() - show_x)),
         ];
     }

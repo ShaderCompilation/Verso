@@ -85,6 +85,7 @@ impl Reader {
         if matching_page {
             self.selection.draw(cx, self.handle_cover(t));
         }
+        let rtl = self.is_rtl();
         // Folded, the search bar shows in the bottom bar's band (the page
         // bars' geometry), or on the bottom edge; with no page there is
         // nothing to fold onto.
@@ -92,6 +93,7 @@ impl Reader {
             && self.search_bar.as_ref().is_some_and(|bar| !bar.folded() || self.shown.is_some())
             && let Some(bar) = &mut self.search_bar
         {
+            bar.set_rtl(rtl);
             bar.place_folded(geometry.bottom_bar);
             bar.draw(cx, &self.search);
         }
