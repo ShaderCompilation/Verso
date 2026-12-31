@@ -3847,6 +3847,12 @@ class ReaderViewModelTest {
         assertTrue(shown is ReaderImageViewer.Shown)
         val bitmap = checkNotNull(shown.bitmap)
 
+        // A rotation lays the book out again; the picture stays.
+        val next = session.layout.value!!.generation + 1
+        session.layout.value = session.layout.value!!.copy(generation = next)
+        advanceUntilIdle()
+        assertEquals(shown, viewModel.state.value.viewer)
+
         viewModel.closeViewer()
         advanceUntilIdle()
         assertNull(viewModel.state.value.viewer)

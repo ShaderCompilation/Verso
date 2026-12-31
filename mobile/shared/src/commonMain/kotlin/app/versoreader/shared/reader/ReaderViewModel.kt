@@ -3342,7 +3342,6 @@ class ReaderViewModel(
             annotationController.onLayoutChanged(layout.generation)
             pendingLinkTap = null
             pendingLongPress = null
-            val oldViewer = _state.value.viewer
             viewerToken++
             val search = _state.value.search
             val staleSearch = search != null &&
@@ -3378,11 +3377,11 @@ class ReaderViewModel(
                     fixedViewport = if (layout.fixed) it.fixedViewport?.takeIf { v -> v.generation == layout.generation } else null,
                     slide = null,
                     footnote = null,
-                    viewer = null,
+                    // A shown picture doesn't depend on the layout. Rust drops one still loading.
+                    viewer = it.viewer as? ReaderImageViewer.Shown,
                     textPreview = it.textPreview.takeIf { heldPreviewGeneration != null },
                 )
             }
-            releaseViewer(oldViewer)
             updateCovered()
         } else {
             _state.update { it.copy(layout = layout) }
