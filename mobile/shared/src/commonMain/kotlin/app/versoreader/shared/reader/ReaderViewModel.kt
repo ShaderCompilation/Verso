@@ -533,6 +533,9 @@ class ReaderViewModel(
     private var noteEditorCovered = false
     private var appScreenCovered = false
     private var viewerToken = 0L
+
+    /** The page (generation and number) the words for Select text were last asked for. */
+    private var pageWordsFor: Pair<Long, Int>? = null
     private val retiredViewerImages = mutableListOf<ImageBitmap>()
 
     /** Bumped by each lookup and by closing the card, so an answer for an older one is ignored. */
@@ -1166,6 +1169,7 @@ class ReaderViewModel(
     fun openSelectText() {
         if (_state.value.layout?.fixed == true) return
         openSheet(ReaderSheet.SelectText)
+        pageWordsFor = current?.page?.let { it.generation to it.page }
         bound?.requestPageWords()
     }
 
@@ -3686,6 +3690,12 @@ class ReaderViewModel(
                     it.layout?.continuous == true || current != null && current?.bitmap == null
                 },
             )
+        }
+        // A rotation while Select text is open drops its words: ask for the new page's.
+        val shown = current?.page?.let { it.generation to it.page }
+        if (_state.value.sheet == ReaderSheet.SelectText && shown != null && shown != pageWordsFor) {
+            pageWordsFor = shown
+            bound?.requestPageWords()
         }
         if (_state.value.fixedZoom == null && _state.value.layout?.continuous != true) dropFixedPlace()
     }
