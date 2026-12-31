@@ -459,6 +459,7 @@ toast-save-dark-mode-failed = Couldn't save dark mode
 toast-save-page-animation-failed = Couldn't save page turn animation
 toast-save-page-buttons-failed = Couldn't save the page buttons
 toast-save-orientation-failed = Couldn't save orientation
+toast-save-light-failed = Couldn't save the light
 toast-creating-report = Creating problem report…
 toast-sync-setup-first = Set up progress sync in Settings first
 toast-syncing = Syncing…
