@@ -29,6 +29,8 @@ pub(super) struct StorytellerState {
     found: Option<FoundOffer>,
     landing: Option<u64>,
     pull_pending: bool,
+    /// The app came back: an offer still shown is decided anew.
+    anew: bool,
 }
 
 struct FoundOffer {
@@ -153,6 +155,9 @@ impl Session {
     pub(super) fn storyteller_returned(&mut self) {
         let Some(source) = self.storyteller.source.clone() else { return };
         self.check_storyteller_sign_out();
+        self.storyteller.anew = true;
+        // Progress sync resets this only once it has started, which it may never here.
+        self.sync.touched = false;
         if self.storyteller.landing.is_some() {
             self.storyteller.pull_pending = true;
             return;
@@ -223,14 +228,22 @@ impl Session {
             {
                 continue;
             }
-            if self.storyteller.found.as_ref().is_some_and(|existing| existing.position.timestamp == position.timestamp)
-            {
-                continue;
-            }
-            self.storyteller.found =
-                Some(FoundOffer { position: *position, resolving: None, place: None, offset: None, form: None });
+            self.storyteller_offered(*position);
         }
         self.resolve_storyteller_offer();
+    }
+
+    fn storyteller_offered(&mut self, position: StorytellerPosition) {
+        let anew = std::mem::take(&mut self.storyteller.anew);
+        if let Some(found) =
+            self.storyteller.found.as_mut().filter(|found| found.position.timestamp == position.timestamp)
+        {
+            if anew {
+                found.form = None;
+            }
+            return;
+        }
+        self.storyteller.found = Some(FoundOffer { position, resolving: None, place: None, offset: None, form: None });
     }
 
     fn resolve_storyteller_offer(&mut self) {
@@ -399,6 +412,37 @@ impl Session {
             self.tell_offer();
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_return_decides_a_pill_found_again_anew() {
+    use super::tests::{Shelf, laid_out, present};
+    use verso_core::lock::MutexExt;
+    use verso_core::storyteller::Edition;
+    use verso_core::storyteller::sync::ReadiumLocator;
+
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+    let mut reader = session.state.lock_unpoisoned();
+    reader.storyteller.source =
+        Some(StorytellerSource { server_id: "server".into(), book_uuid: "test".into(), edition: Edition::Readaloud });
+    let elsewhere = reader.shown.as_ref().unwrap().number + 1;
+    let position = StorytellerPosition { timestamp: 1, locator: ReadiumLocator::default() };
+    reader.storyteller.found = Some(FoundOffer {
+        position: position.clone(),
+        resolving: None,
+        place: Some((reader.cache.generation, elsewhere, None)),
+        offset: None,
+        form: Some(SyncOfferForm::Pill),
+    });
+    reader.sync.touched = true;
+    reader.storyteller_returned();
+    reader.storyteller_offered(position);
+    reader.resolve_storyteller_offer();
+    assert_eq!(reader.storyteller.found.as_ref().and_then(|found| found.form), Some(SyncOfferForm::Card));
 }
 
 #[cfg(test)]
