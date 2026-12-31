@@ -3327,8 +3327,6 @@ class ReaderViewModel(
         if (previous?.generation != layout.generation) {
             readaloud.layout(layout.generation)
             annotationController.onLayoutChanged(layout.generation)
-            // A relayout clears the search in Rust; show nothing from the old pages.
-            activeSearchId = null
             pendingLinkTap = null
             pendingLongPress = null
             val oldViewer = _state.value.viewer
@@ -3338,6 +3336,9 @@ class ReaderViewModel(
                 search.snapshot != null &&
                 search.snapshot.generation != layout.generation
             if (staleSearch) closeSearchFromRust()
+            // A relayout clears the search in Rust, unless the search caused it
+            // (two columns becoming one) and has already answered for it.
+            if (search?.snapshot?.generation != layout.generation) activeSearchId = null
             pendingTurns.clear()
             turnJob?.cancel()
             turnJob = null

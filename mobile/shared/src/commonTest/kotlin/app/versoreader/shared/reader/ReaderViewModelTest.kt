@@ -3103,6 +3103,30 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun aSearchKeepsItsResultsThroughTheRelayoutItCaused() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+
+        // Searching puts two columns into one, and the search already belongs to that layout.
+        viewModel.openSearch()
+        viewModel.submitSearch("Ada")
+        val next = session.layout.value!!.generation + 1
+        session.emit(ReaderEvent.Search(searchSnapshot(id = 1, searching = true).copy(generation = next)))
+        advanceUntilIdle()
+        session.layout.value = session.layout.value!!.copy(generation = next, columns = 1)
+        session.page.value = session.pageAt(0)
+        advanceUntilIdle()
+        session.emit(
+            ReaderEvent.Search(searchSnapshot(id = 1, matches = listOf(searchMatch(0))).copy(generation = next)),
+        )
+        advanceUntilIdle()
+        assertEquals(1, viewModel.state.value.search?.snapshot?.matches?.size)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun aRelayoutClearsTheSearchAndItsMark() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
