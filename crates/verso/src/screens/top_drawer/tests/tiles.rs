@@ -373,6 +373,36 @@ fn a_tap_on_a_slider_label_switches_it_off_and_back_on() {
 }
 
 #[test]
+fn warmth_restore_saved_when_brightness_never_on() {
+    let t = Theme::for_dpi(300);
+    let open = |initial: Frontlight, saved: Option<KeptLight>| {
+        TopDrawer::new(
+            &t,
+            Rect::new(0, 0, 1272, 1696),
+            Orientation::Portrait,
+            false,
+            Some(initial),
+            LightRange::default(),
+            net(Some(true), false),
+            LEGACY_DRAWER_TILES.to_vec(),
+            None,
+            Instant::now(),
+            crate::i18n::L10n::english(),
+        )
+        .with_on_levels(saved)
+    };
+    let warmth_label = |d: &TopDrawer| row_parts(&t, d.layout().sliders[1], false).label.center();
+    let mut d = open(Frontlight { brightness: 0, warmth: Some(6) }, None);
+    let w = warmth_label(&d);
+    assert_eq!(tap(&mut d, w), Some(DrawerEvent::Light(Frontlight { brightness: 0, warmth: Some(0) })));
+    let saved = d.changed_on_levels();
+    assert_eq!(saved, Some(KeptLight { brightness: 0, warmth: Some(6) }));
+    let mut d = open(Frontlight { brightness: 0, warmth: Some(0) }, saved);
+    let w = warmth_label(&d);
+    assert_eq!(tap(&mut d, w), Some(DrawerEvent::Light(Frontlight { brightness: 0, warmth: Some(6) })));
+}
+
+#[test]
 fn light_sliders_follow_the_model_range() {
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
