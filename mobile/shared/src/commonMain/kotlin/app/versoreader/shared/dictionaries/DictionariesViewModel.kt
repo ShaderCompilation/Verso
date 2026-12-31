@@ -51,7 +51,10 @@ data class InstalledEntry(
     val job: PackJob?,
     /** The groups that have it on, by name. */
     val usedBy: List<String> = emptyList(),
-)
+) {
+    /** No job under way: a failed one leaves Update and Remove, to try it again. */
+    val idle: Boolean get() = job == null || job is PackJob.Failed
+}
 
 /** One dictionary's place in a group. */
 data class GroupDictionary(

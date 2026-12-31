@@ -116,6 +116,22 @@ class DictionariesViewModelTest {
     }
 
     @Test
+    fun aFailedUpdateOrRemovalCanBeTriedAgain() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = DictionariesViewModel(core) { battery }
+        val installed = pack("en-de", installedVersion = "1")
+        core.dictionaries.packs.value = snapshot(
+            catalog = listOf(installed),
+            installed = listOf(installed),
+            failed = listOf(PackFailure("en-de", PackError.NoNetwork)),
+        )
+        viewModel.open()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.installed.single().idle)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun removingAsksFirstAndTheDictionaryCanBeSwitchedOff() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = DictionariesViewModel(core) { battery }

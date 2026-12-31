@@ -383,7 +383,7 @@ private fun InstalledRow(
                 }
             }
             val packId = entry.packId
-            if (packId != null && entry.job == null) {
+            if (packId != null && entry.idle) {
                 IconButton(onClick = { actions.onAskRemove(packId) }) {
                     Icon(VersoIcons.Trash, contentDescription = tr("dictionaries-remove"))
                 }
@@ -391,7 +391,7 @@ private fun InstalledRow(
         }
         val packId = entry.packId
         if (packId != null) {
-            if (entry.updateAvailable && entry.job == null) {
+            if (entry.updateAvailable && entry.idle) {
                 OutlinedButton(
                     shape = Layout.controlShape,
                     onClick = { actions.onInstall(packId) },
