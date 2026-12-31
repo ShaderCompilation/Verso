@@ -358,12 +358,18 @@ impl Reader {
                 self.error = Some(message.clone());
                 // A failed layout drops the resolution it would have started,
                 // and the repaint it would have shown.
+                let resolution_dropped = self.layout.running() && self.annotations.resolving;
                 self.annotations.resolving = false;
                 self.annotations.paint_pending = false;
                 self.end_adjustment(false);
                 self.opening_notice_at = None;
                 self.opening_dots.stop();
                 self.layout = LayoutState::Idle { trying: self.layout.trying() };
+                // Ask again: the book thread dropped its painted highlights
+                // for the check, and pages would never match the old ones.
+                if resolution_dropped {
+                    self.annotations.resolve(self.cache.generation, &self.worker);
+                }
                 self.pending_position = None;
                 self.jump = 0;
                 self.jump_destination = None;
