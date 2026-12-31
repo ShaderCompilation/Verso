@@ -116,6 +116,11 @@ impl Session {
     /// Saves a login that works. The old one goes on working when that fails.
     fn save(&self, login: Login) -> Result<(), StorytellerProblem> {
         let server_id = self.check(&login)?;
+        self.write(login, server_id)
+    }
+
+    /// Writes a login that was checked. Local files only.
+    fn write(&self, login: Login, server_id: String) -> Result<(), StorytellerProblem> {
         let before = self.settings.get().storyteller_address;
         let set_address = |address: String| self.settings.update(|file| file.storyteller_address = address).map(|_| ());
         let Login { address, token } = login;
@@ -183,7 +188,12 @@ impl Session {
             if !still(&mut |pending| pending.as_mut().expect("the same").login = Some(login.clone())) {
                 return Err(StorytellerProblem::Cancelled);
             }
-            self.save(login)
+            let server_id = self.check(&login)?;
+            // Held over the write, so that a cancel lands before it or after
+            // it, not between the last look and the write.
+            let mut saved = Err(StorytellerProblem::Cancelled);
+            still(&mut |_| saved = self.write(login.clone(), server_id.clone()));
+            saved
         });
         match result {
             // The phone may be offline while the browser is in front.

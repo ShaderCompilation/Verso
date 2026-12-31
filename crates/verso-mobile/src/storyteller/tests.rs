@@ -176,6 +176,9 @@ fn a_browser_sign_in_is_saved_once_approved_and_never_after_a_cancel() {
     let mut bench = Bench::new();
     let page = Arc::new(Mutex::new("authorization_pending"));
     let served = page.clone();
+    // Cancels while the approved login is being checked, before it is saved.
+    let cancel = Arc::new(Mutex::new(None::<Arc<Storyteller>>));
+    let cancelling = cancel.clone();
     // The token is given once, like the server does.
     bench.server = Server::answering(move |request| match request.path.as_str() {
         "/api/v2/device/start" => Serve::Ok(br#"{"device_code": "dev-secret", "user_code": "ABCD-2345"}"#.to_vec()),
@@ -187,7 +190,14 @@ fn a_browser_sign_in_is_saved_once_approved_and_never_after_a_cancel() {
             }
             Serve::Answer(400, String::new(), format!(r#"{{"error": "{page}"}}"#).into())
         }
-        _ => answers(request),
+        _ => {
+            if request.path.starts_with("/api/v2/books")
+                && let Some(storyteller) = cancelling.lock_unpoisoned().take()
+            {
+                storyteller.cancel_browser_sign_in().unwrap();
+            }
+            answers(request)
+        }
     });
     let address = bench.server.base.clone();
     let start = |address: &str| {
@@ -224,6 +234,13 @@ fn a_browser_sign_in_is_saved_once_approved_and_never_after_a_cancel() {
     assert_eq!(check(), failed(StorytellerProblem::Cancelled));
     assert!(!bench.setup().1);
 
+    start(&address).unwrap();
+    *cancel.lock_unpoisoned() = Some(bench.storyteller.clone());
+    assert_eq!(check(), failed(StorytellerProblem::Cancelled));
+    assert!(cancel.lock_unpoisoned().is_none(), "cancelled during the check");
+    assert!(!bench.setup().1);
+
+    set("approved");
     start(&address).unwrap();
     assert_eq!(check(), StorytellerBrowserStep::SignedIn);
     assert_eq!(bench.setup(), (address, true));
