@@ -713,6 +713,28 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun aTurnPastEitherEndLeavesNarrationFollowing() = readaloudTest {
+        val read = openReadaloud()
+        val vm = read.vm
+        vm.readaloud.play()
+        runCurrent()
+        vm.turn(false)
+        runCurrent()
+        assertFalse(vm.readaloud.state.value!!.offersSync, "no page before the first")
+
+        val last = read.session.layout.value!!.pages - 1
+        read.session.page.value = read.session.pageAt(last)!!.copy(atEnd = true)
+        runCurrent()
+        vm.turn(true)
+        runCurrent()
+        assertFalse(vm.readaloud.state.value!!.offersSync, "no page after the last")
+
+        vm.turn(false)
+        runCurrent()
+        assertTrue(vm.readaloud.state.value!!.offersSync, "a page that moves is browsing")
+    }
+
+    @Test
     fun aSecondPressInTimeHoldsTheFirstTapUntilItEnds() = readaloudTest {
         val read = openReadaloud { it.copy(readaloudDoubleTap = true) }
         val vm = read.vm

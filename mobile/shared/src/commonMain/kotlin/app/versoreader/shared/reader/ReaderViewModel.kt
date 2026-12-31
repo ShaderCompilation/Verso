@@ -2480,7 +2480,11 @@ class ReaderViewModel(
         val session = bound ?: return
         if (leaving || session.layout.value == null) return
         dropWaitingTap()
-        readaloud.browse()
+        // Decided before the answer, so narration can't move the page meanwhile.
+        // A turn past either end leaves it following.
+        val from = slide?.to?.page ?: current?.page
+        val pastEnd = from != null && if (forward) from.atEnd else from.page == 0 && from.part == 0
+        if (!pastEnd) readaloud.browse()
         // A turn ends the search trip: the slim bar closes with it.
         if (_state.value.search?.view == ReaderSearchView.Bar) closeSearch()
         annotationController.onTurnStarted()
