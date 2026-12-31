@@ -2944,7 +2944,8 @@ class ReaderViewModel(
                 if (bound !== session) return@collect
                 _state.update {
                     // The sheet was opened before a big book's contents were read.
-                    val arrived = it.sheet == ReaderSheet.Contents && it.contents?.entries.isNullOrEmpty()
+                    val arrived = (it.sheet == ReaderSheet.Contents || it.sheet == ReaderSheet.Annotations) &&
+                        it.contents?.entries.isNullOrEmpty()
                     it.copy(
                         contents = contents,
                         contentsExpanded = if (arrived) {
