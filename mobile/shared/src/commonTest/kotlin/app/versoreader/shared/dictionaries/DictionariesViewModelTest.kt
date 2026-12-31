@@ -274,6 +274,20 @@ class DictionariesViewModelTest {
     }
 
     @Test
+    fun theDownloadSearchMatchesNativeLanguageNames() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = DictionariesViewModel(core) { battery }
+        val german = pack("en-de").copy(languageFrom = "en", languageTo = "de")
+        val french = pack("en-fr").copy(languageFrom = "en", languageTo = "fr")
+        core.dictionaries.packs.value = snapshot(catalog = listOf(german, french))
+        viewModel.open()
+        advanceUntilIdle()
+        viewModel.searchDownloads("Deutsch")
+        assertEquals(listOf("en-de"), viewModel.state.value.downloads.flatMap { group -> group.packs.map { it.pack.id } })
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun groupsAreExposedWithTheirOrderAndReachTheCore() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = DictionariesViewModel(core) { battery }

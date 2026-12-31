@@ -174,7 +174,7 @@ class DictionariesViewModel(
                 editingGroupId = null,
                 downloadQuery = "",
                 downloadLanguage = language,
-                downloads = downloadsFor(it.available, "", language),
+                downloads = downloadsFor(it.available, "", language, it.languages),
             )
         }
         viewModelScope.launch {
@@ -184,7 +184,10 @@ class DictionariesViewModel(
         }
         viewModelScope.launch {
             val languages = core.dictionaries.languages()
-            _state.update { it.copy(languages = languages) }
+            _state.update {
+                // A search typed before the names arrived can match now.
+                it.copy(languages = languages, downloads = downloadsFor(it.available, it.downloadQuery, it.downloadLanguage, languages))
+            }
         }
         loadTranslationLanguages()
     }
@@ -299,14 +302,14 @@ class DictionariesViewModel(
     /** What the download search looks for; an empty query shows everything offered. */
     fun searchDownloads(query: String) {
         _state.update {
-            it.copy(downloadQuery = query, downloads = downloadsFor(it.available, query, it.downloadLanguage))
+            it.copy(downloadQuery = query, downloads = downloadsFor(it.available, query, it.downloadLanguage, it.languages))
         }
     }
 
     /** Back to every language's downloads. */
     fun clearDownloadLanguage() {
         _state.update {
-            it.copy(downloadLanguage = null, downloads = downloadsFor(it.available, it.downloadQuery, null))
+            it.copy(downloadLanguage = null, downloads = downloadsFor(it.available, it.downloadQuery, null, it.languages))
         }
     }
 
@@ -479,7 +482,7 @@ class DictionariesViewModel(
             installed = entries.map { it.copy(usedBy = usedBy[it.dictionaryId].orEmpty()) },
             available = offered,
             groups = groups,
-            downloads = downloadsFor(offered, previous.downloadQuery, previous.downloadLanguage),
+            downloads = downloadsFor(offered, previous.downloadQuery, previous.downloadLanguage, previous.languages),
             bookSetId = if (known) previous.bookSetId?.takeIf { id -> sets.any { it.id == id } } else previous.bookSetId,
             editingGroupId =
                 if (known) previous.editingGroupId?.takeIf { id -> sets.any { it.id == id } }
@@ -516,19 +519,23 @@ class DictionariesViewModel(
         offered: List<AvailablePack>,
         query: String,
         language: DictionaryLanguage?,
+        languages: List<DictionaryLanguage>,
     ): List<DownloadGroup> {
         val needle = query.trim().lowercase()
         // By code: "ru" is part of many descriptions.
         val matching = offered.filter {
-            (language == null || it.pack.languageFrom == language.code) && (needle.isEmpty() || it.pack.matches(needle))
+            (language == null || it.pack.languageFrom == language.code) && (needle.isEmpty() || it.pack.matches(needle, languages))
         }
         return CATEGORY_ORDER.mapNotNull { category ->
             matching.filter { it.pack.category == category }.takeIf { it.isNotEmpty() }?.let { DownloadGroup(category, it) }
         }
     }
 
-    private fun PackInfo.matches(needle: String): Boolean =
-        name.lowercase().contains(needle) ||
+    private fun PackInfo.matches(needle: String, languages: List<DictionaryLanguage>): Boolean =
+        languages.any {
+            (it.code == languageFrom || it.code == languageTo) && it.nativeName?.lowercase()?.contains(needle) == true
+        } ||
+            name.lowercase().contains(needle) ||
             description.lowercase().contains(needle) ||
             languageFrom.lowercase().contains(needle) ||
             languageTo.lowercase().contains(needle) ||
