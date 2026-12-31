@@ -957,6 +957,11 @@ private fun ReaderScreenBody(
                                 val dy = change.position.y - change.previousPosition.y
                                 totalDx += dx
                                 totalDy += dy
+                                // Now a drag: a PDF tap still waiting for its second must not act during it.
+                                if (abs(totalDx) >= slop || abs(totalDy) >= slop) {
+                                    pendingFixedTapJob?.cancel()
+                                    pendingFixedTapJob = null
+                                }
                                 if (!longPressed && !dragging && !panningFixed &&
                                     totalDx * totalDx + totalDy * totalDy > slop * slop
                                 ) {
