@@ -2880,10 +2880,11 @@ static void apply_typography(VersoCreDoc *doc, const VersoCreTypography *t) {
         if (t->paragraphs == 3)
             css << "\np + p { text-indent: 1.2em !important; }";
     }
-    // Many books put their page margins on a div that wraps the whole
-    // chapter, not on body: that div goes too. Other divs keep theirs.
+    // Many books put their page margins on a div or section that wraps the
+    // whole chapter, not on body: that block goes too. Other blocks keep theirs.
     if (!t->book_margins)
-        css << "\nbody, body > div:only-child { margin: 0 !important; padding: 0 !important; }";
+        css << "\nbody, body > div:only-child, body > section:only-child"
+               " { margin: 0 !important; padding: 0 !important; }";
     if (!doc->color_css.empty())
         css << doc->color_css;
     // The interline scale multiplies the book's own line heights; without them
