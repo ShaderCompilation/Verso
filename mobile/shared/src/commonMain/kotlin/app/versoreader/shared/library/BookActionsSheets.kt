@@ -674,6 +674,7 @@ fun BookActionsSheets(
                 )
                 VersoButton(
                     label = tr("collection-create"),
+                    enabled = !sheet.busy,
                     onClick = onSubmitCreateCollection,
                 )
             }
@@ -698,6 +699,7 @@ fun BookActionsSheets(
                 )
                 VersoButton(
                     label = tr("collection-rename"),
+                    enabled = !sheet.busy,
                     onClick = onSubmitRenameCollection,
                 )
             }

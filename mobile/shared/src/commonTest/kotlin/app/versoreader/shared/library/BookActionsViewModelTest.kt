@@ -425,6 +425,60 @@ class BookActionsViewModelTest {
     }
 
     @Test
+    fun aCollectionNameFormSendsOneRequestUntilItIsAnswered() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = BookActionsViewModel(core)
+        fun change(action: CollectionAction, name: String) =
+            CollectionChange(action, "c1", name, books = emptyList(), collections = emptyList())
+
+        viewModel.openCreateCollection()
+        viewModel.updateCollectionName("Favorites")
+        viewModel.submitCreateCollection()
+        viewModel.submitCreateCollection()
+        advanceUntilIdle()
+        assertEquals(1, core.library.collectionCreates.size)
+
+        // A failed request can be sent again, and so can a reopened form's.
+        core.library.answerCollectionEdit(error = CollectionError.Failed("unavailable"))
+        advanceUntilIdle()
+        viewModel.submitCreateCollection()
+        advanceUntilIdle()
+        assertEquals(2, core.library.collectionCreates.size)
+        viewModel.dismissSheet()
+        viewModel.openCreateCollection()
+        viewModel.updateCollectionName("Classics")
+        viewModel.submitCreateCollection()
+        advanceUntilIdle()
+        assertEquals(3, core.library.collectionCreates.size)
+
+        // The old form's answer does not release the reopened one.
+        core.library.answerCollectionEdit(change(CollectionAction.Create, "Favorites"))
+        advanceUntilIdle()
+        viewModel.submitCreateCollection()
+        advanceUntilIdle()
+        assertEquals(3, core.library.collectionCreates.size)
+        core.library.answerCollectionEdit(change(CollectionAction.Create, "Classics"))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.sheet)
+
+        // Typing while a rename is unanswered does not release it either.
+        viewModel.openRenameCollection("c1", "Classics")
+        viewModel.updateCollectionName("Best")
+        viewModel.submitRenameCollection()
+        viewModel.submitRenameCollection()
+        viewModel.updateCollectionName("Later")
+        viewModel.submitRenameCollection()
+        advanceUntilIdle()
+        assertEquals(listOf("c1" to "Best"), core.library.collectionRenames)
+        core.library.answerCollectionEdit(change(CollectionAction.Rename, "Best"))
+        advanceUntilIdle()
+        viewModel.submitRenameCollection()
+        advanceUntilIdle()
+        assertEquals(listOf("c1" to "Best", "c1" to "Later"), core.library.collectionRenames)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun librarySelectionAndDeletedOpenCollectionExit() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val bookA = book("a", "First")
