@@ -527,6 +527,11 @@ impl Screen for Reader {
         self.sync_presented(Instant::now());
     }
     fn set_covered(&mut self, covered: bool) {
+        // Covered time isn't reading, nor is that of a page that landed
+        // while covered.
+        if covered || self.covered {
+            self.bars.sampler.reset();
+        }
         self.covered = covered;
         if covered {
             self.stats.pause(Moment::now());

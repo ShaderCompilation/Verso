@@ -784,3 +784,23 @@ fn quick_taps_that_skip_to_the_last_page_finish_the_book() {
     drop(r);
     remove_store("batch-finish");
 }
+
+#[test]
+fn time_under_a_cover_is_not_timed_as_reading() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, _commands) = test_reader("covered-speed");
+    r.pages = 40;
+    r.layout = LayoutState::Idle { trying: false };
+    let start = Instant::now();
+    at(start, &theme, |cx| r.receive(Reply::Page(text_page(0)), cx));
+    r.set_covered(true);
+    r.set_covered(false);
+    r.cache.insert(text_page(1), (0, 0));
+    at(start + Duration::from_secs(60), &theme, |cx| {
+        r.on_gesture(Gesture::Tap(verso_core::geom::Point::new(550, 400)), cx);
+    });
+    assert_eq!(r.shown.as_ref().unwrap().number, 1);
+    assert_eq!(r.bars.speed.samples, 0);
+    drop(r);
+    remove_store("covered-speed");
+}
