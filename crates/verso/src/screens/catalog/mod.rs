@@ -873,8 +873,11 @@ impl Catalog {
                 };
                 // The reader asked for the keyboard by tapping 🔍: a usable
                 // template opens it here, where the reply lands; none
-                // (🔍 hides) or an unapplied reply leaves search idle.
-                if applied && self.template().is_some() {
+                // (🔍 hides), an unapplied reply, or a book sheet opened
+                // while the fetch was away (🔍 is unreachable under it,
+                // and the keyboard would surface when it closes) leaves
+                // search idle, the template applied for the next tap.
+                if applied && self.template().is_some() && self.sheet.is_none() {
                     self.open_search(t);
                 } else {
                     self.search_state = SearchState::Idle;

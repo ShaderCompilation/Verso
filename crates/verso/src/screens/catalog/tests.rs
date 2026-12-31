@@ -572,6 +572,52 @@ fn a_usable_description_landing_opens_the_asked_for_keyboard() {
     assert!(!page.busy(), "searching is not a fetch in flight");
 }
 
+/// A book sheet opened while a description fetch is away takes the
+/// 🔍 tap's keyboard request with it: the template still applies, but
+/// no keyboard surfaces when the sheet closes.
+#[test]
+fn a_description_landing_behind_an_open_sheet_opens_no_keyboard() {
+    let server = Server::answering(|req| {
+        let base = base_of(req);
+        match req.path.as_str() {
+            "/osd" => Http::Ok(
+                format!(
+                    r#"<OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/"><ShortName>S</ShortName><Description>d</Description><Url type="application/atom+xml" template="{base}/search?q={{searchTerms}}"/></OpenSearchDescription>"#
+                )
+                .into_bytes(),
+            ),
+            _ => {
+                let mut xml = String::from_utf8(feed_xml(&base, "Desc", None, None, false)).unwrap();
+                xml = xml.replace(
+                    "</feed>",
+                    &format!("<link rel=\"search\" type=\"application/opensearchdescription+xml\" href=\"{base}/osd\"/></feed>"),
+                );
+                Http::Ok(xml.into_bytes())
+            }
+        }
+    });
+    let mut catalog = sample("home");
+    catalog.url = server.url("/feed");
+    let (mut page, _) = open(&server, &catalog, true, false);
+    let t = Theme::for_dpi(300);
+    settle(&mut page, &t);
+    let glass = page.search_button.rect();
+    tap(&mut page, &t, glass);
+    assert!(matches!(page.search_state, SearchState::Awaiting(_)), "tapping 🔍 awaits the description");
+    // No background pass yet: open a book first (the reply is taken in
+    // only on background passes).
+    let row = page.list.row_rect(1);
+    tap(&mut page, &t, row);
+    assert!(page.sheet.is_some(), "the book sheet opens while the description is away");
+    settle(&mut page, &t);
+    assert!(page.template().is_some(), "the landed template is applied");
+    assert!(!page.search_state.is_searching(), "no keyboard opens behind the sheet");
+    page.close_sheet();
+    background(&mut page, &t);
+    assert!(!page.search_state.is_searching(), "and none surfaces when the sheet closes");
+    assert!(matches!(page.search_state, SearchState::Idle));
+}
+
 /// Wi-Fi off in manual mode requests nothing: the page shows lookup's
 /// Wi-Fi-off note and asks for no feed; *Try again* asks again (still
 /// nothing) rather than fetching.
