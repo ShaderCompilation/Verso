@@ -529,11 +529,17 @@ impl Downloads {
         self.lock().status.revision
     }
 
-    /// Downloads `job`'s book in the background, unless it's already
-    /// queued or running.
-    pub fn download(self: &Arc<Self>, job: Download, waker: &Waker) {
-        if let Some(queued) = self.enqueue(job) {
-            self.queue(Work::Job(queued), waker);
+    /// Downloads `job`'s book in the background, unless its entry is
+    /// already queued or running. Returns whether the job queued, so
+    /// callers don't take a dropped job (a full book tapped while its
+    /// sample runs) for the one in flight.
+    pub fn download(self: &Arc<Self>, job: Download, waker: &Waker) -> bool {
+        match self.enqueue(job) {
+            Some(queued) => {
+                self.queue(Work::Job(queued), waker);
+                true
+            }
+            None => false,
         }
     }
 

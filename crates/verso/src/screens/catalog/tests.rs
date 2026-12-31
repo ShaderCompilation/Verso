@@ -943,6 +943,177 @@ fn rows_and_the_sheet_follow_the_download_status() {
     );
 }
 
+#[test]
+fn tapping_full_while_sample_runs_starts_it_when_the_sample_ends() {
+    use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+    use verso_core::opds::downloads::Device;
+
+    let server = Server::answering(|req| {
+        let base = base_of(req);
+        Http::Ok(book_feed_xml(&base, &format!("{base}/cover.png")))
+    });
+    let mut catalog = sample("home");
+    catalog.url = server.url("/feed");
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let library = root.join("library");
+    std::fs::create_dir_all(&library).unwrap();
+    let store = Store::at(root.join("data"));
+    store.save_library_folders(vec![library]).unwrap();
+    store.update_catalogs(|catalogs| catalogs.push(catalog.clone())).unwrap();
+    store.with_space_free(std::sync::Arc::new(|_| Ok(1 << 40)));
+    // The gated reach holds the sample at Preparing until cancelled.
+    let entered = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = entered.clone();
+    let device = Device {
+        reach: Box::new(move |cancelled| {
+            flag.store(true, AtomicOrdering::Relaxed);
+            while !cancelled() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(verso_core::opds::downloads::NetworkError::Unreached(verso_core::network::Unreached::Cancelled))
+        }),
+    };
+    let downloads = std::sync::Arc::new(DlService::with(store.core().clone(), device));
+    store.install_catalog_downloads(downloads.clone());
+    let _worker = store.library_worker(verso_core::device::Waker::new(|| {}));
+
+    let mut page = open_page(store, &catalog, downloads.clone());
+    let t = Theme::for_dpi(300);
+    settle(&mut page, &t);
+    let row = page.list.row_rect(0);
+    tap(&mut page, &t, row);
+    settle(&mut page, &t);
+    let sheet = page.sheet.as_ref().expect("the book sheet opens");
+    let acq = |sheet: &BookSheet, sample: bool| {
+        sheet
+            .entry
+            .acquisitions()
+            .iter()
+            .position(|a| (a.access == Access::Sample) == sample && a.format == Some(BookFormat::Epub))
+            .expect("an epub acquisition of the wanted kind")
+    };
+    let (sample_acq, full_acq) = (acq(sheet, true), acq(sheet, false));
+    let rect_of = |sheet: &BookSheet, acquisition: usize| {
+        sheet.format_buttons.iter().find(|(_, a)| *a == acquisition).expect("the button is offered").0.rect()
+    };
+    let sample_rect = rect_of(page.sheet.as_ref().unwrap(), sample_acq);
+    tap(&mut page, &t, sample_rect);
+    let started = Instant::now();
+    while !entered.load(AtomicOrdering::Relaxed) {
+        assert!(started.elapsed() < Duration::from_secs(10), "the sample never reached the gate");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    background(&mut page, &t);
+    assert!(
+        matches!(page.sheet.as_ref().unwrap().state, BookState::Working(_, true)),
+        "control: the sample is labelled a sample: {:?}",
+        page.sheet.as_ref().unwrap().state
+    );
+    // Tap the full EPUB while the sample is still running: it queues
+    // nothing yet (the entry is in flight), so the sample stays
+    // labelled, and the tap is remembered — the full buttons hide
+    // behind the waiting note until the sample settles.
+    let full_rect = rect_of(page.sheet.as_ref().unwrap(), full_acq);
+    tap(&mut page, &t, full_rect);
+    // The next status revision recomputes the sheet.
+    downloads.cancel(&Key { catalog: "home".into(), entry: "other".into() });
+    background(&mut page, &t);
+    let sheet = page.sheet.as_ref().unwrap();
+    assert!(
+        matches!(sheet.state, BookState::Working(_, true)),
+        "the job in flight is still the sample, got {:?}",
+        sheet.state
+    );
+    assert!(
+        !sheet.format_buttons.iter().any(|(_, a)| *a == full_acq),
+        "the full format hides while it is wanted behind the sample"
+    );
+    assert_eq!(
+        sheet.note.as_deref(),
+        Some(crate::i18n::L10n::english().t("catalog-state-waiting").as_ref()),
+        "the sheet shows the waiting note while the full book is wanted"
+    );
+    assert_eq!(
+        page.wanted_full.as_ref().map(|(_, a)| *a),
+        Some(full_acq),
+        "the catalogue remembers the wanted full download"
+    );
+
+    // *Cancel* on the sheet forgets the wanted full download (and
+    // cancels the sample): when that settles, nothing starts.
+    let cancel_rect = page.sheet.as_ref().unwrap().cancel_button.rect();
+    tap(&mut page, &t, cancel_rect);
+    assert!(page.wanted_full.is_none(), "*Cancel* forgets the wanted full download");
+    let key = Key { catalog: "home".into(), entry: "b1".into() };
+    let started = Instant::now();
+    loop {
+        background(&mut page, &t);
+        let status = downloads.status();
+        if !status.queued.contains(&key) && status.working.as_ref().is_none_or(|(working, _)| working != &key) {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10), "the cancelled sample never settled");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    background(&mut page, &t);
+    let status = downloads.status();
+    assert!(
+        !status.queued.contains(&key) && status.working.as_ref().is_none_or(|(working, _)| working != &key),
+        "no full download queued after *Cancel*: {:?} {:?}",
+        status.queued,
+        status.working
+    );
+
+    // Again, but let the sample end without the sheet's *Cancel*:
+    // close the sheet and cancel the sample at the service itself.
+    // The wanted full download then starts with no further tap.
+    entered.store(false, AtomicOrdering::Relaxed);
+    let sample_rect = rect_of(page.sheet.as_ref().unwrap(), sample_acq);
+    tap(&mut page, &t, sample_rect);
+    let started = Instant::now();
+    while !entered.load(AtomicOrdering::Relaxed) {
+        assert!(started.elapsed() < Duration::from_secs(10), "the sample never reached the gate again");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    background(&mut page, &t);
+    assert!(
+        matches!(page.sheet.as_ref().unwrap().state, BookState::Working(_, true)),
+        "control: the sample is labelled a sample again: {:?}",
+        page.sheet.as_ref().unwrap().state
+    );
+    let full_rect = rect_of(page.sheet.as_ref().unwrap(), full_acq);
+    tap(&mut page, &t, full_rect);
+    downloads.cancel(&Key { catalog: "home".into(), entry: "other".into() });
+    background(&mut page, &t);
+    assert_eq!(
+        page.wanted_full.as_ref().map(|(_, a)| *a),
+        Some(full_acq),
+        "the wanted full download is remembered again"
+    );
+    page.close_sheet();
+    entered.store(false, AtomicOrdering::Relaxed);
+    downloads.cancel(&key);
+    let started = Instant::now();
+    loop {
+        background(&mut page, &t);
+        if entered.load(AtomicOrdering::Relaxed) {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10), "the full download never reached the gate");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(page.wanted_full.is_none(), "the full download started without another tap");
+    let status = downloads.status();
+    assert!(
+        status.queued.contains(&key) || status.working.as_ref().is_some_and(|(working, _)| working == &key),
+        "the full download is queued or running after the sample ended: {:?} {:?}",
+        status.queued,
+        status.working
+    );
+    downloads.cancel(&key);
+}
+
 /// The `Book` `add_book` returned for entry `b1`'s download, read off
 /// the service's status the way the sheet does.
 fn status_book(downloads: &DlService) -> verso_core::library::Book {
