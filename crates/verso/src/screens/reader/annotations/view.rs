@@ -112,10 +112,8 @@ impl View {
         });
         let mut field = TextField::new(l10n.t("notes-koreader-path-placeholder"));
         field.place(Rect::new(t.margin, body.y, body.w, t.target));
-        if let Some(w) = &state.service {
-            field.edit(&TextInput::Insert(
-                w.book.path.with_extension("sdr").join("metadata.epub.lua").display().to_string(),
-            ));
+        if let Some(path) = state.service.as_ref().and_then(|w| verso_core::koreader::metadata_path(&w.book.path)) {
+            field.edit(&TextInput::Insert(path.display().to_string()));
         }
         let mut keyboard = Keyboard::new(layouts);
         keyboard.place(screen, t);
