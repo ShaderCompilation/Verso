@@ -249,7 +249,8 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
 
 #[test]
 fn turning_the_screen_there_and_back_keeps_the_place_in_the_book() -> anyhow::Result<()> {
-    use verso_core::document::Position;
+    use verso_core::document::{Position, TextRange};
+    use verso_core::store::{MarginSide, ReadingMark};
     let (store, root) = collection_fixture("turn-place")?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
@@ -317,7 +318,7 @@ fn turning_the_screen_there_and_back_keeps_the_place_in_the_book() -> anyhow::Re
     let place = |books: &Books| {
         let mut state = RelayoutState::default();
         books.relayout_state(&mut state);
-        state.book_place.map(|p| p.0)
+        state.book_place.map(|p| p.position.0)
     };
     // Reopens the book as a turn of the screen does, with what it is sent.
     let turn = |books: Books| {
@@ -337,7 +338,7 @@ fn turning_the_screen_there_and_back_keeps_the_place_in_the_book() -> anyhow::Re
     let at = |place: &str| ("saved".to_owned(), Some(place.to_owned()));
 
     let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
-    books.open_book(b, &t)?;
+    books.open_book(b.clone(), &t)?;
     assert_eq!(place(&books), None, "no page yet: the saved position");
     show(&mut books, true, false, 5, "portrait-5");
 
@@ -361,6 +362,34 @@ fn turning_the_screen_there_and_back_keeps_the_place_in_the_book() -> anyhow::Re
     show(&mut books, true, true, 0, "start");
     assert_eq!(place(&books).as_deref(), Some("start"));
     drop(books);
+
+    // The line a reading mark is on comes first, except when a jump away
+    // from it is under way.
+    let anchor = TextRange { start: Position("marked".into()), end: Position("end".into()) };
+    let mark = ReadingMark {
+        side: MarginSide::Left,
+        y_bp: 5000,
+        page_position: Position("saved".into()),
+        anchor: Some(anchor),
+    };
+    let position = Position("saved".into());
+    store.save_book(&b.id, &BookState { position, reading_mark: Some(mark), ..Default::default() })?;
+    for (jump, expected) in [(false, "marked"), (true, "note")] {
+        let position = Position("note".into());
+        let state = RelayoutState {
+            open_book: Some(b.id.clone()),
+            book_place: Some(crate::screens::reader::HeldPlace { position, jump, back: None }),
+            ..Default::default()
+        };
+        let (worker, commands) = Worker::recording_stub();
+        let mut books = browsing_books(&t, screen, Rc::new(worker), store.clone());
+        books.reopen_after_relayout(&state, &t, None);
+        let sent = commands.try_iter().find_map(|c| match c {
+            Command::Open { preferred_position, .. } => preferred_position,
+            _ => None,
+        });
+        assert_eq!(sent, Some(Position(expected.into())), "jump {jump}");
+    }
     std::fs::remove_dir_all(root)?;
     Ok(())
 }

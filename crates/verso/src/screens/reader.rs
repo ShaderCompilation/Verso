@@ -468,6 +468,17 @@ enum Overlay {
     /// Installing a module a lookup offered.
     Install(Box<ModuleSheet>),
 }
+/// Where a reader was when the screen turned, for the one that reopens its
+/// book at the new size (`Reader::held_place`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldPlace {
+    /// The place read, or where a jump still under way leads.
+    pub position: Position,
+    /// `position` is a jump's.
+    pub jump: bool,
+    /// Where the back pill leads.
+    pub back: Option<Position>,
+}
 impl Reader {
     pub fn book_id(&self) -> &str {
         &self.id
@@ -586,17 +597,32 @@ impl Reader {
         }
     }
     /// Keeps the reader's place across a turn of the screen (`held_place`).
-    pub fn hold_place(&mut self, place: Position) {
-        self.anchor = place;
+    pub fn hold_place(&mut self, place: HeldPlace) {
+        self.anchor = place.position;
         self.anchor_held = true;
+        // From a layout that is gone (generations start at 1): only the
+        // position still says where it is.
+        self.back = place.back.map(|position| Origin { position, page: 0, generation: 0, offset: None });
     }
     /// The place to come back to when the screen turns: the page at the new
     /// size can start earlier, so taking that page's start instead would
-    /// drift back through the book with each turn. None before a page showed
-    /// and for a PDF, whose pages don't move.
-    pub fn held_place(&self) -> Option<&Position> {
-        (self.pdf.is_none() && (self.shown.is_some() || self.anchor_held) && !self.anchor.0.is_empty())
-            .then_some(&self.anchor)
+    /// drift back through the book with each turn. A PDF's pages don't move:
+    /// its place is the part shown. None before a page showed, unless a jump
+    /// waits for one.
+    pub fn held_place(&self) -> Option<HeldPlace> {
+        let jump = if self.jump != 0 { self.jump_destination.as_ref() } else { self.pending_position.as_ref() };
+        let here = match &self.shown {
+            Some(page) if self.pdf.is_some() => &page.position,
+            _ => &self.anchor,
+        };
+        let position = jump
+            .or((self.shown.is_some() || self.anchor_held).then_some(here))
+            .filter(|position| !position.0.is_empty())?;
+        Some(HeldPlace {
+            position: position.clone(),
+            jump: jump.is_some(),
+            back: self.back.as_ref().map(|origin| origin.position.clone()),
+        })
     }
     /// The book's saved reading speed and the average carried over from
     /// previous books, for the time-left items.

@@ -2,8 +2,8 @@
 //! warm-up and background pre-layout.
 use super::*;
 use crate::app_store::{BookGroup, PrelayoutMode};
+use crate::screens::reader::HeldPlace;
 use verso_core::device::Battery;
-use verso_core::document::Position;
 
 pub(super) fn prelayout_allowed(mode: PrelayoutMode, battery: Option<Battery>) -> bool {
     match mode {
@@ -228,7 +228,7 @@ impl Books {
         self.open_book_at(book, None, t)
     }
     /// `open_book`, at the `place` a reader held before the screen turned.
-    fn open_book_at(&mut self, book: Book, place: Option<Position>, t: &Theme) -> anyhow::Result<()> {
+    fn open_book_at(&mut self, book: Book, place: Option<HeldPlace>, t: &Theme) -> anyhow::Result<()> {
         // Only an unreadable record is an error; one that doesn't parse is
         // set aside (lost either way) and the book opens fresh.
         let saved = self.store.book_state_to_edit(&book.id)?.unwrap_or_default();
@@ -282,13 +282,14 @@ impl Books {
         self.reader.as_mut().unwrap().saved_pdf_view(saved.pdf.clone());
         self.reader.as_mut().unwrap().hide_notes(saved.hide_notes);
         self.reader.as_mut().unwrap().hidden_sections(saved.hidden_sections.clone());
+        let jumping = place.as_ref().is_some_and(|p| p.jump);
         let preferred_position = saved
             .reading_mark
             .as_ref()
-            .filter(|m| reading_mark_on && saved.pdf.is_none() && m.page_position == saved.position)
+            .filter(|m| reading_mark_on && !jumping && saved.pdf.is_none() && m.page_position == saved.position)
             .and_then(|m| m.anchor.as_ref())
             .map(|range| range.start.clone())
-            .or_else(|| place.clone());
+            .or_else(|| place.as_ref().map(|p| p.position.clone()));
         if let Some(place) = place {
             self.reader.as_mut().unwrap().hold_place(place);
         }
