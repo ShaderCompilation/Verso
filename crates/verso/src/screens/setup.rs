@@ -678,8 +678,10 @@ impl SetupScreen {
 }
 
 impl Screen for SetupScreen {
+    /// Not while the import writes: turning the screen from the drawer would
+    /// rebuild setup, and dropping the import waits for it to finish.
     fn allows_top_drawer(&self) -> bool {
-        true
+        !self.importing()
     }
 
     /// Takes the folders the walk found and saves the ticked ones when it
@@ -1120,6 +1122,7 @@ mod tests {
         tap(&mut s, &t, |s| s.import.rect());
         assert!(s.importing());
         assert!(!s.skip.enabled && !s.back.enabled && !s.next.enabled);
+        assert!(!s.allows_top_drawer(), "its Orientation arrows would freeze the screen until then");
         assert!(matches!(tap(&mut s, &t, |s| s.skip.rect()), Action::None));
         assert!(matches!(tap(&mut s, &t, |s| s.back.rect()), Action::None));
         assert!(matches!(tap(&mut s, &t, |s| s.next.rect()), Action::None));
@@ -1131,7 +1134,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
             with_cx(&t, |cx| s.on_background(cx));
         }
-        assert!(s.skip.enabled && s.back.enabled && s.next.enabled);
+        assert!(s.skip.enabled && s.back.enabled && s.next.enabled && s.allows_top_drawer());
         tap(&mut s, &t, |s| s.next.rect());
         assert_eq!(s.current(), Page::Ready);
         Ok(())
