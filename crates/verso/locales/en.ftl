@@ -593,6 +593,7 @@ folder-choice-looking = Looking for books on this { $device }…
 folder-choice-inside-chosen = It’s inside { $folder }, which is chosen
 folder-choice-keep-one = Keep at least one folder
 dict-folder-verso-always = This is Verso’s dictionary folder, which is always included.
+dict-folder-downloads-always = This is the Downloads folder, which is always included.
 dict-folder-already = Already in your dictionary folders as “{ $name }”.
 dict-folder-max = Verso can search at most { $max } folders. Remove one first.
 dict-folder-search-note = Verso will search this folder and its subfolders for StarDict dictionaries.
