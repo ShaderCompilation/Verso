@@ -76,6 +76,10 @@ impl Reader {
             }
             Reply::Jumped { jump, page } if page.generation == self.cache.generation => {
                 if jump == self.jump {
+                    let queued = self.hit_queued.take_if(|(at, _)| self.jump_destination.as_ref() == Some(at));
+                    if let Some((_, query)) = queued {
+                        self.request_highlight(page.number, query);
+                    }
                     self.jump = 0;
                     self.jump_destination = None;
                     self.target = page.number;

@@ -205,6 +205,8 @@ pub struct Reader {
     /// A hit's rectangles that arrived before its page was on screen (the
     /// page is drawn again after a polarity change); `display` applies them.
     highlight_found: Option<(SelectionRequest, Position, Vec<Rect>)>,
+    /// A hit opened during a relayout: marked once its jump lands.
+    hit_queued: Option<(Position, SelectionQuery)>,
     next_highlight: u64,
     /// A `Command::Position` whose reply decides the target page; 0 = none.
     jump: u64,
@@ -566,6 +568,7 @@ impl Reader {
             highlight: None,
             highlight_pending: None,
             highlight_found: None,
+            hit_queued: None,
             next_highlight: 0,
             jump: 0,
             next_jump: 0,

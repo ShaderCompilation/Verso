@@ -371,3 +371,37 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
     assert!(r.highlight_found.is_none());
     remove_store("pdf-hit");
 }
+
+#[test]
+fn a_hit_stepped_to_during_a_relayout_is_marked_where_it_lands() {
+    use verso_core::document::{SearchHit, TextRange};
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("queued-hit");
+    r.pages = 10;
+    r.shown = Some(test_page(1, 2));
+    r.target = 2;
+    r.search.hits = vec![SearchHit {
+        range: TextRange { start: Position("hit-3".into()), end: Position("end-3".into()) },
+        page: 3,
+        before: String::new(),
+        matched: "Ada".into(),
+        after: String::new(),
+        boxes: vec![],
+        offset: None,
+    }];
+    r.layout = LayoutState::Finalizing { pending_step: None };
+    test_cx(&theme, |cx| r.open_hit(0, false, cx));
+    r.cache.reset(2);
+    test_cx(&theme, |cx| r.receive(Reply::Page(test_page(2, 2)), cx));
+    let jump = commands
+        .try_iter()
+        .find_map(|c| match c {
+            Command::Position { jump, .. } => Some(jump),
+            _ => None,
+        })
+        .expect("the queued jump");
+    test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(2, 4) }, cx));
+    assert!(commands.try_iter().any(|c| matches!(c, Command::Select { request, .. } if request.page == 4)));
+    drop(r);
+    remove_store("queued-hit");
+}

@@ -924,22 +924,29 @@ impl Reader {
         }
         self.highlight = None;
         self.highlight_found = None;
-        if self.jump_position(Some(hit.page), hit.range.start.clone(), cx) && !relayout {
-            self.next_highlight += 1;
-            let request = SelectionRequest {
-                generation: self.cache.generation,
-                page: hit.page,
-                id: HIGHLIGHT_ID | self.next_highlight,
-            };
-            self.highlight_pending = Some(request);
+        self.hit_queued = None;
+        if self.jump_position(Some(hit.page), hit.range.start.clone(), cx) {
             let query = if self.pdf.is_some() {
                 SelectionQuery::Boxes { at: hit.range.start.clone(), boxes: hit.boxes.clone() }
             } else {
                 SelectionQuery::Range(hit.range.clone())
             };
-            self.worker.send(Command::Select { request, query });
+            if relayout {
+                // Its page isn't known until the new layout resolves the jump.
+                self.hit_queued = Some((hit.range.start, query));
+            } else {
+                self.request_highlight(hit.page, query);
+            }
         }
         cx.redraw();
+    }
+    /// Asks for the boxes of a hit on `page`, to mark it.
+    pub(super) fn request_highlight(&mut self, page: usize, query: SelectionQuery) {
+        self.next_highlight += 1;
+        let request =
+            SelectionRequest { generation: self.cache.generation, page, id: HIGHLIGHT_ID | self.next_highlight };
+        self.highlight_pending = Some(request);
+        self.worker.send(Command::Select { request, query });
     }
     /// Highlights a search hit on the displayed page.
     pub(super) fn show_hit(&mut self, request: SelectionRequest, rects: Vec<Rect>) {
@@ -966,6 +973,7 @@ impl Reader {
             self.highlight = None;
             self.highlight_pending = None;
             self.highlight_found = None;
+            self.hit_queued = None;
             self.overlay = Overlay::None;
         }
         cx.redraw();
@@ -997,6 +1005,7 @@ impl Reader {
                 self.highlight = None;
                 self.highlight_pending = None;
                 self.highlight_found = None;
+                self.hit_queued = None;
             }
             BarEvent::Fold | BarEvent::Unfold => {
                 if let Some(bar) = &mut self.search_bar {
@@ -1015,6 +1024,7 @@ impl Reader {
         self.highlight = None;
         self.highlight_pending = None;
         self.highlight_found = None;
+        self.hit_queued = None;
         self.search.start(query, self.cache.generation, &self.worker);
     }
     pub(super) fn on_search(&mut self, event: SearchEvent, cx: &mut EventCx) {
