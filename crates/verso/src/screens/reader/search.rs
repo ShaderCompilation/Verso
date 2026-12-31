@@ -180,7 +180,9 @@ impl SearchView {
     fn rows(&self, session: &Session) -> impl Iterator<Item = (usize, Rect)> + use<> {
         let per = self.per_page();
         let (list, row_h) = (self.list, self.row_h);
-        let first = session.list_page * per;
+        // The pager's page is clamped to the hits there are, while a restarted
+        // search streams them back; `list_page` keeps the place.
+        let first = self.pager.page * per;
         (first..session.hits.len().min(first + per))
             .enumerate()
             .map(move |(k, i)| (i, Rect::new(list.x, list.y + k as i32 * row_h, list.w, row_h)))
@@ -1249,5 +1251,19 @@ mod tests {
         assert_eq!(return_label(&origin, 3, book, l10n), "Return");
         let front = Origin { position: Position("f".into()), page: 0, generation: 2, offset: None };
         assert_eq!(return_label(&front, 2, book, l10n), "Return");
+    }
+
+    #[test]
+    fn a_deep_results_page_shows_rows_while_the_search_streams_back() {
+        let t = Theme::for_dpi(150);
+        let screen = Rect::new(0, 0, 600, 800);
+        let mut session = Session { list_page: 3, ..Session::default() };
+        session.hits = vec![hit("a ", "Ada", " b"); 2];
+        let mut view =
+            SearchView::new(&t, screen, &session, false, &Settings::default().keyboard_layouts, L10n::default());
+        assert_eq!(view.rows(&session).count(), 2);
+        session.hits = vec![hit("a ", "Ada", " b"); 48];
+        view.sync(&session);
+        assert_eq!(view.rows(&session).next().unwrap().0, 3 * view.per_page(), "back to the page left");
     }
 }
