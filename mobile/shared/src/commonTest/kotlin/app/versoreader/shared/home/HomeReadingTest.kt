@@ -71,7 +71,6 @@ class HomeReadingTest {
                 daysRead = 2,
                 days = listOf(day(20), day(0), day(10).copy(listeningSecs = 1500), day(0), day(0), day(0), day(0)),
                 hasReading = true,
-                countsListening = true,
             ),
         )
         assertEquals(HomeReadingTotal.Goal(StatsGoalKind.Time, 35, 30, true), met.total)
@@ -134,8 +133,8 @@ class HomeReadingTest {
             home(
                 daysRead = 2,
                 hasReading = true,
-                week = day(65),
-                days = listOf(day(0), day(40), day(25), day(0), day(0), day(0), day(0)),
+                week = day(40).copy(listeningSecs = 1500),
+                days = listOf(day(0), day(40), day(0).copy(listeningSecs = 1500), day(0), day(0), day(0), day(0)),
                 todayIndex = 2,
                 today = day(0),
             ),
@@ -188,7 +187,6 @@ class HomeReadingTest {
         days: List<StatsTotals> = List(7) { StatsTotals(0, 0, 0, null) },
         hasReading: Boolean = false,
         listenOnly: Boolean = false,
-        countsListening: Boolean = false,
         goalDone: Long = 0,
         goalMetToday: Boolean = false,
     ) = StatsHome(
@@ -202,7 +200,6 @@ class HomeReadingTest {
         days = days,
         hasReading = hasReading,
         listenOnly = listenOnly,
-        countsListening = countsListening,
     )
 
     private class TestStrings : Strings {

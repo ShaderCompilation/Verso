@@ -232,7 +232,7 @@ data class StatsUiState(
     val books: List<StatsBook>? = null,
     /** The Books tab's search text and sort order. */
     val bookQuery: String = "",
-    val bookSort: StatsBookSort = StatsBookSort.TimeRead,
+    val bookSort: StatsBookSort = StatsBookSort.TotalTime,
     /** The period whose books the Books tab shows, from Most read's See all; null: every book. */
     val bookScope: StatsScope? = null,
     /** Scrolls the Books tab to the top: See all, or leaving the scope. */

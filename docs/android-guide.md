@@ -362,10 +362,16 @@ tabs: **Overview**, **Calendar** and **Books**.
   you stay on it between 2 seconds and 5 minutes. Very short sessions aren't
   recorded.
 - Page counts are screen pages, so they depend on your text size.
-- Listening time is shown apart from reading time.
+- Listening to an audiobook or a readaloud counts as time too. While a
+  readaloud plays, its time is listening, not reading, even if you follow
+  along on the page.
+- The charts stack listening on top of reading in a lighter shade, and a day
+  or a book you only listened to counts as read. Pages, sessions and reading
+  pace come from reading alone.
 
 You can set a **Daily goal** in time or pages. Streaks use your goal, or one
-minute when there is no goal. For a time goal, listening can count too.
+minute of reading or listening when there is no goal. For a time goal, you
+choose whether listening counts.
 
 To start over, choose **Reset all statistics** in the stats menu, or reset a
 single book from its statistics. Verso asks first, and a reset can't be undone.

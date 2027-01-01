@@ -28,50 +28,49 @@ internal val StatsMetric.labelId: String
         StatsMetric.Sessions -> "stats-sessions-label"
     }
 
-/** The chart figure of one total, in the metric's measure. */
+/** Whether any time was read or listened. */
+internal val StatsTotals.hasTime: Boolean get() = secs > 0 || listeningSecs > 0
+
+/** Minutes read and listened together: rounded once, as the core does. */
+internal val StatsTotals.countedMinutes: Long get() = (secs + listeningSecs + 30) / 60
+
+/** The part of [countedMinutes] on top of the reading. */
+internal val StatsTotals.countedListening: Long get() = countedMinutes - minutes
+
+/** The chart figure of one total, in the metric's measure. Time is reading and listening together. */
 internal fun StatsTotals.amount(metric: StatsMetric): Long = when (metric) {
-    StatsMetric.Time -> minutes
+    StatsMetric.Time -> countedMinutes
     StatsMetric.Pages -> pages
     StatsMetric.Sessions -> 0
 }
 
-/** The chart figure of one bar, in the metric's measure. */
+/** A bar's height and the number over it, in the metric's measure. */
 internal fun StatsBar.amount(metric: StatsMetric): Long = when (metric) {
-    StatsMetric.Time -> totals.minutes
-    StatsMetric.Pages -> totals.pages
     StatsMetric.Sessions -> sessions.toLong()
+    else -> totals.amount(metric)
 }
 
-/** What a day amounts to toward a time goal that takes listening in: rounded once, as the core judges it. */
-internal val StatsTotals.countedMinutes: Long
-    get() = (secs + listeningSecs + 30) / 60
-
-/** The goal a line is drawn for: on a week charted in the goal's own measure. */
+/**
+ * The goal a line is drawn for: on a week charted in the goal's own measure. Under a time goal that
+ * leaves listening out, only a bar's reading part counts toward it.
+ */
 internal fun StatsOverview.goalLine(metric: StatsMetric): Long? {
     val measured = (goal.kind == StatsGoalKind.Time && metric == StatsMetric.Time) ||
         (goal.kind == StatsGoalKind.Pages && metric == StatsMetric.Pages)
     return goal.target.toLong().takeIf { span == StatsSpan.Week && measured && it > 0 }
 }
 
-/** A bar's height and the number over it: reading's, or both where the goal line counts both. */
-internal fun StatsOverview.barAmount(bar: StatsBar, metric: StatsMetric): Long =
-    bar.amount(metric) + barListening(bar, metric)
-
-/** The part of [barAmount] stacked as listening; 0 where the bar is reading's alone. */
+/** The part of a bar stacked as listening; 0 for someone who only listens, whose bars are nothing else. */
 internal fun StatsOverview.barListening(bar: StatsBar, metric: StatsMetric): Long =
-    if (countsListening && span == StatsSpan.Week && metric == StatsMetric.Time) {
-        bar.totals.countedMinutes - bar.totals.minutes
-    } else {
-        0
-    }
+    if (metric == StatsMetric.Time && !listenOnly) bar.totals.countedListening else 0
 
 /** The chart's full height: the tallest bar or the goal line, at least 1. */
 internal fun StatsOverview.chartPeak(metric: StatsMetric): Long =
-    maxOf(1L, goalLine(metric) ?: 0L, bars.maxOfOrNull { barAmount(it, metric) } ?: 0L)
+    maxOf(1L, goalLine(metric) ?: 0L, bars.maxOfOrNull { it.amount(metric) } ?: 0L)
 
 /** What a bar says to a screen reader: its day and figure, taken apart where listening is stacked in it. */
 internal fun Strings.barDescription(overview: StatsOverview, bar: StatsBar, metric: StatsMetric): String {
-    val total = amountText(metric, overview.barAmount(bar, metric))
+    val total = amountText(metric, bar.amount(metric))
     val listening = overview.barListening(bar, metric)
     val figure = if (listening == 0L) {
         total
@@ -267,7 +266,7 @@ enum class StatsDayGroup { Sessions, Books }
 
 /** A day's figure in the calendar's measure. */
 internal fun StatsTotals.calendarAmount(unit: StatsCalendarUnit): Long =
-    if (unit == StatsCalendarUnit.Time) minutes else pages
+    if (unit == StatsCalendarUnit.Time) countedMinutes else pages
 
 /** The calendar's title: a month and its year, or a whole year. */
 internal fun Strings.calendarTitle(calendar: StatsCalendar): String {
@@ -282,21 +281,21 @@ internal fun Strings.calendarTitle(calendar: StatsCalendar): String {
 }
 
 /** The days' minutes, rounded once as the overview does: rounding each day first drifts from it. */
-internal fun List<StatsCalendarDay>.minutes(): Long = (sumOf { it.totals.secs } + 30) / 60
+internal fun List<StatsCalendarDay>.minutes(): Long = (sumOf { it.totals.secs + it.totals.listeningSecs } + 30) / 60
 
 /**
- * The shown month or year: "3 h 20 min · 12 days", days counted as days read.
+ * The shown month or year: "3 h 20 min · 12 days", read and listened together.
  * Time, as the prototype's line is, whatever measure the cells show.
  */
 internal fun Strings.calendarTotal(days: List<StatsCalendarDay>): String {
-    val read = days.count { it.totals.secs > 0 }
+    val read = days.count { it.totals.hasTime }
     return fmt(
         "stats-calendar-total",
         mapOf("time" to duration(days.minutes()), "days" to count("stats-days", read.toLong())),
     )
 }
 
-/** What was listened to in the period, said apart from the reading's total; null with no listening. */
+/** How much of the period's total was listening; null with none. */
 internal fun Strings.calendarListened(days: List<StatsCalendarDay>): String? {
     val secs = days.sumOf { it.totals.listeningSecs }
     return if (secs == 0L) null else fmt("stats-calendar-listened", mapOf("time" to duration((secs + 30) / 60)))
@@ -346,7 +345,7 @@ internal fun CivilDay.nextPeriod(kind: StatsCalendarKind): CivilDay = when (kind
 
 /** The Books tab's sort orders, as the prototype's list; each sorts largest first. */
 enum class StatsBookSort(val labelId: String) {
-    TimeRead("stats-time-read"),
+    TotalTime("stats-sort-total-time"),
     LastRead("stats-last-read"),
     FirstRead("stats-first-read"),
     DateFinished("stats-sort-date-finished"),
@@ -397,16 +396,23 @@ internal fun List<StatsBook>.matching(query: String): List<StatsBook> {
  * An empty Books list's message. With nothing scoped and nothing read at all,
  * it says so; otherwise the chip or the search found no match.
  */
-internal fun Strings.booksEmpty(scoped: Boolean, allEmpty: Boolean, listenOnly: Boolean = false): String = when {
-    scoped || !allEmpty -> t("stats-books-no-match")
-    listenOnly -> t("stats-books-none-listener")
-    else -> t("stats-books-none")
-}
+internal fun Strings.booksEmpty(scoped: Boolean, allEmpty: Boolean): String =
+    t(if (scoped || !allEmpty) "stats-books-no-match" else "stats-books-none")
+
+/** A row's time, read and listened together; null for a book with none recorded. */
+internal val StatsBook.rowMinutes: Long? get() = totals.countedMinutes.takeIf { totals.hasTime }
+
+/** What a period's book row is made of: "3 sessions · 2 h listened", or either alone. */
+internal fun Strings.bookTimeParts(book: StatsBook): String = listOfNotNull(
+    count("stats-sessions", book.sessions.toLong()).takeIf { book.sessions > 0 },
+    book.totals.listeningMinutes.takeIf { book.totals.listeningSecs > 0 }
+        ?.let { fmt("stats-calendar-listened", mapOf("time" to duration(it))) },
+).joinToString(" · ")
 
 /** The books in [sort]'s order, largest first; ties keep the model's order. */
 internal fun List<StatsBook>.sorted(sort: StatsBookSort): List<StatsBook> = sortedWith(
     when (sort) {
-        StatsBookSort.TimeRead -> compareByDescending<StatsBook> { it.totals.secs }
+        StatsBookSort.TotalTime -> compareByDescending<StatsBook> { it.totals.secs + it.totals.listeningSecs }
         StatsBookSort.LastRead -> compareByDescending<StatsBook> { it.lastReadDay ?: "" }
         StatsBookSort.FirstRead -> compareByDescending<StatsBook> { it.firstReadDay ?: "" }
         StatsBookSort.DateFinished -> compareByDescending<StatsBook> { it.finishedDays.lastOrNull() ?: "" }
@@ -416,8 +422,8 @@ internal fun List<StatsBook>.sorted(sort: StatsBookSort): List<StatsBook> = sort
 
 /** What the chosen sort counts, shown after the status in a row. */
 internal fun Strings.bookDetail(book: StatsBook, sort: StatsBookSort): String = when (sort) {
-    StatsBookSort.TimeRead ->
-        if (book.sessions > 0) count("stats-days", book.daysRead.toLong()) else t("stats-book-no-time")
+    StatsBookSort.TotalTime ->
+        if (book.totals.hasTime) count("stats-days", book.daysRead.toLong()) else t("stats-book-no-time")
     StatsBookSort.LastRead -> book.lastReadDay?.let(::shortDate) ?: "—"
     StatsBookSort.FirstRead -> book.firstReadDay?.let(::shortDate) ?: "—"
     StatsBookSort.DateFinished -> book.finishedDays.lastOrNull()?.let(::shortDate) ?: "—"
@@ -459,16 +465,19 @@ internal fun StatsBook.figures(): BookFigures = BookFigures(totals, sessions, da
 
 internal fun StatsRead.figures(): BookFigures = BookFigures(totals, sessions, daysRead, firstDay, lastDay)
 
-/** The page's figure cells, in the prototype's order, with what the model gives. */
+/** The page's figure cells, in the prototype's order, with what the model gives. Listening alone has no reading cells. */
 internal fun Strings.bookFigureCells(figures: BookFigures, longestSessionSecs: Long?): List<Pair<String, String>> {
-    val cells = mutableListOf(
-        t("stats-time-read") to duration(figures.totals.minutes),
-        t("stats-pages-read") to figures.totals.pages.toString(),
-        t("stats-days-read") to figures.daysRead.toString(),
-        t("stats-sessions-label") to figures.sessions.toString(),
-    )
+    val listened = figures.totals.listeningSecs > 0
+    val read = figures.sessions > 0 || !listened
+    val cells = mutableListOf<Pair<String, String>>()
+    if (read) cells += t("stats-time-read") to duration(figures.totals.minutes)
+    if (listened) cells += t("stats-time-listened") to duration(figures.totals.listeningMinutes)
+    if (read) cells += t("stats-pages-read") to figures.totals.pages.toString()
+    cells += t("stats-days-read") to figures.daysRead.toString()
+    if (read) cells += t("stats-sessions-label") to figures.sessions.toString()
     figures.firstDay?.let { cells += t("stats-first-read") to date(it) }
     figures.lastDay?.let { cells += t("stats-last-read") to date(it) }
+    if (!read) return cells
     cells += t("stats-pace") to
         (figures.totals.wordsPerMin?.let { fmt("stats-pace-wpm", mapOf("wpm" to it.toString())) } ?: "—")
     cells += t("finish-average-session") to

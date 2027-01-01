@@ -78,6 +78,7 @@ fun StatsSheets(state: StatsUiState, actions: StatsActions, showDays: Boolean) {
             closeLabel = tr("common-close"),
             onDismiss = actions.onSheetDismiss,
         ) {
+            Text(tr("stats-info-listening"), style = MaterialTheme.typography.bodyMedium)
             Text(tr("stats-info-measures"), style = MaterialTheme.typography.bodyMedium)
             Text(tr("stats-info-days"), style = MaterialTheme.typography.bodyMedium)
         }
@@ -238,10 +239,7 @@ private fun DaySheet(day: String, detail: StatsDay?, failed: Boolean, group: Sta
     }
 }
 
-/**
- * What a day was listened to, apart from its reading. A row leads to the book's page only for a
- * book that was read too, as only those have one.
- */
+/** What a day was listened to, apart from its reading. A row leads to the book's page. */
 @Composable
 private fun ListenedRows(detail: StatsDay, onBook: ((StatsListened) -> Unit)?) {
     if (detail.listened.isEmpty()) return
@@ -252,14 +250,13 @@ private fun ListenedRows(detail: StatsDay, onBook: ((StatsListened) -> Unit)?) {
         modifier = Modifier.padding(top = Space.s).semantics { heading() },
     )
     detail.listened.forEach { book ->
-        val read = detail.books.any { it.bookId == book.bookId }
         StatsReadingRow(
             title = book.title,
             sub = "",
             minutes = book.totals.listeningMinutes,
             pages = null,
             inset = 0.dp,
-            onClick = if (read && onBook != null) ({ onBook(book) }) else null,
+            onClick = onBook?.let { open -> { open(book) } },
         )
     }
 }

@@ -212,6 +212,8 @@ data class ReaderFinishFigures(
     val daysRead: Int,
     val pages: Long,
     val averageMinutes: Long,
+    /** Shown in place of the average for a readaloud that was also listened to. */
+    val listeningMinutes: Long = 0,
 )
 
 /**
@@ -235,6 +237,7 @@ internal fun finishRead(read: StatsRead): ReaderFinishRead {
             daysRead = read.daysRead,
             pages = read.totals.pages,
             averageMinutes = (read.totals.secs.toDouble() / read.sessions / 60.0).roundToLong(),
+            listeningMinutes = read.totals.listeningMinutes,
         )
     }
     return ReaderFinishRead(number = read.index, figures = figures, days = days)
