@@ -56,6 +56,8 @@ import app.versoreader.shared.core.TypographySettings
 import app.versoreader.shared.core.TranslationProvider
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.core.next
+import app.versoreader.shared.core.toFontSizeHalfPt
+import app.versoreader.shared.core.toFontSizePt
 import app.versoreader.shared.settings.SettingIds
 import app.versoreader.shared.settings.SettingsStore
 import app.versoreader.shared.settings.withLineSpacing
@@ -2403,8 +2405,8 @@ class ReaderViewModel(
         if (delta == 0) return
         val limits = _limits.value
         editSettings { settings ->
-            val current = settings.typography.sizePt.roundToInt()
-            settings.withFontSize((limits?.size?.next(current, delta > 0) ?: (current + delta)).toFloat())
+            val current = settings.typography.sizePt.toFontSizeHalfPt()
+            settings.withFontSize((limits?.size?.next(current, delta > 0) ?: (current + delta)).toFontSizePt())
         }
     }
 

@@ -166,7 +166,7 @@ internal fun SettingRow.searchValue(strings: Strings): String = when (this) {
         ?: unmatched?.resolve(strings) ?: selected
     is SettingSelect -> options.firstOrNull { it.value == selected }?.name?.resolve(strings) ?: selected
     is SettingRange -> strings.fmt(valueKey, mapOf(valueArg to value.toString()))
-    is SettingStepper -> strings.fmt(valueKey, mapOf(valueArg to value.toString()))
+    is SettingStepper -> strings.fmt(valueKey, mapOf(valueArg to shown(value)))
     is SettingSwitch -> strings.t(if (checked) "settings-switch-on" else "settings-switch-off")
     is SettingInfo -> value.resolve(strings)
     is SettingLink -> hint?.resolve(strings) ?: url

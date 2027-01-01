@@ -48,7 +48,7 @@ class FakeSettings : Settings {
 
     /** The engine's ranges, steps and defaults; tests can replace them. */
     var textLimits: TextSettingsLimits = TextSettingsLimits(
-        size = SettingLimits(min = 6, max = 48, step = 1, coarseFrom = 24, coarseStep = 2, default = 7),
+        size = SettingLimits(min = 12, max = 96, step = 1, coarseFrom = 48, coarseStep = 2, default = 14),
         weight = SettingLimits(min = 300, max = 700, step = 25, coarseFrom = 700, coarseStep = 25, default = 400),
         lineSpacing = SettingLimits(min = 90, max = 200, step = 5, coarseFrom = 200, coarseStep = 5, default = 120),
         wordSpacing = SettingLimits(min = 50, max = 200, step = 10, coarseFrom = 200, coarseStep = 10, default = 100),

@@ -808,7 +808,8 @@ one for each kind of book.
       the **Scripts** download. The Kindle's other fonts are left out of
       the list. To use one of them anyway, copy its file into `/mnt/us/fonts/`.
       **Publisher font** appears when the book has its own fonts.
-    - **Size:** 6 to 48 pt. Above 24 pt, each tap changes the size by 2 pt.
+    - **Size:** 6 to 48 pt. Each tap changes the size by 0.5 pt. From 24 pt up,
+      it changes by 1 pt.
     - **Weight:** 300 to 700, where 400 is regular. A font that doesn't have
       the chosen weight is drawn thicker or thinner.
     - **Line spacing:** 90 to 200%.

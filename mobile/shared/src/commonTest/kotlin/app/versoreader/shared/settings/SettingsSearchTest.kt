@@ -689,10 +689,10 @@ class SettingsSearchTest {
         assertEquals("7 pt", valueOf("size", "text|text-size"))
         assertEquals("Light", valueOf("paper", "reading-theme|paper"))
 
-        viewModel.onRange(SettingIds.TextSize, 14)
+        viewModel.onRange(SettingIds.TextSize, 21)
         viewModel.onChoice(SettingIds.Paper, "dark")
         advanceUntilIdle()
-        assertEquals("14 pt", valueOf("size", "text|text-size"))
+        assertEquals("10.5 pt", valueOf("size", "text|text-size"))
         assertEquals("Dark", valueOf("paper", "reading-theme|paper"))
 
         // The Daily goal row shows the saved goal as it stands, with no reopen.

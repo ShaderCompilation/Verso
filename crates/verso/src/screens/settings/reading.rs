@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use crate::app_store::{Settings, Store, TapZones};
 use crate::gfx::{HAlign, TextRenderer};
 use crate::i18n::L10n;
-use crate::screens::format::{color_name, style_name};
+use crate::screens::format::{color_name, font_size, style_name};
 use crate::screens::{Action, EventCx};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
@@ -75,7 +75,7 @@ pub(super) fn summary(s: &Settings, l10n: L10n) -> String {
     join(&[
         Some(l10n.fmt(
             "reading-summary-font",
-            &[("font", s.typography.font.as_str().into()), ("size", (s.typography.size_pt.round() as i32).into())],
+            &[("font", s.typography.font.as_str().into()), ("size", font_size(s.typography.size_pt, l10n).into())],
         )),
         Some(zones_str),
         (!s.bookmark_corner).then(|| l10n.t("zones-summary-corner").into_owned()),

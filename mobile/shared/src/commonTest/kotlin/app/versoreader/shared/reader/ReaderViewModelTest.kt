@@ -1924,7 +1924,7 @@ class ReaderViewModelTest {
         viewModel.stepFontSize(1)
         advanceUntilIdle()
         expected += 1
-        assertEquals(15f, core.settings.phoneSettings.typography.sizePt, "below the coarse step the engine steps by 1")
+        assertEquals(14.5f, core.settings.phoneSettings.typography.sizePt, "below the coarse step the engine steps by half a point")
         assertEquals(expected, session.settingsChanges)
 
         viewModel.setFontSize(24f)
@@ -1933,7 +1933,7 @@ class ReaderViewModelTest {
         viewModel.stepFontSize(1)
         advanceUntilIdle()
         expected += 1
-        assertEquals(26f, core.settings.phoneSettings.typography.sizePt, "from 24 up the engine steps by 2")
+        assertEquals(25f, core.settings.phoneSettings.typography.sizePt, "from 24 up the engine steps by 1")
         assertEquals(expected, session.settingsChanges)
         assertEquals(expected, core.settings.updates.size)
         assertEquals("phone", core.settings.phoneSettings.language, "other settings stay as they were")

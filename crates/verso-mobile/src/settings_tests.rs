@@ -798,8 +798,8 @@ fn an_invalid_brightness_resets_only_that_field() {
 fn text_settings_limits_match_the_engine_and_the_fresh_defaults() {
     let limits = crate::settings::text_settings_limits();
     let range = |l: &crate::settings::SettingLimits| (l.min, l.max, l.step, l.default);
-    assert_eq!(range(&limits.size), (6, 48, 1, 7));
-    assert_eq!((limits.size.coarse_from, limits.size.coarse_step), (24, 2));
+    assert_eq!(range(&limits.size), (12, 96, 1, 14));
+    assert_eq!((limits.size.coarse_from, limits.size.coarse_step), (48, 2));
     assert_eq!(range(&limits.weight), (300, 700, 25, 400));
     assert_eq!(range(&limits.line_spacing), (90, 200, 5, 120));
     assert_eq!(range(&limits.word_spacing), (50, 200, 10, 100));
