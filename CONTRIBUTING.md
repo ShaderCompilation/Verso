@@ -353,7 +353,12 @@ Keep verification focused and fast:
   compiles them, so run the ones your change touches. Gradle uninstalls the app
   when they finish, and its books and settings go with it. On a phone where you
   read with Verso, add `-Pverso.checkApp=true`, which tests a second app, and set
-  `ANDROID_SERIAL` to choose the device.
+  `ANDROID_SERIAL` to choose the device. Some of these tests sample animated
+  frames, so they need animations on: an emulator may boot with the animation
+  scales at 0, which fails tests that pass with them on. Set
+  `window_animation_scale`, `transition_animation_scale` and
+  `animator_duration_scale` to 1.0 (`adb shell settings put global <name> 1.0`)
+  and read them back before running them.
 
 - **What CI checks.** Every pull request that changes more than docs runs the
   format check, `check-core-edges.sh`, Clippy, `cargo test`, the Gradle command in
