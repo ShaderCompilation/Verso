@@ -228,7 +228,8 @@ class FakeReaderSession(
     }
 
     override fun requestPageWords() {
-        val shown = page.value ?: return
+        // As the real reader: only for the page it was told is on the screen.
+        val shown = presented.lastOrNull()?.takeIf { it.generation == layout.value?.generation } ?: return
         emit(ReaderEvent.PageWordsReady(ReaderPageWords(shown.generation, shown.page, listOf("Alpha", "Beta", "Gamma"))))
     }
 
