@@ -81,8 +81,11 @@ pub fn legacy_notes(full: &str) -> String {
         }
     };
     trim(&mut lines);
-    if lines.len() <= LEGACY_LINES && bytes(&lines) <= LEGACY_BYTES {
-        return lines.join("\n");
+    // `bytes` counts a newline after every line, but the joined text has
+    // one fewer: compare what is returned.
+    let joined = lines.join("\n");
+    if lines.len() <= LEGACY_LINES && joined.len() <= LEGACY_BYTES {
+        return joined;
     }
     let mut kept = 0;
     while kept + 1 < LEGACY_LINES && bytes(&lines[..=kept]) + LEGACY_MORE.len() <= LEGACY_BYTES {
@@ -722,6 +725,11 @@ mod tests {
         let long = format!("## New\n{}\n\n{}", "word ".repeat(80), "- An item. ".repeat(40));
         let cut = legacy_notes(&long);
         assert_eq!(cut, format!("{}\n{LEGACY_MORE}", "word ".repeat(80).trim_end()));
+        // Exactly the byte limit passes through whole; one byte more is cut.
+        let exact = format!("{}{}", format!("{}\n", "x".repeat(99)).repeat(5), "x".repeat(100));
+        assert_eq!(exact.len(), LEGACY_BYTES);
+        assert_eq!(legacy_notes(&exact), exact);
+        assert!(legacy_notes(&format!("{exact}x")).ends_with(LEGACY_MORE));
         for text in [&long, &"x".repeat(20_000), &"- a\n".repeat(5000)] {
             let cut = legacy_notes(text);
             assert!(cut.len() <= LEGACY_BYTES && cut.len() <= MAX_NOTES && cut.ends_with(LEGACY_MORE), "{cut:?}");
