@@ -1172,7 +1172,7 @@ class LibraryViewModel(
                 if (current.detailsBook?.id != book.id) {
                     current
                 } else {
-                    current.copy(details = details, detailsLoading = false)
+                    current.copy(detailsBook = details?.book ?: current.detailsBook, details = details, detailsLoading = false)
                 }
             }
         }
@@ -1309,7 +1309,7 @@ class LibraryViewModel(
             }
             _state.update { current ->
                 if (current.details?.book?.id == id || current.detailsBook?.id == id) {
-                    current.copy(details = details, detailsLoading = false)
+                    current.copy(detailsBook = details.book, details = details, detailsLoading = false)
                 } else {
                     current
                 }

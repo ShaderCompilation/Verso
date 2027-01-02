@@ -217,6 +217,10 @@ pub struct Catalog {
     row_rebuilds: usize,
     /// The book sheet, while a book is open.
     sheet: Option<BookSheet>,
+    /// A full download tapped while its entry's sample is queued or
+    /// running: the entry and acquisition index to start from
+    /// `receive_status` once that entry is no longer queued or working.
+    wanted_full: Option<(Entry, usize)>,
     top: TopBar,
     search_button: IconButton,
     list: List,
@@ -290,6 +294,7 @@ impl Catalog {
             #[cfg(test)]
             row_rebuilds: 0,
             sheet: None,
+            wanted_full: None,
             top,
             search_button: IconButton::new(Icon::Search),
             list: List::new(Vec::new()),
@@ -591,6 +596,34 @@ impl Catalog {
                 sheet.set_state(state, t, l10n);
             }
         }
+        // A full download tapped while its sample was in flight starts
+        // once its entry is free, however the sample ended.
+        let mut started_wanted = None;
+        if let Some((entry, acquisition)) = self.wanted_full.clone() {
+            let key = Key { catalog: self.catalog_id.clone(), entry: entry.record_id() };
+            let busy =
+                status.queued.contains(&key) || status.working.as_ref().is_some_and(|(working, _)| working == &key);
+            if !busy {
+                let waker = self.waker.clone();
+                if self.start_download(&entry, acquisition, &waker) {
+                    self.wanted_full = None;
+                    started_wanted = Some((entry.record_id(), acquisition));
+                }
+            }
+        }
+        if let Some(sheet) = &mut self.sheet {
+            if let Some((entry_id, acquisition)) = started_wanted
+                && sheet.entry.record_id() == entry_id
+            {
+                sheet.pending_acquisition = Some(acquisition);
+                sheet.wanted_full = None;
+                sheet.set_state(BookState::Waiting { sample: false }, t, l10n);
+            } else if let Some((entry, acquisition)) = &self.wanted_full
+                && sheet.entry.record_id() == entry.record_id()
+            {
+                sheet.wanted_full = Some(*acquisition);
+            }
+        }
         if self.sheet.is_none() {
             self.update_row_values(&status, l10n);
             self.list.place(self.list_rect, t.row2, t.margin);
@@ -633,8 +666,15 @@ impl Catalog {
         self.pending_cover = url.map(|u| self.covers.request(Ask::Cover(u)));
         let status = self.downloads.status();
         let l10n = self.store.l10n();
-        let sheet =
+        let mut sheet =
             BookSheet::new(t, self.screen, entry, &self.catalog_id, &status, None, self.pending_cover.is_some(), l10n);
+        if let Some((wanted, acquisition)) = &self.wanted_full
+            && wanted.record_id() == entry.record_id()
+        {
+            sheet.wanted_full = Some(*acquisition);
+            let state = sheet.state.clone();
+            sheet.set_state(state, t, l10n);
+        }
         self.sheet = Some(sheet);
     }
 
@@ -644,11 +684,13 @@ impl Catalog {
         self.pending_cover = None;
     }
 
-    /// Queues `entry`'s `acquisition` for download.
-    fn start_download(&mut self, entry: &Entry, acquisition: usize, waker: &Waker) {
-        let Some(job_entry) = entry.acquisitions().get(acquisition) else { return };
+    /// Queues `entry`'s `acquisition` for download. Returns whether it
+    /// queued: an entry already queued or running (its sample, say)
+    /// keeps the one in flight, and the tap queues nothing.
+    fn start_download(&mut self, entry: &Entry, acquisition: usize, waker: &Waker) -> bool {
+        let Some(job_entry) = entry.acquisitions().get(acquisition) else { return false };
         let job = Download::from_entry(&self.catalog_id, entry, job_entry);
-        self.downloads.download(job, waker);
+        self.downloads.download(job, waker)
     }
 
     /// A tap on the open sheet: download, cancel a queued or running
@@ -662,15 +704,30 @@ impl Catalog {
             SheetChoice::Download(acquisition) => {
                 let entry = self.sheet.as_ref().map(|s| s.entry.clone());
                 if let Some(entry) = entry {
+                    let waker = self.waker.clone();
                     // Remember which acquisition is now in flight: the
                     // status keys by entry, and the sheet needs to
                     // know whether that job is a sample (see
-                    // `visible_format_buttons`).
-                    if let Some(sheet) = &mut self.sheet {
-                        sheet.pending_acquisition = Some(acquisition);
+                    // `visible_format_buttons`). Only when the tap
+                    // actually queued: tapping the full book while its
+                    // sample runs queues nothing and must not relabel
+                    // the sample as the full download. That tap is
+                    // remembered instead, and starts once the sample
+                    // settles (see `receive_status`).
+                    if self.start_download(&entry, acquisition, &waker) {
+                        if let Some(sheet) = &mut self.sheet {
+                            sheet.pending_acquisition = Some(acquisition);
+                        }
+                    } else if entry.acquisitions().get(acquisition).is_some_and(|a| a.access != Access::Sample)
+                        && self.sheet.as_ref().is_some_and(|s| s.state.sample())
+                    {
+                        self.wanted_full = Some((entry, acquisition));
+                        if let Some(sheet) = &mut self.sheet {
+                            sheet.wanted_full = Some(acquisition);
+                            let state = sheet.state.clone();
+                            sheet.set_state(state, cx.theme, cx.l10n);
+                        }
                     }
-                    let waker = self.waker.clone();
-                    self.start_download(&entry, acquisition, &waker);
                 }
                 Action::None
             }
@@ -684,8 +741,14 @@ impl Catalog {
                 Action::None
             }
             SheetChoice::Cancel => {
-                if let Some(sheet) = &self.sheet {
-                    let key = Key { catalog: self.catalog_id.clone(), entry: sheet.entry.record_id() };
+                if let Some(entry_id) = self.sheet.as_ref().map(|s| s.entry.record_id()) {
+                    if self.wanted_full.as_ref().is_some_and(|(entry, _)| entry.record_id() == entry_id) {
+                        self.wanted_full = None;
+                    }
+                    if let Some(sheet) = &mut self.sheet {
+                        sheet.wanted_full = None;
+                    }
+                    let key = Key { catalog: self.catalog_id.clone(), entry: entry_id };
                     self.downloads.cancel(&key);
                 }
                 Action::None
@@ -873,8 +936,11 @@ impl Catalog {
                 };
                 // The reader asked for the keyboard by tapping 🔍: a usable
                 // template opens it here, where the reply lands; none
-                // (🔍 hides) or an unapplied reply leaves search idle.
-                if applied && self.template().is_some() {
+                // (🔍 hides), an unapplied reply, or a book sheet opened
+                // while the fetch was away (🔍 is unreachable under it,
+                // and the keyboard would surface when it closes) leaves
+                // search idle, the template applied for the next tap.
+                if applied && self.template().is_some() && self.sheet.is_none() {
                     self.open_search(t);
                 } else {
                     self.search_state = SearchState::Idle;
@@ -1157,6 +1223,10 @@ impl Screen for Catalog {
         self.pending_feed.is_some()
             || matches!(self.search_state, SearchState::Awaiting(_))
             || self.pending_cover.is_some()
+    }
+
+    fn on_leave(&mut self) {
+        self.wanted_full = None;
     }
 
     fn on_sleep(&mut self) {

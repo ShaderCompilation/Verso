@@ -39,8 +39,8 @@ impl Dictionaries {
         // Folders, which ones outside the list don't wait for it.
         if self.deleting.is_some() {
             self.top.set_back_enabled(false);
-            self.folders.enabled = false;
         }
+        self.folders.enabled = self.deleting.is_none();
         let c = self.screen.split_top(t.top_bar).1.inset(t.margin);
         let gap = t.mm(3.0);
         let y = c.bottom() - t.button_h;

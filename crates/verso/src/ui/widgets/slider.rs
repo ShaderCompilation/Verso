@@ -127,6 +127,12 @@ impl Slider {
             drag.locked = true;
             return None;
         }
+        // A cancel ends the drag where it is: its position is the touch
+        // system speaking (on sleep it is (0,0)), not the finger's last one.
+        if matches!(g, Gesture::Cancel(_)) {
+            self.drag = None;
+            return Some(SliderEvent::Released(self.value));
+        }
         let p = g.pos();
         if !drag.locked {
             if (p.y - drag.start.y).abs() > (p.x - drag.start.x).abs() {

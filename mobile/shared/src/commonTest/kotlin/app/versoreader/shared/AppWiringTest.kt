@@ -32,6 +32,7 @@ import app.versoreader.shared.test.FakeAudioBackend
 import app.versoreader.shared.test.FakeImageBitmap
 import app.versoreader.shared.test.FakeImporter
 import app.versoreader.shared.core.BatteryReading
+import app.versoreader.shared.design.showUndo
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.FinishUndo
@@ -226,6 +227,14 @@ class AppWiringTest {
                 advanceUntilIdle()
                 assertNull(readerVm.finishNotice.value)
                 assertEquals(listOf(undo), core.bookActions.undoneFinishes)
+
+                launch { snackbar.showUndo("action-hidden", "common-undo") }
+                advanceUntilIdle()
+                assertNotNull(snackbar.currentSnackbarData)
+                readerVisible = true
+                Snapshot.sendApplyNotifications()
+                advanceUntilIdle()
+                assertNull(snackbar.currentSnackbarData, "a notice doesn't follow into a book")
             }
         } finally {
             bookActionsVm.viewModelScope.cancel()

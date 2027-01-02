@@ -145,6 +145,10 @@ fn read_metadata(path: &Path, format: BookFormat) -> Result<Metadata, ImportErro
 fn check_size(format: BookFormat, name: &str, size: u64) -> Result<(), ImportError> {
     intake::size_limit(format, name, size).map_err(map_intake)?;
     let (most, limit) = match format {
+        // The message for `Book` names 2 GB.
+        BookFormat::Epub if intake::MAX_EPUB_BYTES == intake::MAX_BOOK_BYTES => {
+            (intake::MAX_BOOK_BYTES, SizeLimit::Book)
+        }
         BookFormat::Epub | BookFormat::Audio => (audiobook::MAX_BYTES, SizeLimit::EpubOrAudio),
         BookFormat::Comic => (audiobook::MAX_BYTES, SizeLimit::Comic),
         _ => (intake::MAX_BOOK_BYTES, SizeLimit::Book),

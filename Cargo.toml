@@ -6,7 +6,7 @@ members = ["crates/verso", "crates/verso-core", "crates/verso-mobile", "crates/v
 default-members = ["crates/verso", "crates/verso-core", "crates/verso-mobile", "crates/verso-bindgen", "crates/verso-mdns", "crates/verso-titlebar", "crates/verso-update", "crates/verso-dict", "crates/verso-wordforms", "crates/fbink-sys", "crates/crengine-sys", "crates/mupdf-sys", "crates/hunspell-sys"]
 
 [workspace.package]
-version = "0.7.1"
+version = "0.7.2"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/ShaderCompilation/Verso"

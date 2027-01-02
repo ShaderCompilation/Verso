@@ -748,6 +748,62 @@ fn fifty_catalogues_page_in_both_orientations() {
 }
 
 #[test]
+fn page_turn_key_moves_the_catalogs_slice() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    let many: Vec<Catalog> = (0..50)
+        .map(|i| {
+            let mut c = sample(&format!("cat-{i}"));
+            c.name = format!("Catalogue {i}");
+            c
+        })
+        .collect();
+    store.update_catalogs(|catalogs| *catalogs = many).unwrap();
+    let t = Theme::for_dpi(167);
+    let screen = Rect::new(0, 0, 600, 800);
+    let mut wrapped = SettingsPage::new(&t, screen, store.clone(), CatalogsPage::new(env(&store)));
+    draw(&mut wrapped, &t, screen);
+    assert_eq!(wrapped.page.page, 0, "control: starts on the first page");
+    let content0 = screen.split_top(t.top_bar).1.inset(t.margin);
+    assert!(wrapped.page.window(&t, content0).is_some_and(|w| w.pages > 1), "control: the list pages");
+    let mut redraw = false;
+    super::super::screen::tests::with_cx(&t, screen, &mut redraw, |cx| {
+        wrapped.on_key(crate::platform::KeyAction::PageNext, cx);
+    });
+    assert!(redraw, "control: the page-turn key redraws");
+    draw(&mut wrapped, &t, screen);
+    assert_eq!(wrapped.page.page, 1, "the page-turn key must move CatalogsPage.page to the next slice");
+    let content = screen.split_top(t.top_bar).1.inset(t.margin);
+    let labels: Vec<String> =
+        wrapped.page.shown(&t, content, screen).iter().flat_map(|s| &s.rows).map(|r| r.label.clone()).collect();
+    assert!(!labels.iter().any(|l| l == "Catalogue 0"), "second slice no longer shows the first catalogue: {labels:?}");
+}
+
+#[test]
+fn a_marked_catalogue_row_opens_on_the_page_that_shows_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    let many: Vec<Catalog> = (0..50)
+        .map(|i| {
+            let mut c = sample(&format!("cat-{i}"));
+            c.name = format!("Catalogue {i}");
+            c
+        })
+        .collect();
+    store.update_catalogs(|catalogs| *catalogs = many).unwrap();
+    let t = Theme::for_dpi(167);
+    let screen = Rect::new(0, 0, 600, 800);
+    let mut wrapped = SettingsPage::new(&t, screen, store.clone(), CatalogsPage::new(env(&store)));
+    wrapped.mark = Some("catalog-49");
+    wrapped.show_marked(&t);
+    assert!(wrapped.page.page > 0, "control: the last catalogue is past the first page");
+    let content = screen.split_top(t.top_bar).1.inset(t.margin);
+    let labels: Vec<String> =
+        wrapped.page.shown(&t, content, screen).iter().flat_map(|s| &s.rows).map(|r| r.label.clone()).collect();
+    assert!(labels.iter().any(|l| l == "Catalogue 49"), "the marked catalogue shows: {labels:?}");
+}
+
+#[test]
 fn catalog_editor_is_a_settings_page_and_receives_keys() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().join("data"));

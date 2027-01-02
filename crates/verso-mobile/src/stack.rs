@@ -17,7 +17,36 @@ const MAX_FRAMES: usize = 256;
 
 unsafe extern "C-unwind" {
     fn _Unwind_Backtrace(step: extern "C" fn(*mut c_void, *mut c_void) -> c_int, data: *mut c_void) -> c_int;
+    #[cfg(not(target_arch = "arm"))]
     fn _Unwind_GetIP(context: *mut c_void) -> usize;
+    #[cfg(target_arch = "arm")]
+    fn _Unwind_VRS_Get(context: *mut c_void, class: c_int, register: u32, kind: c_int, value: *mut c_void) -> c_int;
+}
+
+/// The address a frame returns to, or 0.
+///
+/// # Safety
+/// `context` is the one the unwinder passed to `step`.
+#[cfg(not(target_arch = "arm"))]
+unsafe fn instruction(context: *mut c_void) -> usize {
+    unsafe { _Unwind_GetIP(context) }
+}
+
+/// On 32-bit ARM `_Unwind_GetIP` is only an inline function in the NDK's
+/// `unwind.h`, with no symbol to link; this is what it does.
+///
+/// # Safety
+/// `context` is the one the unwinder passed to `step`.
+#[cfg(target_arch = "arm")]
+unsafe fn instruction(context: *mut c_void) -> usize {
+    const CORE_REGISTERS: c_int = 0; // _UVRSC_CORE
+    const AS_U32: c_int = 0; // _UVRSD_UINT32
+    const PC: u32 = 15;
+    let mut pc = 0u32;
+    // SAFETY: a core register is written as the u32 `pc` is.
+    let result = unsafe { _Unwind_VRS_Get(context, CORE_REGISTERS, PC, AS_U32, (&raw mut pc).cast()) };
+    // The lowest bit says the code is Thumb and isn't part of the address.
+    if result == 0 { pc as usize & !1 } else { 0 }
 }
 
 struct Library {
@@ -52,7 +81,7 @@ pub(crate) fn capture() -> String {
 
 extern "C" fn step(context: *mut c_void, data: *mut c_void) -> c_int {
     // SAFETY: `data` is `capture`'s vector and `context` the unwinder's own.
-    let (pcs, ip) = unsafe { (&mut *data.cast::<Vec<usize>>(), _Unwind_GetIP(context)) };
+    let (pcs, ip) = unsafe { (&mut *data.cast::<Vec<usize>>(), instruction(context)) };
     if ip == 0 || pcs.len() == MAX_FRAMES {
         return 5; // _URC_END_OF_STACK
     }

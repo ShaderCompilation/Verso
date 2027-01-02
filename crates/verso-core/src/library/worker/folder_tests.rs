@@ -40,17 +40,19 @@ fn empty_rule_nested_hidden_sidecars_and_other_formats() -> Result<()> {
     assert!(tree.folders.contains_key(&root.join("nested")));
     assert!(!tree.folders.contains_key(&root.join("Text")));
     assert!(files::is_empty(&root.join("Dotfiles")));
-    // A library folder holding only other files still shows; its folder of
-    // other files doesn't.
-    let kindle = root.with_extension("kindle");
-    std::fs::create_dir_all(kindle.join("Text"))?;
-    std::fs::write(kindle.join("book.azw3"), b"kindle")?;
-    std::fs::write(kindle.join("Text/notes.docx"), b"text")?;
-    let other_files = library(&kindle).index;
-    std::fs::remove_dir_all(&kindle)?;
-    assert_eq!(other_files.empty_folders, std::slice::from_ref(&kindle));
-    let tree = Collections::from_index(&other_files, std::slice::from_ref(&kindle), None);
-    assert!(tree.roots.contains(&kindle) && !tree.folders.contains_key(&kindle.join("Text")));
+    // A library folder holding only other files, or text files too small to
+    // be books, still shows; its folder of other files doesn't.
+    for file in ["book.azw3", "notes.txt"] {
+        let other = root.with_extension("other");
+        std::fs::create_dir_all(other.join("Text"))?;
+        std::fs::write(other.join(file), b"small")?;
+        std::fs::write(other.join("Text/notes.docx"), b"text")?;
+        let index = library(&other).index;
+        std::fs::remove_dir_all(&other)?;
+        assert_eq!(index.empty_folders, std::slice::from_ref(&other), "{file}");
+        let tree = Collections::from_index(&index, std::slice::from_ref(&other), None);
+        assert!(tree.roots.contains(&other) && !tree.folders.contains_key(&other.join("Text")));
+    }
     // An app-named folder inside a child library folder is still scanned even
     // when the library root is the storage root itself.
     std::fs::create_dir_all(root.join("documents/koreader"))?;

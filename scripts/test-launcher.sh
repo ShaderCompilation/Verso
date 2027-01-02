@@ -125,6 +125,11 @@ if [ -f "${T}/wait-services" ]; then
         i=$((i + 1))
     done
     rm -f "${T}/verso-running"
+    # With wait-again, the next run is found again.
+    if [ -f "${T}/wait-again" ]; then
+        rm -f "${T}/wait-again" "${T}/verso-gone"
+        : >"${T}/wait-services"
+    fi
 fi
 case "${b:-ok}" in
     ok) : >"${VERSO_STARTED_MARKER}"; exit 0 ;;
@@ -492,7 +497,7 @@ no_status_bar() {
 fresh() {
     rm -rf "${R}" "${W}/tmp" "${W}/runs" "${W}/calls" "${W}/protocol" "${W}/steps" "${W}/rules" "${W}/rules.new" "${W}/sh-active" "${W}/ssh-running" "${W}/verso-running" "${W}/wifi-launch-state" "${W}"/prop-* "${W}/fake-dmesg" "${W}/deny-docs-rename" "${W}"/queue-* \
         "${W}"/default-* "${W}/tmp-free" "${W}/sysfs" "${W}/prettyversion" "${W}/no-unlock" "${W}/no-status-bar" "${W}/block-unlock" "${W}/waiting" \
-        "${W}/upstart" "${W}/jobs" "${W}"/hang-stop-* "${W}"/fail-start-* "${W}/stop-hung" "${W}/wait-services" "${W}/verso-gone" \
+        "${W}/upstart" "${W}/jobs" "${W}"/hang-stop-* "${W}"/fail-start-* "${W}/stop-hung" "${W}/wait-services" "${W}/wait-again" "${W}/verso-gone" \
         "${W}/input-devices"
     mkdir -p "${R}" "${W}/tmp" "${W}/sysfs" "${W}/upstart"
     for job in ${UPSTART_JOBS}; do
@@ -1624,6 +1629,16 @@ ui_restored_once
 [ "$(grep '^stop ' "${W}/calls")" = "stop -n statusbar" ] || fail "stopped a job after Verso quit: $(grep '^stop ' "${W}/calls" | tr '\n' ';')"
 logged "not stopping Amazon's services: Verso has exited"
 absent "${W}/tmp/verso-services-stopped"
+
+begin "Amazon's services: stopped for a restarted Verso the stopper found gone"
+fresh
+echo restart >"${W}/queue-0.1.0"
+: >"${W}/wait-services"
+: >"${W}/verso-gone"
+: >"${W}/wait-again"
+launch
+runs_are "0.1.0 0.1.0"
+services_once kfxreader todo archive scanner statusbar
 
 begin "Amazon's services: a killed launcher's marker"
 fresh

@@ -427,6 +427,67 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun browsingEndsWhereThePageAndTheAudioMeet() = readaloudTest {
+        for (animated in listOf(false, true)) {
+            val read = openReadaloud { it.copy(pageAnimation = animated) }
+            val vm = read.vm
+            val session = read.session
+            session.splitFirstSentence()
+            session.sentences[3] = listOf(sentences[1])
+            fun away() = vm.readaloud.state.value!!.offersSync
+            fun settle() {
+                runCurrent()
+                vm.state.value.slide?.let { vm.onSlideFinished(it.id) }
+                runCurrent()
+            }
+            fun turn(forward: Boolean) {
+                vm.turn(forward)
+                settle()
+            }
+            vm.readaloud.play()
+            runCurrent()
+
+            // The other part of the sentence isn't the audio's place; going back to it is.
+            turn(true)
+            assertTrue(away())
+            turn(false)
+            assertFalse(away())
+
+            // Quick turns past the audio's page don't stop there.
+            turn(true)
+            read.player.seekTo(AudioPoint(0, 6_000))
+            runCurrent()
+            assertTrue(away())
+            vm.turn(true)
+            vm.turn(true)
+            settle()
+            assertEquals(3, session.page.value?.page)
+            assertTrue(away())
+            assertNull(session.cueLookup)
+
+            // The audio comes to the page, and takes it along from there.
+            read.backend.playTo(10_000)
+            advanceTimeBy(1_001)
+            assertFalse(away())
+            read.backend.playTo(20_000)
+            advanceTimeBy(1_001)
+            assertEquals(2, session.cueLookup?.cue)
+
+            // Paused, Play goes on from where it stood.
+            read.player.pause()
+            read.player.seekTo(AudioPoint(0, 12_000))
+            runCurrent()
+            turn(false)
+            assertTrue(away())
+            turn(true)
+            assertFalse(away())
+            vm.readaloud.play()
+            runCurrent()
+            assertEquals(AudioPoint(0, 12_000), read.backend.at)
+        }
+    }
+
+    @Test
     fun aPausedPlayerMovesTheReaderOnlyToWhatWasHeardLastOrWhenAsked() = readaloudTest {
         // Opened again after reading on, after listening on, and from the player.
         // The last page has only the end of the sentence, which the audio hasn't reached.
@@ -713,12 +774,35 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun aTurnPastEitherEndLeavesNarrationFollowing() = readaloudTest {
+        val read = openReadaloud()
+        val vm = read.vm
+        vm.readaloud.play()
+        runCurrent()
+        vm.turn(false)
+        runCurrent()
+        assertFalse(vm.readaloud.state.value!!.offersSync, "no page before the first")
+
+        val last = read.session.layout.value!!.pages - 1
+        read.session.page.value = read.session.pageAt(last)!!.copy(atEnd = true)
+        runCurrent()
+        vm.turn(true)
+        runCurrent()
+        assertFalse(vm.readaloud.state.value!!.offersSync, "no page after the last")
+
+        vm.turn(false)
+        runCurrent()
+        assertTrue(vm.readaloud.state.value!!.offersSync, "a page that moves is browsing")
+    }
+
+    @Test
     fun aSecondPressInTimeHoldsTheFirstTapUntilItEnds() = readaloudTest {
         val read = openReadaloud { it.copy(readaloudDoubleTap = true) }
         val vm = read.vm
         val turns = read.session.turnCalls
         vm.readaloud.play()
         runCurrent()
+        val narrated = read.session.page.value!!
         fun press(x: Int, y: Int, tap: Boolean = true, heldMs: Long = 100) {
             vm.onPress(x, y)
             advanceTimeBy(heldMs)
@@ -747,6 +831,19 @@ class ReaderViewModelTest {
         // Beyond the slack nothing waits.
         press(360, 420)
         assertEquals(listOf(true, true, true), turns)
+
+        // Only the link or highlight a second tap lands on acts, not the first tap as well.
+        read.session.page.value = narrated
+        read.session.updateAnnotations(snapshot(listOf(highlight())))
+        runCurrent()
+        for (hit in listOf(ReaderTap.Link, ReaderTap.Highlight("h1"))) {
+            read.session.tapResult = ReaderTap.None
+            press(360, 300)
+            read.session.tapResult = hit
+            press(365, 310)
+            advanceTimeBy(1_000)
+            assertEquals(listOf(true, true, true), turns, "$hit")
+        }
     }
 
     @Test
@@ -1827,7 +1924,7 @@ class ReaderViewModelTest {
         viewModel.stepFontSize(1)
         advanceUntilIdle()
         expected += 1
-        assertEquals(15f, core.settings.phoneSettings.typography.sizePt, "below the coarse step the engine steps by 1")
+        assertEquals(14.5f, core.settings.phoneSettings.typography.sizePt, "below the coarse step the engine steps by half a point")
         assertEquals(expected, session.settingsChanges)
 
         viewModel.setFontSize(24f)
@@ -1836,7 +1933,7 @@ class ReaderViewModelTest {
         viewModel.stepFontSize(1)
         advanceUntilIdle()
         expected += 1
-        assertEquals(26f, core.settings.phoneSettings.typography.sizePt, "from 24 up the engine steps by 2")
+        assertEquals(25f, core.settings.phoneSettings.typography.sizePt, "from 24 up the engine steps by 1")
         assertEquals(expected, session.settingsChanges)
         assertEquals(expected, core.settings.updates.size)
         assertEquals("phone", core.settings.phoneSettings.language, "other settings stay as they were")
@@ -3103,6 +3200,30 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun aSearchKeepsItsResultsThroughTheRelayoutItCaused() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+
+        // Searching puts two columns into one, and the search already belongs to that layout.
+        viewModel.openSearch()
+        viewModel.submitSearch("Ada")
+        val next = session.layout.value!!.generation + 1
+        session.emit(ReaderEvent.Search(searchSnapshot(id = 1, searching = true).copy(generation = next)))
+        advanceUntilIdle()
+        session.layout.value = session.layout.value!!.copy(generation = next, columns = 1)
+        session.page.value = session.pageAt(0)
+        advanceUntilIdle()
+        session.emit(
+            ReaderEvent.Search(searchSnapshot(id = 1, matches = listOf(searchMatch(0))).copy(generation = next)),
+        )
+        advanceUntilIdle()
+        assertEquals(1, viewModel.state.value.search?.snapshot?.matches?.size)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun aRelayoutClearsTheSearchAndItsMark() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
@@ -3786,6 +3907,12 @@ class ReaderViewModelTest {
         val shown = viewModel.state.value.viewer
         assertTrue(shown is ReaderImageViewer.Shown)
         val bitmap = checkNotNull(shown.bitmap)
+
+        // A rotation lays the book out again; the picture stays.
+        val next = session.layout.value!!.generation + 1
+        session.layout.value = session.layout.value!!.copy(generation = next)
+        advanceUntilIdle()
+        assertEquals(shown, viewModel.state.value.viewer)
 
         viewModel.closeViewer()
         advanceUntilIdle()

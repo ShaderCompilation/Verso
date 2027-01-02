@@ -80,9 +80,15 @@ pub enum InvalidFormat {
 }
 
 /// The most bytes a book may hold: the catalogue downloads' and phone imports'
-/// hard cap. Audiobooks and the phone's EPUBs and comics go up to
-/// [`audiobook::MAX_BYTES`](super::audiobook::MAX_BYTES).
+/// hard cap. Audiobooks and the phone's comics go up to
+/// [`audiobook::MAX_BYTES`](super::audiobook::MAX_BYTES), and its EPUBs up to
+/// [`MAX_EPUB_BYTES`].
 pub const MAX_BOOK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// The most bytes an EPUB may hold on the phone. crengine's file sizes and
+/// offsets are 32-bit in a 32-bit build (`LVLONG_FILE_SUPPORT`).
+pub const MAX_EPUB_BYTES: u64 =
+    if cfg!(target_pointer_width = "32") { MAX_BOOK_BYTES } else { super::audiobook::MAX_BYTES };
 
 /// Why a book exceeds its format's size cap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

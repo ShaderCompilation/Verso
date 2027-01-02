@@ -1,23 +1,22 @@
 //! What Verso knows about each Kobo model, keyed by FBInk's device id
 //! (`FBInkState.device_id`), and which models it refuses.
 //!
-//! The scope is the i.MX6SLL/ULL models from 2018 on, the MediaTek ones and
-//! the Allwinner ("sunxi") Sage and Elipsa. The last two are experimental:
-//! refused (`refusal`) until the owner makes an opt-in file (`opted_in`), as
-//! everything from before 2018 and every other Allwinner board always is. An
-//! id in neither list runs with the untested-model notice, as on Kindle.
+//! Every model Verso could work on runs, with the untested-model notice until
+//! an owner reports on it: a log from a half-working Verso says more than a
+//! refusal. Only the single-touch models are refused (`refusal`), since
+//! nothing here reads their panels. An id in neither list runs too, as on
+//! Kindle.
 //!
 //! Sources: the ids are FBInk's `fbink.h` and `fbink_device_id.c` (submodule
 //! at bab62e96); lights, page buttons, gyros, touch protocols and the
 //! wait-for quirk are KOReader's `frontend/device/kobo/device.lua` and
-//! `powerd.lua` (master, 2026-12-05; the sunxi models 2026-12-28). A Tolino running Tolino firmware gets
+//! `powerd.lua` (master, 2026-12-05; the sunxi models 2026-12-28, those from
+//! before 2018 2026-12-30). A Tolino running Tolino firmware gets
 //! its Kobo twin's id plus `TOLINO_OFFSET` (300): the Vision Color is 690,
 //! the Libra Colour board it shares is 390. A twin is the same board, so it
 //! shares its Kobo's profile, or its refusal.
 //!
 //! Nobody has reported on a model yet, so none is `tested`.
-
-use std::path::Path as FsPath;
 
 use super::input_scan::RotationMap;
 use super::touch::Protocol;
@@ -46,6 +45,8 @@ pub fn device_name(id: u16) -> &'static str {
 /// region alignment (`waveform.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Family {
+    /// i.MX50/6SL with the first mxcfb driver (`Column::KoboV1`).
+    Mk5_6,
     /// i.MX6SLL/ULL with the Mark 7 mxcfb driver: REAGL is sent PARTIAL.
     Mk7,
     /// i.MX6SLL with the Mark 9/10 driver (DU4, GCK16, GLKW16 added).
@@ -161,7 +162,10 @@ const fn with_keys_and_gyro(profile: Profile) -> Profile {
     Profile { page_buttons: true, gyro: Some(&GYRO), ..profile }
 }
 
-use Family::{Mk7, Mk9_10, Mtk, Sunxi};
+/// Brightness through ntx_io, no warmth.
+const NTX_LIGHT: Light = Light { brightness: Brightness::NtxIo, warmth: None };
+
+use Family::{Mk5_6, Mk7, Mk9_10, Mtk, Sunxi};
 use Mixer::{Path, Probe};
 use Protocol::{MtB, Phoenix, Snow};
 
@@ -200,11 +204,23 @@ pub const PROFILES: &[Profile] = &[
         unreliable_wait_for: true,
         ..with_keys_and_gyro(profile(&[384], "Kobo Libra H2O (2019)", Mk7, mixed(Path(LM3630A)), Snow))
     },
+    Profile { unreliable_wait_for: true, ..profile(&[382], "Kobo Nia (2020)", Mk7, NTX_LIGHT, Phoenix) },
+    // Before 2018, multitouch only. The Aura ONE and the H2O Edition 2 mix
+    // their light from separate white, red and green LEDs, which Verso doesn't
+    // drive: ntx_io may do nothing there. The Touch 2.0 has no light.
+    profile(&[379], "Kobo Aura Edition 2 v2 (2017)", Mk7, NTX_LIGHT, Phoenix),
+    profile(&[378], "Kobo Aura H2O Edition 2 v2 (2018)", Mk7, NTX_LIGHT, Snow),
+    profile(&[374], "Kobo Aura H2O Edition 2 (2017)", Mk5_6, NTX_LIGHT, Snow),
     Profile {
-        unreliable_wait_for: true,
-        ..profile(&[382], "Kobo Nia (2020)", Mk7, Light { brightness: Brightness::NtxIo, warmth: None }, Phoenix)
+        tolino: Some("Tolino Vision"),
+        ..profile(&[375], "Kobo Aura Edition 2 (2016)", Mk5_6, NTX_LIGHT, Phoenix)
     },
-    // Allwinner B300, 2021: opt-in (`refusal`).
+    profile(&[373, 381], "Kobo Aura ONE (2016)", Mk5_6, NTX_LIGHT, Phoenix),
+    profile(&[372], "Kobo Touch 2.0 (2015)", Mk5_6, NTX_LIGHT, Phoenix),
+    Profile { tolino: Some("Tolino Shine 2 HD"), ..profile(&[371], "Kobo Glo HD (2015)", Mk5_6, NTX_LIGHT, Phoenix) },
+    profile(&[370], "Kobo Aura H2O (2014)", Mk5_6, NTX_LIGHT, Phoenix),
+    profile(&[360], "Kobo Aura (2013)", Mk5_6, NTX_LIGHT, Phoenix),
+    // Allwinner B300, 2021.
     Profile {
         tolino: Some("Tolino Epos 3 (2021)"),
         drop_pen: true,
@@ -217,23 +233,17 @@ pub const PROFILES: &[Profile] = &[
             MtB,
         ))
     },
-    Profile {
-        drop_pen: true,
-        gyro: Some(&GYRO),
-        ..profile(&[387], "Kobo Elipsa (2021)", Sunxi, Light { brightness: Brightness::NtxIo, warmth: None }, MtB)
-    },
+    Profile { drop_pen: true, gyro: Some(&GYRO), ..profile(&[387], "Kobo Elipsa (2021)", Sunxi, NTX_LIGHT, MtB) },
 ];
 
 /// sunxi (Allwinner B300) boards, the Sage (383) and the Elipsa (387).
-/// FBInk drives their separate ION/disp2 display path; Verso's refresh and
-/// sleep rules are untested on it, so they are opt-in.
+/// FBInk drives their separate ION/disp2 display path.
 const SUNXI: &[u16] = &[383, 387];
 
-/// The models before 2018: Touch A/B/C (300, 310, 320), Glo (330), Mini
-/// (340), Aura HD (350), Aura (360), Aura H2O (370), Glo HD (371), Touch 2.0
-/// (372), Aura ONE (373, 381), Aura H2O Edition 2 (374, 378) and Aura
-/// Edition 2 (375, 379). 16 bpp, IR touch panels and older protocols.
-const PRE_2018: &[u16] = &[300, 310, 320, 330, 340, 350, 360, 370, 371, 372, 373, 374, 375, 378, 379, 381];
+/// The models whose panel reports one finger without multitouch events, which
+/// `touch.rs` doesn't read: Touch A/B/C (300, 310, 320), Glo (330), Mini (340)
+/// and Aura HD (350). FBInk's `isKoboNonMT`.
+const SINGLE_TOUCH: &[u16] = &[300, 310, 320, 330, 340, 350];
 
 /// The Elipsa 2E, the first MediaTek Kobo, which drives its panel like the
 /// i.MX ones in two ways (`column`, `eclipse_needs_32bpp`).
@@ -245,6 +255,8 @@ const ELIPSA_2E: u16 = 389;
 pub fn column(id: u16, is_mtk: bool, sunxi: bool) -> Column {
     if sunxi || SUNXI.contains(&board(id)) {
         Column::Sunxi
+    } else if lookup(id).is_some_and(|p| p.family == Mk5_6) {
+        Column::KoboV1
     } else {
         Column::Kobo { full_reagl: is_mtk && board(id) != ELIPSA_2E }
     }
@@ -267,36 +279,10 @@ pub fn lookup(id: u16) -> Option<&'static Profile> {
     PROFILES.iter().find(|p| p.ids.contains(&board))
 }
 
-/// The files in Verso's folder that switch on the Allwinner models. Windows
-/// hides a `.txt` it adds, so both names count.
-const OPT_IN: [&str; 2] = ["try-allwinner", "try-allwinner.txt"];
-
-/// Whether the owner made the opt-in file in `app` (`.adds/verso`).
-pub fn opted_in(app: &FsPath) -> bool {
-    OPT_IN.iter().any(|name| app.join(name).exists())
-}
-
 /// Why Verso refuses to run on this device, for the Unsupported screen, or
-/// `None` when it runs. `sunxi` is FBInk's `is_sunxi`, which also catches
-/// a sunxi board missing from `SUNXI`; `opted_in` lets the known ones run.
-pub fn refusal(id: u16, sunxi: bool, opted_in: bool) -> Option<String> {
-    let board = board(id);
-    let name = device_name(id);
-    if SUNXI.contains(&board) {
-        (!opted_in).then(|| {
-            format!(
-                "support for its Allwinner display is experimental. \
-                 To try it, add the file .adds/verso/{} (device id {id}).",
-                OPT_IN[0]
-            )
-        })
-    } else if sunxi {
-        Some(format!("its Allwinner display hasn't been tested with Verso (device id {id})."))
-    } else if PRE_2018.contains(&board) {
-        Some(format!("Verso needs a {name} from 2018 or later (device id {id})."))
-    } else {
-        None
-    }
+/// `None` when it runs.
+pub fn refusal(id: u16) -> Option<String> {
+    SINGLE_TOUCH.contains(&board(id)).then(|| format!("it can't read this model's touchscreen (device id {id})."))
 }
 
 /// The model as the app sees it, named for the Tolino on Tolino ids. An id
@@ -352,7 +338,7 @@ mod tests {
         assert_eq!(name(677), Some("Kobo Forma (2018)"), "Epos 2");
         assert_eq!((name(392), name(1390), name(0)), (None, None, None));
         let mut ids: Vec<u16> = PROFILES.iter().flat_map(|p| p.ids.iter().copied()).collect();
-        ids.extend(PRE_2018);
+        ids.extend(SINGLE_TOUCH);
         let n = ids.len();
         ids.sort_unstable();
         ids.dedup();
@@ -360,41 +346,24 @@ mod tests {
     }
 
     #[test]
-    fn allwinner_models_are_opt_in_and_pre_2018_ids_refused() {
-        for id in [360, 374, 378, 381, 671, 675] {
-            assert!(refusal(id, false, true).is_some(), "{id}");
+    fn only_single_touch_models_are_refused() {
+        for id in SINGLE_TOUCH {
+            assert!(refusal(*id).is_some_and(|r| r.contains("touchscreen")), "{id}");
         }
-        assert_eq!(refusal(675, false, false).unwrap(), "Verso needs a Tolino from 2018 or later (device id 675).");
-        for id in [383, 683, 387] {
-            assert!(refusal(id, true, false).is_some_and(|r| r.contains(".adds/verso/try-allwinner")), "{id}");
-            assert_eq!(refusal(id, true, true), None, "{id}");
+        for &id in PROFILES.iter().flat_map(|p| p.ids) {
+            assert_eq!((refusal(id), refusal(id + TOLINO_OFFSET)), (None, None), "{id}");
         }
-        // FBInk's flag refuses a sunxi board the list doesn't know, file or not.
-        for opted_in in [false, true] {
-            assert!(refusal(399, true, opted_in).is_some_and(|r| r.contains("hasn't been tested")));
-        }
-        assert_eq!(device_name(683), "Tolino");
+        assert_eq!(refusal(399), None, "an unknown id runs");
         assert_eq!(model(683, "").name, "Tolino Epos 3 (2021)");
-        // Every other model in the table runs without the file, and so does
-        // an unknown id.
-        for p in PROFILES.iter().filter(|p| p.family != Sunxi) {
-            for &id in p.ids {
-                assert_eq!(refusal(id, false, false), None, "{}", p.model);
-                assert_eq!(refusal(id + TOLINO_OFFSET, false, false), None, "{} twin", p.model);
-            }
-        }
-        assert_eq!(refusal(399, false, false), None);
     }
 
     #[test]
-    fn either_opt_in_file_counts() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(!opted_in(dir.path()));
-        for name in ["try-allwinner", "try-allwinner.txt"] {
-            std::fs::write(dir.path().join(name), "").unwrap();
-            assert!(opted_in(dir.path()), "{name}");
-            std::fs::remove_file(dir.path().join(name)).unwrap();
-        }
+    fn boards_get_their_drivers_column() {
+        // FBInk's flag is enough for a sunxi board the table doesn't know.
+        assert_eq!([383, 683, 387].map(|id| column(id, false, false)), [Column::Sunxi; 3]);
+        assert_eq!(column(399, false, true), Column::Sunxi);
+        assert_eq!([360, 370, 371, 372, 373, 374, 375, 381].map(|id| column(id, false, false)), [Column::KoboV1; 8]);
+        assert_eq!([378, 379, 376].map(|id| column(id, false, false)), [Column::Kobo { full_reagl: false }; 3]);
     }
 
     #[test]
@@ -404,8 +373,8 @@ mod tests {
             .filter(|p| forced_poweroff(column(p.ids[0], p.family == Mtk, p.family == Sunxi), p.family == Mtk))
             .map(|p| p.family)
             .collect();
-        assert!(forced.iter().all(|f| matches!(f, Mk7 | Mk9_10)));
-        assert_eq!(forced.len(), PROFILES.iter().filter(|p| matches!(p.family, Mk7 | Mk9_10)).count());
+        assert!(forced.iter().all(|f| matches!(f, Mk5_6 | Mk7 | Mk9_10)));
+        assert_eq!(forced.len(), PROFILES.iter().filter(|p| matches!(p.family, Mk5_6 | Mk7 | Mk9_10)).count());
     }
 
     #[test]
@@ -436,15 +405,28 @@ mod tests {
         );
         assert_eq!(
             models(|p| p.family == Mk7),
-            ["Kobo Clara HD (2018)", "Kobo Forma (2018)", "Kobo Libra H2O (2019)", "Kobo Nia (2020)"]
+            [
+                "Kobo Clara HD (2018)",
+                "Kobo Forma (2018)",
+                "Kobo Libra H2O (2019)",
+                "Kobo Nia (2020)",
+                "Kobo Aura Edition 2 v2 (2017)",
+                "Kobo Aura H2O Edition 2 v2 (2018)"
+            ]
         );
-        assert_eq!(models(|p| p.touch == Phoenix), ["Kobo Nia (2020)"]);
+        // The Nia and the older ones, but not the H2O Edition 2 (snow).
+        let phoenix = |id| lookup(id).unwrap().touch == Phoenix;
+        assert!([382, 379, 375, 373, 381, 372, 371, 370, 360].into_iter().all(phoenix));
+        assert!(![374, 378, 376, 383].into_iter().any(phoenix));
         // REAGL and its kin go FULL on MediaTek, except on the Elipsa 2E.
         let full =
             |id| column(id, lookup(id).is_some_and(|p| p.family == Mtk), false) == Column::Kobo { full_reagl: true };
         assert_eq!([390, 690, 391, 393, 389, 388, 377].map(full), [true, true, true, true, false, false, false]);
         assert!(eclipse_needs_32bpp(389) && !eclipse_needs_32bpp(390));
-        assert_eq!(models(|p| p.light.warmth.is_none()), ["Kobo Nia (2020)", "Kobo Elipsa (2021)"]);
+        // No warmth: the Nia, the Elipsa and everything from before 2018.
+        let cold = |id| lookup(id).unwrap().light.warmth.is_none();
+        assert!([382, 387, 379, 378, 374, 375, 373, 381, 372, 371, 370, 360].into_iter().all(cold));
+        assert!(![376, 377, 383, 384, 386, 388, 389, 390, 391, 393].into_iter().any(cold));
         assert_eq!(models(|p| p.drop_pen), ["Kobo Sage (2021)", "Kobo Elipsa (2021)"]);
     }
 

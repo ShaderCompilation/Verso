@@ -11,8 +11,8 @@ use std::path::PathBuf;
 pub const RECENT_CANDIDATES: usize = 5;
 /// Never-opened books kept while Home has no recents: two rows of four.
 pub const SHELF: usize = 8;
-/// One resume book plus either the recents or the shelf.
-pub const MAX_BOOKS: usize = if RECENT_CANDIDATES > SHELF { RECENT_CANDIDATES + 1 } else { SHELF + 1 };
+/// The resume book, the book read last and either the recents or the shelf.
+pub const MAX_BOOKS: usize = if RECENT_CANDIDATES > SHELF { RECENT_CANDIDATES + 2 } else { SHELF + 2 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -316,8 +316,9 @@ impl Summary {
         }
         self.books.iter().filter(|entry| entry.keys().can_start()).take(limit).collect()
     }
-    /// Keeps the recents and the resume book. Without recents it also keeps
-    /// never-opened books, so an empty selection means an empty library.
+    /// Keeps the recents, the resume book and the book read last. Without
+    /// recents it also keeps never-opened books, so an empty selection means
+    /// an empty library.
     pub fn select(candidates: impl IntoIterator<Item = Entry>) -> Self {
         Self { books: select(candidates), ..Default::default() }
     }
@@ -340,15 +341,21 @@ pub(crate) fn select<T: Candidate>(candidates: impl IntoIterator<Item = T>) -> V
     books.retain(|_| first.next().unwrap_or(false));
     let resume = resume_of(&books).map(|c| c.book().id.clone());
     let is_resume = |c: &T| Some(&c.book().id) == resume.as_ref();
-    let (mut books, mut rest): (Vec<_>, Vec<_>) =
-        books.into_iter().partition(|c| c.keys().can_recent() || is_resume(c));
+    // The book read last stays even when finished: the sleep cover shows it.
+    let last = books
+        .iter()
+        .filter(|c| c.status().last_opened > 0)
+        .max_by_key(|c| (c.status().last_opened, &c.book().id))
+        .map(|c| c.book().id.clone());
+    let is_kept = |c: &T| is_resume(c) || Some(&c.book().id) == last.as_ref();
+    let (mut books, mut rest): (Vec<_>, Vec<_>) = books.into_iter().partition(|c| c.keys().can_recent() || is_kept(c));
     let mut recent = 0;
     books.retain(|c| {
         let keep_recent = c.keys().can_recent() && recent < RECENT_CANDIDATES;
         recent += usize::from(keep_recent);
-        keep_recent || is_resume(c)
+        keep_recent || is_kept(c)
     });
-    if books.iter().all(is_resume) {
+    if books.iter().all(|c| is_resume(c) || !c.keys().can_recent()) {
         // Newest first, the order pre-layout prepares unopened books in.
         let newest = |c: &T| (c.book().stamp.modified_secs, c.book().stamp.modified_nanos);
         let start = |c: &T| c.keys().can_start();
@@ -445,8 +452,10 @@ mod tests {
         let mut books = one.books.clone();
         books.insert(0, opened(6, 9));
         assert_eq!(ids(&Summary::select(books)), ["6", "7"]);
-        // Full: the resume book and a whole shelf.
-        let full = Summary::select(unopened.iter().cloned().chain([opened(20, 5)]));
+        // Full: the resume book, a finished one read after it and a whole shelf.
+        let mut done = opened(21, 6);
+        done.status.finished = true;
+        let full = Summary::select(unopened.iter().cloned().chain([opened(20, 5), done]));
         assert!(full.valid() && full.books.len() == MAX_BOOKS && full.recents(4).is_empty());
         unopened.iter_mut().for_each(|e| e.book.available = false);
         assert!(Summary::select(unopened).books.is_empty());
@@ -510,7 +519,7 @@ mod tests {
     /// `select` against a brute-force oracle for the documented rules:
     /// unavailable books are filtered, duplicates keep the copy sorting first
     /// by (pinned_at desc, last_opened desc, id desc), at most
-    /// `RECENT_CANDIDATES` recents plus the resume book are kept (or, with no
+    /// `RECENT_CANDIDATES` recents, the resume book and the book read last are kept (or, with no
     /// recents, a shelf of never-opened books), and re-selecting a summary is
     /// a no-op. The resume book is the `can_resume` entry with the greatest
     /// (last_opened, id); recents exclude it and cap at four.
@@ -656,23 +665,25 @@ mod tests {
                 .filter(|c| c.can_resume())
                 .max_by(|a, b| (a.last_opened, &a.id).cmp(&(b.last_opened, &b.id)));
             let resume_id = resume.map(|c| c.id.clone());
+            let last = deduped.iter().filter(|c| c.last_opened > 0).max_by_key(|c| (c.last_opened, &c.id));
+            let last_id = last.map(|c| c.id.clone());
             let mut recents_seen = 0usize;
             let mut kept: Vec<&Cand> = Vec::new();
             let mut rest: Vec<&Cand> = Vec::new();
             for c in deduped {
-                let is_resume = resume_id.as_deref() == Some(c.id.as_str());
-                if c.can_recent() || is_resume {
+                let is_kept = [&resume_id, &last_id].iter().any(|id| id.as_deref() == Some(c.id.as_str()));
+                if c.can_recent() || is_kept {
                     if c.can_recent() && recents_seen < RECENT_CANDIDATES {
                         recents_seen += 1;
                         kept.push(c);
-                    } else if is_resume {
+                    } else if is_kept {
                         kept.push(c);
                     }
                 } else {
                     rest.push(c);
                 }
             }
-            if kept.iter().all(|c| resume_id.as_deref() == Some(c.id.as_str())) {
+            if kept.iter().all(|c| resume_id.as_deref() == Some(c.id.as_str()) || !c.can_recent()) {
                 rest.sort_by(|a, b| {
                     let newest = |c: &Cand| (c.modified_secs, c.modified_nanos);
                     let path = |c: &Cand| format!("/books/{}.epub", c.id);

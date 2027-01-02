@@ -230,6 +230,8 @@ impl Updates {
             Err(e) => {
                 log::warn!("update check failed after {:?}: {e:?}", started.elapsed());
                 inner.state.record_failure(e.failure().code(), now);
+                // A recorded result is newer than an earlier skipped check.
+                inner.problem = None;
                 true
             }
             Ok((manifest, outcome)) => {
@@ -239,6 +241,7 @@ impl Updates {
                     started.elapsed()
                 );
                 inner.state.record_success(&manifest, outcome, &current, now);
+                inner.problem = None;
                 true
             }
         };

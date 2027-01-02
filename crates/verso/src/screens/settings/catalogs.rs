@@ -482,6 +482,17 @@ impl Page for CatalogsPage {
         PageId::Catalogs
     }
 
+    fn set_window_page(&mut self, page: usize) {
+        self.page = page;
+    }
+
+    fn show_row(&mut self, row: RowId, t: &Theme, content: Rect, screen: Rect) {
+        if let Some(i) = CATALOG_ROW_IDS.iter().position(|id| *id == row) {
+            let per = Self::per_page(t, content, screen.w > screen.h).max(1);
+            self.page = i / per;
+        }
+    }
+
     fn window(&self, t: &Theme, content: Rect) -> Option<Window> {
         // The screen's orientation decides one column or two; the
         // content's shape says the same here.

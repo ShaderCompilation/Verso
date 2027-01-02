@@ -463,7 +463,11 @@ private fun FinishFigures(finish: ReaderFinish) {
         strings.t("stats-time-read") to strings.duration(figures.minutes),
         strings.t("stats-days-read") to figures.daysRead.toString(),
         strings.t("finish-screen-pages") to figures.pages.toString(),
-        strings.t("finish-average-session") to strings.duration(figures.averageMinutes),
+        if (figures.listeningMinutes > 0) {
+            strings.t("stats-time-listened") to strings.duration(figures.listeningMinutes)
+        } else {
+            strings.t("finish-average-session") to strings.duration(figures.averageMinutes)
+        },
     )
     Column(
         Modifier.fillMaxWidth().padding(horizontal = Space.xs),

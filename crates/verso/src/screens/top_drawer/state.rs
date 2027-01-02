@@ -109,7 +109,12 @@ impl TopDrawer {
     /// The on levels to save (`Settings::light_on`) as the drawer closes,
     /// if they changed while it was open.
     pub fn changed_on_levels(&self) -> Option<KeptLight> {
-        let levels = KeptLight { brightness: self.light_on?, warmth: self.warmth_on };
+        // Brightness was never on: save 0 so a warmth level alone is kept
+        // (fill_on_levels ignores a 0, so it never becomes a restore level).
+        if self.light_on.is_none() && self.warmth_on.is_none() {
+            return None;
+        }
+        let levels = KeptLight { brightness: self.light_on.unwrap_or(0), warmth: self.warmth_on };
         (self.saved_on != Some(levels)).then_some(levels)
     }
 

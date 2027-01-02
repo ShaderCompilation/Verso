@@ -58,7 +58,7 @@ def release(folder, version, app_build):
                     '--version', version, '--released', '2026-12-01', '--notes', folder / 'notes.txt'],
                    check=True, stdout=subprocess.DEVNULL)
     keys.mkdir()
-    subprocess.run(['minisign', '-G', '-W', '-f', '-p', keys / 'test.pub', '-s', keys / 'test.key'],
+    subprocess.run(['minisign', '-G', '-E', '-W', '-f', '-p', keys / 'test.pub', '-s', keys / 'test.key'],
                    check=True, stdout=subprocess.DEVNULL)
     subprocess.run(['minisign', '-S', '-s', keys / 'test.key', '-m', out / 'latest.json', '-t', f'verso {version}'],
                    check=True, stdout=subprocess.DEVNULL)

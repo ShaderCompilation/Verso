@@ -721,8 +721,9 @@ private fun SettingRowView(
                 value = row.value,
                 range = row.min..row.max,
                 valueText = { current ->
-                    tr(row.valueKey, mapOf(row.valueArg to current.toString()))
+                    tr(row.valueKey, mapOf(row.valueArg to row.shown(current)))
                 },
+                shownValue = row::shown,
                 decreaseLabel = tr("reader-settings-smaller"),
                 increaseLabel = tr("reader-settings-larger"),
                 onStep = { delta -> actions.onStep(row.id, delta * row.step) },

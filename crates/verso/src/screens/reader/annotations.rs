@@ -175,6 +175,8 @@ pub(super) struct View {
     row_h: i32,
     /// The page shown when the list opened: the list starts near it.
     here: Option<usize>,
+    /// No entry had a page yet when `show_here` last ran.
+    unplaced: bool,
     /// A bookmark's details text; a highlight's ends above its style rows.
     detail_body: Rect,
     highlight_body: Rect,

@@ -25,9 +25,9 @@
 //!   panels and puts the right half first in `Columns`.
 //! - **Positions:** `pdf:<page>` or `pdf:<page>.<part>` (0-based), the same
 //!   for any view, crop or screen. A part that no longer exists reads as the
-//!   page's first. Bars change how many parts a page has, so a relayout
-//!   that knows the layout a part was named in finds the part now showing
-//!   its top ([`PdfDocument::go_to_same_place`]).
+//!   page's first. The screen and the bars change how many parts a page
+//!   has, so a relayout or reopening that knows the layout a part was named
+//!   in finds the part now showing its top ([`PdfDocument::go_to_same_place`]).
 //! - **Drawing:** the part is rendered straight into the screen buffer, gray
 //!   or RGBA, in light polarity (dark mode flips it like text, so photos
 //!   become negatives; a comic's pages are drawn pre-flipped, so they show
@@ -50,6 +50,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use mupdf_sys as sys;
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 
 use super::{
     Document, Metadata, Opening, PageInfo, Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery,
@@ -1252,6 +1254,15 @@ pub fn parse_position(p: &Position) -> Option<(usize, usize)> {
     Some((page.parse().ok()?, part.parse().ok()?))
 }
 
+/// What pages were cut into parts for, besides the view: a position's part
+/// number means another part on another screen or between other bars.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartsLayout {
+    /// Width and height.
+    pub screen: (u32, u32),
+    pub page: PageLayout,
+}
+
 /// The area of a `width` × `height` screen pages are drawn in: all of its
 /// width, and between any enabled top and bottom bars or progress line
 /// (ignoring reflowable text margins).
@@ -1480,15 +1491,36 @@ fn opening_words(text: &str, max_chars: usize) -> String {
     out
 }
 
-/// The byte ranges of `needle` in `hay`, ignoring case, without overlaps.
-/// A whitespace run matches any whitespace run, line breaks included, as in
-/// MuPDF's search.
-fn find_caseless(hay: &str, needle: &str) -> Vec<std::ops::Range<usize>> {
+/// Whether `query` also finds words written with marks it leaves out, the
+/// rule EPUB search has (`query_marks` in the crengine shim): not when it
+/// types a mark itself, is kana, or is in a script whose marks are vowels and
+/// tones (Indic, Thai, Lao, Tibetan, Myanmar, Khmer).
+fn ignores_marks(query: &str) -> bool {
+    !query.chars().any(|c| {
+        matches!(c, '\u{0900}'..='\u{109F}' | '\u{1780}'..='\u{17FF}' | '\u{A8E0}'..='\u{A8FF}'
+            | '\u{A9E0}'..='\u{A9FF}' | '\u{AA60}'..='\u{AA7F}')
+            || matches!(c, '\u{3040}'..='\u{30FF}' | '\u{FF65}'..='\u{FF9F}')
+            || std::iter::once(c).nfkd().any(is_combining_mark)
+    })
+}
+
+/// `c` as `find_caseless` compares it: in lower case, and without its marks
+/// when they are ignored (nothing for a mark on its own).
+fn plain(c: char, ignore_marks: bool) -> impl Iterator<Item = char> {
+    let parts: Vec<char> =
+        if ignore_marks { std::iter::once(c).nfkd().filter(|c| !is_combining_mark(*c)).collect() } else { vec![c] };
+    parts.into_iter().flat_map(char::to_lowercase)
+}
+
+/// The byte ranges of `needle` in `hay`, ignoring case (and marks, as
+/// `ignores_marks` says), without overlaps. A whitespace run matches any
+/// whitespace run, line breaks included, as in MuPDF's search.
+fn find_caseless(hay: &str, needle: &str, ignore_marks: bool) -> Vec<std::ops::Range<usize>> {
     // None stands for a whitespace run.
     let mut want: Vec<Option<char>> = Vec::new();
     for c in needle.trim().chars() {
         if !c.is_whitespace() {
-            want.extend(c.to_lowercase().map(Some));
+            want.extend(plain(c, ignore_marks).map(Some));
         } else if want.last() != Some(&None) {
             want.push(None);
         }
@@ -1499,7 +1531,9 @@ fn find_caseless(hay: &str, needle: &str) -> Vec<std::ops::Range<usize>> {
     }
     let mut from = 0;
     while let Some(first) = hay[from..].chars().next() {
-        match match_caseless(hay, from, &want) {
+        // A match doesn't start on a mark that is ignored.
+        let starts = first.is_whitespace() || plain(first, ignore_marks).next().is_some();
+        match starts.then(|| match_caseless(hay, from, &want, ignore_marks)).flatten() {
             Some(end) => {
                 found.push(from..end);
                 from = end;
@@ -1511,11 +1545,14 @@ fn find_caseless(hay: &str, needle: &str) -> Vec<std::ops::Range<usize>> {
 }
 
 /// The end of `want` (from `find_caseless`) matched at `start` in `hay`.
-fn match_caseless(hay: &str, start: usize, want: &[Option<char>]) -> Option<usize> {
+fn match_caseless(hay: &str, start: usize, want: &[Option<char>], ignore_marks: bool) -> Option<usize> {
     let mut want = want.iter();
     let mut chars = hay[start..].char_indices().peekable();
     let mut end = start;
+    let ignored = |&(_, c): &(usize, char)| ignore_marks && is_combining_mark(c);
     while let Some(w) = want.next() {
+        // Marks written apart from their letters.
+        while chars.next_if(ignored).is_some() {}
         let (i, c) = chars.next()?;
         end = start + i + c.len_utf8();
         match w {
@@ -1526,7 +1563,7 @@ fn match_caseless(hay: &str, start: usize, want: &[Option<char>]) -> Option<usiz
                 while chars.next_if(|(_, c)| c.is_whitespace()).is_some() {}
             }
             Some(w) => {
-                let mut lower = c.to_lowercase();
+                let mut lower = plain(c, ignore_marks);
                 if lower.next() != Some(*w) {
                     return None;
                 }
@@ -1538,6 +1575,9 @@ fn match_caseless(hay: &str, start: usize, want: &[Option<char>]) -> Option<usiz
                 }
             }
         }
+    }
+    while let Some((i, c)) = chars.next_if(ignored) {
+        end = start + i + c.len_utf8();
     }
     Some(end)
 }
@@ -1739,7 +1779,13 @@ impl Pdf {
     /// joined as the search joins them).
     /// `scratch` holds MuPDF's quads and marks, kept across a search's
     /// pages; only the first `count` of each are read back.
-    fn search(&self, page: usize, needle: &CStr, scratch: &mut SearchScratch) -> Result<(Vec<Vec<[f32; 4]>>, String)> {
+    fn search(
+        &self,
+        page: usize,
+        needle: &CStr,
+        ignore_marks: bool,
+        scratch: &mut SearchScratch,
+    ) -> Result<(Vec<Vec<[f32; 4]>>, String)> {
         let SearchScratch { quads, marks } = scratch;
         quads.resize(SEARCH_PAGE_QUADS * 8, 0.0);
         marks.resize(SEARCH_PAGE_QUADS, 0);
@@ -1751,6 +1797,7 @@ impl Pdf {
                 self.doc,
                 c_int::try_from(page)?,
                 needle.as_ptr(),
+                c_int::from(ignore_marks),
                 quads.as_mut_ptr(),
                 marks.as_mut_ptr(),
                 SEARCH_PAGE_QUADS as c_int,
@@ -2207,13 +2254,13 @@ impl PdfDocument {
         self.part = part.min(parts - 1);
     }
 
-    /// Moves to the part that shows the top of the one `p` named when the
-    /// bars were `layout`'s. Panels and Grid quarters are the same ones in
-    /// any viewport, so there the number stands.
-    pub fn go_to_same_place(&mut self, p: &Position, dpi: u32, layout: &PageLayout) -> Result<()> {
+    /// Moves to the part that shows the top of the one `p` named on the
+    /// screen and with the bars of `named_in`. Panels and Grid quarters are
+    /// the same ones in any viewport, so there the number stands.
+    pub fn go_to_same_place(&mut self, p: &Position, dpi: u32, named_in: &PartsLayout) -> Result<()> {
         self.go_to_position(p)?;
         let now = self.viewport;
-        let before = viewport(self.screen.0, self.screen.1, dpi, layout);
+        let before = viewport(named_in.screen.0, named_in.screen.1, dpi, &named_in.page);
         if before == now || self.view.view == View::Grid || self.view.panels && self.comic {
             return Ok(());
         }
@@ -2562,12 +2609,13 @@ impl PdfDocument {
         query: &str,
         scratch: &mut SearchScratch,
     ) -> Result<Vec<SearchHit>> {
-        let (boxes, text) = self.pdf.search(page, needle, scratch)?;
+        let marks = ignores_marks(query);
+        let (boxes, text) = self.pdf.search(page, needle, marks, scratch)?;
         if boxes.is_empty() {
             return Ok(Vec::new());
         }
         // Context comes from the page's text: its hits, in the same order.
-        let mut found = find_caseless(&text, query);
+        let mut found = find_caseless(&text, query, marks);
         // Where the two disagree (MuPDF's caseless match isn't ours), pairing
         // by index would give later hits another hit's words: show none.
         if found.len() != boxes.len() {
@@ -3469,6 +3517,36 @@ mod tests {
     }
 
     #[test]
+    fn an_unaccented_query_finds_accented_pdf_words() {
+        // A one-page PDF (WinAnsi: e9 = \u{e9}, fc = \u{fc}) saying
+        // "caf\u{e9} Z\u{fc}rich r\u{e9}sum\u{e9} plain".
+        let content: &[u8] = b"BT /F1 24 Tf 72 700 Td (caf\xe9 Z\xfcrich r\xe9sum\xe9 plain) Tj ET";
+        let mut pdf: Vec<u8> = Vec::new();
+        pdf.extend(b"%PDF-1.4\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1>> endobj\n3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 5 0 R>>>>/Contents 4 0 R>> endobj\n4 0 obj <</Length ");
+        pdf.extend(content.len().to_string().as_bytes());
+        pdf.extend(b">> stream\n");
+        pdf.extend(content);
+        pdf.extend(b"\nendstream endobj\n5 0 obj <</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>> endobj\ntrailer <</Root 1 0 R>>\n%%EOF\n");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("accented.pdf");
+        std::fs::write(&path, pdf).unwrap();
+        let mut d = PdfDocument::open(
+            &path,
+            (600, 800),
+            150,
+            &PageLayout::default(),
+            Some(PdfView { view: View::Page, ..PdfView::default() }),
+            0,
+        )
+        .unwrap();
+        for (query, found) in [("cafe", "caf\u{e9}"), ("Zurich", "Z\u{fc}rich"), ("caf\u{e9}", "caf\u{e9}")] {
+            let hits = search_all(&mut d, query);
+            assert_eq!(hits.iter().map(|h| h.matched.as_str()).collect::<Vec<_>>(), [found], "{query}");
+        }
+        assert!(search_all(&mut d, "pla\u{ef}n").is_empty(), "a typed accent wants that spelling");
+    }
+
+    #[test]
     fn a_search_reusing_its_buffers_finds_what_fresh_ones_find() {
         let mut d = open("text.pdf", View::Page, (600, 800));
         for query in ["the", "e", "r w"] {
@@ -3561,10 +3639,14 @@ mod tests {
 
     #[test]
     fn text_helpers() {
-        assert_eq!(find_caseless("Straße, STRASSE, strasse", "strasse"), [9..16, 18..25]);
-        assert_eq!(find_caseless("cold\nharbour  slow, cold harbour", "cold  harbour"), [0..12, 20..32]);
-        assert!(find_caseless("coldharbour", "cold harbour").is_empty());
-        let overlapping = find_caseless("aaa", "aa");
+        assert_eq!(find_caseless("Straße, STRASSE, strasse", "strasse", true), [9..16, 18..25]);
+        assert_eq!(find_caseless("cold\nharbour  slow, cold harbour", "cold  harbour", true), [0..12, 20..32]);
+        assert!(find_caseless("coldharbour", "cold harbour", true).is_empty());
+        let overlapping = find_caseless("aaa", "aa", true);
+        // "é" written as one letter and as two.
+        assert_eq!(find_caseless("Caf\u{e9}, cafe\u{301}.", "cafe", true), [0..5, 7..13]);
+        assert!(ignores_marks("cafe") && ignores_marks("\u{5e9}\u{5dc}\u{5d5}\u{5dd}"));
+        assert!(!ignores_marks("caf\u{e9}") && !ignores_marks("\u{915}") && !ignores_marks("\u{304b}"));
         assert_eq!((overlapping.len(), overlapping[0].clone()), (1, 0..2));
         assert_eq!(opening_words("  one\ntwo  three ", 9), "one two");
         assert_eq!(snippet("alpha beta gamma", 10, true), "gamma");

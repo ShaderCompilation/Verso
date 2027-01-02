@@ -32,6 +32,8 @@ import app.versoreader.shared.core.TranslationProvider
 import app.versoreader.shared.core.TypographySettings
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.core.next
+import app.versoreader.shared.core.toFontSizeHalfPt
+import app.versoreader.shared.core.toFontSizePt
 import app.versoreader.shared.core.resolveAppLanguage
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -321,9 +323,9 @@ class SettingsViewModel(
         viewModelScope.launch {
             // Inside the edit, so quick taps each step on from the one before.
             store.edit {
-                val current = it.typography.sizePt.roundToInt()
+                val current = it.typography.sizePt.toFontSizeHalfPt()
                 val next = _limits.value?.size?.next(current, delta > 0) ?: (current + delta)
-                it.withFontSize(next.toFloat())
+                it.withFontSize(next.toFontSizePt())
             }
         }
     }
@@ -595,7 +597,7 @@ class SettingsViewModel(
 
 /** The text setting [rowId] addresses, with [value] set; null for other rows. */
 private fun PhoneSettings.withTextRange(rowId: String, value: Int): PhoneSettings? = when (rowId) {
-    SettingIds.TextSize -> withFontSize(value.toFloat())
+    SettingIds.TextSize -> withFontSize(value.toFontSizePt())
     SettingIds.Weight -> withWeight(value)
     SettingIds.LineSpacing -> withLineSpacing(value)
     SettingIds.WordSpacing -> withWordSpacing(value)

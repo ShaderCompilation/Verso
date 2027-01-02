@@ -59,6 +59,9 @@ impl DictionaryTarget {
         if same_folder(folder, &self.store.dictionary_dir()) {
             return Some(l10n.t("dict-folder-verso-always").into_owned());
         }
+        if same_folder(folder, &self.store.dictionary_downloads_dir()) {
+            return Some(l10n.t("dict-folder-downloads-always").into_owned());
+        }
         if let Some(i) = find_dictionary_folder(&self.folders, folder) {
             let name = folder_label(&self.folders[i], self.preset.as_deref(), l10n);
             return Some(l10n.fmt("dict-folder-already", &[("name", name.into())]));
@@ -736,6 +739,9 @@ mod tests {
         }
         let (ok, note) = target.check(&f.store.dictionary_dir(), l10n);
         assert!(!ok && note.contains("always included"), "{note}");
+        let (ok, note) = target.check(&f.store.dictionary_downloads_dir(), l10n);
+        assert!(!ok && note.contains("always included"), "{note}");
+        assert!(target.add(&f.store.dictionary_downloads_dir(), l10n).is_err());
         assert_eq!(f.on_disk(), vec![real.clone()]);
 
         // Cancel: the picker closes without saving.

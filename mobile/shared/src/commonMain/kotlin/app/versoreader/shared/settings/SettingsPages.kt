@@ -43,6 +43,8 @@ import app.versoreader.shared.core.TextAlignment
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.TypographySettings
+import app.versoreader.shared.core.fontSizeText
+import app.versoreader.shared.core.toFontSizeHalfPt
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.safeDisplayName
 import app.versoreader.shared.design.nowSeconds
@@ -257,6 +259,10 @@ data class SettingStepper(
     override val words: String? = null,
 ) : SettingRow {
     override val kind: SettingKind = SettingKind.Stepper
+
+    /** [current] as shown; the text size counts in half points. */
+    fun shown(current: Int): String =
+        if (id == SettingIds.TextSize) current.fontSizeText() else current.toString()
 }
 
 data class SettingHeading(
@@ -2149,13 +2155,13 @@ private fun readingRows(
     limits: TextSettingsLimits?,
 ): List<SettingRow> {
     val font = effectiveTypeface(settings.typography.font, origin.publisherFonts, limits?.defaultFont)
-    val size = settings.typography.sizePt.roundToInt()
+    val size = settings.typography.sizePt.toFontSizeHalfPt().fontSizeText()
     return buildList {
         add(
             SettingPageRow(
                 id = SettingsPage.Text.id,
                 name = key("settings-text"),
-                value = key("settings-reading-text-value", "font" to font, "size" to size.toString()),
+                value = key("settings-reading-text-value", "font" to font, "size" to size),
                 icon = SettingIcon.Typeface,
                 words = "settings-words-text",
                 target = SettingsTarget.Page(SettingsPage.Text),
@@ -2655,7 +2661,7 @@ private fun textRows(
             SettingStepper(
                 id = SettingIds.TextSize,
                 name = key("reader-settings-size"),
-                value = t.sizePt.roundToInt(),
+                value = t.sizePt.toFontSizeHalfPt(),
                 min = limits.size.min,
                 max = limits.size.max,
                 step = limits.size.step,

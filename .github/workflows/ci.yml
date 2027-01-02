@@ -149,9 +149,11 @@ jobs:
           if [ "${{ steps.native.outputs.release }}" = "true" ]; then
             # On master (and ProGuard PRs), also assemble release (with mobile-dev Rust) to check R8 and resource shrinking.
             mobile/gradlew -p mobile --no-daemon --no-build-cache \
-              :androidApp:assembleDebug :androidApp:assembleRelease -Pverso.rustProfile=mobile-dev
+              :androidApp:assembleDebug :androidApp:assembleRelease -Pverso.rustProfile=mobile-dev \
+              -Pverso.abis=arm64-v8a,x86_64,armeabi-v7a
           else
-            mobile/gradlew -p mobile --no-daemon --no-build-cache :androidApp:assembleDebug
+            mobile/gradlew -p mobile --no-daemon --no-build-cache :androidApp:assembleDebug \
+              -Pverso.abis=arm64-v8a,x86_64,armeabi-v7a
           fi
 
   launcher:

@@ -77,6 +77,62 @@ fn search_preserves_scope_query_result_page_and_underlying_navigation() -> anyho
 }
 
 #[test]
+fn turning_the_screen_in_a_book_opened_from_search_keeps_the_search() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("search-turn")?;
+    let t = Theme::for_dpi(300);
+    let (portrait, landscape) = (Rect::new(0, 0, 1272, 1696), Rect::new(0, 0, 1696, 1272));
+    let worker = Rc::new(Worker::stub());
+    let mut books = browsing_books(&t, portrait, worker.clone(), store.clone());
+    with_cx(&t, portrait, |cx| {
+        books.navigate(Some("/books/Fiction".into()), cx);
+        books.toggle_search(cx);
+        books.edit_search(&TextInput::Insert("Title".into()), cx);
+        books.edit_search(&TextInput::Submit, cx);
+        let next = books.pager.rect().split_right(t.target).0.center();
+        tap(&mut books, next, cx);
+        let id = books.grid_book(books.grid.cells()[0].0).unwrap().id.clone();
+        books.open(id, cx);
+    });
+    let mut state = RelayoutState::default();
+    books.relayout_state(&mut state);
+    books.on_quit()?;
+    let navigation = store.navigation();
+    drop(books);
+    let mut books = Books::with_library(&t, landscape, worker, store.clone(), Some(LibraryWorker::stub()));
+    books.reopen_after_relayout(&state, &t, None);
+    assert!(books.reader.is_some());
+    with_cx(&t, landscape, |cx| {
+        books.returned(cx);
+        let search = books.search.as_ref().expect("closing the book goes back to the search");
+        assert_eq!((search.field.value(), search.keyboard.visible), ("Title", false));
+        assert_eq!(search.scope, Scope::Collection { folder: "/books/Fiction".into(), store_books: None });
+        assert_eq!((books.books.len(), books.pager.page), (20, 1));
+        // Closing the search shows the folder it was opened in.
+        books.toggle_search(cx);
+        assert_eq!(books.navigation, navigation);
+    });
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn home_from_a_book_opened_in_search_lands_on_home() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("search-home")?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
+    with_cx(&t, screen, |cx| {
+        books.toggle_search(cx);
+        books.open_home(cx);
+        assert!(books.is_home() && books.search.is_none());
+    });
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn search_snapshots_capture_touches_update_matches_and_never_broaden_missing_scope() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("search-scan")?;
     let t = Theme::for_dpi(300);
@@ -327,6 +383,40 @@ fn search_starts_where_it_was_opened_and_names_the_place() -> anyhow::Result<()>
             assert_eq!(shown, ids, "{place}");
             books.toggle_search(cx);
         }
+    });
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn group_search_takes_in_a_book_added_while_it_is_open() -> anyhow::Result<()> {
+    let (store, root) = browse_fixture("search-group-live")?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
+    with_cx(&t, screen, |cx| {
+        books.set_browse(Browse::Authors, cx);
+        let tile = books.tiles.iter().find(|t| t.name == "Ann Leckie").unwrap();
+        let (group, series) = (tile.group.clone(), tile.series.clone());
+        books.open_group(Some(group), series, cx);
+        books.toggle_search(cx);
+        let shown = |b: &Books| b.shown_books().map(|b| b.id.clone()).collect::<Vec<_>>();
+        assert!(matches!(books.search.as_ref().unwrap().scope, Scope::Group(..)), "control: group scope");
+        assert_eq!(shown(&books), ["16"], "control: This-author results before the rescan");
+        // A rescan finds another book of the author.
+        let mut index = (*books.index).clone();
+        let mut added = index.books.iter().find(|b| b.id == "16").unwrap().clone();
+        added.id = "99".into();
+        added.path = PathBuf::from("/books/Leckie/ancillary-justice-2.epub");
+        added.metadata.title = "Ancillary Justice 2".into();
+        added.metadata.authors = "Ann Leckie".into();
+        index.books.push(added);
+        books.pending = Some(Snapshot { index: Arc::new(index), ..Default::default() });
+        books.apply_pending(cx);
+        let mut ids = shown(&books);
+        ids.sort();
+        assert_eq!(ids, ["16", "99"], "group-scoped results include a book added while search is open");
     });
     drop(books);
     std::fs::remove_dir_all(root)?;

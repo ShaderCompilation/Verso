@@ -42,6 +42,8 @@ pub struct BarData<'a> {
     pub speed: Option<f32>,
     /// `speed` is a typical one, not yet the reader's: time left shows "~".
     pub speed_estimated: bool,
+    /// A PDF or comic, which never gets a text map: time left goes by pages.
+    pub fixed: bool,
     /// The publisher's page map, when the book has one.
     pub page_map: Option<&'a PageMap>,
     /// Generated pages for a book without a publisher page list: screen
@@ -90,7 +92,7 @@ impl BarData<'_> {
             book_page: self.text(BarItem::BookPage).map(|t| t.tail),
             chapter_minutes: self.minutes_left(true),
             book_minutes: self.minutes_left(false),
-            estimated: self.speed_estimated,
+            estimated: self.speed_estimated || self.time_by_pages(),
         }
     }
 
@@ -260,13 +262,22 @@ impl BarData<'_> {
         };
         chrome::chars_left(self.toc, self.text, hidden, self.page, here, chapter)
     }
+    /// The book has no text to time, not just no text map yet.
+    fn time_by_pages(&self) -> bool {
+        self.fixed || self.text.is_some_and(|t| t.length == 0)
+    }
     fn minutes_left(&self, chapter: bool) -> Option<u64> {
+        if self.time_by_pages() {
+            let end = if chapter { chrome::chapter_range(self.toc, self.page, self.pages).1 } else { self.pages };
+            let left = chrome::main_pages_left(self.hidden(), self.page, end);
+            return (!self.pages_stale).then(|| chrome::fallback_minutes(left).into());
+        }
         let speed = self.speed.filter(|s| *s > 0.0)?;
         let seconds = self.chars_left(chapter)? as f32 / speed;
         Some((seconds / 60.0).round() as u64)
     }
     fn time_left(&self, chapter: bool) -> Option<String> {
-        Some(self.duration(self.minutes_left(chapter)?, self.speed_estimated))
+        Some(self.duration(self.minutes_left(chapter)?, self.speed_estimated || self.time_by_pages()))
     }
     fn duration(&self, minutes: u64, estimated: bool) -> String {
         let left = format::duration(minutes as f32 * 60.0, self.l10n);
@@ -317,7 +328,7 @@ mod tests {
             title: title.into(),
             level,
             page,
-            position: Position::default(),
+            position: Position("/p".into()),
             y: None,
         };
         vec![entry("One", 1, 2), entry("Detail", 3, 4), entry("Two", 2, 10), entry("Three", 1, 15)]
@@ -610,6 +621,18 @@ mod tests {
         assert_eq!(text(&BarData { l10n: russian, ..typical_end }, BarItem::TimeLeftBook), "< 1 мин до конца книги");
         let unknown = BarData { speed: None, ..BarData { offset: Some(7_000), text: Some(&map), ..data(&toc, 7) } };
         assert_eq!(unknown.text(BarItem::TimeLeftChapter), None);
+    }
+
+    #[test]
+    fn a_book_with_no_text_estimates_time_left_by_pages() {
+        let (toc, map) = (toc_with_positions(), TextMap::default());
+        let at = || BarData { speed: Some(20.0), ..data(&toc, 7) };
+        for d in [BarData { fixed: true, ..at() }, BarData { text: Some(&map), ..at() }] {
+            assert_eq!(text(&d, BarItem::TimeLeftChapter), "~3 min left in chapter");
+            assert_eq!(text(&d, BarItem::TimeLeftBook), "~18 min left in book");
+            let info = d.reading_info();
+            assert_eq!((info.book_minutes, info.estimated), (Some(18), true));
+        }
     }
 
     #[test]

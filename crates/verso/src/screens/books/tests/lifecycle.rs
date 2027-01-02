@@ -158,6 +158,7 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
             book_place: None,
             next_book: expected_next,
             library_open: true,
+            search: None,
             settings: Vec::new(),
             in_stats: None,
             setup: None,
@@ -249,7 +250,8 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
 
 #[test]
 fn turning_the_screen_there_and_back_keeps_the_place_in_the_book() -> anyhow::Result<()> {
-    use verso_core::document::Position;
+    use verso_core::document::{Position, TextRange};
+    use verso_core::store::{MarginSide, ReadingMark};
     let (store, root) = collection_fixture("turn-place")?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
@@ -317,7 +319,7 @@ fn turning_the_screen_there_and_back_keeps_the_place_in_the_book() -> anyhow::Re
     let place = |books: &Books| {
         let mut state = RelayoutState::default();
         books.relayout_state(&mut state);
-        state.book_place.map(|p| p.0)
+        state.book_place.map(|p| p.position.0)
     };
     // Reopens the book as a turn of the screen does, with what it is sent.
     let turn = |books: Books| {
@@ -337,7 +339,7 @@ fn turning_the_screen_there_and_back_keeps_the_place_in_the_book() -> anyhow::Re
     let at = |place: &str| ("saved".to_owned(), Some(place.to_owned()));
 
     let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
-    books.open_book(b, &t)?;
+    books.open_book(b.clone(), &t)?;
     assert_eq!(place(&books), None, "no page yet: the saved position");
     show(&mut books, true, false, 5, "portrait-5");
 
@@ -361,6 +363,34 @@ fn turning_the_screen_there_and_back_keeps_the_place_in_the_book() -> anyhow::Re
     show(&mut books, true, true, 0, "start");
     assert_eq!(place(&books).as_deref(), Some("start"));
     drop(books);
+
+    // The line a reading mark is on comes first, except when a jump away
+    // from it is under way.
+    let anchor = TextRange { start: Position("marked".into()), end: Position("end".into()) };
+    let mark = ReadingMark {
+        side: MarginSide::Left,
+        y_bp: 5000,
+        page_position: Position("saved".into()),
+        anchor: Some(anchor),
+    };
+    let position = Position("saved".into());
+    store.save_book(&b.id, &BookState { position, reading_mark: Some(mark), ..Default::default() })?;
+    for (jump, expected) in [(false, "marked"), (true, "note")] {
+        let position = Position("note".into());
+        let state = RelayoutState {
+            open_book: Some(b.id.clone()),
+            book_place: Some(crate::screens::reader::HeldPlace { position, parts: None, jump, back: None }),
+            ..Default::default()
+        };
+        let (worker, commands) = Worker::recording_stub();
+        let mut books = browsing_books(&t, screen, Rc::new(worker), store.clone());
+        books.reopen_after_relayout(&state, &t, None);
+        let sent = commands.try_iter().find_map(|c| match c {
+            Command::Open { preferred_position, .. } => preferred_position,
+            _ => None,
+        });
+        assert_eq!(sent, Some(Position(expected.into())), "jump {jump}");
+    }
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
@@ -809,6 +839,78 @@ fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() ->
     index.books[0].available = false;
     books.index = Arc::new(index);
     assert!(books.sleep_art(600, 800).is_none());
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn home_sleep_cover_follows_a_finished_book_read_last() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("sleep-finished-last")?;
+    let mut index = store.library();
+    // A was read last and finished; B is an older in-progress book. Twenty
+    // other books are unopened, so finished A falls out of Home's summary.
+    index.books[0].metadata.title = "Finished LastRead".into();
+    index.books[1].metadata.title = "Older InProgress".into();
+    store.save_library(&index)?;
+    store.save_book(
+        &index.books[0].id,
+        &BookState {
+            position: verso_core::document::Position("end".into()),
+            progress: 10_000,
+            last_opened: 100,
+            finished: true,
+            ..Default::default()
+        },
+    )?;
+    store.save_book(
+        &index.books[1].id,
+        &BookState {
+            position: verso_core::document::Position("mid".into()),
+            progress: 5000,
+            last_opened: 10,
+            ..Default::default()
+        },
+    )?;
+    store.rebuild_home_summary(&index)?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books = Books::with_store(&t, screen, Rc::new(Worker::stub()), store.clone());
+    assert!(books.is_home(), "control: on Home");
+    // No prepared sleep covers, so the picked book shows as its title.
+    let shown = match books.sleep_art(600, 800) {
+        Some(SleepArt::Title { title, .. }) => title,
+        _ => String::new(),
+    };
+    assert_eq!(shown, "Finished LastRead", "sleep cover on Home is the last-read (finished) book A");
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn finishing_the_last_book_home_can_continue_rebuilds_home() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("finish-last-candidate")?;
+    let id = store.library().books[0].id.clone();
+    let mut state = BookState {
+        position: verso_core::document::Position("mid".into()),
+        progress: 5000,
+        last_opened: 10,
+        ..Default::default()
+    };
+    store.save_book(&id, &state)?;
+    store.rebuild_home_summary(&store.library())?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books =
+        Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
+    for finished in [false, true] {
+        with_cx(&t, screen, |cx| books.open(id.clone(), cx));
+        state.finished = finished;
+        store.save_book(&id, &state)?;
+        with_cx(&t, screen, |cx| books.returned(cx));
+        assert_eq!(books.library.home_requested(), finished);
+    }
     drop(books);
     std::fs::remove_dir_all(root)?;
     Ok(())

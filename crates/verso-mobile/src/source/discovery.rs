@@ -760,7 +760,7 @@ impl Discovery {
 
         let current = self.worker.current();
         let books: HashMap<_, _> = current.books.iter().filter(|b| b.available).map(|b| (&b.path, b)).collect();
-        if recovering && !stopped() && !halted && failures.is_empty() && waiting == 0 {
+        if recovering && !stopped() && !halted && failures.iter().all(listed_but_no_book) && waiting == 0 {
             links.recovery.lock_unpoisoned().take();
         }
         failures.extend(left_out.into_iter().map(|(limit, name)| LinkFailure {
@@ -1133,6 +1133,25 @@ fn unread(book: &Book) -> bool {
 
 fn failure(key: &Key, document: &LinkedDocument, error: ImportError) -> LinkFailure {
     LinkFailure { authority: key.0.clone(), id: key.1.clone(), name: document.name.clone(), error }
+}
+
+/// Whether the listing is still certain despite the failure: the provider listed
+/// the document, and it is only no book to take. Anything else, any new kind
+/// too, keeps file changes refused after an interrupted one.
+fn listed_but_no_book(failure: &LinkFailure) -> bool {
+    use ImportError::*;
+    !failure.id.is_empty()
+        && matches!(
+            failure.error,
+            InvalidName
+                | UnsupportedFormat
+                | NameTooLong
+                | InvalidBook { .. }
+                | TooLarge { .. }
+                | HiddenText
+                | Drm
+                | Video
+        )
 }
 
 /// Whether a linked book opens now, lost its folder's access, or changed since its listing.

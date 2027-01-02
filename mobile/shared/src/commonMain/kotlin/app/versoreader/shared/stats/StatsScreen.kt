@@ -266,16 +266,13 @@ private fun OverviewTab(state: StatsUiState, actions: StatsActions, listState: L
                     }
                 }
                 item(key = "period", contentType = "period") { PeriodStepper(state, overview, actions) }
-                // A listener who has read nothing gets no chart of reading that stays empty.
-                if (!overview.listenOnly) {
-                    item(key = "card", contentType = "card") {
-                        PeriodSwap(overview) { ChartCard(it, state.metric, actions, listState) }
-                    }
-                    item(key = "figures", contentType = "figures") {
-                        PeriodSwap(overview) { Figures(it, strings) }
-                    }
+                item(key = "card", contentType = "card") {
+                    PeriodSwap(overview) { ChartCard(it, state.metric, actions, listState) }
                 }
-                if (overview.listenOnly || overview.totals.listeningSecs > 0) {
+                item(key = "figures", contentType = "figures") {
+                    PeriodSwap(overview) { Figures(it, strings) }
+                }
+                if (!overview.listenOnly && overview.totals.listeningSecs > 0) {
                     item(key = "listening", contentType = "listening") {
                         PeriodSwap(overview) { Listening(it, strings) }
                     }
@@ -283,14 +280,16 @@ private fun OverviewTab(state: StatsUiState, actions: StatsActions, listState: L
             }
             item(key = "goal", contentType = "goal") { GoalArea(overview, actions.onEditGoal) }
             if (!overview.empty) {
-                if (overview.habits.sessions > 0) {
+                if (overview.books.isNotEmpty()) {
                     item(key = "most-read", contentType = "most-read") { MostRead(overview, actions) }
+                }
+                if (overview.habits.sessions > 0) {
                     item(key = "habits", contentType = "habits") { Habits(overview, strings) }
                     item(key = "records", contentType = "records") { Records(overview, strings) }
-                } else if (!overview.listenOnly) {
+                } else if (overview.books.isEmpty()) {
                     item(key = "no-reading", contentType = "no-reading") {
                         Text(
-                            tr("stats-no-reading"),
+                            tr(if (overview.listenOnly) "stats-no-listening" else "stats-no-reading"),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = Space.l, vertical = Space.l),
@@ -322,8 +321,8 @@ private fun MostRead(overview: StatsOverview, actions: StatsActions) {
         overview.books.take(3).forEach { book ->
             StatsReadingRow(
                 title = book.title,
-                sub = strings.count("stats-sessions", book.sessions.toLong()),
-                minutes = book.totals.minutes.takeIf { book.sessions > 0 },
+                sub = strings.bookTimeParts(book),
+                minutes = book.rowMinutes,
                 pages = null,
             ) { actions.onBook(book) }
         }
@@ -366,8 +365,10 @@ private fun PeriodStepper(state: StatsUiState, overview: StatsOverview, actions:
 
 /** The big figure, how it compares with the period before, the bars and the metric. */
 @Composable
-private fun ChartCard(overview: StatsOverview, metric: StatsMetric, actions: StatsActions, listState: LazyListState) {
+private fun ChartCard(overview: StatsOverview, chosen: StatsMetric, actions: StatsActions, listState: LazyListState) {
     val strings = LocalStrings.current
+    // Someone who only listens has no pages or sessions to choose.
+    val metric = if (overview.listenOnly) StatsMetric.Time else chosen
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s),
         shape = Layout.cardShape,
@@ -389,9 +390,11 @@ private fun ChartCard(overview: StatsOverview, metric: StatsMetric, actions: Sta
             Chart(overview, metric) { bar ->
                 actions.onDrill(bar, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
             }
-            val labels = metrics.associateWith { tr(it.labelId) }
-            Box(Modifier.padding(top = Space.s)) {
-                VersoChoices(metrics, metric, { labels.getValue(it) }, actions.onMetric)
+            if (!overview.listenOnly) {
+                val labels = metrics.associateWith { tr(it.labelId) }
+                Box(Modifier.padding(top = Space.s)) {
+                    VersoChoices(metrics, metric, { labels.getValue(it) }, actions.onMetric)
+                }
             }
         }
     }
@@ -406,11 +409,12 @@ private fun Chart(overview: StatsOverview, metric: StatsMetric, onDrill: (StatsB
     val peak = overview.chartPeak(metric)
     val stacked = overview.bars.any { overview.barListening(it, metric) > 0 }
     val listeningColor = colors.primary.copy(alpha = ListeningShade)
+    val counted = metric == StatsMetric.Time && overview.totals.listeningSecs > 0
     val chartTitle = when (overview.span) {
-        StatsSpan.Week -> if (stacked) "stats-chart-daily-counted" else "stats-chart-daily"
-        StatsSpan.Month -> "stats-chart-weekly"
-        StatsSpan.Year -> "stats-chart-monthly"
-        StatsSpan.AllTime -> "stats-chart-yearly"
+        StatsSpan.Week -> if (counted) "stats-chart-daily-counted" else "stats-chart-daily"
+        StatsSpan.Month -> if (counted) "stats-chart-weekly-counted" else "stats-chart-weekly"
+        StatsSpan.Year -> if (counted) "stats-chart-monthly-counted" else "stats-chart-monthly"
+        StatsSpan.AllTime -> if (counted) "stats-chart-yearly-counted" else "stats-chart-yearly"
     }
     // Room for the labels and the value grows with the font, so nothing clips at large text.
     val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 2f)
@@ -437,7 +441,7 @@ private fun Chart(overview: StatsOverview, metric: StatsMetric, onDrill: (StatsB
             verticalAlignment = Alignment.Bottom,
         ) {
             overview.bars.forEach { bar ->
-                val amount = overview.barAmount(bar, metric)
+                val amount = bar.amount(metric)
                 val listening = overview.barListening(bar, metric)
                 val future = bar.firstDay > overview.todayDay
                 val description = strings.barDescription(overview, bar, metric)
@@ -504,7 +508,7 @@ private fun LegendKey(label: String, color: Color) {
 private val BarArea = 88.dp
 private const val ListeningShade = 0.4f
 
-/** The period's figures: days read, its average, pages, sessions, finishes and pace. */
+/** The period's figures: days read, its average, pages, sessions, finishes and pace. Listening alone has fewer. */
 @Composable
 private fun Figures(overview: StatsOverview, strings: Strings) {
     val cells = buildList {
@@ -516,14 +520,18 @@ private fun Figures(overview: StatsOverview, strings: Strings) {
                 strings.duration((overview.secsPerReadingDay + 30) / 60)
             },
         )
-        add(tr("stats-pages-read") to overview.totals.pages.toString())
-        add(tr("stats-sessions-label") to overview.habits.sessions.toString())
+        if (!overview.listenOnly) {
+            add(tr("stats-pages-read") to overview.totals.pages.toString())
+            add(tr("stats-sessions-label") to overview.habits.sessions.toString())
+        }
         add(tr("stats-books-finished") to overview.booksFinished.toString())
-        add(
-            tr("stats-pace") to (overview.totals.wordsPerMin?.let {
-                strings.fmt("stats-pace-wpm", mapOf("wpm" to it.toString()))
-            } ?: "—"),
-        )
+        if (!overview.listenOnly) {
+            add(
+                tr("stats-pace") to (overview.totals.wordsPerMin?.let {
+                    strings.fmt("stats-pace-wpm", mapOf("wpm" to it.toString()))
+                } ?: "—"),
+            )
+        }
     }
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s),
@@ -538,27 +546,16 @@ private fun Figures(overview: StatsOverview, strings: Strings) {
     }
 }
 
-/** The period's listening beside its reading; alone for a listener who has read nothing. */
+/** The period's listening beside its reading. */
 @Composable
 private fun Listening(overview: StatsOverview, strings: Strings) {
     val totals = overview.totals
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.l).padding(bottom = Space.s)) {
-        SectionTitle(tr(if (overview.listenOnly) "stats-listening" else "stats-listening-split"))
-        when {
-            !overview.listenOnly -> RhythmRows(
-                listOf(tr("stats-reading") to totals.secs, tr("stats-listening") to totals.listeningSecs),
-                strings,
-            )
-            totals.listeningSecs == 0L -> Text(
-                tr("stats-no-listening"),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            else -> Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                Figure(tr("stats-time-listened"), strings.duration(totals.listeningMinutes), Modifier.weight(1f))
-                Figure(tr("stats-books-finished"), overview.booksFinished.toString(), Modifier.weight(1f))
-            }
-        }
+        SectionTitle(tr("stats-listening-split"))
+        RhythmRows(
+            listOf(tr("stats-reading") to totals.secs, tr("stats-listening") to totals.listeningSecs),
+            strings,
+        )
     }
 }
 
@@ -864,7 +861,7 @@ private fun BooksTab(state: StatsUiState, actions: StatsActions, listState: Lazy
         if (source != null && books.isEmpty()) {
             item(key = "empty", contentType = "empty") {
                 Text(
-                    strings.booksEmpty(state.bookScope != null, source.isEmpty(), state.overview?.listenOnly == true),
+                    strings.booksEmpty(state.bookScope != null, source.isEmpty()),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = Space.l, vertical = Space.s),
@@ -875,7 +872,7 @@ private fun BooksTab(state: StatsUiState, actions: StatsActions, listState: Lazy
             StatsReadingRow(
                 title = book.title,
                 sub = strings.bookSub(book, state.bookSort),
-                minutes = book.totals.minutes.takeIf { book.sessions > 0 },
+                minutes = book.rowMinutes,
                 pages = null,
             ) { actions.onBook(book) }
             HorizontalDivider(modifier = Modifier.padding(horizontal = Space.l))
@@ -1003,8 +1000,8 @@ internal fun CalendarSection(
                     shown.books.take(3).forEach { book ->
                         StatsReadingRow(
                             title = book.title,
-                            sub = strings.count("stats-sessions", book.sessions.toLong()),
-                            minutes = book.totals.minutes,
+                            sub = strings.bookTimeParts(book),
+                            minutes = book.rowMinutes,
                             pages = null,
                         ) { onBook(book) }
                     }
@@ -1059,16 +1056,12 @@ private fun CalendarTotal(calendar: StatsCalendar, unit: StatsCalendarUnit, onUn
         horizontalArrangement = Arrangement.spacedBy(Space.s),
     ) {
         Column(Modifier.weight(1f)) {
-            val listened = strings.calendarListened(calendar.days)
-            // A period only listened in has no "0 min · 0 days" over its listening.
-            if (listened == null || calendar.days.any { it.totals.secs > 0 }) {
-                Text(
-                    strings.calendarTotal(calendar.days),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            listened?.let {
+            Text(
+                strings.calendarTotal(calendar.days),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            strings.calendarListened(calendar.days)?.let {
                 Text(
                     it,
                     style = MaterialTheme.typography.bodySmall,
@@ -1327,7 +1320,7 @@ fun BookStatisticsScreen(state: StatsUiState, actions: StatsActions) {
             }
             item(key = "figures", contentType = "figures") { BookFiguresSection(page, read, strings) }
             item(key = "timeline", contentType = "timeline") { BookTimeline(state, actions) }
-            if (book.sessions > 0) {
+            if (book.totals.hasTime) {
                 item(key = "reset", contentType = "reset") { BookResetRow(enabled = !state.resettingBook, onClick = actions.onBookReset) }
             }
         }
@@ -1378,7 +1371,7 @@ private fun BookTitleBlock(page: StatsBookPage) {
 private fun BookFiguresSection(page: StatsBookPage, read: StatsRead?, strings: Strings) {
     if (!page.loaded) return
     val figures = read?.figures() ?: page.book.figures()
-    if (figures.sessions == 0) {
+    if (!figures.totals.hasTime) {
         Text(
             tr("stats-book-no-reading"),
             style = MaterialTheme.typography.bodyMedium,

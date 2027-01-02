@@ -138,10 +138,10 @@ class SettingsViewModelTest {
         assertEquals("dark", paper.selected)
         val size = text.rows.filterIsInstance<SettingStepper>().first { it.id == SettingIds.TextSize }
         assertEquals(SettingKind.Stepper, size.kind)
-        assertEquals(7, size.value)
+        assertEquals(14, size.value)
 
         // A change on a Settings page shows in the quick sheet's model.
-        settings.onRange(SettingIds.TextSize, 14)
+        settings.onRange(SettingIds.TextSize, 28)
         settings.setFont("Noto Serif")
         advanceUntilIdle()
         assertEquals(14f, core.settings.phoneSettings.typography.sizePt)
@@ -664,9 +664,9 @@ class SettingsViewModelTest {
         core.settings.updateGate = null
         advanceUntilIdle()
 
-        assertEquals(before + 3f, core.settings.phoneSettings.typography.sizePt)
-        assertEquals(before + 3f, settings.settings.value?.typography?.sizePt)
-        assertEquals(before + 3f, reader.state.value.settings?.typography?.sizePt)
+        assertEquals(before + 1.5f, core.settings.phoneSettings.typography.sizePt)
+        assertEquals(before + 1.5f, settings.settings.value?.typography?.sizePt)
+        assertEquals(before + 1.5f, reader.state.value.settings?.typography?.sizePt)
 
         // The Aa sheet's side margin steps the same way, one saved value per tap.
         val margin = core.settings.phoneSettings.pageLayout.marginsSides

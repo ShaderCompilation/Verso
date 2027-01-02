@@ -140,14 +140,16 @@ pub struct Reader {
     layout: LayoutState,
     /// Where layouts keep the reader's place: the page shown last, except
     /// that relayouts leave it put (a PDF's only when they change the page
-    /// layout), so steps back and forth don't drift. A turn or jump moves it on.
+    /// layout or the screen turned), so steps back and forth don't drift. A
+    /// turn or jump moves it on.
     anchor: Position,
     /// The book reopened after the screen turned, at the `anchor` its reader
     /// had: the first page leaves it put, as a relayout's does.
     anchor_held: bool,
-    /// The page layout a PDF's `anchor` names a part of, since a switch to
-    /// another one; None when that is the layout on screen.
-    anchor_layout: Option<PageLayout>,
+    /// The screen and page layout a PDF's `anchor` names a part of, since a
+    /// turn of the screen or a switch to another layout; None when they are
+    /// the ones shown.
+    anchor_layout: Option<pdf::PartsLayout>,
     turn_pending: bool,
     /// The way the pending turn goes, for its animation; `None` for a jump.
     turn_direction: Option<TurnDirection>,
@@ -157,6 +159,9 @@ pub struct Reader {
     pending_turn: bool,
     /// A page turn was drawn since the last `take_page_turn`.
     turned: bool,
+    /// A page was turned or jumped to since the book opened, once any offer
+    /// had arrived: the book is being read (`BookState::read_at`).
+    read_on: bool,
     save_pending: bool,
     persistence: Writer,
     save_error: Option<String>,
@@ -196,10 +201,14 @@ pub struct Reader {
     search_redraw: Option<Instant>,
     /// The opened search hit on the displayed page, drawn inverted.
     highlight: Option<(SelectionRequest, Vec<Rect>)>,
+    /// The ribbon while text previews are on screen (`page_bookmarked`).
+    preview_bookmarked: bool,
     highlight_pending: Option<SelectionRequest>,
     /// A hit's rectangles that arrived before its page was on screen (the
     /// page is drawn again after a polarity change); `display` applies them.
     highlight_found: Option<(SelectionRequest, Position, Vec<Rect>)>,
+    /// A hit opened during a relayout: marked once its jump lands.
+    hit_queued: Option<(Position, SelectionQuery)>,
     next_highlight: u64,
     /// A `Command::Position` whose reply decides the target page; 0 = none.
     jump: u64,
@@ -316,6 +325,8 @@ struct BarState {
     live_due: bool,
     /// The last draw showed the bare page, with no overlay.
     drawn_bare: bool,
+    /// A PDF or comic is open.
+    fixed: bool,
     /// The page on screen is a preview in partial layout: the page count,
     /// page numbers and contents are the layout's before, until the full
     /// layout lands, so the bars hide the items built on them.
@@ -463,6 +474,19 @@ enum Overlay {
     /// Installing a module a lookup offered.
     Install(Box<ModuleSheet>),
 }
+/// Where a reader was when the screen turned, for the one that reopens its
+/// book at the new size (`Reader::held_place`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldPlace {
+    /// The place read, or where a jump still under way leads.
+    pub position: Position,
+    /// For a PDF, what `position` names a part of.
+    pub parts: Option<pdf::PartsLayout>,
+    /// `position` is a jump's.
+    pub jump: bool,
+    /// Where the back pill leads.
+    pub back: Option<Position>,
+}
 impl Reader {
     pub fn book_id(&self) -> &str {
         &self.id
@@ -522,6 +546,7 @@ impl Reader {
             batching: false,
             pending_turn: false,
             turned: false,
+            read_on: false,
             save_pending: false,
             save_error: None,
             group: BookGroup::default(),
@@ -543,8 +568,10 @@ impl Reader {
             search_bar: None,
             search_redraw: None,
             highlight: None,
+            preview_bookmarked: false,
             highlight_pending: None,
             highlight_found: None,
+            hit_queued: None,
             next_highlight: 0,
             jump: 0,
             next_jump: 0,
@@ -580,17 +607,36 @@ impl Reader {
         }
     }
     /// Keeps the reader's place across a turn of the screen (`held_place`).
-    pub fn hold_place(&mut self, place: Position) {
-        self.anchor = place;
+    pub fn hold_place(&mut self, place: HeldPlace) {
+        self.anchor = place.position;
+        self.anchor_layout = place.parts;
         self.anchor_held = true;
+        // From a layout that is gone (generations start at 1): only the
+        // position still says where it is.
+        self.back = place.back.map(|position| Origin { position, page: 0, generation: 0, offset: None });
     }
     /// The place to come back to when the screen turns: the page at the new
     /// size can start earlier, so taking that page's start instead would
-    /// drift back through the book with each turn. None before a page showed
-    /// and for a PDF, whose pages don't move.
-    pub fn held_place(&self) -> Option<&Position> {
-        (self.pdf.is_none() && (self.shown.is_some() || self.anchor_held) && !self.anchor.0.is_empty())
-            .then_some(&self.anchor)
+    /// drift back through the book with each turn. A PDF's pages don't move,
+    /// but the parts it cuts them into do. None before a page showed, unless
+    /// a jump waits for one.
+    pub fn held_place(&self) -> Option<HeldPlace> {
+        let jump = if self.jump != 0 { self.jump_destination.as_ref() } else { self.pending_position.as_ref() };
+        let position = jump
+            .or((self.shown.is_some() || self.anchor_held).then_some(&self.anchor))
+            .filter(|position| !position.0.is_empty())?;
+        // A jump's part is one of the layout shown.
+        let parts = self
+            .anchor_layout
+            .clone()
+            .filter(|_| jump.is_none())
+            .or_else(|| self.pdf.is_some().then(|| self.parts_layout(self.active_layout())));
+        Some(HeldPlace {
+            position: position.clone(),
+            parts,
+            jump: jump.is_some(),
+            back: self.back.as_ref().map(|origin| origin.position.clone()),
+        })
     }
     /// The book's saved reading speed and the average carried over from
     /// previous books, for the time-left items.
@@ -656,16 +702,8 @@ impl Reader {
     /// open Contents, updates the menu slider bounds, and asks for the pages
     /// turns now land on. Returns whether `bars.hidden` changed.
     pub(super) fn rebuild_hidden(&mut self) -> bool {
-        let laid = reader::hidden::Laid {
-            toc: &self.toc,
-            text: self.bars.text.as_deref(),
-            flows: &self.bars.flows,
-            starts: &self.bars.starts,
-            pages: self.pages,
-            columns: self.columns as usize,
-            fixed: self.pdf.is_some(),
-        };
-        let (hidden, pruned) = reader::hidden::left_out(self.effective_hide_notes(), &self.hidden_sections, &laid);
+        let (hidden, pruned) =
+            reader::hidden::left_out(self.effective_hide_notes(), &self.hidden_sections, &self.laid());
         if let Some(kept) = pruned {
             self.hidden_sections = kept;
             self.sections_pruned = true;
@@ -695,6 +733,47 @@ impl Reader {
             }
         }
         changed
+    }
+    /// The open book in its current layout, for what progress leaves out.
+    fn laid(&self) -> reader::hidden::Laid<'_> {
+        reader::hidden::Laid {
+            toc: &self.toc,
+            text: self.bars.text.as_deref(),
+            flows: &self.bars.flows,
+            starts: &self.bars.starts,
+            pages: self.pages,
+            columns: self.columns as usize,
+            fixed: self.pdf.is_some(),
+        }
+    }
+    /// The Contents' notes switch. Refused when nothing would count toward
+    /// progress, as on the phone.
+    pub(super) fn contents_hide_notes(&mut self, on: bool, cx: &mut EventCx) {
+        if on && reader::hidden::hides_all(true, &self.hidden_sections, &self.laid()) {
+            if let Overlay::Contents(contents) = &mut self.overlay {
+                contents.set_hide_notes(false);
+            }
+            cx.toast(cx.l10n.t("contents-keep-one").into_owned(), None);
+        } else {
+            self.set_hide_notes(on);
+        }
+    }
+    /// The Contents' *Leave out of progress* and *Count in progress*, refusing
+    /// the last section that counts.
+    pub(super) fn contents_leave_out(&mut self, section: &HiddenSection, hide: bool, cx: &mut EventCx) {
+        if hide {
+            let mut sections = self.hidden_sections.clone();
+            sections.push(section.clone());
+            if reader::hidden::hides_all(self.effective_hide_notes(), &sections, &self.laid()) {
+                cx.toast(cx.l10n.t("contents-keep-one").into_owned(), None);
+                return;
+            }
+        }
+        if self.set_section_hidden(section, hide)
+            && let Overlay::Contents(contents) = &mut self.overlay
+        {
+            contents.set_left_out(section, hide);
+        }
     }
     /// Asks again for the pages the next turns land on, once the target is on
     /// screen with no turn, jump or layout under way (else they ask anyway).
@@ -771,6 +850,10 @@ impl Reader {
     /// The page layout this book uses.
     pub(super) fn active_layout(&self) -> PageLayout {
         self.settings.page_layout_for(self.group)
+    }
+    /// What a PDF's pages are cut into parts for on this screen in `page`.
+    fn parts_layout(&self, page: PageLayout) -> pdf::PartsLayout {
+        pdf::PartsLayout { screen: (self.screen.w as u32, self.screen.h as u32), page }
     }
     /// Whether this screen shows two pages for the current settings, book
     /// and screen: `PageLayout::effective_two_pages` with this reader's

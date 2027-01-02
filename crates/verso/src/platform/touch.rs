@@ -139,7 +139,7 @@ pub struct Decoder {
     slot: usize,
     /// After SYN_DROPPED, ignore everything up to the next SYN_REPORT.
     dropping: bool,
-    /// Snow: fingers held through a `reset`, ignored until they lift.
+    /// Snow and Phoenix: fingers held through a `reset`, ignored until they lift.
     held: bool,
 }
 
@@ -183,7 +183,9 @@ impl Decoder {
         }
         self.slot = slot_index(slot);
         self.dropping = false;
-        self.held = held && self.protocol == Protocol::Snow;
+        // MtB panels report only changes, so a held finger sends nothing
+        // new; Snow and Phoenix repeat the tracking id in every batch.
+        self.held = held && self.protocol != Protocol::MtB;
     }
 
     /// Takes one event and queues touches at the end of a batch. True after
@@ -789,6 +791,23 @@ mod tests {
             [(0, Down, 50, 60)]
         );
         assert_eq!(feed(&mut d, &LIFT), [(0, Up, 50, 60), (1, Up, 300, 400)]);
+    }
+
+    #[test]
+    fn phoenix_finger_held_through_wake_is_ignored_until_it_lifts() {
+        const MAJOR: u16 = ABS_MT_TOUCH_MAJOR;
+        const MT_SYNC: (u16, u16, i32) = (EV_SYN, 2, 0);
+        let contact =
+            |id, major, x, y| [(EV_ABS, ID, id), (EV_ABS, MAJOR, major), (EV_ABS, X, x), (EV_ABS, Y, y), MT_SYNC];
+        let mut d = decoder(Protocol::Phoenix);
+        assert_eq!(feed(&mut d, &[&contact(0, 1, 100, 200)[..], &[SYN]].concat()), [(0, Down, 100, 200)]);
+        assert_eq!(feed(&mut d, &LIFT), [(0, Up, 100, 200)]);
+        // Still down at wake (reset with BTN_TOUCH held): a slight shift
+        // must not emit a fresh Down, and its lift no phantom tap.
+        d.reset(0, true);
+        assert_eq!(feed(&mut d, &[&contact(0, 1, 110, 210)[..], &[SYN]].concat()), []);
+        assert_eq!(feed(&mut d, &LIFT), []);
+        assert_eq!(feed(&mut d, &[&contact(0, 1, 100, 200)[..], &[SYN]].concat()), [(0, Down, 100, 200)]);
     }
 
     #[test]

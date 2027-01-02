@@ -371,3 +371,94 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
     assert!(r.highlight_found.is_none());
     remove_store("pdf-hit");
 }
+
+#[test]
+fn a_hit_stepped_to_during_a_relayout_is_marked_where_it_lands() {
+    use verso_core::document::{SearchHit, TextRange};
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("queued-hit");
+    r.pages = 10;
+    r.shown = Some(test_page(1, 2));
+    r.target = 2;
+    r.search.hits = vec![SearchHit {
+        range: TextRange { start: Position("hit-3".into()), end: Position("end-3".into()) },
+        page: 3,
+        before: String::new(),
+        matched: "Ada".into(),
+        after: String::new(),
+        boxes: vec![],
+        offset: None,
+    }];
+    r.layout = LayoutState::Finalizing { pending_step: None };
+    test_cx(&theme, |cx| r.open_hit(0, false, cx));
+    r.cache.reset(2);
+    test_cx(&theme, |cx| r.receive(Reply::Page(test_page(2, 2)), cx));
+    let jump = commands
+        .try_iter()
+        .find_map(|c| match c {
+            Command::Position { jump, .. } => Some(jump),
+            _ => None,
+        })
+        .expect("the queued jump");
+    test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(2, 4) }, cx));
+    assert!(commands.try_iter().any(|c| matches!(c, Command::Select { request, .. } if request.page == 4)));
+    drop(r);
+    remove_store("queued-hit");
+}
+
+#[test]
+fn the_search_bars_left_arrow_is_next_in_a_right_to_left_book() {
+    use verso_core::document::{SearchHit, TextRange};
+    use verso_core::geom::Point;
+    use verso_core::library::PageProgression;
+    let theme = Theme::for_dpi(150);
+    let (mut r, _commands) = test_reader("search-rtl");
+    r.pages = 10;
+    r.layout = LayoutState::Idle { trying: false };
+    r.page_progression = Some(PageProgression::Rtl);
+    r.shown = Some(test_page(1, 2));
+    r.target = 2;
+    r.cache.insert(test_page(1, 2), (2, 0));
+    r.cache.insert(test_page(1, 3), (2, 0));
+    r.cache.insert(test_page(1, 5), (2, 0));
+    r.cache.insert(test_page(1, 7), (2, 0));
+    assert!(r.is_rtl(), "RTL book with page-turn flip on");
+    let hit = |page: usize| SearchHit {
+        range: TextRange { start: Position(format!("hit-{page}")), end: Position(format!("end-{page}")) },
+        page,
+        before: String::new(),
+        matched: "Ada".into(),
+        after: String::new(),
+        boxes: vec![],
+        offset: None,
+    };
+    r.search.hits = vec![hit(3), hit(5), hit(7)];
+    test_cx(&theme, |cx| r.open_hit(1, false, cx));
+    assert_eq!(r.search.current, Some(1), "on the middle hit");
+    assert!(r.search_bar.is_some());
+    draw_reader(&mut r, &theme);
+    let bar = r.search_bar.as_ref().unwrap().rect();
+    let left_chevron = Point::new(bar.x + theme.margin + theme.target / 2, bar.center().y);
+    tap_at(&mut r, &theme, left_chevron);
+    assert_eq!(r.search.current, Some(2), "in an RTL book the left chevron must step to the next hit");
+    drop(r);
+    remove_store("search-rtl");
+}
+
+#[test]
+fn a_typed_search_not_yet_sent_survives_sleep() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, _commands) = test_reader("search-draft");
+    let typed = |r: &Reader| match &r.overlay {
+        Overlay::Search(view) => view.visual_state().3,
+        _ => panic!("search opens"),
+    };
+    test_cx(&theme, |cx| r.open_search(None, cx));
+    let Overlay::Search(view) = &mut r.overlay else { panic!("search opens") };
+    view.on_text_input(&crate::TextInput::Insert("Ada".into()));
+    r.on_sleep();
+    test_cx(&theme, |cx| r.open_search(None, cx));
+    assert_eq!(typed(&r), "Ada");
+    drop(r);
+    remove_store("search-draft");
+}

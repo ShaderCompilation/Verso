@@ -211,10 +211,15 @@ impl TextSheet {
                 TAB_TEXT,
                 "Size",
                 size_rect,
-                Typography::SIZE,
-                |t| t.size_pt.round() as i32,
-                |t, v| t.size_pt = v as f32,
-                |v, l10n| l10n.fmt("text-sheet-pt", &[("value", v.into())]),
+                Typography::SIZE_HALF_PT,
+                |t| (t.size_pt * 2.0).round() as i32,
+                |t, v| t.size_pt = v as f32 / 2.0,
+                |v, l10n| {
+                    l10n.fmt(
+                        "text-sheet-pt",
+                        &[("value", crate::screens::format::font_size(v as f32 / 2.0, l10n).into())],
+                    )
+                },
             ),
             number(
                 TAB_TEXT,

@@ -12,10 +12,12 @@
 //! day nobody knows (before statistics, or imported) counts only in
 //! All-time. Pace comes only from timed forward turns: `chars / timed_secs`.
 //!
-//! Every figure here is reading's alone, except `listening_secs` in the
-//! totals of [`History::summary`], [`History::weekly`] and the calendars, and
-//! whether a time goal was met when it counts listening ([`Goal`], also in
-//! its streak). Listening makes no day read, session, bar, shade or book line.
+//! Listening is time like reading, kept apart in `Totals::listening_secs` so
+//! a view can say how much of each there was. A day or a book listened to
+//! counts as one read: in the days read, the streak without a goal, the shades,
+//! the book lines and the reads. Pages, pace, sessions, [`Habits`] and records
+//! stay reading's alone, and a time goal takes listening in only when it says
+//! so ([`Goal`], also in its streak).
 //!
 //! Every view counts minutes the same way, with [`mins`]: rounded to the
 //! nearest, so 29 min 50 s is 30 min in the totals, the goal line, the bars,
@@ -130,7 +132,7 @@ impl Goal {
 
     /// What `totals` amount to toward this goal, in its measure.
     pub fn amount(self, totals: &Totals) -> u64 {
-        if self.counts_listening() { mins(totals.secs + totals.listening_secs) } else { self.measure.amount(totals) }
+        if self.counts_listening() { mins(totals.time()) } else { self.measure.amount(totals) }
     }
 
     /// Whether `totals` reached this goal's target.
@@ -165,14 +167,14 @@ impl Period {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
     pub totals: Totals,
-    /// Days with any reading.
+    /// Days with any reading or listening.
     pub days_read: u32,
     pub books_finished: u32,
 }
 impl Summary {
     /// The average time on a day read, not on every day of the period.
     pub fn secs_per_reading_day(&self) -> u64 {
-        self.totals.secs.checked_div(u64::from(self.days_read)).unwrap_or(0)
+        self.totals.time().checked_div(u64::from(self.days_read)).unwrap_or(0)
     }
 }
 
@@ -208,6 +210,11 @@ pub struct Weekly {
 }
 
 impl Totals {
+    /// Seconds read and listened.
+    pub fn time(&self) -> u64 {
+        self.secs + self.listening_secs
+    }
+
     /// Words per minute, taking five characters as a word; None under
     /// `MIN_PACE_SECS` of timed turns, or below one word a minute (a
     /// title page stared at), so callers fall back to another estimate.
@@ -241,19 +248,19 @@ impl Calendar {
     }
 }
 
-/// How dark a calendar day is: 0 (not read) to 3, by reading alone. With a
-/// goal, 2 means reading met it, in the goal's measure; without one (target
-/// 0, whatever its measure), half an hour of time. A day with time but no pages is shade 1
-/// under a page goal: it was read.
+/// How dark a calendar day is: 0 (not read or listened to) to 3. With a goal, 2
+/// means the day met it, as the goal counts; without one (target 0, whatever
+/// its measure), half an hour of time. A day with time but nothing the goal
+/// counts, such as no pages under a page goal, is shade 1: it was read.
 pub fn shade(totals: &Totals, goal: Goal) -> u8 {
-    if totals.secs == 0 {
+    if totals.time() == 0 {
         return 0;
     }
-    let (measure, light, full) = match goal.target {
-        0 => (Measure::Time, 30, 55),
-        target => (goal.measure, target, (target * 8 / 5).max(goal.measure.shade_floor())),
+    let (amount, light, full) = match goal.target {
+        0 => (mins(totals.time()), 30, 55),
+        target => (goal.amount(totals), target, (target * 8 / 5).max(goal.measure.shade_floor())),
     };
-    match measure.amount(totals) {
+    match amount {
         a if a >= full => 3,
         a if a >= light => 2,
         _ => 1,
@@ -361,7 +368,7 @@ impl<'a> DayDetail<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Filter {
-    /// Books read or finished, most time first.
+    /// Books read, listened to or finished, most time first.
     All,
     /// Books finished, latest finish first.
     Finished,
@@ -376,7 +383,9 @@ pub struct BookLine {
     pub authors: String,
     /// Zero for a book finished without time recorded in Verso.
     pub totals: Totals,
+    /// Reading sessions: 0 for a book only listened to.
     pub sessions: u32,
+    /// These days count listening too.
     pub days_read: u32,
     pub first_read: Option<Day>,
     pub last_read: Option<Day>,
@@ -390,13 +399,13 @@ impl BookLine {
     }
 }
 
-/// One reading of a book: its sessions up to a finish, or after the last one
-/// while it is being read again. Built by [`History::reads`].
+/// One reading of a book: its sessions and listening up to a finish, or after
+/// the last one while it is being read again. Built by [`History::reads`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Read {
     /// 1-based, oldest first.
     pub index: u32,
-    /// The first and last day read in it; None with no sessions.
+    /// The first and last day read or listened to in it; None without any.
     pub first_day: Option<Day>,
     pub last_day: Option<Day>,
     /// The day it was finished; None while it hasn't ended, or when it
@@ -424,17 +433,48 @@ impl Read {
             longest_session_secs: 0,
         }
     }
-    /// Adds a session; its day counts once, sessions coming oldest first.
-    fn add(&mut self, day: Day, session: &ReadingSession) {
-        self.totals = self.totals.plus(session.totals());
-        self.sessions += 1;
-        self.longest_session_secs = self.longest_session_secs.max(session.secs);
-        if self.last_day != Some(day) {
+    /// Adds a part; its day counts once, parts coming oldest first.
+    fn add(&mut self, part: &Part) {
+        self.totals = self.totals.plus(part.totals);
+        self.sessions += u32::from(part.session);
+        self.longest_session_secs = self.longest_session_secs.max(part.totals.secs);
+        if self.last_day != Some(part.day) {
             self.days_read += 1;
         }
-        self.first_day.get_or_insert(day);
-        self.last_day = Some(day);
+        self.first_day.get_or_insert(part.day);
+        self.last_day = Some(part.day);
     }
+}
+
+/// Seconds listened each day, by book.
+type Listening = BTreeMap<Day, BTreeMap<String, u64>>;
+
+/// Time in one book: a reading session, or all its listening on one day.
+struct Part<'a> {
+    day: Day,
+    book_id: &'a str,
+    totals: Totals,
+    session: bool,
+}
+
+/// `sessions` (oldest first) and `listening` together, by day.
+fn parts<'a>(
+    sessions: &'a [(Day, ReadingSession)],
+    listening: impl Iterator<Item = (&'a Day, &'a BTreeMap<String, u64>)>,
+) -> Vec<Part<'a>> {
+    let read =
+        sessions.iter().map(|(day, s)| Part { day: *day, book_id: &s.book_id, totals: s.totals(), session: true });
+    let heard = listening.flat_map(|(day, books)| {
+        books.iter().map(|(id, secs)| Part {
+            day: *day,
+            book_id: id,
+            totals: Totals { listening_secs: *secs, ..Default::default() },
+            session: false,
+        })
+    });
+    let mut parts: Vec<_> = read.chain(heard).collect();
+    parts.sort_by_key(|part| part.day);
+    parts
 }
 
 struct Record {
@@ -450,13 +490,12 @@ pub struct History {
     /// Oldest first.
     sessions: Vec<(Day, ReadingSession)>,
     days: BTreeMap<Day, Totals>,
-    /// Seconds listened each day, by book.
-    listening: BTreeMap<Day, BTreeMap<String, u64>>,
+    listening: Listening,
     books: BTreeMap<String, Record>,
     /// The first and the last day read or finished; today without either.
     earliest: Day,
     latest: Day,
-    /// Books read or finished, most time first.
+    /// Books read, listened to or finished, most time first.
     lines: Vec<BookLine>,
     /// Those finished, latest finish first, as indexes into `lines`.
     finished: Vec<usize>,
@@ -478,7 +517,7 @@ impl History {
     pub fn new(sessions: Vec<ReadingSession>, books: Books, today: Option<Day>) -> Self {
         // A session with no whole second read (an older build split one at
         // midnight that way) reads as nothing: no day read, no untimed book.
-        let mut listening: BTreeMap<Day, BTreeMap<String, u64>> = BTreeMap::new();
+        let mut listening = Listening::new();
         for s in sessions.iter().filter(|s| s.listening_secs > 0) {
             if let Some(day) = Day::parse(&s.date) {
                 *listening.entry(day).or_default().entry(s.book_id.clone()).or_default() += s.listening_secs;
@@ -510,7 +549,7 @@ impl History {
         // An empty history with no clock shows nothing, so any day will do.
         let today = today.or(latest.max(listening.keys().next_back().copied())).unwrap_or(Day(0));
         let (earliest, latest) = (earliest.unwrap_or(today).min(today), latest.unwrap_or(today));
-        let lines = book_lines(&sessions, &books);
+        let lines = book_lines(&parts(&sessions, listening.iter()), &books);
         let mut finished: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].ever_finished()).collect();
         finished.sort_by(|&a, &b| {
             let (a, b) = (&lines[a], &lines[b]);
@@ -616,7 +655,9 @@ impl History {
     }
 
     fn totals(&self, first: Day, last: Day) -> Totals {
-        self.days.range(first..=last).fold(Totals::default(), |total, (_, t)| total.plus(*t))
+        let read = self.days.range(first..=last).fold(Totals::default(), |total, (_, t)| total.plus(*t));
+        let listening_secs = self.listening.range(first..=last).flat_map(|(_, books)| books.values()).sum();
+        Totals { listening_secs, ..read }
     }
 
     /// Sessions read on the days `first..=last`.
@@ -627,22 +668,18 @@ impl History {
     }
 
     pub fn summary(&self, period: Period) -> Summary {
-        let mut summary = Summary::default();
-        for (_, total) in self.days.range(period.first..=period.last) {
-            summary.totals = summary.totals.plus(*total);
-            summary.days_read += 1;
-        }
+        let days = period.first..=period.last;
+        let read = self.days.range(days.clone()).map(|(day, _)| day);
+        let days_read = read.chain(self.listening.range(days).map(|(day, _)| day)).collect::<BTreeSet<_>>().len();
         let finished = |r: &&Record| match period.span {
             Span::AllTime => r.finished || !r.dates.is_empty(),
             _ => r.dates.iter().any(|d| period.contains(*d)),
         };
-        summary.books_finished = self.books.values().filter(finished).count() as u32;
-        // All-time counts every day listened.
-        summary.totals.listening_secs = match period.span {
-            Span::AllTime => self.listening.values().flat_map(BTreeMap::values).sum(),
-            _ => self.listening.range(period.first..=period.last).flat_map(|(_, books)| books.values()).sum(),
-        };
-        summary
+        Summary {
+            totals: self.totals(period.first, period.last),
+            days_read: days_read as u32,
+            books_finished: self.books.values().filter(finished).count() as u32,
+        }
     }
 
     /// The current week and today with the goal: Home's card and the
@@ -684,13 +721,15 @@ impl History {
             totals: self.totals(before.first, last),
             sessions: self.sessions_between(before.first, last),
             // Not `earliest`: a finish can be from years before statistics.
-            covered: self.sessions.first().is_some_and(|(day, _)| before.first >= *day),
+            covered: {
+                let read = self.sessions.first().map(|(day, _)| *day);
+                read.into_iter().chain(self.listening.keys().next().copied()).any(|day| before.first >= day)
+            },
         })
     }
 
     /// Days for a week, calendar rows for a month, months for a year, years
-    /// for All-time. A week's days also say what was listened to, which the
-    /// longer spans' bars leave at 0.
+    /// for All-time.
     pub fn bars(&self, period: Period) -> Vec<Bar> {
         let mut ranges = Vec::new();
         match period.span {
@@ -722,10 +761,7 @@ impl History {
             .map(|(first, last)| Bar {
                 first,
                 last,
-                totals: match period.span {
-                    Span::Week => Totals { listening_secs: self.listened_on(first), ..self.totals(first, last) },
-                    _ => self.totals(first, last),
-                },
+                totals: self.totals(first, last),
                 sessions: self.sessions_between(first, last),
             })
             .collect()
@@ -780,13 +816,13 @@ impl History {
     }
 
     /// Consecutive days that met the goal, or with `STREAK_MIN_MINS` of
-    /// reading without one. Under a goal that counts listening, a day can
+    /// reading or listening without one. Under a goal that counts listening, a day can
     /// meet it by listening alone.
     pub fn streaks(&self, goal: Goal) -> Streaks {
         let met = |day: Day| {
             let totals = Totals { listening_secs: self.listened_on(day), ..self.totals_on(day) };
             match goal.target {
-                0 => mins(totals.secs) >= STREAK_MIN_MINS,
+                0 => mins(totals.time()) >= STREAK_MIN_MINS,
                 _ => goal.met(&totals),
             }
         };
@@ -886,14 +922,14 @@ impl History {
         }
     }
 
-    /// A book read or finished.
+    /// A book read, listened to or finished.
     pub fn book(&self, id: &str) -> Option<&BookLine> {
         self.lines.iter().find(|b| b.id == id)
     }
 
-    /// A book's reads, oldest first: its sessions split at the days it was
-    /// finished, one read for each finish (even one with no sessions), and
-    /// the sessions after the last finish as the current, unfinished read. A
+    /// A book's reads, oldest first: its sessions and listening split at the
+    /// days it was finished, one read for each finish (even one without any),
+    /// and those after the last finish as the current, unfinished read. A
     /// book that is `done` (finished, not being re-read) has no current one:
     /// what was read after its last finish, such as its notes, belongs to the
     /// read that finish ended.
@@ -901,28 +937,24 @@ impl History {
     /// then. Empty for a book with no reading and no finish.
     pub fn reads(&self, book_id: &str, done: bool) -> Vec<Read> {
         let dates = self.books.get(book_id).map(|record| record.dates.as_slice()).unwrap_or_default();
-        let sessions: Vec<(Day, &ReadingSession)> =
-            self.sessions.iter().filter(|(_, s)| s.book_id == book_id).map(|(day, s)| (*day, s)).collect();
+        let mut parts = parts(&self.sessions, self.listening.iter());
+        parts.retain(|part| part.book_id == book_id);
         let mut reads = Vec::new();
-        let mut rest = sessions.as_slice();
+        let mut rest = parts.as_slice();
         if dates.is_empty() {
             let ended = self.books.get(book_id).is_some_and(|record| record.finished);
             if !rest.is_empty() || ended {
                 let mut read = Read::start(1);
-                for (day, session) in rest {
-                    read.add(*day, session);
-                }
+                rest.iter().for_each(|part| read.add(part));
                 read.ended = ended;
                 reads.push(read);
             }
             return reads;
         }
         for date in dates {
-            let split = rest.partition_point(|(day, _)| *day <= *date);
+            let split = rest.partition_point(|part| part.day <= *date);
             let mut read = Read::start(reads.len() as u32 + 1);
-            for (day, session) in &rest[..split] {
-                read.add(*day, session);
-            }
+            rest[..split].iter().for_each(|part| read.add(part));
             read.finish_day = Some(*date);
             read.ended = true;
             reads.push(read);
@@ -936,9 +968,7 @@ impl History {
                     Read::start(reads.len() as u32 + 1)
                 }
             };
-            for (day, session) in rest {
-                read.add(*day, session);
-            }
+            rest.iter().for_each(|part| read.add(part));
             reads.push(read);
         }
         reads
@@ -950,18 +980,20 @@ impl History {
         self.reads(book_id, done).pop()
     }
 
-    /// The books read in `period`, most time first; their totals cover it.
+    /// The books read or listened to in `period`, most time first; their
+    /// totals cover it.
     pub fn books_in(&self, period: Period) -> Vec<BookLine> {
         let first = self.sessions.partition_point(|(day, _)| *day < period.first);
         let last = self.sessions.partition_point(|(day, _)| *day <= period.last);
-        let mut lines = book_lines(&self.sessions[first..last], &self.books);
-        lines.retain(|line| line.sessions > 0);
+        let listening = self.listening.range(period.first..=period.last);
+        let mut lines = book_lines(&parts(&self.sessions[first..last], listening), &self.books);
+        lines.retain(|line| line.totals.time() > 0);
         lines
     }
 }
 
-/// Every book read or finished, most time first.
-fn book_lines(sessions: &[(Day, ReadingSession)], books: &BTreeMap<String, Record>) -> Vec<BookLine> {
+/// Every book in `parts` (oldest first) or finished, most time first.
+fn book_lines(parts: &[Part], books: &BTreeMap<String, Record>) -> Vec<BookLine> {
     let mut lines: HashMap<&str, BookLine> = HashMap::new();
     let line = |id: &str| BookLine {
         id: id.to_owned(),
@@ -975,15 +1007,15 @@ fn book_lines(sessions: &[(Day, ReadingSession)], books: &BTreeMap<String, Recor
         finished_dates: Vec::new(),
         finished: false,
     };
-    for (day, s) in sessions {
-        let book = lines.entry(&s.book_id).or_insert_with(|| line(&s.book_id));
-        book.totals = book.totals.plus(s.totals());
-        book.sessions += 1;
-        if book.last_read != Some(*day) {
+    for part in parts {
+        let book = lines.entry(part.book_id).or_insert_with(|| line(part.book_id));
+        book.totals = book.totals.plus(part.totals);
+        book.sessions += u32::from(part.session);
+        if book.last_read != Some(part.day) {
             book.days_read += 1;
         }
-        book.first_read.get_or_insert(*day);
-        book.last_read = Some(*day);
+        book.first_read.get_or_insert(part.day);
+        book.last_read = Some(part.day);
     }
     for (id, record) in books {
         let book = lines.entry(id).or_insert_with(|| line(id));
@@ -992,8 +1024,8 @@ fn book_lines(sessions: &[(Day, ReadingSession)], books: &BTreeMap<String, Recor
         book.finished = record.finished;
         book.finished_dates.clone_from(&record.dates);
     }
-    let mut lines: Vec<_> = lines.into_values().filter(|b| b.sessions > 0 || b.ever_finished()).collect();
-    lines.sort_by(|a, b| b.totals.secs.cmp(&a.totals.secs).then((&a.title, &a.id).cmp(&(&b.title, &b.id))));
+    let mut lines: Vec<_> = lines.into_values().filter(|b| b.totals.time() > 0 || b.ever_finished()).collect();
+    lines.sort_by(|a, b| b.totals.time().cmp(&a.totals.time()).then((&a.title, &a.id).cmp(&(&b.title, &b.id))));
     lines
 }
 
@@ -1538,15 +1570,13 @@ mod tests {
         assert!(listener.step(listener.period(Span::Month), false).is_some());
         assert_eq!(listener.listened_books(day("2026-10-05"), None), [("b", "", 3600)]);
         assert!(listener.listened_books(day("2026-10-05"), Some("a")).is_empty());
-        // Reading's figures don't see it.
-        assert_eq!(h.summary(h.period(Span::AllTime)).days_read, 2);
-        assert_eq!(h.books(Filter::All).len(), 1);
+        // Reading's habits don't see it.
         assert_eq!(h.habits(h.period(Span::Week)).sessions, 2);
         assert_eq!(h.streaks(time_goal(30)), Streaks::default());
         assert!(!weekly.goal_met_today);
 
         // Counted toward a time goal, every answer takes it in, listening
-        // alone too; a page goal and no goal stay reading's.
+        // alone too; a page goal stays reading's.
         let counting = time_goal(30).counting_listening(true);
         assert!(h.weekly(counting).goal_met_today);
         assert_eq!(h.streaks(counting), Streaks { current: 2, longest: 2 });
@@ -1560,8 +1590,58 @@ mod tests {
         assert_eq!(met(Some("b"), "2026-11-01"), Vec::<String>::new(), "a book's calendar has only its own");
         assert_eq!(met(Some("b"), "2026-10-01"), ["2026-10-05"]);
         assert!(!h.weekly(pages_goal(30).counting_listening(true)).goal_met_today);
-        let none = Goal::default().counting_listening(true);
-        assert_eq!(h.streaks(none), h.streaks(Goal::default()));
+    }
+
+    #[test]
+    fn a_day_or_a_book_listened_to_counts_as_read() {
+        let listened = |book, date: &str, mins: u64| ReadingSession {
+            secs: 0,
+            pages: 0,
+            chars: 0,
+            timed_secs: 0,
+            listening_secs: mins * 60,
+            ..session(book, date, 8, mins)
+        };
+        let h = history(
+            vec![
+                listened("b", "2026-10-05", 60),
+                session("a", "2026-11-23", 9, 20),
+                listened("a", "2026-11-23", 10),
+                listened("a", "2026-11-24", 40),
+                listened("b", "2026-11-25", 80),
+            ],
+            &[("b", record("Kim", false, &["2026-10-06"]))],
+            "2026-11-25",
+        );
+        let week = h.summary(h.period(Span::Week));
+        assert_eq!((week.days_read, week.totals.secs / 60, week.totals.listening_secs / 60), (3, 20, 130));
+        assert_eq!(week.secs_per_reading_day() / 60, 50);
+        assert_eq!(h.streaks(Goal::default()), Streaks { current: 3, longest: 3 });
+        let year = h.bars(h.period(Span::Year));
+        assert_eq!([9, 10].map(|month| year[month].totals.listening_secs / 60), [60, 130], "every span's bars");
+        let month = h.compared(h.period(Span::Month)).unwrap();
+        assert_eq!(
+            (month.totals.listening_secs / 60, month.covered),
+            (60, false),
+            "October began before the listening"
+        );
+
+        // Books come by all their time, with the days of both.
+        let lines: Vec<_> = h.books(Filter::All).iter().map(|b| (b.id.as_str(), b.sessions, b.days_read)).collect();
+        assert_eq!(lines, [("b", 0, 2), ("a", 1, 2)]);
+        assert_eq!(h.book("a").unwrap().last_read, Some(day("2026-11-24")));
+        assert_eq!(h.books_in(h.period(Span::Week)).len(), 2);
+        let reads: Vec<_> = h
+            .reads("b", false)
+            .iter()
+            .map(|r| (r.ended, r.sessions, r.days_read, r.totals.listening_secs / 60))
+            .collect();
+        assert_eq!(reads, [(true, 0, 1, 60), (false, 0, 1, 80)], "a finish splits the listening too");
+
+        // A day of listening is shaded, by a goal only as far as it counts.
+        let heard = Totals { listening_secs: 40 * 60, ..Default::default() };
+        let goals = [Goal::default(), time_goal(30).counting_listening(true), time_goal(30), pages_goal(30)];
+        assert_eq!(goals.map(|goal| shade(&heard, goal)), [2, 2, 1, 1]);
     }
 
     #[test]

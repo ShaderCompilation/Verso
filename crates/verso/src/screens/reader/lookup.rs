@@ -62,6 +62,15 @@ impl Reader {
     pub(super) fn lookup_text_size(&self, settings: &Settings) -> TextSize {
         TextSize { fixed: settings.dictionary_size_pt, automatic: self.settings.typography.companion_pt() }
     }
+    /// A translation service or DeepL key saved in Settings while the
+    /// card is open: its next ask uses them, like its size above.
+    pub(super) fn sync_lookup_service(&mut self, saved: &Settings, cx: &mut EventCx) {
+        if let Overlay::Lookup(lookup) = &mut self.overlay
+            && lookup.set_translate_service(saved.translate_provider, saved.deepl_api_key.clone())
+        {
+            cx.redraw();
+        }
+    }
     /// Applies a size saved in Dictionaries, opened over the card.
     pub(super) fn sync_lookup_size(&mut self, saved: &Settings, cx: &mut EventCx) {
         let size = self.lookup_text_size(saved);

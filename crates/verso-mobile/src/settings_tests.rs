@@ -571,6 +571,19 @@ fn invalid_appearance_field_resets_only_that_field() {
 }
 
 #[test]
+fn a_stale_cached_copy_does_not_turn_storyteller_sync_back_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let saved = SavedSettings::load(paths);
+    let cached = crate::settings::PhoneSettings::from(&saved.get());
+    assert!(cached.storyteller_sync);
+    saved.update(|file| file.storyteller_sync = false).unwrap();
+    saved.update(|file| file.apply(&cached)).unwrap();
+    assert!(!saved.get().storyteller_sync);
+}
+
+#[test]
 fn progress_settings_round_trip() {
     let dir = tempfile::tempdir().unwrap();
     let paths = phone_test_paths(dir.path());
@@ -785,8 +798,8 @@ fn an_invalid_brightness_resets_only_that_field() {
 fn text_settings_limits_match_the_engine_and_the_fresh_defaults() {
     let limits = crate::settings::text_settings_limits();
     let range = |l: &crate::settings::SettingLimits| (l.min, l.max, l.step, l.default);
-    assert_eq!(range(&limits.size), (6, 48, 1, 7));
-    assert_eq!((limits.size.coarse_from, limits.size.coarse_step), (24, 2));
+    assert_eq!(range(&limits.size), (12, 96, 1, 14));
+    assert_eq!((limits.size.coarse_from, limits.size.coarse_step), (48, 2));
     assert_eq!(range(&limits.weight), (300, 700, 25, 400));
     assert_eq!(range(&limits.line_spacing), (90, 200, 5, 120));
     assert_eq!(range(&limits.word_spacing), (50, 200, 10, 100));

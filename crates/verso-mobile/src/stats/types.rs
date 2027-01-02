@@ -69,7 +69,7 @@ pub struct StatsTotals {
     pub pages: u64,
     /// Words a minute from timed forward turns; none until there is enough.
     pub words_per_min: Option<u32>,
-    /// Listening, apart from `secs`: every other figure here is reading's.
+    /// Listening, apart from `secs`: the other fields are reading's.
     pub listening_secs: u64,
     /// `listening_secs` rounded as `minutes` is.
     pub listening_minutes: u64,
@@ -205,10 +205,7 @@ pub struct StatsOverview {
     pub empty: bool,
     /// Listening is all that was ever recorded: no reading session.
     pub listen_only: bool,
-    /// The goal is a time goal that takes listening in, so a day's bar under
-    /// its line stands for both.
-    pub counts_listening: bool,
-    /// Books read in the period, most time first, as Most read and See all
+    /// Books read or listened to in the period, most time first, as Most read and See all
     /// show them.
     pub books: Vec<StatsBook>,
 }
@@ -233,8 +230,6 @@ pub struct StatsHome {
     pub has_reading: bool,
     /// As [`StatsOverview::listen_only`].
     pub listen_only: bool,
-    /// As [`StatsOverview::counts_listening`].
-    pub counts_listening: bool,
 }
 
 /// How a book is going, from its reading state: the Books tab's filters and

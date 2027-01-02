@@ -12,6 +12,10 @@ use std::time::Duration;
 const STATE_EXTENDED: &str = "/sys/power/state-extended";
 const STATE: &str = "/sys/power/state";
 const RTC: &str = "/dev/rtc0";
+/// The infrared touch panel's control file on models from before 2018: the
+/// Aura H2O's place, then the Glo HD's.
+const NEOCMD: [&str; 2] =
+    ["/sys/devices/virtual/input/input1/neocmd", "/sys/devices/platform/imx-i2c.1/i2c-1/1-0050/neocmd"];
 
 /// An alarm this close to the time of a resume is what woke the device
 /// (KOReader's `validateWakeupAlarmByProximity` allows a minute too).
@@ -38,6 +42,12 @@ pub fn after_resume() {
         log::warn!("writing 0 to {STATE_EXTENDED}: {e}");
     }
     std::thread::sleep(Duration::from_millis(100));
+    // Touch can stay dead after a resume without this ("a" for activate).
+    if let Some(path) = NEOCMD.iter().find(|p| std::path::Path::new(p).exists())
+        && let Err(e) = std::fs::write(path, "a")
+    {
+        log::warn!("waking the touch panel through {path}: {e}");
+    }
     if let Err(e) = set_clock_from_rtc() {
         log::warn!("setting the clock from the RTC: {e}");
     }

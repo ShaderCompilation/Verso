@@ -25,6 +25,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -688,10 +689,10 @@ class SettingsSearchTest {
         assertEquals("7 pt", valueOf("size", "text|text-size"))
         assertEquals("Light", valueOf("paper", "reading-theme|paper"))
 
-        viewModel.onRange(SettingIds.TextSize, 14)
+        viewModel.onRange(SettingIds.TextSize, 21)
         viewModel.onChoice(SettingIds.Paper, "dark")
         advanceUntilIdle()
-        assertEquals("14 pt", valueOf("size", "text|text-size"))
+        assertEquals("10.5 pt", valueOf("size", "text|text-size"))
         assertEquals("Dark", valueOf("paper", "reading-theme|paper"))
 
         // The Daily goal row shows the saved goal as it stands, with no reopen.
@@ -720,5 +721,18 @@ class SettingsSearchTest {
         viewModel.onToggle(SettingIds.AudioOffload, true)
         advanceUntilIdle()
         assertTrue(viewModel.settings.value?.audioOffload == true)
+    }
+
+    @Test
+    fun aSwitchGreyedOutOnItsPageIsGreyedOutInSearch() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        core.settings.phoneSettings = core.settings.phoneSettings.copy(
+            typography = core.settings.phoneSettings.typography.copy(bookStyles = false),
+        )
+        val viewModel = SettingsViewModel(core)
+        viewModel.openRoot()
+        advanceUntilIdle()
+        val entries = settingsSearchEntries(TestStrings(), viewModel.settings.value, limits = core.settings.textLimits)
+        assertFalse(searchSettings(entries, "book margins").first { it.rowId == SettingIds.BookMargins }.enabled)
     }
 }

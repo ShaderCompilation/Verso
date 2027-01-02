@@ -76,6 +76,10 @@ impl Reader {
             }
             Reply::Jumped { jump, page } if page.generation == self.cache.generation => {
                 if jump == self.jump {
+                    let queued = self.hit_queued.take_if(|(at, _)| self.jump_destination.as_ref() == Some(at));
+                    if let Some((_, query)) = queued {
+                        self.request_highlight(page.number, query);
+                    }
                     self.jump = 0;
                     self.jump_destination = None;
                     self.target = page.number;
@@ -155,6 +159,7 @@ impl Reader {
                 self.columns = columns;
                 self.bars.flows = flows;
                 self.bars.starts = starts;
+                self.bars.fixed = pdf.is_some();
                 self.pdf = pdf;
                 self.rebuild_hidden();
                 // The crop computed on first open, or a view the book thread
@@ -182,6 +187,14 @@ impl Reader {
                     view.refresh_keep(&self.annotations, numbering);
                     cx.redraw();
                 } else if matches!(self.overlay, Overlay::Menu(_)) {
+                    // Opened before the first page: built without the title,
+                    // and as a text book's.
+                    if self.shown.is_none() {
+                        self.menu(cx);
+                    }
+                    cx.redraw();
+                } else if matches!(self.overlay, Overlay::Layout(_)) && self.shown.is_none() {
+                    self.open_layout(cx.theme, cx.l10n);
                     cx.redraw();
                 }
             }
@@ -345,12 +358,18 @@ impl Reader {
                 self.error = Some(message.clone());
                 // A failed layout drops the resolution it would have started,
                 // and the repaint it would have shown.
+                let resolution_dropped = self.layout.running() && self.annotations.resolving;
                 self.annotations.resolving = false;
                 self.annotations.paint_pending = false;
                 self.end_adjustment(false);
                 self.opening_notice_at = None;
                 self.opening_dots.stop();
                 self.layout = LayoutState::Idle { trying: self.layout.trying() };
+                // Ask again: the book thread dropped its painted highlights
+                // for the check, and pages would never match the old ones.
+                if resolution_dropped {
+                    self.annotations.resolve(self.cache.generation, &self.worker);
+                }
                 self.pending_position = None;
                 self.jump = 0;
                 self.jump_destination = None;
@@ -453,7 +472,9 @@ impl Reader {
         // does count, as quick turns can skip showing it.
         let last_main = self.bars.hidden.last_main_page(self.pages);
         let in_notes = shown_page.is_some_and(|from| from > last_main);
-        self.status.turned(turn == Turn::Forward && !in_notes);
+        // The tap's direction, not `turn`: that reads skipped pages as a jump.
+        let forward = stepped && shown_page.is_some() && self.turn_direction == Some(TurnDirection::Forward);
+        self.status.turned(forward && !in_notes);
         if let Some(sample) = self.bars.sampler.shown(cx.now, page.offset, turn) {
             self.bars.speed.add(sample);
             self.bars.global_speed.add(sample);
@@ -613,6 +634,7 @@ impl Reader {
     /// that follows closing the sheet is.
     fn show_preview(&mut self, page: Arc<Page>, cx: &mut EventCx) {
         self.layout.landed(false);
+        self.preview_bookmarked = self.page_bookmarked();
         self.bars.pages_stale = true;
         self.error = None;
         self.shown = Some(page);

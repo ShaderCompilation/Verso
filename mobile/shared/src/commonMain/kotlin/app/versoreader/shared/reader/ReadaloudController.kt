@@ -49,7 +49,7 @@ data class NarrationPlayback(val active: Boolean, val problem: PlaybackProblem?)
 data class ReadaloudState(
     val cue: Int?,
     val geometry: CueGeometry?,
-    /** The reader was browsed away from the audio's place, and stays where it is. */
+    /** The reader was browsed away from the audio's place, and stays where it is until the two meet. */
     val freeRoam: Boolean,
     val generation: Long?,
     val page: Int?,
@@ -100,6 +100,12 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
     /** Heard last, but a page was read since: it holds only while the first page shows its sentence. */
     private var heard: AudioPoint? = null
     private var browsing = false
+
+    /** Browsing, the page asked for hasn't come to rest: one passed on the way there doesn't sync. */
+    private var moving = false
+
+    /** The page browsed away from, until another is shown: a jump takes a while to leave it. */
+    private var leaving: ReaderPage? = null
 
     /** The audio's place was asked for, also before the book is open. */
     private var synced = false
@@ -223,6 +229,8 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         heard = null
         shown = null
         browsing = false
+        moving = false
+        leaving = null
         synced = false
         readSince = false
         previewing = false
@@ -248,6 +256,7 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         if (reader?.layout?.value?.generation != page.generation || shown == page) return
         if (shown?.generation != page.generation) invalidate()
         shown = page
+        if (leaving?.let { it.generation == page.generation && it.page == page.page } == false) leaving = null
         update()
         // The page says when to turn it.
         watch()
@@ -268,11 +277,21 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         update()
     }
 
-    internal fun browse() {
+    /** The reader leaves [from] for another page, which stays unless the audio is on it or comes to it. */
+    internal fun browse(from: ReaderPage?) {
         browsing = true
+        moving = true
+        leaving = from
         synced = false
         keeps = null
         invalidate()
+        update()
+    }
+
+    /** The page shown is at rest, with no turn under way. */
+    internal fun rested() {
+        if (!moving || leaving != null) return
+        moving = false
         update()
     }
 
@@ -492,6 +511,10 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
             readSince = false
             if (!page.holds(target, point)) browsing = true
         }
+        // The player's place and the page have met again. Who only reads has nothing to follow.
+        if (browsing && !moving && told && page != null && point != null && playback() != null &&
+            page.holds(target, point)
+        ) browsing = false
         keeps?.let { cue ->
             val from = page?.shape(cue)?.let { turnAt(cue, it.from) }
             if (point == null || cue != target || from != null && point.positionMs >= from) keeps = null

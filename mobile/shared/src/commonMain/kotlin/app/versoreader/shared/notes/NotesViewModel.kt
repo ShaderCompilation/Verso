@@ -122,10 +122,23 @@ data class NotesUiState(
     val scoped: ScopedNotes? = null,
     /** The export preview, when its sheet is up. */
     val export: NotesExportState = NotesExportState(),
+    /** The note editor, when its sheet is up. */
+    val editing: NotesEditing? = null,
     /** The latest library snapshot's books by id, for the rows' covers. */
     val covers: Map<String, BookItem> = emptyMap(),
     /** A short message to show once; the app's notice host takes it. */
     val notice: NotesNotice? = null,
+) {
+    /** Only the All list can be exported from the Notes tab; Books has no one list. */
+    val canExport: Boolean get() = tab == NotesTab.All && entries.entries.isNotEmpty()
+}
+
+/** The note being written in the list [view], kept here so that rotation doesn't close it. */
+data class NotesEditing(
+    val view: String,
+    val entry: NoteEntry,
+    /** Why the last save didn't apply, to show in the sheet. */
+    val error: String? = null,
 )
 
 /** A short Notes message for the app to show. */
@@ -210,6 +223,7 @@ class NotesViewModel(
     private var labelsToken = 0L
 
     private var exportJob: Job? = null
+    private var noting: Job? = null
 
     private var nextNotice = 0L
 
@@ -342,13 +356,13 @@ class NotesViewModel(
     /** Opens one book's Notes; [book] names it until the replies do. */
     fun openScoped(scope: NotesScope, book: NotesBook? = null) {
         scopedSaves = -1
-        _state.update { it.copy(scoped = ScopedNotes(scope = scope, book = book)) }
+        _state.update { it.copy(scoped = ScopedNotes(scope = scope, book = book), editing = null) }
         requestScoped()
     }
 
     fun closeScoped() {
         loads.remove(NotesView.Scoped)?.cancel()
-        _state.update { it.copy(scoped = null) }
+        _state.update { it.copy(scoped = null, editing = null) }
     }
 
     /** The reader was raised over the scoped view by a jump to one of its entries. */
@@ -368,13 +382,34 @@ class NotesViewModel(
         return text.take(end)
     }
 
+    fun editNote(view: String, entry: NoteEntry) = _state.update { it.copy(editing = NotesEditing(view, entry)) }
+
+    fun closeNote() = _state.update { it.copy(editing = null) }
+
     /**
      * Replaces [entry]'s note (blank removes it); the open reader saves it when it has the book.
      * Sent even when it equals [entry]'s: an edit still under way may be changing that.
+     * The editor of this entry closes only once the note is taken, so a refused one isn't lost.
      */
     fun setNote(entry: NoteEntry, note: String?) {
         val cleaned = note?.trim()?.let(::capNote)?.trimEnd()?.takeIf { it.isNotEmpty() }
-        edit(entry, NotesEdit.Note(cleaned)) { core.notes.setNote(entry.book.key, entry.id, cleaned) }
+        val editor = _state.value.editing?.takeIf { it.entry.rowKey == entry.rowKey }
+        // A second tap would ask for the record the first one replaces.
+        if (editor != null && noting?.isActive == true) return
+        fun updateEditor(change: (NotesEditing) -> NotesEditing?) = _state.update { state ->
+            val open = state.editing
+            if (open?.entry?.rowKey == entry.rowKey) state.copy(editing = change(open)) else state
+        }
+        updateEditor { it.copy(error = null) }
+        val job = edit(
+            entry,
+            NotesEdit.Note(cleaned),
+            onFailed = { message ->
+                if (editor == null) showNotice(message) else updateEditor { it.copy(error = message) }
+            },
+            onEdited = { updateEditor { null } },
+        ) { core.notes.setNote(entry.book.key, entry.id, cleaned) }
+        if (editor != null) noting = job
     }
 
     /**
@@ -397,11 +432,13 @@ class NotesViewModel(
         entry: NoteEntry,
         change: NotesEdit,
         undoBookId: String? = null,
+        onFailed: (String) -> Unit = ::showNotice,
+        onEdited: () -> Unit = {},
         send: suspend () -> NotesEditResult?,
-    ) {
+    ): Job =
         viewModelScope.launch {
             when (val result = send()) {
-                null -> showNotice("notes-edit-failed")
+                null -> onFailed("notes-edit-failed")
                 is NotesEditResult.Edited -> {
                     val made = MadeEdit(entry.book.key, result.id, result.replacement, change, undoBookId)
                     if (!result.saved && core.reader.value?.bookId == entry.book.bookId) {
@@ -410,31 +447,30 @@ class NotesViewModel(
                         readerEdits += made
                     }
                     applyEdit(made)
+                    onEdited()
                     if (made.replacement == null) {
                         showNotice(NotesNotice(++nextNotice, "notes-entry-removed", undo = undoBookId?.let(::NotesUndo)))
                     }
                 }
-                is NotesEditResult.Failed -> onEditFailed(result.failure)
+                is NotesEditResult.Failed -> onFailed(onEditFailed(result.failure))
             }
         }
-    }
 
-    /** An edit didn't apply; a Busy book is shown as such and never retried in a loop. */
-    private fun onEditFailed(failure: NotesEditFailure) {
+    /** An edit didn't apply; a Busy book is shown as such and never retried in a loop. Returns the message. */
+    private fun onEditFailed(failure: NotesEditFailure): String =
         when (failure) {
-            NotesEditFailure.Busy -> showNotice("notes-edit-busy")
+            NotesEditFailure.Busy -> "notes-edit-busy"
             NotesEditFailure.Missing -> {
                 reloadShown()
-                showNotice("notes-edit-missing")
+                "notes-edit-missing"
             }
-            is NotesEditFailure.Failed -> showNotice("notes-edit-failed")
+            is NotesEditFailure.Failed -> "notes-edit-failed"
             NotesEditFailure.Lost -> {
                 // It may be saved all the same.
                 reloadShown()
-                showNotice("notes-edit-failed")
+                "notes-edit-failed"
             }
         }
-    }
 
     /** Asks again for the lists of entries that are loaded. */
     private fun reloadShown() {

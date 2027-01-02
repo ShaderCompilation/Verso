@@ -56,6 +56,9 @@ impl Moment {
 pub struct PageMark {
     pub generation: u64,
     pub number: usize,
+    /// The part of a PDF or comic page read in parts, else 0: each has its
+    /// own dwell.
+    pub part: usize,
     /// Its text offset, for pace.
     pub offset: Option<u64>,
     /// Book pages this screen counts as read: two for a two-page screen.
@@ -155,6 +158,16 @@ impl ReadingTracker {
         if let Some(page) = &self.page
             && (page.mark.generation, page.mark.number) == (mark.generation, mark.number)
         {
+            // Another part of it is timed by itself, but the page counts once.
+            // One left at once runs on into the next: quick panels are read too.
+            if page.mark.part != mark.part
+                && self.dwell.is_some_and(|from| at.mono.saturating_duration_since(from.mono) >= MIN_DWELL)
+            {
+                self.end_dwell(at);
+            }
+            if let Some(page) = &mut self.page {
+                page.mark = mark;
+            }
             if self.dwell.is_none() {
                 self.dwell = Some(at);
             }
@@ -369,7 +382,7 @@ mod tests {
         }
     }
     fn page(number: usize) -> PageMark {
-        PageMark { generation: 1, number, offset: Some(number as u64 * 1000), pages: 1 }
+        PageMark { generation: 1, number, part: 0, offset: Some(number as u64 * 1000), pages: 1 }
     }
     fn totals(sittings: &[Sitting]) -> Totals {
         sittings.iter().fold(Totals::default(), |sum, s| sum.plus(s.totals))
@@ -394,6 +407,20 @@ mod tests {
         let sittings = t.take(clock.at(303).mono);
         assert_eq!(sittings.len(), 1);
         assert_eq!((sittings[0].totals.secs, sittings[0].totals.pages), (302, 2));
+    }
+
+    #[test]
+    fn each_part_of_a_page_is_timed_by_itself_and_the_page_counts_once() {
+        let clock = Clock::new(MORNING);
+        let mut t = ReadingTracker::with_zone(utc);
+        t.show(clock.at(0), page(0), Turn::Jump);
+        t.show(clock.at(120), PageMark { part: 1, ..page(0) }, Turn::Forward);
+        t.show(clock.at(240), PageMark { part: 2, ..page(0) }, Turn::Forward);
+        // Left within MIN_DWELL: its time goes on in the next part.
+        t.show(clock.at(241), PageMark { part: 3, ..page(0) }, Turn::Forward);
+        t.stop(clock.at(360));
+        let sum = totals(&t.take(clock.at(360).mono));
+        assert_eq!((sum.secs, sum.pages), (360, 1));
     }
 
     #[test]

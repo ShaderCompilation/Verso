@@ -319,7 +319,8 @@ impl PageId {
                 Some(Self::Library)
             }
             Self::HomeCard => Some(Self::Home),
-            Self::Catalogs | Self::CatalogFolder => Some(Self::Library),
+            Self::Catalogs => Some(Self::Library),
+            Self::CatalogFolder => Some(Self::Catalogs),
             Self::Calibre => Some(Self::Library),
             Self::CalibreFolder => Some(Self::Calibre),
             Self::SyncServer | Self::ProgressSyncOptions => Some(Self::ProgressSync),
@@ -500,6 +501,7 @@ impl PageId {
             ($page:expr) => {{
                 let mut page = SettingsPage::new(t, screen, env.store.clone(), $page);
                 page.mark = mark;
+                page.show_marked(t);
                 Box::new(page)
             }};
         }

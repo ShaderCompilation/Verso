@@ -7,9 +7,9 @@ part ("Also installs: Serif fonts"), and the blocked sheet when the part file
 is missing. Kobo (clara-bw): the notice, and the same install and clean-up.
 
 Run cargo build first (it builds verso-release too); needs minisign. Each
-device gets a signed 0.6.1 release zip and its serif fonts part file on its
-"drive", and an older install recorded in installed.json. Tapping Update
-must stage the release and exit with 85 for the launcher; the script checks
+device gets a signed release zip for the next version and its serif fonts part
+file on its "drive", and an older install recorded in installed.json. Tapping
+Update must stage the release and exit with 85 for the launcher; the script checks
 what was staged and recorded, then plays the launcher (puts the staged
 installed.json in place, drops staged/) and starts again: the files the
 update used must be deleted, and nothing else. Nothing is online (Wi-Fi off,
@@ -29,7 +29,18 @@ import sim
 OUT = sim.out_dir('offline-updates', clean=True)
 RELEASE = sim.ROOT / 'target/debug/verso-release'
 APP_VERSION = re.search(r'^version = "(.+)"', (sim.ROOT / 'Cargo.toml').read_text(), re.M).group(1)
-NEW = '0.6.1'
+
+
+def _patch_bumped(version, by):
+    parts = version.split('.')
+    parts[-1] = str(int(parts[-1]) + by)
+    return '.'.join(parts)
+
+
+# One patch ahead of the installed version, so it stays an update however far
+# APP_VERSION has moved; FOREIGN is ahead of that, for the wrong-key zip.
+NEW = _patch_bumped(APP_VERSION, 1)
+FOREIGN = _patch_bumped(APP_VERSION, 2)
 COMPONENTS = [
     {'id': 'app', 'install': 'verso', 'required': True, 'description': 'Verso'},
     {'id': 'fonts-serif', 'install': 'verso/fonts/serif', 'required': False,
@@ -56,7 +67,9 @@ def minisign(*args):
 
 def make_key(folder):
     folder.mkdir(parents=True, exist_ok=True)
-    minisign('-G', '-W', '-f', '-p', folder / 'test.pub', '-s', folder / 'test.key')
+    # -E: Ed25519 keys only (minisign 2.x otherwise defaults to SLH-DSA,
+    # whose signatures Verso's verifier cannot read).
+    minisign('-G', '-E', '-W', '-f', '-p', folder / 'test.pub', '-s', folder / 'test.key')
     return folder / 'test.pub', folder / 'test.key'
 
 
@@ -117,8 +130,8 @@ def device(name, kobo, key, other_key):
     if not kobo:
         with zipfile.ZipFile(drive / 'verso-0.5.0.zip', 'w') as z:
             z.writestr('verso/verso', 'not a release')
-        newer = release(folder / 'foreign', '0.7.0', other_key)
-        shutil.copy2(newer / 'verso-0.7.0.zip', drive / 'verso-0.7.0.zip')
+        newer = release(folder / 'foreign', FOREIGN, other_key)
+        shutil.copy2(newer / f'verso-{FOREIGN}.zip', drive / f'verso-{FOREIGN}.zip')
     data = sim.state(folder / 'data')
     return data, root, drive, new
 

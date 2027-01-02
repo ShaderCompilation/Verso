@@ -301,6 +301,14 @@ impl Tabs {
         self.replies.forget_translation();
     }
 
+    /// The service and DeepL key as saved in Settings, for a card opened
+    /// before they changed there. An answer already asked for keeps its
+    /// place; asking again (Retry) uses the new ones.
+    pub fn set_service(&mut self, provider: Provider, deepl_api_key: Option<String>) {
+        self.languages.provider = provider;
+        self.languages.deepl_api_key = deepl_api_key;
+    }
+
     /// A DeepL key is saved, so there is a service to switch to.
     pub fn can_switch_provider(&self) -> bool {
         self.languages.deepl_api_key.is_some()

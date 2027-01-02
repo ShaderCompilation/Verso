@@ -711,7 +711,6 @@ fn home_summary(history: &History, goal: StatsGoal, counted: Goal) -> StatsHome 
         days: weekly.days.iter().map(|totals| (*totals).into()).collect(),
         has_reading: weekly.has_reading,
         listen_only: history.listen_only(),
-        counts_listening: counted.counts_listening(),
     }
 }
 
@@ -767,7 +766,6 @@ fn overview(
         goal_met_today: weekly.goal_met_today,
         empty: history.is_empty(),
         listen_only: history.listen_only(),
-        counts_listening: counted.counts_listening(),
         books: history.books_in(period).iter().map(|line| stats_book(line, states)).collect(),
     }
 }

@@ -600,6 +600,7 @@ mod tests {
             hidden_sections: None,
             speed: None,
             fixed_offset: None,
+            untouched: false,
             at: 99,
         })?;
         writer.flush()?;
@@ -1023,9 +1024,9 @@ mod tests {
         // Two active recents keep the shelf off Home; finished book 0 leads opened.json while staying out of Home.
         store.save_book("1", &BookState { position: Position("p".into()), last_opened: 10, ..Default::default() })?;
         store.save_book("2", &BookState { position: Position("p".into()), last_opened: 20, ..Default::default() })?;
+        store.rebuild_home_summary(&index)?;
         let mut finished = BookState { last_opened: 50, finished: true, ..Default::default() };
         store.save_book("0", &finished)?;
-        store.rebuild_home_summary(&index)?;
         assert!(!store.home_summary().unwrap().books.iter().any(|e| e.book.id == "0"));
         assert_eq!(store.opened().unwrap().leader(), Some("0"));
         // A second save of the leader updates books/0.json while opened.json lags at 50.

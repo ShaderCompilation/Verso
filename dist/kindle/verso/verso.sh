@@ -426,8 +426,10 @@ stop_job() {
 # The stopper, in the background: once Verso has started (or after 30 s), so
 # it doesn't compete with its start and this launch's settings are saved,
 # stops each running job of SERVICES, and STORE_JOB when the setting is on
-# and the store has run 10 s or more; nothing if Verso has quit by then. No rm, mv, cp, mkdir or sync: a power
-# loss here must not count as a launcher step.
+# and the store has run 10 s or more. While Verso isn't running it waits: it
+# may be between two runs (an unlock, an install), and restore kills this when
+# it isn't. No rm, mv, cp, mkdir or sync: a power loss here must not count as
+# a launcher step.
 stop_services() {
     trap - EXIT INT TERM HUP USR1 USR2
     i=0
@@ -435,10 +437,13 @@ stop_services() {
         sleep 1
         i=$((i + 1))
     done
-    # Verso quit already: restore is starting what this would stop.
+    # Once Verso has quit for good, restore is starting what this would stop.
     if ! pidof verso >/dev/null 2>&1; then
-        log "not stopping Amazon's services: Verso has exited"
-        return 0
+        log "not stopping Amazon's services: Verso has exited; waiting for a restart"
+        until pidof verso >/dev/null 2>&1; do
+            launcher_alive $$ || return 0
+            sleep 1
+        done
     fi
     stopped=""
     for job in ${SERVICES}; do

@@ -56,6 +56,8 @@ import app.versoreader.shared.core.TypographySettings
 import app.versoreader.shared.core.TranslationProvider
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.core.next
+import app.versoreader.shared.core.toFontSizeHalfPt
+import app.versoreader.shared.core.toFontSizePt
 import app.versoreader.shared.settings.SettingIds
 import app.versoreader.shared.settings.SettingsStore
 import app.versoreader.shared.settings.withLineSpacing
@@ -212,6 +214,8 @@ data class ReaderFinishFigures(
     val daysRead: Int,
     val pages: Long,
     val averageMinutes: Long,
+    /** Shown in place of the average for a readaloud that was also listened to. */
+    val listeningMinutes: Long = 0,
 )
 
 /**
@@ -235,6 +239,7 @@ internal fun finishRead(read: StatsRead): ReaderFinishRead {
             daysRead = read.daysRead,
             pages = read.totals.pages,
             averageMinutes = (read.totals.secs.toDouble() / read.sessions / 60.0).roundToLong(),
+            listeningMinutes = read.totals.listeningMinutes,
         )
     }
     return ReaderFinishRead(number = read.index, figures = figures, days = days)
@@ -903,6 +908,10 @@ class ReaderViewModel(
         if (bound !== session || leaving) return
         // A faster tap, menu or popup may have appeared while Rust answered.
         if (closeOpenOverlay()) return
+        // Near a waiting tap, the link or highlight is all the pair does.
+        if (decision != ReaderTap.None && waitingTap?.let { nearTap(it, tap.pageX, tap.pageY) } == true) {
+            dropWaitingTap()
+        }
         when (decision) {
             is ReaderTap.Highlight -> annotationController.openHighlightMenu(decision.id, tap.pageX, tap.pageY)
             ReaderTap.Link -> pendingLinkTap = tap.pageX to tap.pageY
@@ -1773,6 +1782,9 @@ class ReaderViewModel(
 
     /** Reading on answers the offer, as it answers another device's. A new layout only numbers its pages anew. */
     private fun onPagePresented(session: ReaderSession, key: PageKey) {
+        // A rotation while Select text is open drops its words. Asked only now: the reader
+        // finds words only for the page it was told is on the screen.
+        if (_state.value.sheet == ReaderSheet.SelectText && _state.value.pageWords == null) session.requestPageWords()
         val before = handoffPage ?: key
         handoffPage = key
         val switching = handoffAsk ?: return
@@ -2393,8 +2405,8 @@ class ReaderViewModel(
         if (delta == 0) return
         val limits = _limits.value
         editSettings { settings ->
-            val current = settings.typography.sizePt.roundToInt()
-            settings.withFontSize((limits?.size?.next(current, delta > 0) ?: (current + delta)).toFloat())
+            val current = settings.typography.sizePt.toFontSizeHalfPt()
+            settings.withFontSize((limits?.size?.next(current, delta > 0) ?: (current + delta)).toFontSizePt())
         }
     }
 
@@ -2480,7 +2492,11 @@ class ReaderViewModel(
         val session = bound ?: return
         if (leaving || session.layout.value == null) return
         dropWaitingTap()
-        readaloud.browse()
+        // Decided before the answer, so narration can't move the page meanwhile.
+        // A turn past either end leaves it following.
+        val from = slide?.to?.page ?: current?.page
+        val pastEnd = from != null && if (forward) from.atEnd else from.page == 0 && from.part == 0
+        if (!pastEnd) readaloud.browse(from)
         // A turn ends the search trip: the slim bar closes with it.
         if (_state.value.search?.view == ReaderSearchView.Bar) closeSearch()
         annotationController.onTurnStarted()
@@ -2753,7 +2769,7 @@ class ReaderViewModel(
         val session = bound ?: return null
         if (leaving) return null
         dropWaitingTap()
-        readaloud.browse()
+        readaloud.browse(slide?.to?.page ?: current?.page)
         closeFinish()
         cancelTurnWork()
         chapterStep = null
@@ -2877,7 +2893,7 @@ class ReaderViewModel(
         browsing: Boolean = false,
     ) {
         if (bound === session) {
-            if (browsing) readaloud.browse()
+            if (browsing) readaloud.browse(slide?.to?.page ?: current?.page)
             if (!_state.value.visible) _state.update { it.copy(visible = true) }
             resizeBoundToLatest(session)
             applyPendingOrLatestAppDark(session)
@@ -2887,7 +2903,8 @@ class ReaderViewModel(
         bound = session
         // Also on: the session may have been left off by a screen that is gone.
         session.keepNeighbours(!_state.value.neighboursDropped)
-        if (browsing) readaloud.browse()
+        // One already open may still show the page it had before its jump.
+        if (browsing) readaloud.browse(session.page.value)
         annotationController.bind(session)
         leaving = false
         sessionOpenedScreen = openedScreen
@@ -2932,7 +2949,8 @@ class ReaderViewModel(
                 if (bound !== session) return@collect
                 _state.update {
                     // The sheet was opened before a big book's contents were read.
-                    val arrived = it.sheet == ReaderSheet.Contents && it.contents?.entries.isNullOrEmpty()
+                    val arrived = (it.sheet == ReaderSheet.Contents || it.sheet == ReaderSheet.Annotations) &&
+                        it.contents?.entries.isNullOrEmpty()
                     it.copy(
                         contents = contents,
                         contentsExpanded = if (arrived) {
@@ -3327,17 +3345,17 @@ class ReaderViewModel(
         if (previous?.generation != layout.generation) {
             readaloud.layout(layout.generation)
             annotationController.onLayoutChanged(layout.generation)
-            // A relayout clears the search in Rust; show nothing from the old pages.
-            activeSearchId = null
             pendingLinkTap = null
             pendingLongPress = null
-            val oldViewer = _state.value.viewer
             viewerToken++
             val search = _state.value.search
             val staleSearch = search != null &&
                 search.snapshot != null &&
                 search.snapshot.generation != layout.generation
             if (staleSearch) closeSearchFromRust()
+            // A relayout clears the search in Rust, unless the search caused it
+            // (two columns becoming one) and has already answered for it.
+            if (search?.snapshot?.generation != layout.generation) activeSearchId = null
             pendingTurns.clear()
             turnJob?.cancel()
             turnJob = null
@@ -3364,11 +3382,11 @@ class ReaderViewModel(
                     fixedViewport = if (layout.fixed) it.fixedViewport?.takeIf { v -> v.generation == layout.generation } else null,
                     slide = null,
                     footnote = null,
-                    viewer = null,
+                    // A shown picture doesn't depend on the layout. Rust drops one still loading.
+                    viewer = it.viewer as? ReaderImageViewer.Shown,
                     textPreview = it.textPreview.takeIf { heldPreviewGeneration != null },
                 )
             }
-            releaseViewer(oldViewer)
             updateCovered()
         } else {
             _state.update { it.copy(layout = layout) }
@@ -3714,6 +3732,8 @@ class ReaderViewModel(
         val key = keyOf(page)
         val latest = session.page.value
         if (latest != null && keyOf(latest) != key) return
+        // Not between quick turns, nor while the next one is awaited.
+        if (pendingTurns.isEmpty() && (turnWaiter == null || turnWaiterBefore != key)) readaloud.rested()
         val stamp = key to page.revision
         if (presented == stamp) return
         presented = stamp

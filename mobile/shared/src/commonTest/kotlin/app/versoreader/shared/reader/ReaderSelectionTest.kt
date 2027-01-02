@@ -302,6 +302,29 @@ class ReaderSelectionTest {
     }
 
     @Test
+    fun selectTextAsksForWordsAgainAfterARelayout() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = openReader(core, viewModel)
+        advanceUntilIdle()
+
+        viewModel.openSelectText()
+        advanceUntilIdle()
+        assertEquals(ReaderSheet.SelectText, viewModel.state.value.sheet)
+        assertNotNull(viewModel.state.value.pageWords)
+
+        // A rotation.
+        val next = session.layout.value!!.generation + 1
+        session.layout.value = session.layout.value!!.copy(generation = next)
+        session.page.value = session.pageAt(0)
+        advanceUntilIdle()
+
+        assertEquals(ReaderSheet.SelectText, viewModel.state.value.sheet)
+        assertNotNull(viewModel.state.value.pageWords)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun copySelectionShowsCopiedNotice() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val sharing = FakeSharing()

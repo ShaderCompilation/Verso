@@ -477,6 +477,7 @@ internal fun ScopedNotesHost(
     ScopedNotesScreen(
         scoped = state.scoped ?: return,
         export = state.export,
+        editing = state.editing,
         imageLoader = imageLoader,
         actions = actions,
         savedPosition = notesViewModel::savedPosition,

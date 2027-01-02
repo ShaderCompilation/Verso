@@ -90,6 +90,7 @@ unsafe extern "C" {
         doc: *mut VmDoc,
         page: c_int,
         needle: *const c_char,
+        ignore_marks: c_int,
         quads: *mut c_float,
         marks: *mut c_int,
         max: c_int,

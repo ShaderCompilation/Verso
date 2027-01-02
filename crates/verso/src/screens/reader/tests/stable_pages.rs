@@ -184,8 +184,10 @@ fn page_chars_change_relabels_without_reopening() {
     // The setting arrives from another screen: the labels follow at once.
     let mut saved = r.settings.clone();
     saved.page_chars = Some(3_600);
+    r.save_pending = false;
     r.sync_settings(&saved);
     assert_eq!(book_page(&r).as_deref(), Some("3 / 12"));
+    assert!(r.save_pending, "the saved label follows without a page turn");
     drop(r);
     remove_store(name);
 }

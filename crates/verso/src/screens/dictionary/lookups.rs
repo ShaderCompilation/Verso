@@ -41,6 +41,16 @@ impl Lookup {
         self.stop_typing();
         self.ask_online();
     }
+    /// Settings saved a translation service or DeepL key while this card
+    /// is open (over it): the next ask uses them. True when they changed.
+    pub fn set_translate_service(&mut self, provider: Provider, deepl_api_key: Option<String>) -> bool {
+        let languages = self.tabs.languages();
+        if languages.provider == provider && languages.deepl_api_key == deepl_api_key {
+            return false;
+        }
+        self.tabs.set_service(provider, deepl_api_key);
+        true
+    }
     /// Asks the online tab shown about the text shown.
     fn ask_online(&mut self) {
         let query = self.shown_query().to_owned();
@@ -54,6 +64,13 @@ impl Lookup {
             return;
         }
         self.tabs.take_replies();
+        // The saved pages and an open Other matches chooser held the old
+        // text's answers, like the replies just dropped.
+        self.tab_pages = [0; 3];
+        self.restore_page = None;
+        if matches!(self.chooser, Some((Choosing::Match, _))) {
+            self.chooser = None;
+        }
         if !self.on_dictionary() {
             self.reset_layout();
             self.ask_online();

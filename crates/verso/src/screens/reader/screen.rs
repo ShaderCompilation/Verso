@@ -419,6 +419,7 @@ impl Screen for Reader {
             let saved = self.store.settings();
             self.sync_settings(&saved);
             self.sync_lookup_size(&saved, cx);
+            self.sync_lookup_service(&saved, cx);
             cx.redraw();
         }
         // A pull *Sync now* asked for while Settings was on top.
@@ -441,6 +442,7 @@ impl Screen for Reader {
                 cx.redraw();
             }
             self.sync_lookup_size(&saved, cx);
+            self.sync_lookup_service(&saved, cx);
         }
         if let Overlay::Lookup(lookup) = &mut self.overlay {
             lookup.receive(cx);
@@ -527,6 +529,11 @@ impl Screen for Reader {
         self.sync_presented(Instant::now());
     }
     fn set_covered(&mut self, covered: bool) {
+        // Covered time isn't reading, nor is that of a page that landed
+        // while covered.
+        if covered || self.covered {
+            self.bars.sampler.reset();
+        }
         self.covered = covered;
         if covered {
             self.stats.pause(Moment::now());
@@ -553,6 +560,9 @@ impl Screen for Reader {
         // Sleep interrupts reading; after wake the bars show the new time.
         self.bars.sampler.reset();
         self.bars.live_due = true;
+        if let Overlay::Search(view) = &self.overlay {
+            self.search.keep_draft(view);
+        }
         // Dropping the controls cancels held steppers and slider drags. An open
         // note editor stays, so typed text survives sleep.
         if !matches!(&self.overlay, Overlay::Highlights(view) if view.editing_note()) {

@@ -283,6 +283,30 @@ fn wifi_off_is_quiet_unless_asked() {
 }
 
 #[test]
+fn successful_automatic_check_clears_a_stale_wifi_problem() {
+    let b = bench(serve(MANIFEST, SIG));
+    b.install("0.1.0", false, &[]);
+    // Manual check with Wi-Fi off fails before the network.
+    b.link.store(0, Ordering::Relaxed);
+    b.check(true);
+    assert_eq!(b.updates.status().problem, Some(CheckError::WifiOff), "control: the manual Wi-Fi-off failure is shown");
+    assert_eq!(b.note(), "Wi-Fi is off. Turn it on to check.");
+    // Wi-Fi later joins for something else and the automatic check succeeds.
+    b.link.store(2, Ordering::Relaxed);
+    assert!(b.check(false), "control: the automatic check runs and succeeds");
+    assert!(
+        b.updates.status().state.available.is_some() || b.updates.status().state.checked.is_some(),
+        "control: the automatic check recorded its result"
+    );
+    assert_eq!(b.updates.status().problem, None, "a later successful check must clear the stale Wi-Fi problem");
+    assert_ne!(
+        b.note(),
+        "Wi-Fi is off. Turn it on to check.",
+        "the stale no-connection note must not shadow the newer result"
+    );
+}
+
+#[test]
 fn automatic_wifi_turns_on_for_the_daily_check_only_when_due_with_enough_battery() {
     let low = Some(Battery { percent: download::MIN_BATTERY - 1, charging: false });
     let state = |checked: u64| format!(r#"{{"checked":{checked}}}"#);
