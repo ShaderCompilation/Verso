@@ -1340,6 +1340,11 @@ internal fun AppNoticeEffects(
     val currentReaderVisible by rememberUpdatedState(readerVisible)
     val currentPlayerVisible by rememberUpdatedState(playerVisible)
     val currentTab by rememberUpdatedState(tab)
+    // These notices are about the tabs, and sit where the tab bar is: one still up doesn't follow into a book.
+    val bookOpen = readerVisible || playerVisible
+    LaunchedEffect(bookOpen) {
+        if (bookOpen) actionSnackbar.currentSnackbarData?.dismiss()
+    }
     LaunchedEffect(actionNotice?.id) {
         val notice = actionNotice ?: return@LaunchedEffect
         val message = when {
