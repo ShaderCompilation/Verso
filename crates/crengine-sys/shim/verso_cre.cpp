@@ -2882,13 +2882,13 @@ static void apply_typography(VersoCreDoc *doc, const VersoCreTypography *t) {
     }
     if (!t->book_margins)
         css << "\nbody { margin: 0 !important; padding: 0 !important; }";
+    if (!doc->color_css.empty())
+        css << doc->color_css;
     // Hyphenation on wins over a book's `hyphens: none` in its text, which
     // otherwise leaves justified lines with wide gaps. Headings and <nobr>
     // keep crengine's own `none`.
     if (t->hyphenate)
         css << "\nbody, div, section, p, li, blockquote, dd, td { hyphens: auto !important; }";
-    if (!doc->color_css.empty())
-        css << doc->color_css;
     // The interline scale multiplies the book's own line heights; without them
     // it scales the font's.
     if (!t->book_line_spacing)

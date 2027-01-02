@@ -817,7 +817,7 @@ one for each kind of book.
       book out again. It goes from `−5` to `+34`. Above `+16`, each tap changes
       it by 6.
     - **Hyphenation:** while it is on, Verso hyphenates the book's text even
-      where the book turns hyphenation off. Headings are never hyphenated.
+      where the book turns hyphenation off.
     - **Book styles:** turn this off to ignore the book's own CSS.
   - **Format tab:** **Word spacing** (50 to 200%), **Alignment** (the book's
     own, *Left* or *Justify*) and **Paragraphs** (the book's own, *Indent*,
