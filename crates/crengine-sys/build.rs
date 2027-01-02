@@ -2112,6 +2112,43 @@ static lString32 versoFromWide( const wchar_t * s )
         "if ( m_hFile==INVALID_HANDLE_VALUE || !FlushFileBuffers( m_hFile ) )",
         "if ( m_hFile==INVALID_HANDLE_VALUE || ( sync && !FlushFileBuffers( m_hFile ) ) )",
     ),
+    // A book's font refused for its size is asked for again by every chapter
+    // whose stylesheet declares it: remember it per book, so the warning
+    // prints once and the file isn't opened again. Closing the book forgets it.
+    (
+        "crengine/src/lvfntman.cpp",
+        "    LVFontRegistry      _registry;         // physical face registry\n",
+        "    LVFontRegistry      _registry;         // physical face registry\n    \
+         lString8Collection  _refusedDocumentFonts; // Verso: \"<documentId>|<path>\" refused for its size\n",
+    ),
+    (
+        "crengine/src/lvfntman.cpp",
+        "documentId, docFragmentIdx, name8.c_str());\n",
+        "documentId, docFragmentIdx, name8.c_str());\n        \
+         lString8 refusedKey = lString8::itoa(documentId) + \"|\" + name8;\n        \
+         for (int i = 0; i < _refusedDocumentFonts.length(); i++)\n            \
+         if (_refusedDocumentFonts[i] == refusedKey)\n                \
+         return false;\n",
+    ),
+    (
+        "crengine/src/lvfntman.cpp",
+        "ignored: file too small\\n\", LCSTR(name));\n",
+        "ignored: file too small\\n\", LCSTR(name));\n            _refusedDocumentFonts.add(refusedKey);\n",
+    ),
+    (
+        "crengine/src/lvfntman.cpp",
+        "ignored: file too big\\n\", LCSTR(name));\n",
+        "ignored: file too big\\n\", LCSTR(name));\n            _refusedDocumentFonts.add(refusedKey);\n",
+    ),
+    (
+        "crengine/src/lvfntman.cpp",
+        "    virtual void UnregisterDocumentFonts(int documentId) {\n",
+        "    virtual void UnregisterDocumentFonts(int documentId) {\n        \
+         lString8 refusedPrefix = lString8::itoa(documentId) + \"|\";\n        \
+         for (int i = _refusedDocumentFonts.length() - 1; i >= 0; i--)\n            \
+         if (_refusedDocumentFonts[i].startsWith(refusedPrefix))\n                \
+         _refusedDocumentFonts.erase(i, 1);\n",
+    ),
 ];
 
 /// crengine's own source list (CRE_SRCS in its CMakeLists.txt).
