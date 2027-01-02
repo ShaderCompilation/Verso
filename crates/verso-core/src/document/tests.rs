@@ -15,8 +15,8 @@ mod search_checks;
 
 use bookmark_checks::{bookmark_checks, textless_bookmark_checks};
 use draw_checks::{
-    book_style_checks, color_draw_checks, image_scaling_checks, missing_glyph_checks, small_caps_and_blend_checks,
-    theme_color_checks, viewer_image_checks,
+    book_margin_checks, book_style_checks, color_draw_checks, image_scaling_checks, missing_glyph_checks,
+    small_caps_and_blend_checks, theme_color_checks, viewer_image_checks,
 };
 use format_checks::{fb2_txt_checks, markdown_checks, missing_mimetype_checks, toc_checks};
 use hidden_checks::hidden_ranges_checks;
@@ -504,6 +504,7 @@ fn opens_draws_and_relays_out_a_book() {
     color_draw_checks(&engine, &layout);
     theme_color_checks(&engine, &layout);
     book_style_checks(&engine, &layout);
+    book_margin_checks(&engine, &layout);
     small_caps_and_blend_checks(&engine, &layout);
     missing_glyph_checks(&engine, &layout);
     image_scaling_checks(&engine, &layout);

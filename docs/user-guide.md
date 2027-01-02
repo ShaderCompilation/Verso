@@ -832,8 +832,10 @@ one for each kind of book.
     choices.
   - **Book margins** (on the Format tab, off by default): many books add page
     margins of their own on top of Verso's. While this is off, only the margins
-    you set in **Layout** apply. Turn it on to add the book's margins. Margins
-    the book puts on individual parts, such as quotations, stay either way.
+    you set in **Layout** apply. This includes the margins of a block that wraps
+    the whole chapter. Turn it on to add the book's margins. Margins the book
+    puts on individual parts, such as quotations, stay either way. So do the
+    margins of a second block inside the wrapper.
   - **Book line spacing** (on the Format tab, on by default): many books set a
     line spacing of their own, and your **Line spacing** is applied on top of
     it. The same percentage can then look different from book to book. Turn this

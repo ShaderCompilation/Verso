@@ -2880,8 +2880,11 @@ static void apply_typography(VersoCreDoc *doc, const VersoCreTypography *t) {
         if (t->paragraphs == 3)
             css << "\np + p { text-indent: 1.2em !important; }";
     }
+    // Many books put their page margins on a div or section that wraps the
+    // whole chapter, not on body: that block goes too. Other blocks keep theirs.
     if (!t->book_margins)
-        css << "\nbody { margin: 0 !important; padding: 0 !important; }";
+        css << "\nbody, body > div:only-child, body > section:only-child"
+               " { margin: 0 !important; padding: 0 !important; }";
     if (!doc->color_css.empty())
         css << doc->color_css;
     // Hyphenation on wins over a book's `hyphens: none` in its text, which
