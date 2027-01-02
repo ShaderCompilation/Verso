@@ -217,7 +217,8 @@ fn device() -> DevicePaths {
         let to = data_home.join("verso-sim");
         let quote = |path: &Path| format!("'{}'", path.display().to_string().replace('\'', r"'\''"));
         let (from, staging, published) = (quote(&old), quote(&data_home.join("verso-sim.migrating")), quote(&to));
-        let left = format!("find {from} -mindepth 1 -maxdepth 1 ! -name android-symbols ! -name .instance");
+        // `-H`: a `verso` that is a symlink is followed, as the check above does.
+        let left = format!("find -H {from} -mindepth 1 -maxdepth 1 ! -name android-symbols ! -name .instance");
         eprintln!(
             "The simulator's data moved to {to}. Close any older simulator, then move yours once:\n\
              mkdir -p {staging} && {{ [ ! -d {from} ] || {left} -exec mv {{}} {staging}/ \\; ; }} \
