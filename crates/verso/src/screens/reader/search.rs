@@ -41,6 +41,8 @@ pub(super) struct Session {
     pub current: Option<usize>,
     pub origin: Option<Origin>,
     pub list_page: usize,
+    /// What the field held, unsent, when sleep closed the list.
+    draft: Option<String>,
 }
 
 impl std::ops::Deref for Session {
@@ -57,6 +59,10 @@ impl std::ops::DerefMut for Session {
 }
 
 impl Session {
+    /// Sleep is closing `view`: keeps what was typed and not sent.
+    pub fn keep_draft(&mut self, view: &SearchView) {
+        self.draft = Some(view.field.value().to_owned()).filter(|typed| *typed != self.search.query);
+    }
     /// Starts a new query from the beginning of the book, from the top of
     /// the list.
     pub fn start(&mut self, query: &str, generation: u64, worker: &Worker) {
@@ -127,7 +133,7 @@ impl SearchView {
         let submit_w = t.mm(22.0);
         let mut field = TextField::new(l10n.t("search-placeholder"));
         field.place(Rect { w: content.w - submit_w - gap, ..content });
-        field.edit(&TextInput::Insert(session.query.clone()));
+        field.edit(&TextInput::Insert(session.draft.as_ref().unwrap_or(&session.query).clone()));
         field.focused = focus;
         let mut submit = Button::new(l10n.t("search-submit"), ButtonKind::Primary);
         submit.place(Rect::new(content.right() - submit_w, content.y, submit_w, t.target), t);
@@ -180,7 +186,9 @@ impl SearchView {
     fn rows(&self, session: &Session) -> impl Iterator<Item = (usize, Rect)> + use<> {
         let per = self.per_page();
         let (list, row_h) = (self.list, self.row_h);
-        let first = session.list_page * per;
+        // The pager's page is clamped to the hits there are, while a restarted
+        // search streams them back; `list_page` keeps the place.
+        let first = self.pager.page * per;
         (first..session.hits.len().min(first + per))
             .enumerate()
             .map(move |(k, i)| (i, Rect::new(list.x, list.y + k as i32 * row_h, list.w, row_h)))
@@ -622,6 +630,8 @@ pub(super) struct SearchBar {
     pressed: Option<FoldedPart>,
     previous: IconButton,
     next: IconButton,
+    /// Set by `set_rtl` before each draw: the next hit is then on the left.
+    rtl: bool,
     counter: Rect,
     results: Button,
     back: Button,
@@ -671,6 +681,7 @@ impl SearchBar {
             pressed: None,
             previous,
             next,
+            rtl: false,
             counter,
             results,
             back,
@@ -688,6 +699,17 @@ impl SearchBar {
         self.folded = folded;
     }
 
+    /// As the menu's chapter arrows do, forward points left in a
+    /// right-to-left book: ‹ and › swap places.
+    pub fn set_rtl(&mut self, rtl: bool) {
+        if rtl != self.rtl {
+            self.rtl = rtl;
+            let (previous, next) = (self.previous.rect(), self.next.rect());
+            self.previous.place(next);
+            self.next.place(previous);
+            std::mem::swap(&mut self.previous.icon, &mut self.next.icon);
+        }
+    }
     /// Where the folded bar shows: the page's bottom bar band, or the edge
     /// line when that bar is off. Call before each `draw`.
     pub fn place_folded(&mut self, bottom_bar: Option<Rect>) {
@@ -839,9 +861,14 @@ impl SearchBar {
         let counter_x = previous.right() + gap;
         let next = square(counter_x + counter_w + gap, chevron);
         let gray = |enabled: bool| if enabled { INK } else { INK3 };
-        cx.icon(Icon::ChevronLeft, previous, chevron, gray(self.previous.enabled));
+        let mut parts = [(FoldedPart::Previous, self.previous.enabled), (FoldedPart::Next, self.next.enabled)];
+        if self.rtl {
+            parts.reverse();
+        }
+        let [left, right] = parts;
+        cx.icon(Icon::ChevronLeft, previous, chevron, gray(left.1));
         cx.line_measured(&counter, bold, Rect::new(counter_x, band.y, band.right() - counter_x, band.h));
-        cx.icon(Icon::ChevronRight, next, chevron, gray(self.next.enabled));
+        cx.icon(Icon::ChevronRight, next, chevron, gray(right.1));
 
         // Right: Show bar ⌃.
         let label = cx.l10n.t("search-show-bar");
@@ -867,8 +894,8 @@ impl SearchBar {
         let around = |r: Rect| target(r.center().x - t.target / 2, t.target);
         let show_x = label_x - gap;
         self.band_touch = [
-            (FoldedPart::Previous, around(previous)),
-            (FoldedPart::Next, around(next)),
+            (left.0, around(previous)),
+            (right.0, around(next)),
             (FoldedPart::Show, target(show_x, band.right() - show_x)),
         ];
     }
@@ -878,6 +905,10 @@ impl Reader {
     pub(super) fn open_search(&mut self, prefill: Option<&str>, cx: &mut EventCx) {
         let generation = self.cache.generation;
         let query = prefill.map(|q| q.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        // A query handed in replaces whatever was being typed.
+        if !query.is_empty() {
+            self.search.draft = None;
+        }
         if !query.is_empty() && query != self.search.query {
             self.start_query(&query);
         } else {
@@ -893,6 +924,7 @@ impl Reader {
             cx.l10n,
         );
         view.reveal(&mut self.search);
+        self.search.draft = None;
         self.overlay = Overlay::Search(Box::new(view));
         cx.redraw();
     }
@@ -924,22 +956,29 @@ impl Reader {
         }
         self.highlight = None;
         self.highlight_found = None;
-        if self.jump_position(Some(hit.page), hit.range.start.clone(), cx) && !relayout {
-            self.next_highlight += 1;
-            let request = SelectionRequest {
-                generation: self.cache.generation,
-                page: hit.page,
-                id: HIGHLIGHT_ID | self.next_highlight,
-            };
-            self.highlight_pending = Some(request);
+        self.hit_queued = None;
+        if self.jump_position(Some(hit.page), hit.range.start.clone(), cx) {
             let query = if self.pdf.is_some() {
                 SelectionQuery::Boxes { at: hit.range.start.clone(), boxes: hit.boxes.clone() }
             } else {
                 SelectionQuery::Range(hit.range.clone())
             };
-            self.worker.send(Command::Select { request, query });
+            if relayout {
+                // Its page isn't known until the new layout resolves the jump.
+                self.hit_queued = Some((hit.range.start, query));
+            } else {
+                self.request_highlight(hit.page, query);
+            }
         }
         cx.redraw();
+    }
+    /// Asks for the boxes of a hit on `page`, to mark it.
+    pub(super) fn request_highlight(&mut self, page: usize, query: SelectionQuery) {
+        self.next_highlight += 1;
+        let request =
+            SelectionRequest { generation: self.cache.generation, page, id: HIGHLIGHT_ID | self.next_highlight };
+        self.highlight_pending = Some(request);
+        self.worker.send(Command::Select { request, query });
     }
     /// Highlights a search hit on the displayed page.
     pub(super) fn show_hit(&mut self, request: SelectionRequest, rects: Vec<Rect>) {
@@ -966,6 +1005,7 @@ impl Reader {
             self.highlight = None;
             self.highlight_pending = None;
             self.highlight_found = None;
+            self.hit_queued = None;
             self.overlay = Overlay::None;
         }
         cx.redraw();
@@ -997,6 +1037,7 @@ impl Reader {
                 self.highlight = None;
                 self.highlight_pending = None;
                 self.highlight_found = None;
+                self.hit_queued = None;
             }
             BarEvent::Fold | BarEvent::Unfold => {
                 if let Some(bar) = &mut self.search_bar {
@@ -1015,6 +1056,7 @@ impl Reader {
         self.highlight = None;
         self.highlight_pending = None;
         self.highlight_found = None;
+        self.hit_queued = None;
         self.search.start(query, self.cache.generation, &self.worker);
     }
     pub(super) fn on_search(&mut self, event: SearchEvent, cx: &mut EventCx) {
@@ -1220,5 +1262,19 @@ mod tests {
         assert_eq!(return_label(&origin, 3, book, l10n), "Return");
         let front = Origin { position: Position("f".into()), page: 0, generation: 2, offset: None };
         assert_eq!(return_label(&front, 2, book, l10n), "Return");
+    }
+
+    #[test]
+    fn a_deep_results_page_shows_rows_while_the_search_streams_back() {
+        let t = Theme::for_dpi(150);
+        let screen = Rect::new(0, 0, 600, 800);
+        let mut session = Session { list_page: 3, ..Session::default() };
+        session.hits = vec![hit("a ", "Ada", " b"); 2];
+        let mut view =
+            SearchView::new(&t, screen, &session, false, &Settings::default().keyboard_layouts, L10n::default());
+        assert_eq!(view.rows(&session).count(), 2);
+        session.hits = vec![hit("a ", "Ada", " b"); 48];
+        view.sync(&session);
+        assert_eq!(view.rows(&session).next().unwrap().0, 3 * view.per_page(), "back to the page left");
     }
 }

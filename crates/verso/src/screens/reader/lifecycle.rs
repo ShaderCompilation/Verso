@@ -28,6 +28,7 @@ impl Reader {
             self.bars.speed,
             SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
         );
+        position.untouched = !self.read_on;
         // Without the Contents the chapter would read as the whole book.
         // Their arrival asks for another save, made with the next frame that
         // changes something: with the bars off, often the next page turn.
@@ -80,6 +81,7 @@ impl Reader {
                 let mark = PageMark {
                     generation: page.generation,
                     number: page.number,
+                    part: page.part,
                     offset: page.offset,
                     // A two-page screen counts as the pages it shows.
                     pages: u64::from(self.columns),

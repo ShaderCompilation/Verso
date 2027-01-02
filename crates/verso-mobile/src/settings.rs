@@ -1001,7 +1001,9 @@ pub struct TextSettingsLimits {
 }
 
 /// The ranges, steps and fresh-install defaults of the phone's text settings:
-/// the engine's for typography, the phone's own for brightness.
+/// the engine's for typography, the phone's own for brightness. The size
+/// limits (`size`) are in half points (12..96 = 6..48 pt, step 1, coarse
+/// from 48 step 2), unlike the other settings' whole units.
 #[uniffi::export]
 pub fn text_settings_limits() -> TextSettingsLimits {
     let defaults = SettingsFile::new_install(false);
@@ -1015,7 +1017,7 @@ pub fn text_settings_limits() -> TextSettingsLimits {
         default,
     };
     TextSettingsLimits {
-        size: limits(Typography::SIZE, t.size_pt.round() as i32),
+        size: limits(Typography::SIZE_HALF_PT, (t.size_pt * 2.0).round() as i32),
         weight: limits(Typography::WEIGHT, t.weight),
         line_spacing: limits(Typography::LINE_SPACING, t.line_spacing),
         word_spacing: limits(Typography::WORD_SPACING, t.word_spacing),
@@ -1395,7 +1397,7 @@ impl SettingsFile {
         self.translate_language = settings.translate_language.clone();
         self.translate_provider = settings.translate_provider.into();
         self.sync_auto = settings.sync_auto;
-        self.storyteller_sync = settings.storyteller_sync;
+        // Not storyteller_sync: its switch writes it here, and Kotlin's copy goes stale.
         self.count_listening_in_goal = settings.count_listening_in_goal;
         self.playback_speed = settings.playback_speed;
         self.skip_silence = settings.skip_silence;

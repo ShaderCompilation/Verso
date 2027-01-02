@@ -1,7 +1,7 @@
 //! Kobo backend, written so far up to input (the kobo-support plan, Phase
 //! 4). `open` identifies the device through FBInk and names it; a model
-//! Verso refuses (`kobo_profiles::refusal`: older than 2018, or Allwinner
-//! without the opt-in file) gets the Unsupported screen.
+//! Verso refuses (`kobo_profiles::refusal`: a single-touch panel) gets the
+//! Unsupported screen.
 //! Otherwise the display switches to 8 bpp (32 on color panels) at the
 //! canonical upright rotation and follows Kobo's waveform rules
 //! (`eink::display`).
@@ -184,8 +184,7 @@ impl Kobo {
                 st.has_color_panel,
                 st.bpp,
             );
-            let opted_in = kobo_profiles::opted_in(super::storage::paths().app());
-            if let Some(reason) = kobo_profiles::refusal(id, st.is_sunxi, opted_in) {
+            if let Some(reason) = kobo_profiles::refusal(id) {
                 return Err(reason);
             }
             let column = kobo_profiles::column(id, st.is_mtk, st.is_sunxi);
@@ -246,7 +245,12 @@ impl Kobo {
             orientation: Orientation::Portrait,
             cold_spots: &[],
         };
-        let (mut touch, keys) = input::open_kobo(mapping, profile.map(|p| p.touch), profile.and_then(|p| p.gyro))?;
+        let (mut touch, keys) = input::open_kobo(mapping, profile.map(|p| p.touch), profile.and_then(|p| p.gyro))
+            .inspect_err(|e| {
+                if let Some(super::Unsupported(reason)) = e.downcast_ref() {
+                    display.show_refusal(reason);
+                }
+            })?;
         if profile.is_some_and(|p| p.drop_pen) {
             touch.drop_pen();
         }
@@ -707,6 +711,11 @@ impl Platform for Kobo {
         // Touches made while asleep are dropped.
         self.touch.resync()?;
         self.queue.clear();
+        // The gyro reports only turns, so the held orientation is sent
+        // again, as switching auto-rotate on does.
+        if let Some(held) = self.held_orientation().filter(|_| self.auto_rotate) {
+            self.queue.push_back(Event::Turned(held));
+        }
         Ok(())
     }
 

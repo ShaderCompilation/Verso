@@ -1,0 +1,14 @@
+Verso 0.7.2 makes Verso start on more Kobo and Tolino models. Nothing
+changes on Kindle.
+
+## New
+- On Kobo and Tolino, Verso now starts on every model with a multitouch
+  screen. The Kobo Sage, Kobo Elipsa and Tolino Epos 3 no longer need the
+  try-allwinner file.
+- Verso also starts on the Kobo Aura, Aura H2O, Aura H2O Edition 2, Aura
+  Edition 2, Aura ONE, Glo HD and Touch 2.0.
+- Nobody has tried Verso on these models yet, so expect some problems.
+  Please send a report from Settings → Help and say how it went.
+
+## Fixed
+- A Kobo whose touchscreen Verso can't find now says so on the screen.

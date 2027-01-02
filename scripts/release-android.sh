@@ -5,8 +5,9 @@
 #   scripts/release-android.sh
 #
 # Run it on master with everything committed, the notes included
-# (mobile/release-notes/<version>.md). It builds and signs the APK with
-# scripts/package-android.sh unless that commit's is there already, then pushes
+# (mobile/release-notes/<version>.md). It builds and signs the two APKs (64-bit,
+# and -armv7 for 32-bit devices) with scripts/package-android.sh unless that
+# commit's are both there already, then pushes
 # master and the tag, and publishes.
 #
 # The release is never marked "latest": that one is where the update mirror and
@@ -45,8 +46,8 @@ fi
 
 # Before tagging, so that a failed build or a wrong password leaves nothing to undo.
 out="target/package-android/$version"
-apk="$out/verso-$version.apk"
-if [ ! -f "$apk" ] || [ ! -f "$out/COMMIT" ] || [ "$(cat "$out/COMMIT")" != "$head" ]; then
+apks=("$out/verso-$version.apk" "$out/verso-$version-armv7.apk")
+if [ ! -f "${apks[0]}" ] || [ ! -f "${apks[1]}" ] || [ ! -f "$out/COMMIT" ] || [ "$(cat "$out/COMMIT")" != "$head" ]; then
     scripts/package-android.sh
 fi
 
@@ -56,5 +57,5 @@ git push origin "$tag"
 channel=()
 case "$version" in *-*) channel=(--prerelease) ;; esac
 echo "==> publishing $tag"
-gh release create "$tag" "$apk" --verify-tag --latest=false "${channel[@]}" \
+gh release create "$tag" "${apks[@]}" --verify-tag --latest=false "${channel[@]}" \
     --title "Verso for Android $version" --notes-file "$notes"

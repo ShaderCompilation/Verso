@@ -161,6 +161,12 @@ fn koreader_page_turns_before_and_after_the_reply() {
     test_cx(&theme, |cx| r.receive(Reply::Located { request, found: found(9, 4500) }, cx));
     assert!(r.offer.card().is_none() && !r.busy());
     assert_eq!(koreader_seen(&mut r), None);
+    // Nor does that early turn count as reading on; one after it does.
+    r.after_present();
+    assert!(!r.read_on);
+    r.cache.insert(test_page(1, 2), (0, 0));
+    tap_at(&mut r, &theme, Point::new(590, 400));
+    assert!(r.read_on);
     remove_store("koreader-turn-before");
     // After: the card is up, and a page turn counts as Stay here.
     let (mut r, commands) = koreader_reader("koreader-turn-after", &theme);

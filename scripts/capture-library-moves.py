@@ -17,9 +17,9 @@ def selection_buttons(size, dpi):
     narrow = w < mm(100.0, dpi)
     gap = mm(1.4 if narrow else 1.7, dpi)
     width = w - 2 * margin
-    all_w, move_w, del_w, cancel_w = mm(18.0, dpi), mm(13.0, dpi), mm(17.5, dpi), mm(16.0, dpi)
+    all_w, move_w, del_w, cancel_w = mm(17.5, dpi), mm(13.5, dpi), mm(17.0, dpi), mm(20.5, dpi)
     total = all_w + move_w + del_w + cancel_w + 3 * gap
-    max_b = max(1, width - mm(10.5, dpi))
+    max_b = max(1, width - mm(9.0, dpi))
     scale = lambda x: x * max_b // total if total > max_b else x
     all_w, move_w, del_w, cancel_w = scale(all_w), scale(move_w), scale(del_w), scale(cancel_w)
     cy = top_bar // 2
@@ -89,9 +89,9 @@ def main():
     book_c = grid_cell_center(size, dpi, 0, 1)
     menu = lambda anchor, n, i: tap(menu_point(size, dpi, anchor, n, i))
 
-    book_move = [*hold(book_a), *menu(book_a, 6, 4)]
-    selected = [*hold(tree_tile), *menu(tree_tile, 8, 3)]
-    all_moving = [*hold(book_a), *menu(book_a, 6, 3), *tap(book_b), *tap(book_c), *tap(btns['move'])]
+    book_move = [*hold(book_a), *menu(book_a, 7, 5)]
+    selected = [*hold(tree_tile), *menu(tree_tile, 9, 4)]
+    all_moving = [*hold(book_a), *menu(book_a, 7, 4), *tap(book_b), *tap(book_c), *tap(btns['move'])]
 
     capture('folder-menu', hold(tree_tile))
     capture('book-menu', hold(book_a))
@@ -100,7 +100,7 @@ def main():
     capture('carrying-all', all_moving)
     capture('top-level-disabled', [*book_move, *tap(hdr['back'])], multi_root=True)
     capture('new-folder-while-carrying', [*book_move, *tap(hdr['new_folder'])])
-    folder_move = [*hold(tree_tile), *menu(tree_tile, 8, 4), *tap(tree_tile)]
+    folder_move = [*hold(tree_tile), *menu(tree_tile, 9, 5), *tap(tree_tile)]
     capture('inside-carried-folder-disabled', folder_move)
     capture('inside-carried-subfolder-disabled', [*folder_move, *tap(dest_tile)])
 
@@ -118,7 +118,7 @@ def main():
     search_tile = grid_cell_center(size, dpi, 0, 0, search=True)
     capture('move-from-search', [
         *tap(search_button_center(size, dpi)), '--edit', 'dismiss',
-        *hold(search_tile), *menu(search_tile, 6, 4),
+        *hold(search_tile), *menu(search_tile, 7, 5),
     ])
 
     for name, sz, d in [('small', (600, 800), 167),
@@ -126,8 +126,8 @@ def main():
                         ('landscape', (1696, 1272), 300)]:
         anchor = grid_cell_center(sz, d, 1, 0)
         capture(name + '-folder-menu', hold(anchor), sz, d)
-        capture(name + '-selection', [*hold(anchor), *tap(menu_point(sz, d, anchor, 8, 3))], sz, d)
-        capture(name + '-carrying', [*hold(anchor), *tap(menu_point(sz, d, anchor, 8, 4))], sz, d)
+        capture(name + '-selection', [*hold(anchor), *tap(menu_point(sz, d, anchor, 9, 4))], sz, d)
+        capture(name + '-carrying', [*hold(anchor), *tap(menu_point(sz, d, anchor, 9, 5))], sz, d)
 
     print(OUT)
 

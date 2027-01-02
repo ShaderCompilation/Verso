@@ -776,3 +776,41 @@ fn holding_the_footer_band_opens_the_layout_panel() {
     assert_eq!(r.target, 6);
     remove_store("footer-hold");
 }
+
+#[test]
+fn a_menu_opened_before_the_book_is_rebuilt_for_it() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, _commands) = test_reader("early-menu");
+    r.book_path = Some(std::path::PathBuf::from("/books/comic.cbz"));
+    // Menu opened before the book's first reply (still-empty title, pre-open kind).
+    test_cx(&theme, |cx| r.menu(cx));
+    let buttons = |r: &Reader| match &r.overlay {
+        Overlay::Menu(menu) => menu.button_rects().len(),
+        _ => panic!("menu opens"),
+    };
+    assert_eq!(buttons(&r), 5, "pre-open menu is the text variant (Contents present)");
+    test_cx(&theme, |cx| {
+        r.receive(
+            Reply::Opened {
+                columns: 1,
+                contents_pending: false,
+                generation: 1,
+                metadata: Metadata { title: "Comic Title".into(), ..Metadata::default() },
+                toc: Default::default(),
+                page_map: Default::default(),
+                pages: 5,
+                current: 0,
+                part: 0,
+                lost: false,
+                pdf: Some(PdfView::default()),
+                flows: vec![],
+                starts: vec![],
+            },
+            cx,
+        );
+    });
+    assert_eq!(r.kind(), BookKind::Comic, "book opened as comic");
+    assert_eq!(buttons(&r), 4, "menu opened before first reply must be rebuilt as the comic variant (no Contents)");
+    drop(r);
+    remove_store("early-menu");
+}

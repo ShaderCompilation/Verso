@@ -235,6 +235,13 @@ pub fn decimal(value: f64, places: usize, l10n: L10n) -> String {
     }
 }
 
+/// Book font size in points for a message argument: `14` whole, `10.5` in
+/// halves, with the language's decimal separator.
+pub fn font_size(size_pt: f32, l10n: L10n) -> String {
+    let half_pt = (size_pt * 2.0).round() as i32;
+    if half_pt % 2 == 0 { (half_pt / 2).to_string() } else { decimal(half_pt as f64 / 2.0, 1, l10n) }
+}
+
 /// `6.1 MB`, never `0.0 MB`; `2.4 GB` from a gigabyte.
 pub fn file_size(bytes: u64, l10n: L10n) -> String {
     if bytes >= 1_000_000_000 {

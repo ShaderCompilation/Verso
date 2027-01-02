@@ -170,6 +170,10 @@ pub(super) struct BookSheet {
     /// settles: it tells the sheet whether that job is a sample.
     /// The status alone keys by entry, not by acquisition.
     pub(super) pending_acquisition: Option<usize>,
+    /// The full acquisition tapped while a sample is in flight, to
+    /// download once the sample settles: while set, the sheet shows
+    /// the waiting note with *Cancel* and no format buttons.
+    pub(super) wanted_full: Option<usize>,
     pub(super) cancel_button: Button,
     pub(super) open_button: Button,
     pub(super) note: Option<String>,
@@ -253,6 +257,7 @@ impl BookSheet {
             buttons_page: 0,
             pager_row: None,
             pending_acquisition: None,
+            wanted_full: None,
             cancel_button: Button::new(l10n.t("common-cancel"), ButtonKind::Secondary),
             open_button: Button::new(l10n.t("library-action-open"), ButtonKind::Primary),
             note: None,
@@ -266,23 +271,34 @@ impl BookSheet {
         this
     }
 
+    /// Whether the sheet shows the busy row (note with *Cancel*, no
+    /// format buttons): a full download in flight, or one wanted
+    /// behind a sample.
+    fn busy_full(&self) -> bool {
+        self.state.busy_full() || self.wanted_full.is_some()
+    }
+
     /// Rebuilds the buttons for `state` (the format buttons, progress
     /// with *Cancel*, or *Open*) and lays the sheet out again.
     pub(super) fn set_state(&mut self, state: BookState, t: &Theme, l10n: L10n) {
         self.state = state.clone();
-        self.note = match &state {
-            BookState::Available => {
-                if format_buttons(&self.entry, l10n).is_empty() {
-                    Some(l10n.t("catalog-not-available").into_owned())
-                } else {
-                    None
+        self.note = if self.wanted_full.is_some() {
+            Some(l10n.t("catalog-state-waiting").into_owned())
+        } else {
+            match &state {
+                BookState::Available => {
+                    if format_buttons(&self.entry, l10n).is_empty() {
+                        Some(l10n.t("catalog-not-available").into_owned())
+                    } else {
+                        None
+                    }
                 }
+                BookState::InLibrary => Some(l10n.t("catalog-in-library").into_owned()),
+                BookState::Gone => Some(l10n.t("catalog-book-gone").into_owned()),
+                BookState::Waiting { .. } => Some(l10n.t("catalog-state-waiting").into_owned()),
+                BookState::Working(step, _) => Some(state_line(step, l10n)),
+                BookState::Failed(error, _) => Some(crate::screens::format::catalog_download_error_line(error, l10n)),
             }
-            BookState::InLibrary => Some(l10n.t("catalog-in-library").into_owned()),
-            BookState::Gone => Some(l10n.t("catalog-book-gone").into_owned()),
-            BookState::Waiting { .. } => Some(l10n.t("catalog-state-waiting").into_owned()),
-            BookState::Working(step, _) => Some(state_line(step, l10n)),
-            BookState::Failed(error, _) => Some(crate::screens::format::catalog_download_error_line(error, l10n)),
         };
         self.place(t, l10n);
     }
@@ -292,12 +308,15 @@ impl BookSheet {
     /// (the busy row carries *Cancel* instead); while a *sample* is
     /// busy or has just failed, the full formats stay offered — a
     /// sample in flight is not the book, and downloading it must not
-    /// hide *Download EPUB* behind its progress. *Sample* itself is
-    /// never offered twice: the tapped sample's button goes, the
-    /// others stay (a second sample format is its own button).
+    /// hide *Download EPUB* behind its progress — unless the full
+    /// book has been tapped and is wanted behind the sample, when no
+    /// format buttons show. *Sample* itself is never offered twice:
+    /// the tapped sample's button goes, the others stay (a second
+    /// sample format is its own button).
     fn visible_format_buttons(&self, l10n: L10n) -> Vec<FormatButton> {
         let buttons = format_buttons(&self.entry, l10n);
         match &self.state {
+            _ if self.wanted_full.is_some() => Vec::new(),
             BookState::InLibrary => Vec::new(),
             BookState::Waiting { .. } | BookState::Working(..) if !self.state.sample() => Vec::new(),
             BookState::Waiting { .. } | BookState::Working(..) | BookState::Failed(_, true) => {
@@ -312,7 +331,7 @@ impl BookSheet {
         let gap = t.mm(3.0);
         let bottom = t.mm(3.0);
         let offered = self.visible_format_buttons(l10n);
-        let busy_full = self.state.busy_full();
+        let busy_full = self.busy_full();
         // Buttons at the bottom: the format buttons in a column, else
         // Cancel (while busy with a full download) or Open (in the
         // library) at the right. A column taller than the sheet can
@@ -471,7 +490,7 @@ impl BookSheet {
             prev.draw(cx);
             next.draw(cx);
         }
-        if self.state.busy_full() {
+        if self.busy_full() {
             self.cancel_button.draw(cx);
         }
         if self.state == BookState::InLibrary {
@@ -503,7 +522,7 @@ impl BookSheet {
                 return Some(SheetChoice::Repage);
             }
         }
-        if self.state.busy_full() && self.cancel_button.on_gesture(g) {
+        if self.busy_full() && self.cancel_button.on_gesture(g) {
             return Some(SheetChoice::Cancel);
         }
         if self.state == BookState::InLibrary && self.open_button.on_gesture(g) {
@@ -552,9 +571,10 @@ pub(super) enum SheetChoice {
 pub(super) fn state_line(step: &Step, l10n: L10n) -> String {
     match step {
         Step::Preparing => l10n.t("catalog-state-preparing").into_owned(),
-        Step::Downloading { done, total } => {
+        Step::Downloading { done, total } if *total > 0 => {
             l10n.fmt("catalog-state-downloading", &[("percent", (*done * 100 / (*total).max(1)).into())])
         }
+        Step::Downloading { .. } => l10n.t("catalog-state-downloading-unknown").into_owned(),
         Step::Finishing => l10n.t("catalog-state-finishing").into_owned(),
     }
 }

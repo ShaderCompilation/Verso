@@ -234,6 +234,7 @@ fn switching_page_layouts_keeps_the_part_read_until_the_next_turn() {
     let layouts = r.settings.page_layouts();
     let (first, second) = (layouts.get(LayoutSlot::First), layouts.get(LayoutSlot::Second));
     assert!(first.moves_fixed(&second));
+    let on = |page: &PageLayout| Some(pdf::PartsLayout { screen: (600, 800), page: page.clone() });
     // Shows `part` of page 2: of the layout under way, or as a turn.
     let show = |r: &mut Reader, part| {
         let mut page = (*test_page(r.cache.generation, 2)).clone();
@@ -259,21 +260,52 @@ fn switching_page_layouts_keeps_the_part_read_until_the_next_turn() {
         sent(r)
     };
     show(&mut r, 5);
-    assert_eq!(switch(&mut r), (pdf::position(2, 5), Some(first.clone())));
+    assert_eq!(switch(&mut r), (pdf::position(2, 5), on(&first)));
     // Fewer parts there; back asks for the first place, not the part shown.
     show(&mut r, 3);
-    assert_eq!(switch(&mut r), (pdf::position(2, 5), Some(first.clone())));
+    assert_eq!(switch(&mut r), (pdf::position(2, 5), on(&first)));
     show(&mut r, 5);
-    assert_eq!(switch(&mut r), (pdf::position(2, 5), Some(first.clone())));
+    assert_eq!(switch(&mut r), (pdf::position(2, 5), on(&first)));
     // A turn moves the place on, to a part of the layout it was made in.
     show(&mut r, 3);
     show(&mut r, 2);
-    assert_eq!(switch(&mut r), (pdf::position(2, 2), Some(second.clone())));
+    assert_eq!(switch(&mut r), (pdf::position(2, 2), on(&second)));
     // Another view goes on from the part shown.
     show(&mut r, 4);
     r.pdf_changed(PdfView { view: pdf::View::Width, ..columns });
     assert_eq!(sent(&mut r), (pdf::position(2, 4), None));
     remove_store("pdf-layout-anchor");
+}
+
+#[test]
+fn turning_the_screen_keeps_the_part_read_until_the_next_turn() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, _commands) = test_reader("pdf-turn-anchor");
+    r.pdf = Some(PdfView { view: pdf::View::Width, ..PdfView::default() });
+    // Shows `part` of page 2: of the layout under way, or as a turn.
+    let show = |r: &mut Reader, part| {
+        let mut page = (*test_page(1, 2)).clone();
+        (page.part, page.parts, page.position) = (part, 4, pdf::position(2, part));
+        (r.target, r.target_part) = (2, part);
+        test_cx(&theme, |cx| r.display(Arc::new(page), cx));
+    };
+    let place = |r: &Reader| r.held_place().map(|p| (p.position, p.parts.unwrap().screen));
+    show(&mut r, 1);
+    assert_eq!(place(&r), Some((pdf::position(2, 1), (600, 800))));
+    let held = r.held_place().unwrap();
+    drop(r);
+
+    let (mut r, _commands) = test_reader("pdf-turn-anchor");
+    r.screen = Rect::new(0, 0, 800, 600);
+    r.hold_place(held);
+    // Turned back before a page came, or after one that starts higher.
+    assert_eq!(place(&r), Some((pdf::position(2, 1), (600, 800))));
+    r.pdf = Some(PdfView { view: pdf::View::Width, ..PdfView::default() });
+    show(&mut r, 2);
+    assert_eq!(place(&r), Some((pdf::position(2, 1), (600, 800))));
+    show(&mut r, 3);
+    assert_eq!(place(&r), Some((pdf::position(2, 3), (800, 600))));
+    remove_store("pdf-turn-anchor");
 }
 
 #[test]
@@ -629,4 +661,26 @@ fn a_comics_direction_switch_wins_over_comic_info_both_ways_and_reanchors() {
     r.settings.rtl_page_turns = false;
     assert!(!r.is_rtl());
     remove_store("pdf-direction");
+}
+
+#[test]
+fn releasing_the_slider_on_the_page_being_read_keeps_the_part() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, _commands) = test_reader("slider-part");
+    r.pages = 5;
+    r.pdf = Some(PdfView { view: pdf::View::Width, ..PdfView::default() });
+    let mut page = (*test_page(1, 2)).clone();
+    (page.part, page.parts, page.position) = (2, 3, pdf::position(2, 2));
+    let page = Arc::new(page);
+    r.shown = Some(page.clone());
+    (r.target, r.target_part) = (2, 2);
+    r.cache.insert(page, (2, 2));
+    test_cx(&theme, |cx| r.menu(cx));
+    let Overlay::Menu(menu) = &r.overlay else { panic!("menu opens") };
+    let slider = menu.progress.rect();
+    // Page 2 of 0..=4 is at the middle.
+    tap_at(&mut r, &theme, verso_core::geom::Point::new(slider.x + slider.w / 2, slider.center().y));
+    assert_eq!((r.target, r.target_part), (2, 2));
+    drop(r);
+    remove_store("slider-part");
 }

@@ -60,7 +60,7 @@ data class StatsGoal(val kind: StatsGoalKind, val minutes: Int, val pages: Int) 
     val target: Int get() = if (kind == StatsGoalKind.Time) minutes else pages
 }
 
-/** What was read, summed. */
+/** What was read and listened to, summed. */
 data class StatsTotals(
     val secs: Long,
     /** The minutes every view shows: [secs] rounded to the nearest minute. */
@@ -68,7 +68,7 @@ data class StatsTotals(
     val pages: Long,
     /** Words a minute; null until there is enough to tell. */
     val wordsPerMin: Int?,
-    /** Listening, apart from [secs]: every other figure here is reading's. */
+    /** Listening, apart from [secs]: the other fields are reading's. */
     val listeningSecs: Long = 0,
     /** [listeningSecs] rounded as [minutes] is. */
     val listeningMinutes: Long = 0,
@@ -139,12 +139,10 @@ data class StatsOverview(
     val goalMetToday: Boolean,
     /** Nothing read, listened to or finished yet. */
     val empty: Boolean,
-    /** Books read in the period, most time first, as Most read and See all show them. */
+    /** Books read or listened to in the period, most time first, as Most read and See all show them. */
     val books: List<StatsBook>,
     /** Listening is all that was ever recorded: no reading session. */
     val listenOnly: Boolean = false,
-    /** A time goal takes listening in, so a day's bar under its line stands for both. */
-    val countsListening: Boolean = false,
 )
 
 /** Reading for Home's weekly card: the current Monday-first week and today. */
@@ -165,8 +163,6 @@ data class StatsHome(
     val hasReading: Boolean,
     /** As [StatsOverview.listenOnly]. */
     val listenOnly: Boolean = false,
-    /** As [StatsOverview.countsListening]. */
-    val countsListening: Boolean = false,
 )
 
 /** One book's reading. */
@@ -193,7 +189,7 @@ data class StatsBook(
 data class StatsRead(
     /** 1-based, oldest first. */
     val index: Int,
-    /** The first and last day read in it; null with no sessions. */
+    /** The first and last day read or listened to in it; null without any. */
     val firstDay: String?,
     val lastDay: String?,
     /** The day it was finished; null while it hasn't ended, or when it ended on a day nobody recorded. */

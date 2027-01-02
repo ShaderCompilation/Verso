@@ -402,6 +402,14 @@ pub(super) trait Page {
     fn window(&self, _t: &Theme, _content: Rect) -> Option<Window> {
         None
     }
+
+    /// The paged page shown after the wrapper's pager turns: a page whose
+    /// `window` slices its rows keeps its own page in step.
+    fn set_window_page(&mut self, _page: usize) {}
+
+    /// Shows the page holding `row`, for a search result opening the page
+    /// with that row marked.
+    fn show_row(&mut self, _row: RowId, _t: &Theme, _content: Rect, _screen: Rect) {}
 }
 
 /// A paged page's window, as `SettingsPage` draws it: how many of each

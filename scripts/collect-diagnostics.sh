@@ -243,6 +243,10 @@ kobo_model() {
         m[388]="Kobo Libra 2 (2021)"; m[386]="Kobo Clara 2E (2022)"; m[376]="Kobo Clara HD (2018)"
         m[377]=m[380]="Kobo Forma (2018)"; m[384]="Kobo Libra H2O (2019)"; m[382]="Kobo Nia (2020)"
         m[383]="Kobo Sage (2021)"; m[387]="Kobo Elipsa (2021)"
+        m[379]="Kobo Aura Edition 2 v2 (2017)"; m[378]="Kobo Aura H2O Edition 2 v2 (2018)"
+        m[374]="Kobo Aura H2O Edition 2 (2017)"; m[375]="Kobo Aura Edition 2 (2016)"
+        m[373]=m[381]="Kobo Aura ONE (2016)"; m[372]="Kobo Touch 2.0 (2015)"
+        m[371]="Kobo Glo HD (2015)"; m[370]="Kobo Aura H2O (2014)"; m[360]="Kobo Aura (2013)"
     }
     NR == 1 {
         gsub(/[^[:print:]]/, "")

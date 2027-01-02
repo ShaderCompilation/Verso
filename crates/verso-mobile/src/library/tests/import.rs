@@ -327,10 +327,13 @@ fn over_the_book_cap_is_refused_for_any_format() {
     let waker = TestWaker::new();
     let (dir, app) = test_app(waker);
     let library = app.library().unwrap();
-    let (book, long) = (verso_core::library::intake::MAX_BOOK_BYTES, verso_core::library::audiobook::MAX_BYTES);
+    use verso_core::library::{audiobook, intake};
+    let (book, long) = (intake::MAX_BOOK_BYTES, audiobook::MAX_BYTES);
+    // A 32-bit build's engine can't read a larger one.
+    let epub = if cfg!(target_pointer_width = "32") { (book, SizeLimit::Book) } else { (long, SizeLimit::EpubOrAudio) };
     for (name, most, expected) in [
         ("huge.pdf", book, SizeLimit::Book),
-        ("huge.epub", long, SizeLimit::EpubOrAudio),
+        ("huge.epub", epub.0, epub.1),
         ("huge.m4b", long, SizeLimit::EpubOrAudio),
         ("huge.cbz", long, SizeLimit::Comic),
         ("huge.cbt", long, SizeLimit::Comic),

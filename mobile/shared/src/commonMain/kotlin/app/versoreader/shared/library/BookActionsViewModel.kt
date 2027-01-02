@@ -207,6 +207,8 @@ sealed interface ActionsSheet {
         val bookIds: List<String> = emptyList(),
         val name: String = "",
         val error: CollectionError? = null,
+        val busy: Boolean = false,
+        val token: Long = 0,
     ) : ActionsSheet
 
     data class RenameCollection(
@@ -214,6 +216,8 @@ sealed interface ActionsSheet {
         val originalName: String,
         val name: String,
         val error: CollectionError? = null,
+        val busy: Boolean = false,
+        val token: Long = 0,
     ) : ActionsSheet
 
     data class ConfirmDeleteCollection(
@@ -688,7 +692,7 @@ class BookActionsViewModel(
 
     fun openCreateCollection(bookIds: List<String> = emptyList()) {
         _state.update {
-            it.copy(sheet = ActionsSheet.CreateCollection(bookIds = bookIds.distinct()))
+            it.copy(sheet = ActionsSheet.CreateCollection(bookIds = bookIds.distinct(), token = nextFileToken()))
         }
     }
 
@@ -699,6 +703,7 @@ class BookActionsViewModel(
                     collectionId = collectionId,
                     originalName = currentName,
                     name = currentName,
+                    token = nextFileToken(),
                 ),
             )
         }
@@ -995,16 +1000,19 @@ class BookActionsViewModel(
 
     fun submitCreateCollection() {
         val sheet = _state.value.sheet as? ActionsSheet.CreateCollection ?: return
+        if (sheet.busy) return
         val name = sheet.name.trim()
         if (name.isEmpty()) {
             _state.update { it.copy(sheet = sheet.copy(error = CollectionError.InvalidName)) }
             return
         }
+        _state.update { it.copy(sheet = sheet.copy(busy = true, error = null)) }
         editCollection(CollectionAction.Create) { core.library.createCollection(name, sheet.bookIds) }
     }
 
     fun submitRenameCollection() {
         val sheet = _state.value.sheet as? ActionsSheet.RenameCollection ?: return
+        if (sheet.busy) return
         val name = sheet.name.trim()
         if (name.isEmpty()) {
             _state.update { it.copy(sheet = sheet.copy(error = CollectionError.InvalidName)) }
@@ -1014,6 +1022,7 @@ class BookActionsViewModel(
             dismissSheet()
             return
         }
+        _state.update { it.copy(sheet = sheet.copy(busy = true, error = null)) }
         editCollection(CollectionAction.Rename) { core.library.renameCollection(sheet.collectionId, name) }
     }
 
@@ -1056,12 +1065,13 @@ class BookActionsViewModel(
             val result = send() ?: CollectionEditResult(error = CollectionError.Failed("unavailable"))
             // The user may have reopened the same form or continued typing.
             val sheet = draft?.takeIf { it === _state.value.sheet }
+            draft?.let(::releaseCollectionForm)
             if (result.error != null) {
                 when (sheet) {
                     is ActionsSheet.CreateCollection ->
-                        _state.update { it.copy(sheet = sheet.copy(error = result.error)) }
+                        _state.update { it.copy(sheet = sheet.copy(error = result.error, busy = false)) }
                     is ActionsSheet.RenameCollection ->
-                        _state.update { it.copy(sheet = sheet.copy(error = result.error)) }
+                        _state.update { it.copy(sheet = sheet.copy(error = result.error, busy = false)) }
                     else -> postNotice(collectionErrorMessageId(result.error))
                 }
                 return@launch
@@ -1069,6 +1079,20 @@ class BookActionsViewModel(
             if (sheet != null) dismissSheet()
             onActionDone(result.change?.id?.takeIf { action == CollectionAction.Delete })
             result.undo?.let { postNotice(collectionActionMessageId(action), undo = UndoKind.Collection(it)) }
+        }
+    }
+
+    /** Lets [sent]'s form send again, also after more typing; a form opened since is left alone. */
+    private fun releaseCollectionForm(sent: ActionsSheet) {
+        _state.update { current ->
+            val sheet = current.sheet
+            when {
+                sheet is ActionsSheet.CreateCollection && sent is ActionsSheet.CreateCollection &&
+                    sheet.token == sent.token -> current.copy(sheet = sheet.copy(busy = false))
+                sheet is ActionsSheet.RenameCollection && sent is ActionsSheet.RenameCollection &&
+                    sheet.token == sent.token -> current.copy(sheet = sheet.copy(busy = false))
+                else -> current
+            }
         }
     }
 

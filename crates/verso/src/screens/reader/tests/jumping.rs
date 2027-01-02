@@ -718,3 +718,44 @@ fn a_link_reply_leaves_a_hold_that_started_meanwhile_its_touch() {
     test_cx(&theme, |cx| r.receive(Reply::Link { request, result: Ok(Some(link)) }, cx));
     assert!(matches!(r.overlay, Overlay::None), "no note opens under the held finger");
 }
+
+/// The screen turned with the back pill up, or before a jump's page came.
+#[test]
+fn a_turn_of_the_screen_keeps_the_way_back_and_a_jump_under_way() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("turn-jump");
+    r.pages = 20;
+    r.layout = LayoutState::Idle { trying: false };
+    test_cx(&theme, |cx| {
+        r.target = 3;
+        r.display(test_page(1, 3), cx);
+        r.jump_away(None, Position("note".into()), cx);
+    });
+    let origin = test_page(1, 3).position.clone();
+    let place = r.held_place().unwrap();
+    assert_eq!(
+        place,
+        HeldPlace { position: Position("note".into()), parts: None, jump: true, back: Some(origin.clone()) }
+    );
+    // A jump waiting for a layout is under way too.
+    r.relayout();
+    assert_eq!(r.held_place(), Some(place.clone()));
+    drop((r, commands));
+
+    // The reader that reopens the book at the note offers the way back.
+    let (mut r, commands) = test_reader("turn-jump");
+    r.hold_place(place);
+    r.pages = 30;
+    r.target = 12;
+    test_cx(&theme, |cx| r.display(test_page(1, 12), cx));
+    assert!(r.back_visible());
+    let held = r.held_place().unwrap();
+    assert_eq!((held.jump, held.back.as_ref()), (false, Some(&origin)), "and so does the next turn");
+    test_cx(&theme, |cx| r.go_back(cx));
+    let sent = commands.try_iter().find_map(|c| match c {
+        Command::Position { position, .. } => Some(position),
+        _ => None,
+    });
+    assert_eq!(sent, Some(origin));
+    remove_store("turn-jump");
+}

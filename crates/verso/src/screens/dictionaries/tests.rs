@@ -368,6 +368,31 @@ fn deleting_a_native_dictionary_shows_deleting_then_returns_to_the_list_without_
 }
 
 #[test]
+fn folders_button_reenabled_after_native_delete_reply() {
+    let (root, store) = temp_store("management-delete-folders-after");
+    install(&store, &["a", "b"]);
+    let t = Theme::for_dpi(300);
+    let mut s = Dictionaries::new(&t, Rect::new(0, 0, 1272, 1696), store.clone(), Waker::new(|| {}), Some(DEFAULT));
+    wait(&mut s, &t);
+    row(&mut s, 0, &t);
+    row(&mut s, 3, &t);
+    let confirm = s.confirm.as_ref().unwrap().delete.rect().center();
+    tap(&mut s, confirm, &t);
+    assert!(s.deleting.as_deref() == Some("a.ifo"));
+    assert!(!s.folders.enabled, "control: Folders is grayed while deleting");
+    wait(&mut s, &t);
+    assert!(s.deleting.is_none());
+    assert!(s.folders.enabled, "Folders must be re-enabled after the delete reply clears deleting");
+    let folders = s.folders.rect().center();
+    assert!(
+        matches!(tap(&mut s, folders, &t), Action::Push(_)),
+        "tapping Folders after a delete opens Dictionary folders"
+    );
+    drop(s);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn deleting_another_folders_dictionary_is_not_offered() {
     let (root, store) = temp_store("management-delete-external");
     install(&store, &["a"]);

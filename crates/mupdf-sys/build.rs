@@ -77,6 +77,8 @@ fn main() {
             .flag_if_supported("-fvisibility=hidden");
         if arm {
             b.flag("-mcpu=cortex-a9");
+            // Android's off_t is 32-bit without it, and comics go past 2 GB.
+            b.define("_FILE_OFFSET_BITS", "64");
         }
         if msvc {
             b.flag("/utf-8"); // else sources are read in the system's code page

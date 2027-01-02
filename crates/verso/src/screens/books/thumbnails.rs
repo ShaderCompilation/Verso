@@ -390,6 +390,11 @@ impl Thumbnails {
             }
             self.prefetching.remove(&cache_key);
         }
+        // Rendering one book's hero deletes the others', and the worker drops
+        // a request a later one replaced: all but these may be asked again.
+        if !ready.is_empty() {
+            self.hero_requested.retain(|(_, key, w, h)| ready.iter().any(|r| (&r.0, r.1, r.2) == (key, *w, *h)));
+        }
     }
 
     /// Pending high-resolution hero cover request for the library worker.
@@ -802,6 +807,26 @@ mod tests {
         let queued = generation(&cache);
         cache.prefetch(Vec::new());
         assert!(cache.prefetching.is_empty() && generation(&cache) != queued);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_hero_pruned_by_another_books_is_requested_again() {
+        let (store, root) = fixture("hero-re-request");
+        for id in ["a", "b"] {
+            image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([102]))
+                .save(verso_core::library::covers::in_shard(store.cover_path(id)))
+                .unwrap();
+        }
+        let mut cache = Thumbnails::default();
+        for id in ["a", "b", "a"] {
+            // Opening a book drops the decoded covers; no hero file is left,
+            // as B's rendering removes A's.
+            cache.clear();
+            assert!(cache.load(&store, &book(id), 500, 750, Fit::Hero).is_some());
+            assert_eq!(cache.take_hero_request(), Some((id.into(), 500, 750)));
+            cache.hero_ready(&[(id.into(), 500, 750)]);
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 }

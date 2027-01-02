@@ -131,6 +131,15 @@ class ReaderContentsTest {
         advanceUntilIdle()
         assertEquals(setOf(0), viewModel.state.value.contentsExpanded)
 
+        // So does the Notes sheet, which holds the Contents tab too.
+        viewModel.dismissSheet()
+        session.contents.value = null
+        advanceUntilIdle()
+        viewModel.openAnnotations()
+        session.contents.value = contents
+        advanceUntilIdle()
+        assertEquals(setOf(0), viewModel.state.value.contentsExpanded)
+
         // A part is muted when nothing under it counts; a chapter when its own page is left out.
         val hiddenPart = contents.copy(
             entries = contents.entries.mapIndexed { i, entry ->

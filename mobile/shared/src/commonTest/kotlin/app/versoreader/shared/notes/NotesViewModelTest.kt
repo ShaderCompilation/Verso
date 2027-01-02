@@ -322,6 +322,33 @@ class NotesViewModelTest {
     }
 
     @Test
+    fun theNoteEditorStaysUntilTheNoteIsTaken() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = viewModel(core)
+        viewModel.onShown()
+        advanceUntilIdle()
+        core.notes.answer(1, entries(list = 1, total = 1, items = listOf(entry("one"))))
+        advanceUntilIdle()
+        val entry = viewModel.state.value.entries.entries.single()
+
+        viewModel.editNote("notes:all", entry)
+        viewModel.setNote(entry, "a thought")
+        viewModel.setNote(entry, "a thought")
+        advanceUntilIdle()
+        assertEquals(1, core.notes.noteChanges.size)
+        core.notes.answer(2, NotesEditResult.Failed(NotesEditFailure.Busy))
+        advanceUntilIdle()
+        assertEquals("notes-edit-busy", viewModel.state.value.editing?.error)
+
+        viewModel.setNote(entry, "a thought")
+        advanceUntilIdle()
+        core.notes.answer(3, NotesEditResult.Edited("one", "one-2", saved = true))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.editing)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun anEditIsAppliedToTheShownListAndABusyAnswerIsShownWithoutRetrying() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = viewModel(core)
@@ -691,6 +718,20 @@ class NotesViewModelTest {
         fileSaver.lost.send(Unit)
         advanceUntilIdle()
         assertEquals("notes-export-lost", viewModel.state.value.notice?.messageId)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun theBooksTabOffersNoExport() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = viewModel(core)
+        viewModel.onShown()
+        advanceUntilIdle()
+        core.notes.answer(1, entries(list = 1, total = 1, items = listOf(entry("one"))))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.canExport)
+        viewModel.setTab(NotesTab.Books)
+        assertFalse(viewModel.state.value.canExport)
         viewModel.viewModelScope.cancel()
     }
 

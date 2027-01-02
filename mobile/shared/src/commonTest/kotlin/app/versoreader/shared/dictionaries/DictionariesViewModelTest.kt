@@ -116,6 +116,22 @@ class DictionariesViewModelTest {
     }
 
     @Test
+    fun aFailedUpdateOrRemovalCanBeTriedAgain() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = DictionariesViewModel(core) { battery }
+        val installed = pack("en-de", installedVersion = "1")
+        core.dictionaries.packs.value = snapshot(
+            catalog = listOf(installed),
+            installed = listOf(installed),
+            failed = listOf(PackFailure("en-de", PackError.NoNetwork)),
+        )
+        viewModel.open()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.installed.single().idle)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun removingAsksFirstAndTheDictionaryCanBeSwitchedOff() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = DictionariesViewModel(core) { battery }
@@ -246,6 +262,28 @@ class DictionariesViewModelTest {
         assertNull(viewModel.state.value.removed)
         assertTrue(core.dictionaries.undonePacks.size == 1)
         assertEquals(listOf("en-de"), core.dictionaries.discardedPacks)
+
+        // Leaving the page while Undo is offered does the same.
+        viewModel.askRemove("en-de")
+        viewModel.confirmRemove()
+        viewModel.close()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.removed)
+        assertEquals(listOf("en-de", "en-de"), core.dictionaries.discardedPacks)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun theDownloadSearchMatchesNativeLanguageNames() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = DictionariesViewModel(core) { battery }
+        val german = pack("en-de").copy(languageFrom = "en", languageTo = "de")
+        val french = pack("en-fr").copy(languageFrom = "en", languageTo = "fr")
+        core.dictionaries.packs.value = snapshot(catalog = listOf(german, french))
+        viewModel.open()
+        advanceUntilIdle()
+        viewModel.searchDownloads("Deutsch")
+        assertEquals(listOf("en-de"), viewModel.state.value.downloads.flatMap { group -> group.packs.map { it.pack.id } })
         viewModel.viewModelScope.cancel()
     }
 

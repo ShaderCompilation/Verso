@@ -503,6 +503,8 @@ fun VersoStepper(
     enabled: Boolean = true,
     /** Two short lines, the label over the value, for a stepper that shares its row. */
     compact: Boolean = false,
+    /** What the centre shows instead of the raw [value]; for units the value isn't shown in (font size in half points). */
+    shownValue: (Int) -> String = { it.toString() },
 ) {
     val colors = MaterialTheme.colorScheme
     val spoken = valueText(value)
@@ -531,7 +533,7 @@ fun VersoStepper(
                 }
             } else {
                 Text(
-                    text = "$label · $value",
+                    text = "$label · ${shownValue(value)}",
                     modifier = Modifier.weight(1f).padding(horizontal = 4.dp, vertical = Layout.controlInset).semantics {
                         stateDescription = spoken
                     },

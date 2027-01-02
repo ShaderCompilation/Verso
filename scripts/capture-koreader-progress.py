@@ -164,7 +164,7 @@ def import_row(s):
 
 
 # Where Library's KOReader import row is, by screen size.
-IMPORT_ROW = {(1272, 1696): (636, 1120), (1696, 1272): (1272, 743), (600, 800): (300, 622), (800, 600): (600, 411)}
+IMPORT_ROW = {(1272, 1696): (636, 1335), (1696, 1272): (1272, 850), (600, 800): (300, 724), (800, 600): (600, 471)}
 
 
 def sheet_buttons(s):

@@ -970,3 +970,18 @@ fn overlay_moves_redraw_only_when_pressed_state_changes() {
     remove_store("overlay-move-install");
     remove_store("overlay-move-remove");
 }
+
+#[test]
+fn a_check_dropped_by_a_failed_layout_is_asked_for_again() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("dropped-check");
+    r.annotations.ready = true;
+    r.annotations.resolving = true;
+    r.layout = LayoutState::Running { trying: false, notice: Notice::Hidden };
+    test_cx(&theme, |cx| {
+        r.receive(Reply::Error { generation: 1, message: "broken".into(), refused: None, jump: None }, cx)
+    });
+    assert!(commands.try_iter().any(|c| matches!(c, Command::Resolve { generation: 1, .. })));
+    drop(r);
+    remove_store("dropped-check");
+}

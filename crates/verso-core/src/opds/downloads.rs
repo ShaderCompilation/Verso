@@ -250,7 +250,8 @@ fn io_string(e: io::Error) -> DownloadError {
 pub enum Step {
     /// Folder, checks and Wi-Fi.
     Preparing,
-    /// Bytes saved so far, of the stated length (or the cap).
+    /// Bytes saved so far, of the stated length; a total of 0 when the
+    /// catalogue gave none (shown without a percent).
     Downloading { done: u64, total: u64 },
     /// Sniff, metadata and adding to the library.
     Finishing,
@@ -528,11 +529,17 @@ impl Downloads {
         self.lock().status.revision
     }
 
-    /// Downloads `job`'s book in the background, unless it's already
-    /// queued or running.
-    pub fn download(self: &Arc<Self>, job: Download, waker: &Waker) {
-        if let Some(queued) = self.enqueue(job) {
-            self.queue(Work::Job(queued), waker);
+    /// Downloads `job`'s book in the background, unless its entry is
+    /// already queued or running. Returns whether the job queued, so
+    /// callers don't take a dropped job (a full book tapped while its
+    /// sample runs) for the one in flight.
+    pub fn download(self: &Arc<Self>, job: Download, waker: &Waker) -> bool {
+        match self.enqueue(job) {
+            Some(queued) => {
+                self.queue(Work::Job(queued), waker);
+                true
+            }
+            None => false,
         }
     }
 
@@ -828,10 +835,12 @@ impl Downloads {
         if let Some(hook) = self.before_write.lock_unpoisoned().clone() {
             client.set_before_write(hook);
         }
-        // Progress never exceeds the stated total, so the pacer (which
-        // wakes at `done >= total`) cannot storm when a server sends more
-        // than it declared; past it the shown total is the cap.
-        let total = job.acquisition.length.unwrap_or(cap).min(cap);
+        // Progress never exceeds a stated total, so the pacer (which wakes
+        // at `done >= total` for a stated total) cannot storm when a server
+        // sends more than it declared; past it done stops at the total.
+        // No stated length: the total is 0 (unknown), done is the bytes so
+        // far, and the sheet shows no percent.
+        let total = job.acquisition.length.unwrap_or(0).min(cap);
         // One tracker behind a pointer: the chunk check reads it (how
         // much is written, how much is held) and the progress callback
         // advances it, in that order, for every chunk.
@@ -905,7 +914,8 @@ impl Downloads {
                     reservation.borrow_mut().wrote(landed);
                     seen.set(done);
                 }
-                self.step(&key, Step::Downloading { done: done.min(total), total }).is_ok()
+                let shown_done = if total > 0 { done.min(total) } else { done };
+                self.step(&key, Step::Downloading { done: shown_done, total }).is_ok()
             },
         );
         let _ = excess.borrow_mut().take();

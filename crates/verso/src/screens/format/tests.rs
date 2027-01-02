@@ -70,6 +70,10 @@ fn decimals_use_the_languages_separator() {
         assert_eq!((file_size(bytes, en()), file_size(bytes, ru())), (english.to_owned(), russian.to_owned()));
     }
     assert_eq!(decimal(12.345, 2, ru()), "12,35");
+    assert_eq!(
+        (font_size(14.0, en()), font_size(10.5, en()), font_size(10.5, ru())),
+        ("14".to_owned(), "10.5".to_owned(), "10,5".to_owned())
+    );
 }
 
 #[test]

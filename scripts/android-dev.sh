@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds, installs, runs and captures Verso's Android app on a device or emulator.
 #
-#   scripts/android-dev.sh build [--optimized [--fast]] [--abi <abi>]
+#   scripts/android-dev.sh build [--optimized [--fast] [--release-version]] [--abi <abi>]
 #   scripts/android-dev.sh install [--optimized]
 #   scripts/android-dev.sh run [options]
 #   scripts/android-dev.sh capture [options] [out]
@@ -16,7 +16,10 @@
 #   --optimized                use the optimized build type (release code, debug key)
 #   --fast                     with --optimized: build the native code with the quick
 #                              mobile-dev profile; don't measure speed with it
-#   --abi <abi>                build native code only for this ABI (default: arm64-v8a and x86_64)
+#   --release-version          with --optimized: give the app a release's versionCode, which
+#                              it needs to install over a release
+#   --abi <abi>                build native code only for this ABI: arm64-v8a, x86_64 or armeabi-v7a
+#                              (default: arm64-v8a and x86_64)
 #
 # Deterministic comparison options (for `run` and `capture`):
 #   --scenario <name>          debug scenario: home (default), empty, single, first-launch, last-pages, folders, stats, audio, listening, readaloud, normal
@@ -54,7 +57,7 @@ WAIT_SECS=""
 HAS_LAUNCH_OPTS=0
 
 usage() {
-    sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -287,17 +290,19 @@ case "${1:-}" in
     build)
         shift
         fast=0
+        release_version=0
         gradle_args=()
         while [ $# -gt 0 ]; do
             case "$1" in
                 --optimized) OPTIMIZED=1; shift ;;
                 --fast) fast=1; shift ;;
+                --release-version) release_version=1; shift ;;
                 --check-app) gradle_args+=("-Pverso.checkApp=true"); shift ;;
                 --abi)
                     [ $# -ge 2 ] || die "--abi requires a value"
                     case "$2" in
-                        arm64-v8a|x86_64) gradle_args+=("-Pverso.abis=$2") ;;
-                        *) die "unsupported --abi '$2' (expected arm64-v8a or x86_64)" ;;
+                        arm64-v8a|x86_64|armeabi-v7a) gradle_args+=("-Pverso.abis=$2") ;;
+                        *) die "unsupported --abi '$2' (expected arm64-v8a, x86_64 or armeabi-v7a)" ;;
                     esac
                     shift 2
                     ;;
@@ -307,6 +312,10 @@ case "${1:-}" in
         if [ "$fast" -eq 1 ]; then
             [ "$OPTIMIZED" -eq 1 ] || die "--fast needs --optimized (debug builds are always fast)"
             gradle_args+=("-Pverso.rustProfile=mobile-dev")
+        fi
+        if [ "$release_version" -eq 1 ]; then
+            [ "$OPTIMIZED" -eq 1 ] || die "--release-version needs --optimized"
+            gradle_args+=("-Pverso.releaseVersionCode=true")
         fi
         task=:androidApp:assembleDebug
         [ "$OPTIMIZED" -eq 0 ] || task=:androidApp:assembleOptimized

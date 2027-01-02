@@ -189,14 +189,16 @@ impl App {
         let kept = crate::app_store::KeptLight { brightness: light.brightness, warmth: light.warmth };
         if let Err(e) = services.store.update_settings(|s| s.light = Some(kept)) {
             log::error!("saving the light: {e:#}");
+            self.toast = Some(Toast::new(self.l10n.t("toast-save-light-failed"), None, Instant::now()));
         }
     }
 
     /// Saves the levels the Light and Warmth labels restore, if they changed.
-    fn keep_on_levels(&self, drawer: &TopDrawer) {
+    fn keep_on_levels(&mut self, drawer: &TopDrawer) {
         let (Some(services), Some(levels)) = (&self.services, drawer.changed_on_levels()) else { return };
         if let Err(e) = services.store.update_settings(|s| s.light_on = Some(levels)) {
             log::error!("saving the light's on levels: {e:#}");
+            self.toast = Some(Toast::new(self.l10n.t("toast-save-light-failed"), None, Instant::now()));
         }
     }
 
@@ -698,6 +700,37 @@ pub(super) mod tests {
         d.app.on_sleep();
         let kept = crate::app_store::KeptLight { brightness: light.brightness, warmth: Some(4) };
         assert_eq!(store.settings().light, Some(kept));
+    }
+
+    #[test]
+    fn a_light_that_could_not_be_saved_toasts_instead_of_vanishing() {
+        let mut d = drawer_app(true, true);
+        let store = d.store.clone().with_keeps_light(true);
+        d.app.set_services(Services {
+            store: store.clone(),
+            waker: Waker::new(|| {}),
+            net: d.ops.clone(),
+            wifi: d.ops.keeper(),
+        });
+        d.app.set_initial_frontlight(crate::platform::StartupLight {
+            light: Some(Frontlight { brightness: 9, warmth: Some(4) }),
+            sensor: false,
+        });
+        tap(&mut d.app, Point::new(300, 600));
+        let row = d.app.drawer.as_ref().unwrap().layout().sliders[0];
+        let p = Point::new(row.right() - d.app.theme.mm(8.0), row.center().y);
+        d.app.on_gesture(Gesture::Down(p));
+        d.app.on_gesture(Gesture::Tap(p));
+        // Make the settings write fail, as the dark-mode test does.
+        let settings_path = d._dir.path().join("settings.json");
+        std::fs::remove_file(&settings_path).unwrap();
+        std::fs::create_dir_all(settings_path.join("block-rename")).unwrap();
+        d.app.close_drawer();
+        assert_eq!(
+            d.app.toast.as_ref().map(|t| t.text.as_str()),
+            Some("Couldn't save the light"),
+            "a failed light save is shown, not dropped silently"
+        );
     }
 
     #[test]

@@ -130,12 +130,18 @@ impl Hidden {
     /// Hides runs of pages (raw 0-based `start..end`, clipped to
     /// `page_count`) in a layout of `page_count` pages: the marked ones from
     /// `marked_pages` and the manual sections' (`manual_sections`). When
-    /// every page would be hidden, none is.
+    /// every page would be hidden, nothing is, text ranges included.
     pub fn with_pages(mut self, page_count: usize, runs: impl IntoIterator<Item = Range<usize>>) -> Self {
         let end = page_count as u64;
         let pages = Spans::new(runs.into_iter().map(|r| ((r.start as u64).min(end), (r.end as u64).min(end))));
         let all = pages.prefix.last().is_some_and(|&n| n >= end);
-        self.pages = if all { Spans::default() } else { pages };
+        if all {
+            // The text ranges too: progress would read 0% over plain page numbers.
+            self.ranges = Spans::NONE;
+            self.pages = Spans::NONE;
+        } else {
+            self.pages = pages;
+        }
         self.page_count = page_count;
         self
     }
@@ -739,6 +745,13 @@ mod tests {
             assert_eq!(hidden.main_total(4), 4);
             assert_eq!(hidden.last_main_page(4), 3);
         }
+    }
+
+    #[test]
+    fn hiding_every_page_hides_no_text_either() {
+        let hidden = Hidden::new([(0, 400)]).with_pages(4, std::iter::once(0..4));
+        assert!(hidden.is_empty());
+        assert_eq!((hidden.main_total(4), hidden.main_progress(200, 400)), (4, 5_000));
     }
 
     #[test]

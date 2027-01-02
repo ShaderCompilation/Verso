@@ -330,6 +330,30 @@ impl Books {
         let name = self.breadcrumb_with(self.l10n).pop().unwrap_or_default();
         Some(Scope::Group(name, Arc::new(paths)))
     }
+    /// Takes a new index's members into a search of the group still shown.
+    pub(super) fn resync_group_scope(&mut self) {
+        let Some(old @ Scope::Group(..)) = self.search.as_ref().and_then(|search| search.here.clone()) else { return };
+        // Status without its states would leave the search nothing.
+        if self.view_groups().is_none() {
+            return;
+        }
+        let view = self.group_view();
+        let paths = view
+            .books
+            .iter()
+            .chain(view.tiles.iter().flat_map(|t| &t.books))
+            .filter_map(|&i| self.index.books.get(i))
+            .map(|b| b.path.clone())
+            .collect();
+        let Scope::Group(name, _) = &old else { return };
+        let new = Scope::Group(name.clone(), Arc::new(paths));
+        if let Some(search) = &mut self.search {
+            if search.scope == old {
+                search.scope = new.clone();
+            }
+            search.here = Some(new);
+        }
+    }
     pub(super) fn tile_ids(&self, tile: &GroupTile) -> Vec<String> {
         tile.books.iter().filter_map(|&i| self.index.books.get(i)).map(|b| b.id.clone()).collect()
     }

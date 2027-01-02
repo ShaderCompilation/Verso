@@ -113,6 +113,10 @@ pub struct BookState {
     /// The language detected from the book's text on its first open.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<crate::library::language::DetectedLanguage>,
+    /// While the book has only been opened since it was last read: when that
+    /// was (Unix seconds). A KOReader position saved after it is still new.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_at: Option<u64>,
     /// The last KOReader position offered, taken or imported for this book.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub koreader_seen: Option<crate::koreader::Seen>,
@@ -1329,6 +1333,12 @@ impl BookState {
             (Some(new), Some(old)) => Some(Box::new(new.or(&old))),
             (new, old) => new.or(old),
         };
+        if !p.untouched {
+            self.read_at = None;
+        } else if fresh_open && self.read_at.is_none() {
+            // Before `last_opened` moves to this open.
+            self.read_at = Some(self.text_at());
+        }
         self.position = p.position.clone();
         self.page = p.page;
         self.progress = p.progress;
@@ -1652,6 +1662,7 @@ mod tests {
                 speed: None,
                 // A phone's pan within the same page is the same place.
                 fixed_offset: Some(FixedOffset { x: 0.0, y: 0.5 }),
+                untouched: false,
                 at: 10,
             };
             state.presented(&p, true);
@@ -1686,6 +1697,7 @@ mod tests {
                 hidden_sections: None,
                 speed: None,
                 fixed_offset: None,
+                untouched: false,
                 at: 10,
             },
             false,
@@ -1703,6 +1715,7 @@ mod tests {
                 hidden_sections: None,
                 speed: None,
                 fixed_offset: None,
+                untouched: false,
                 at: 11,
             },
             false,

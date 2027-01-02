@@ -65,7 +65,7 @@ pub(crate) fn sample_toc() -> Vec<TocEntry> {
         ("The Long Way Home", 268),
     ]
     .into_iter()
-    .map(|(title, page)| TocEntry { title: title.into(), level: 1, page, position: Position::default(), y: None })
+    .map(|(title, page)| TocEntry { title: title.into(), level: 1, page, position: Position("/p".into()), y: None })
     .collect()
 }
 fn sample_page_map() -> &'static PageMap {
@@ -1356,7 +1356,7 @@ mod tests {
     fn the_picker_isolates_an_rtl_chapter_title_from_the_pages_left_after_it() {
         let toc =
             vec![TocEntry {
-                title: "الفصل الأول".into(), level: 1, page: 2, position: Position::default(), y: None
+                title: "الفصل الأول".into(), level: 1, page: 2, position: Position("/p".into()), y: None
             }];
         let data = data(&toc);
         let (t, mut view) = views().into_iter().next().unwrap();
@@ -1372,7 +1372,7 @@ mod tests {
             title: "The Desert Planet".into(),
             level: 1,
             page: 2,
-            position: Position::default(),
+            position: Position("/p".into()),
             y: None,
         }];
         let data = data(&toc);

@@ -8,6 +8,7 @@ use crate::gfx::{Family, HAlign, TextRenderer, TextStyle, Weight};
 use crate::i18n::L10n;
 use crate::platform::KeyAction;
 use crate::screens::downloads::DownloadsScreen;
+use crate::screens::format::font_size;
 use crate::screens::text_sheet::{FirstFont, FontEvent, FontList, MoreFonts, TextEvent, TextSheet};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::ui::gesture::Gesture;
@@ -23,7 +24,7 @@ use super::{Env, PageId, PendingSave, SettingsScreen};
 /// Current font and size, for Reading's link row and Settings search.
 pub(super) fn summary(s: &Settings, l10n: L10n) -> String {
     let font = verso_core::gfx::isolate_bidi(&s.typography.font);
-    l10n.fmt("text-summary", &[("font", font.into()), ("size", (s.typography.size_pt.round() as i32).into())])
+    l10n.fmt("text-summary", &[("font", font.into()), ("size", font_size(s.typography.size_pt, l10n).into())])
 }
 
 pub(super) struct TextScreen {
@@ -302,7 +303,7 @@ mod tests {
         let size_more = s.sheet.stepper_parts("Size").2;
         let before_size = store.settings().typography.size_pt;
         tap(&mut s, &t, PW, size_more);
-        assert_eq!(store.settings().typography.size_pt, before_size + 1.0);
+        assert_eq!(store.settings().typography.size_pt, before_size + 0.5);
 
         // Hold-to-repeat on Size saves once when the finger lifts.
         let saves_before = store.settings_saves();
@@ -325,7 +326,7 @@ mod tests {
         });
         assert!(!s.pending.is_pending());
         assert_eq!(store.settings_saves(), saves_before + 1);
-        assert_eq!(store.settings().typography.size_pt, before_size + 3.0);
+        assert_eq!(store.settings().typography.size_pt, before_size + 1.5);
 
         // Toggle Hyphenation saves immediately.
         let hyph = s.sheet.toggle_rect("Hyphenation");
@@ -370,7 +371,7 @@ mod tests {
         assert_eq!(store.settings().typography.font, "Publisher font");
         assert_eq!(
             summary(&store.settings(), L10n::default()),
-            format!("Publisher font · {} pt", (before_size + 3.0) as i32)
+            format!("Publisher font · {:.1} pt", before_size + 1.5)
         );
         // Preview draws Publisher font cleanly (falls back to Literata).
         draw(&mut s, &t, PW);

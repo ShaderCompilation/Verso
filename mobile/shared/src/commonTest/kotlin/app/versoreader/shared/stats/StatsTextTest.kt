@@ -95,20 +95,21 @@ class StatsTextTest {
     }
 
     @Test
-    fun aWeeksBarsHoldTheListeningOnlyWhereTheGoalLineCountsIt() {
-        // 10:30 read and 24:40 listened: 35 counted, rounded once, as the core judges the goal.
-        val bar = StatsBar("2026-12-14", "2026-12-14", totals(630, 11).copy(listeningSecs = 1480), 1)
-        val week = overview(StatsSpan.Week).copy(bars = listOf(bar), goal = StatsGoal(StatsGoalKind.Time, 30, 0))
-        val counting = week.copy(countsListening = true)
-        assertEquals(35L, counting.barAmount(bar, StatsMetric.Time))
-        assertEquals(24L, counting.barListening(bar, StatsMetric.Time))
-        assertEquals(35L, counting.chartPeak(StatsMetric.Time))
-        assertEquals(30L, counting.goalLine(StatsMetric.Time))
-        // The switch off, another measure or a longer span leaves the bar reading's.
-        assertEquals(11L, week.barAmount(bar, StatsMetric.Time))
-        assertEquals(30L, week.chartPeak(StatsMetric.Time))
-        assertEquals(0L, counting.barListening(bar, StatsMetric.Pages))
-        assertEquals(0L, counting.copy(span = StatsSpan.Month).barListening(bar, StatsMetric.Time))
+    fun timeHoldsTheListeningStackedOnTheReadingInEverySpan() {
+        // 10:30 read and 24:40 listened: 35 together, rounded once, as the core judges the goal.
+        val both = totals(secs = 630, minutes = 11, pages = 7).copy(listeningSecs = 1480, listeningMinutes = 25)
+        val bar = StatsBar("2026-12-14", "2026-12-14", both, 1)
+        for (span in StatsSpan.entries) {
+            val shown = overview(span, total = both).copy(bars = listOf(bar))
+            assertEquals(35L, shown.amount(StatsMetric.Time), "the figure over the bars")
+            assertEquals(35L, bar.amount(StatsMetric.Time))
+            assertEquals(24L, shown.barListening(bar, StatsMetric.Time))
+            assertEquals(35L, shown.chartPeak(StatsMetric.Time))
+            assertEquals(7L, bar.amount(StatsMetric.Pages))
+            assertEquals(0L, shown.barListening(bar, StatsMetric.Pages))
+            // Bars that are nothing but listening have no part to tell apart.
+            assertEquals(0L, shown.copy(listenOnly = true).barListening(bar, StatsMetric.Time))
+        }
     }
 
     @Test
@@ -198,6 +199,11 @@ class StatsTextTest {
         )
         assertEquals("December 2026", strings.calendarTitle(calendar))
         assertEquals("46 min · 3 days", strings.calendarTotal(calendar.days), "rounded once, over the period")
+        assertNull(strings.calendarListened(calendar.days))
+        val heard = day("2026-12-04").let { it.copy(totals = it.totals.copy(listeningSecs = 3600, listeningMinutes = 60)) }
+        assertEquals("1 h 46 min · 4 days", strings.calendarTotal(calendar.days + heard), "a day listened counts")
+        assertEquals("1 h listened", strings.calendarListened(calendar.days + heard))
+        assertEquals("4 Dec 2026 · 1 h", strings.calendarDayLabel(heard, StatsCalendarUnit.Time))
 
         assertEquals("1 Dec 2026 · 45 min, Goal met", strings.calendarDayLabel(calendar.days[0], StatsCalendarUnit.Time))
         assertEquals("1 Dec 2026 · 30 pages, Goal met", strings.calendarDayLabel(calendar.days[0], StatsCalendarUnit.Pages))
@@ -264,7 +270,9 @@ class StatsTextTest {
             book("b", minutes = 10, last = "2026-12-05", first = "2026-10-01", finished = listOf("2026-12-09"), pace = 260),
             book("c", minutes = 50, last = "2026-11-20", first = "2026-12-02", finished = emptyList(), pace = null),
         )
-        assertEquals(listOf("c", "a", "b"), books.sorted(StatsBookSort.TimeRead).map { it.bookId })
+        assertEquals(listOf("c", "a", "b"), books.sorted(StatsBookSort.TotalTime).map { it.bookId })
+        val heard = books.map { if (it.bookId == "b") it.copy(totals = it.totals.copy(listeningSecs = 7200)) else it }
+        assertEquals(listOf("b", "c", "a"), heard.sorted(StatsBookSort.TotalTime).map { it.bookId })
         assertEquals(listOf("b", "a", "c"), books.sorted(StatsBookSort.LastRead).map { it.bookId })
         assertEquals(listOf("c", "a", "b"), books.sorted(StatsBookSort.FirstRead).map { it.bookId })
         assertEquals(listOf("b", "a", "c"), books.sorted(StatsBookSort.DateFinished).map { it.bookId })
@@ -281,13 +289,19 @@ class StatsTextTest {
             finished = listOf("2026-12-09"),
             removed = true,
         )
-        assertEquals("Finished · 3 days · Removed", strings.bookSub(finished, StatsBookSort.TimeRead))
+        assertEquals("Finished · 3 days · Removed", strings.bookSub(finished, StatsBookSort.TotalTime))
         assertEquals("Finished · 1 Dec · Removed", strings.bookSub(finished, StatsBookSort.LastRead))
         assertEquals("Finished · 1 Nov · Removed", strings.bookSub(finished, StatsBookSort.FirstRead))
         assertEquals("Finished · 9 Dec · Removed", strings.bookSub(finished, StatsBookSort.DateFinished))
         assertEquals("Finished · 240 wpm · Removed", strings.bookSub(finished, StatsBookSort.Pace))
         val noTime = book("b", status = StatsBookStatus.DidNotFinish, sessions = 0, minutes = 0)
-        assertEquals("Did not finish · No time logged", strings.bookSub(noTime, StatsBookSort.TimeRead))
+        assertEquals("Did not finish · No time logged", strings.bookSub(noTime, StatsBookSort.TotalTime))
+        assertNull(noTime.rowMinutes)
+        val heard = noTime.copy(totals = noTime.totals.copy(listeningSecs = 7200, listeningMinutes = 120))
+        assertEquals("Did not finish · 1 day", strings.bookSub(heard, StatsBookSort.TotalTime))
+        assertEquals(120L, heard.rowMinutes)
+        assertEquals("2 h listened", strings.bookTimeParts(heard))
+        assertEquals("2 sessions · 2 h listened", strings.bookTimeParts(heard.copy(sessions = 2)))
     }
 
     @Test
@@ -315,6 +329,15 @@ class StatsTextTest {
         // A read with no sessions shows no average rather than a zero.
         val empty = figures.copy(totals = StatsTotals(0, 0, 0, null), sessions = 0)
         assertEquals("—", strings.bookFigureCells(empty, null).toMap()["Average session"])
+        // Listening stands beside the reading, and alone has none of its cells.
+        val both = figures.copy(totals = figures.totals.copy(listeningSecs = 7200, listeningMinutes = 120))
+        assertEquals("2 h", strings.bookFigureCells(both, null).toMap()["Time listened"])
+        assertEquals("1 h", strings.bookFigureCells(both, null).toMap()["Time read"])
+        val listened = both.copy(totals = empty.totals.copy(listeningSecs = 7200, listeningMinutes = 120), sessions = 0)
+        assertEquals(
+            listOf("Time listened", "Days read", "First read", "Last read"),
+            strings.bookFigureCells(listened, null).map { it.first },
+        )
     }
 
     @Test
@@ -329,10 +352,6 @@ class StatsTextTest {
         assertEquals("No books read yet.", strings.booksEmpty(scoped = false, allEmpty = true))
         assertEquals("No matching books.", strings.booksEmpty(scoped = false, allEmpty = false))
         assertEquals("No matching books.", strings.booksEmpty(scoped = true, allEmpty = true))
-        assertEquals(
-            "This list shows books you've read. Your listening is under Overview.",
-            strings.booksEmpty(scoped = false, allEmpty = true, listenOnly = true),
-        )
     }
 
     @Test
@@ -377,7 +396,8 @@ class StatsTextTest {
         status = status,
         removed = removed,
     )
-    private fun totals(secs: Long = 0, minutes: Long = 0, pages: Long = 0) = StatsTotals(secs, minutes, pages, null)
+    private fun totals(minutes: Long = 0, pages: Long = 0, secs: Long = minutes * 60) =
+        StatsTotals(secs, minutes, pages, null)
 
     private fun overview(
         span: StatsSpan,
@@ -468,10 +488,11 @@ class StatsTextTest {
             "stats-removed" -> "Removed"
             "stats-removed-from-library" -> "Removed from library"
             "stats-books-none" -> "No books read yet."
-            "stats-books-none-listener" -> "This list shows books you've read. Your listening is under Overview."
             "stats-books-no-match" -> "No matching books."
             "stats-book-no-time" -> "No time logged"
             "stats-time-read" -> "Time read"
+            "stats-time-listened" -> "Time listened"
+            "stats-calendar-listened" -> "{time} listened"
             "stats-pages-read" -> "Pages read"
             "stats-days-read" -> "Days read"
             "stats-sessions-label" -> "Sessions"

@@ -1,5 +1,6 @@
 package app.versoreader.shared.core
 
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.StateFlow
 
 /** The saved phone settings. Logins and keys are in [Credentials], never here. */
@@ -192,11 +193,22 @@ internal fun SettingLimits.next(value: Int, more: Boolean): Int {
     return (value + if (more) amount else -amount).coerceIn(min, max)
 }
 
+/** A book font size in points ([TypographySettings.sizePt]) as half points, the unit of [TextSettingsLimits.size]. */
+internal fun Float.toFontSizeHalfPt(): Int = (this * 2).roundToInt()
+
+/** Half points ([TextSettingsLimits.size]) as a book font size in points. */
+internal fun Int.toFontSizePt(): Float = this / 2f
+
+/** Half points as shown: `14` whole, `10.5` in halves. */
+internal fun Int.fontSizeText(): String = if (this % 2 == 0) "${this / 2}" else "${this / 2}.5"
+
 /**
  * The engine's ranges, steps and fresh-install defaults for the phone's text
  * settings: the typography the reader uses, plus the phone's own brightness.
+ * [size] is in half points; the other limits are in their whole units.
  */
 data class TextSettingsLimits(
+    /** In half points (12..96 = 6..48 pt); see [toFontSizeHalfPt]. */
     val size: SettingLimits,
     val weight: SettingLimits,
     val lineSpacing: SettingLimits,

@@ -36,6 +36,10 @@ pub enum Column {
     Kobo {
         full_reagl: bool,
     },
+    /// Kobo's first mxcfb driver (Mark 5 and 6, before 2018). `Ui` and `Page`
+    /// let it pick the waveform (`AUTO`), as KOReader does there: it has no
+    /// partial `REAGL`.
+    KoboV1,
     /// Kobo's Allwinner ("sunxi") driver (Sage, Epos 3, Elipsa). Light is as
     /// on the i.MX Kobos. Dark uses `GLK16` for `GLKW16`, which FBInk
     /// lacks here and would silently send as `GL16`.
@@ -90,6 +94,8 @@ pub fn merge_ui(updates: &[Update], caps: PanelCaps, ui: RefreshPlan) -> Cow<'_,
 #[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Waveform {
+    /// The driver picks, from the area's pixels.
+    Auto,
     Du,
     Dunm,
     Gl16,
@@ -110,6 +116,7 @@ impl Waveform {
     pub fn to_fbink(self) -> fbink_sys::WFM_MODE_INDEX_T {
         use fbink_sys as fb;
         match self {
+            Self::Auto => fb::WFM_MODE_INDEX_E_WFM_AUTO,
             Self::Du => fb::WFM_MODE_INDEX_E_WFM_DU,
             Self::Dunm => fb::WFM_MODE_INDEX_E_WFM_DUNM,
             Self::Gl16 => fb::WFM_MODE_INDEX_E_WFM_GL16,
@@ -377,6 +384,7 @@ fn plan_waveform(
         } else {
             match mode {
                 RefreshMode::Fast => Waveform::Du,
+                RefreshMode::Ui | RefreshMode::Page if caps.column == Column::KoboV1 => Waveform::Auto,
                 RefreshMode::Ui => {
                     if caps.is_mtk || !kindle {
                         Waveform::Gl16
@@ -889,6 +897,7 @@ mod tests {
     }
     const MK7: PanelCaps = kobo(false, false, false, false);
     const MK9: PanelCaps = kobo(false, true, false, false);
+    const KOBO_V1: PanelCaps = PanelCaps { column: Column::KoboV1, ..MK7 };
     const ELIPSA_2E: PanelCaps = kobo(false, false, true, false);
     const CLARA_BW: PanelCaps = kobo(false, true, true, true);
     const LIBRA_COLOUR: PanelCaps = kobo(true, true, true, true);
@@ -937,6 +946,17 @@ mod tests {
                 "{caps:?}"
             );
         }
+        // The first driver picks its own waveform for what doesn't flash, dark too.
+        let v1 = [
+            plan(Du, false, false),
+            plan(Auto, false, false),
+            plan(Auto, false, false),
+            plan(Gc16, true, true),
+            plan(Gc16, true, true),
+        ];
+        assert_eq!(light(KOBO_V1), v1);
+        assert_eq!(DarkRendering::for_panel(KOBO_V1, 8), Light);
+        assert_eq!(dark_plans(KOBO_V1, Light, default), light_with_partial_clean(KOBO_V1));
         assert_eq!(
             light(LIBRA_COLOUR),
             [

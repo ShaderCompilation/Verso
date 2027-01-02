@@ -363,6 +363,11 @@ impl Reader {
     }
     /// The displayed page shows the bookmark mark.
     pub(super) fn page_bookmarked(&self) -> bool {
+        // A preview's page number belongs to a layout the bookmarks aren't
+        // resolved against: it keeps the ribbon of the page tried from.
+        if self.bars.pages_stale {
+            return self.preview_bookmarked;
+        }
         self.shown.as_ref().is_some_and(|p| self.annotations.bookmarked(p.number))
     }
     /// After annotation state changed: plain reading shows it only as the

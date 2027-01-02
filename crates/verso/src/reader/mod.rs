@@ -84,7 +84,7 @@ mod tests {
                 title: String::new(),
                 level,
                 page,
-                position: Position::default(),
+                position: Position("/p".into()),
                 y: None,
             })
             .collect();
@@ -148,7 +148,7 @@ mod tests {
             title: title.into(),
             level,
             page,
-            position: Position::default(),
+            position: Position("/p".into()),
             y: None,
         })
         .collect();

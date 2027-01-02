@@ -377,6 +377,7 @@ fn scan_once(
     let mut listed = Found::default();
     let mut errors = Vec::new();
     let mut missing = Vec::new();
+    let mut scanned = Vec::new();
     for root in roots {
         let found = match std::fs::metadata(root) {
             Ok(meta) => meta.is_dir(),
@@ -389,14 +390,8 @@ fn scan_once(
             continue;
         }
         let skip = storage.filter(|(at, _)| *at == root.as_path()).map_or(&[][..], |(_, folders)| folders);
-        let before = (listed.files.len(), listed.audio.len(), listed.empty_folders.len());
         enumerate(root, skip, &rules, cancelled, &mut listed, &mut errors);
-        // A library folder with no books beneath it still shows, even when it
-        // holds other files (Kindle books, notes), so two library folders
-        // never look like one. Below it, such folders stay hidden.
-        if (listed.files.len(), listed.audio.len(), listed.empty_folders.len()) == before && !cancelled() {
-            listed.empty_folders.push(root.to_owned());
-        }
+        scanned.push(root);
     }
     let Found { files: mut paths, audio: mut folders, mut uncertain, mut empty_folders } = listed;
     let shown_store = store_books.filter(|s| s.shown);
@@ -563,6 +558,14 @@ fn scan_once(
     }
     if cancelled() {
         return None;
+    }
+    // A library folder with no books beneath it still shows, even when it
+    // holds other files (Kindle books, small text files), so two library
+    // folders never look like one. Below it, such folders stay hidden.
+    for root in scanned {
+        if !found.iter().chain(&empty_folders).any(|path| disk::within(path, root)) {
+            empty_folders.push(root.to_owned());
+        }
     }
     // Retain tombstones, and leave inaccessible subtrees visible. Path lookups
     // must stay linear overall for large cached collections, including on exit.

@@ -19,6 +19,8 @@ data class SettingsSearchEntry(
     val value: String = "",
     val toggle: Boolean = false,
     val checked: Boolean = false,
+    /** False for a switch its own page shows greyed out. */
+    val enabled: Boolean = true,
     val keywords: List<String> = emptyList(),
 ) {
     val pageId: String
@@ -164,7 +166,7 @@ internal fun SettingRow.searchValue(strings: Strings): String = when (this) {
         ?: unmatched?.resolve(strings) ?: selected
     is SettingSelect -> options.firstOrNull { it.value == selected }?.name?.resolve(strings) ?: selected
     is SettingRange -> strings.fmt(valueKey, mapOf(valueArg to value.toString()))
-    is SettingStepper -> strings.fmt(valueKey, mapOf(valueArg to value.toString()))
+    is SettingStepper -> strings.fmt(valueKey, mapOf(valueArg to shown(value)))
     is SettingSwitch -> strings.t(if (checked) "settings-switch-on" else "settings-switch-off")
     is SettingInfo -> value.resolve(strings)
     is SettingLink -> hint?.resolve(strings) ?: url
@@ -226,6 +228,7 @@ internal fun settingsSearchEntries(
             value = row.searchValue(strings),
             toggle = row is SettingSwitch,
             checked = (row as? SettingSwitch)?.checked == true,
+            enabled = (row as? SettingSwitch)?.enabled != false,
             keywords = resolveWords(row.words) + options,
         )
     }

@@ -378,7 +378,7 @@ impl Display {
             // only. G2 is KOReader's default on Kobo.
             cfg.cfa_mode = match setup.column {
                 Column::Kindle | Column::Sunxi => fb::CFA_MODE_INDEX_E_CFA_DEFAULT,
-                Column::Kobo { .. } => fb::CFA_MODE_INDEX_E_CFA_G2,
+                Column::Kobo { .. } | Column::KoboV1 => fb::CFA_MODE_INDEX_E_CFA_G2,
             };
 
             let sunxi = setup.column == Column::Sunxi;
@@ -564,7 +564,7 @@ impl Display {
                 // The switch has no getter, and Kobo's UI is handed back
                 // with night mode off: start from off, whatever a Verso that
                 // died dark left.
-                Column::Kobo { .. } => (rendering == DarkRendering::DriverNight).then(|| {
+                Column::Kobo { .. } | Column::KoboV1 => (rendering == DarkRendering::DriverNight).then(|| {
                     if let Err(e) = hwtcon_night(false) {
                         log::warn!("driver night mode: couldn't switch it off at start: {e}");
                     }

@@ -34,7 +34,9 @@ impl Pacer {
                 return true;
             }
             Some((done, total)) => {
-                done >= total || self.last.is_none_or(|last| now.duration_since(last) >= Self::INTERVAL)
+                // A total of 0 is an unknown length, not a finished download:
+                // done >= 0 would publish every chunk.
+                (total > 0 && done >= total) || self.last.is_none_or(|last| now.duration_since(last) >= Self::INTERVAL)
             }
         };
         if due {
@@ -115,6 +117,16 @@ use crate::disk::space;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zero_total_is_unknown_length_not_a_finished_download() {
+        let mut p = Pacer::default();
+        let now = Instant::now();
+        assert!(p.due(Some((10, 0)), now), "the first chunk publishes");
+        assert!(!p.due(Some((20, 0)), now), "done >= 0 must not publish per chunk");
+        assert!(p.due(Some((20, 0)), now + Pacer::INTERVAL), "the interval still publishes");
+        assert!(p.due(Some((5, 5)), now + Pacer::INTERVAL), "a stated total publishes at done >= total");
+    }
 
     #[test]
     fn space_is_that_of_the_drive_holding_a_path() {

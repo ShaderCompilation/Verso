@@ -844,8 +844,8 @@ void vm_free(void *p) {
     free(p);
 }
 
-int vm_search(vm_ctx *c, vm_doc *d, int page, const char *needle, float *quads, int *marks, int max,
-              int *count, char **text, size_t *len) {
+int vm_search(vm_ctx *c, vm_doc *d, int page, const char *needle, int ignore_marks, float *quads,
+              int *marks, int max, int *count, char **text, size_t *len) {
     fz_context *ctx = c->fz;
     /* As fz_search_page_number builds it. */
     fz_stext_options opts = { FZ_STEXT_DEHYPHENATE };
@@ -869,7 +869,8 @@ int vm_search(vm_ctx *c, vm_doc *d, int page, const char *needle, float *quads, 
     fz_var(n);
     fz_try(ctx) {
         t = fz_new_stext_page_from_page_number(ctx, d->doc, page, &opts);
-        n = fz_search_stext_page(ctx, t, needle, starts, (fz_quad *)quads, max);
+        n = fz_match_stext_page(ctx, t, needle, starts, (fz_quad *)quads, max,
+                                FZ_SEARCH_IGNORE_CASE | (ignore_marks ? FZ_SEARCH_IGNORE_DIACRITICS : 0));
         if (n > 0 && text)
             flatten_text(ctx, t, text, len);
     }

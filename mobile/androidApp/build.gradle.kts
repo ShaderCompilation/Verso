@@ -45,12 +45,20 @@ val minifyEnabled = providers.gradleProperty("verso.minify").map { raw ->
 // phone that also holds someone's real library.
 val checkApp = providers.gradleProperty("verso.checkApp").map { it.toBooleanStrict() }.getOrElse(false)
 
+// `-Pverso.releaseVersionCode=true`: gives the optimized build the versionCode of a release too. Android refuses it over
+// an installed release without one.
+val releaseVersionCode =
+    providers.gradleProperty("verso.releaseVersionCode").map { it.toBooleanStrict() }.getOrElse(false)
+
 // Whether a fresh install sends crash reports until the reader chooses; F-Droid builds with `false`.
 // A debug build or a check app doesn't unless asked to: its crashes are a developer's.
 val defaultCrashReports = providers.gradleProperty("verso.defaultCrashReports").map { it.toBooleanStrict() }.orNull
 
 /** The cargo profile of a release's native code; shared/build.gradle.kts has the same default. */
 val nativeProfile = providers.gradleProperty("verso.rustProfile").getOrElse("mobile")
+
+/** The ABIs in the APK, also of the libraries' native code; shared/build.gradle.kts has the same default. */
+val nativeAbis = (providers.gradleProperty("verso.abis").orNull ?: "arm64-v8a,x86_64").split(",")
 
 // Where a debug build's scenarios send their reports. A release build has no such field.
 val reportUrl = providers.gradleProperty("verso.reportUrl").getOrElse("")
@@ -168,7 +176,7 @@ android {
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += nativeAbis
         }
     }
 
@@ -214,8 +222,9 @@ android {
 
 androidComponents {
     onVariants { variant ->
-        // Only a published build has one: with it, a phone would refuse a development build of an older commit.
-        if (variant.buildType == "release") variant.outputs.forEach { it.versionCode.set(versionCodeOf(appVersion)) }
+        // Other builds have one only on request: with it, a phone would refuse a development build of an older commit.
+        val hasVersionCode = variant.buildType == "release" || (variant.buildType == "optimized" && releaseVersionCode)
+        if (hasVersionCode) variant.outputs.forEach { it.versionCode.set(versionCodeOf(appVersion)) }
         // Names the build in reports, to find its symbols: <versionCode>:<commit>.
         // Without a versionCode Gradle says -1 here and Android 0.
         val versionCode = variant.outputs.first().versionCode.orElse(0).map { maxOf(it, 0) }

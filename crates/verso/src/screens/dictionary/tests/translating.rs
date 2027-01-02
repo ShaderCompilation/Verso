@@ -192,6 +192,30 @@ fn the_service_switches_on_the_card_once_a_deepl_key_is_saved() {
 }
 
 #[test]
+fn a_deepl_key_saved_while_the_card_is_open_reaches_its_next_ask() {
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let (server, link) = (translator(), Arc::new(AtomicU64::new(2)));
+    let mut lookup = translate_card("renard", &server, &link, Some("en"), &t, screen);
+    answered(&mut lookup, &t, screen);
+    assert_eq!(lookup.tabs.languages().deepl_api_key, None, "control: opened without a key");
+    assert!(!lookup.set_translate_service(Provider::Google, None), "unchanged settings change nothing");
+    assert!(
+        lookup.set_translate_service(Provider::DeepL, Some("new-key:fx".into())),
+        "a key saved in Settings while the card is open updates it"
+    );
+    assert_eq!(lookup.tabs.languages().deepl_api_key.as_deref(), Some("new-key:fx"));
+    // Retry drops the old answer and asks again, now with the new key.
+    lookup.tabs.retry();
+    lookup.show_new_reply();
+    answered(&mut lookup, &t, screen);
+    assert!(
+        server.requests.lock().unwrap().last().unwrap().path.starts_with("/deepl/free"),
+        "the next ask uses the new service and key"
+    );
+}
+
+#[test]
 fn paragraphs_are_translated_apart_but_edited_as_one_line() {
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);

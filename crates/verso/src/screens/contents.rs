@@ -115,7 +115,7 @@ impl Contents {
 
         let (parent, has_children, depths) = contents::tree(&toc);
         let open = contents::initial_open(&toc, current, per);
-        let current_entry = toc.iter().rposition(|e| e.page <= current);
+        let current_entry = verso_core::reader::chapter(&toc, current);
 
         let labels = entry_labels(numbering, &toc, text);
         let position = format_position(numbering, current, current_offset, pages, pages_stale, l10n);

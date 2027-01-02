@@ -317,6 +317,7 @@ private fun SearchResultRow(entry: SettingsSearchEntry, tokens: List<String>, ac
             checked = entry.checked,
             hint = hint,
             icon = icon,
+            enabled = entry.enabled,
             onChange = { actions.onToggle(entry.rowId, it) },
         )
     } else {

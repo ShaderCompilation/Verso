@@ -1307,6 +1307,55 @@ fn interrupted_mutation_requires_a_new_complete_scan_after_return() {
 }
 
 #[test]
+fn recovery_ends_with_a_scan_whose_only_failures_are_files_that_are_no_books() {
+    let provider = FakeProvider::new();
+    let root = provider.add_root("a", full());
+    provider.add_book(&root, "reader.epub", "reader.epub", full());
+    let cover = provider.add_book(&root, "cover.jpg", "russian.txt", full());
+    provider.state.lock().unwrap().nodes.get_mut(&cover).unwrap().mime_type = Some("image/jpeg".into());
+    let (_dir, app, library) = setup(provider.clone());
+    reconcile(&library, &provider, "a");
+    let (release, wait) = std::sync::mpsc::channel();
+    provider.state.lock().unwrap().hold_create = Some(wait);
+    let path = root_display(&app);
+    let request = library.create_linked_folder(path.clone(), "first".into()).unwrap();
+    until("mutation started", || provider.mutations() == 1);
+    library.stop_linking().unwrap();
+    wait_event(
+        &library,
+        |e| matches!(e,LibraryEvent::LinkedFileEdited{request_id,error:Some(_),..} if *request_id==request),
+    );
+    release.send(()).unwrap();
+    wait_event(&library, |e| matches!(e, LibraryEvent::LinkedRescan));
+    let next = || operation(&library, || library.create_linked_folder(path.clone(), "second".into())).1;
+
+    // A document the provider gave no ID leaves the listing in doubt.
+    let mut nameless = listing("a", &provider);
+    nameless.documents.push(LinkedDocument { id: String::new(), ..nameless.documents[0].clone() });
+    library.begin_linked_scan();
+    let request = library.reconcile_links(vec![nameless], false).unwrap();
+    wait_event(&library, |e| matches!(e, LibraryEvent::Linked { request_id, .. } if *request_id == request));
+    assert_eq!(next(), Some(LinkedFileError::Unverifiable));
+
+    // So does a file the provider doesn't let us read.
+    let late = provider.add_book(&root, "late.epub", "reader.epub", full());
+    {
+        let mut state = provider.state.lock().unwrap();
+        let node = state.nodes.get_mut(&late).unwrap();
+        (node.content, node.modified_ms) = (None, None);
+    }
+    library.begin_linked_scan();
+    reconcile(&library, &provider, "a");
+    assert_eq!(next(), Some(LinkedFileError::Unverifiable));
+
+    provider.state.lock().unwrap().children.get_mut(&root).unwrap().retain(|id| *id != late);
+    library.begin_linked_scan();
+    reconcile(&library, &provider, "a");
+    assert_eq!(next(), None);
+    assert_eq!(provider.mutations(), 2);
+}
+
+#[test]
 fn failed_relist_keeps_verified_moves_and_invalidates_only_uncertain_books() {
     let provider = FakeProvider::new();
     let root = provider.add_root("a", full());

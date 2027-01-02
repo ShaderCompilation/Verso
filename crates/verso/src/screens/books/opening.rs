@@ -2,8 +2,8 @@
 //! warm-up and background pre-layout.
 use super::*;
 use crate::app_store::{BookGroup, PrelayoutMode};
+use crate::screens::reader::HeldPlace;
 use verso_core::device::Battery;
-use verso_core::document::Position;
 
 pub(super) fn prelayout_allowed(mode: PrelayoutMode, battery: Option<Battery>) -> bool {
     match mode {
@@ -85,9 +85,10 @@ impl Books {
         !self.home_active
     }
     /// A fresh `Books` after the display turned: back to the Library folder
-    /// and page `Navigation` saved, or Home, and the open book reopened at
-    /// the place its reader had (`RelayoutState::book_place`), else the
-    /// position it saved on the way out.
+    /// and page `Navigation` saved, or Home, Library search over them, and
+    /// the open book reopened at the place its reader had
+    /// (`RelayoutState::book_place`), else the position it saved on the way
+    /// out.
     /// A reader `kept` from before (`Screen::take_reader`, same screen
     /// size) is adopted as it is when it shows that book: no reopen.
     pub fn reopen_after_relayout(&mut self, state: &RelayoutState, t: &Theme, kept: Option<KeptReader>) {
@@ -97,6 +98,9 @@ impl Books {
             self.prepare_browsing();
             self.pager.page = self.navigation.page();
             self.refresh(t);
+        }
+        if let Some(search) = &state.search {
+            self.resume_search(search, t);
         }
         let Some(id) = &state.open_book else { return };
         if let Some(KeptReader { mut reader, path }) = kept.filter(|k| k.reader.book_id() == id) {
@@ -228,7 +232,7 @@ impl Books {
         self.open_book_at(book, None, t)
     }
     /// `open_book`, at the `place` a reader held before the screen turned.
-    fn open_book_at(&mut self, book: Book, place: Option<Position>, t: &Theme) -> anyhow::Result<()> {
+    fn open_book_at(&mut self, book: Book, place: Option<HeldPlace>, t: &Theme) -> anyhow::Result<()> {
         // Only an unreadable record is an error; one that doesn't parse is
         // set aside (lost either way) and the book opens fresh.
         let saved = self.store.book_state_to_edit(&book.id)?.unwrap_or_default();
@@ -282,14 +286,15 @@ impl Books {
         self.reader.as_mut().unwrap().saved_pdf_view(saved.pdf.clone());
         self.reader.as_mut().unwrap().hide_notes(saved.hide_notes);
         self.reader.as_mut().unwrap().hidden_sections(saved.hidden_sections.clone());
+        let jumping = place.as_ref().is_some_and(|p| p.jump);
         let preferred_position = saved
             .reading_mark
             .as_ref()
-            .filter(|m| reading_mark_on && saved.pdf.is_none() && m.page_position == saved.position)
+            .filter(|m| reading_mark_on && !jumping && saved.pdf.is_none() && m.page_position == saved.position)
             .and_then(|m| m.anchor.as_ref())
             .map(|range| range.start.clone())
-            .or_else(|| place.clone());
-        if let Some(place) = place {
+            .or_else(|| place.as_ref().map(|p| p.position.clone()));
+        if let Some(place) = place.clone() {
             self.reader.as_mut().unwrap().hold_place(place);
         }
         self.reader.as_mut().unwrap().reading_mark(saved.reading_mark);
@@ -306,6 +311,7 @@ impl Books {
             colors: None,
             position: saved.position,
             preferred_position,
+            position_layout: place.and_then(|p| p.parts),
             progress: raw_progress,
             pdf: saved.pdf,
             drm_verified: None,
@@ -581,11 +587,14 @@ impl Books {
         // is the only cached state that can be stale.
         self.reader_path = None;
         let mut guide = false;
+        let mut done = false;
         if let Some(r) = self.reader.take() {
             self.generation = r.generation();
             let id = r.book_id();
             guide = crate::guide::is(id);
-            self.set_book_state(id.to_owned(), self.store.book(id));
+            let state = self.store.book(id);
+            done = state.did_not_finish || (state.finished && !state.rereading);
+            self.set_book_state(id.to_owned(), state);
             // The book now leads the opened order, unless it already did.
             if !guide && !self.previews.leads(id) {
                 self.previews.forget_order();
@@ -595,6 +604,11 @@ impl Books {
         // The reader is dropped, which joined its writer: the summary is current.
         if !guide {
             self.reload_stats_card();
+            // Home only updates the books it holds. Finishing the last of them
+            // in progress needs a full rebuild to find an older one.
+            if done && self.store.home_summary().is_some_and(|summary| summary.resume().is_none()) {
+                self.library.refresh_home();
+            }
         }
         if !self.apply_pending(cx) {
             self.refresh(cx.theme);

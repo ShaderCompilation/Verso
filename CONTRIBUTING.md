@@ -88,11 +88,12 @@ Compose and the Android Gradle plugin are in
 host tests and compiles need JDK 25, the Android SDK (`ANDROID_HOME`) and the
 desktop setup above, because Gradle runs `cargo` to generate the Kotlin bindings.
 Building the APK or running `scripts/check-core-android.sh` also needs the NDK,
-`cargo-ndk` and both Android Rust targets:
+`cargo-ndk` and the Android Rust targets (`armv7` is for the 32-bit APK, which
+local builds leave out by default):
 
 ```sh
 # Android native build prerequisites (pinned in mobile/toolchain.env)
-rustup target add aarch64-linux-android x86_64-linux-android
+rustup target add aarch64-linux-android x86_64-linux-android armv7-linux-androideabi
 cargo install --locked cargo-ndk --version 4.1.2
 sdkmanager 'ndk;29.0.14206865'
 ```
@@ -352,7 +353,12 @@ Keep verification focused and fast:
   compiles them, so run the ones your change touches. Gradle uninstalls the app
   when they finish, and its books and settings go with it. On a phone where you
   read with Verso, add `-Pverso.checkApp=true`, which tests a second app, and set
-  `ANDROID_SERIAL` to choose the device.
+  `ANDROID_SERIAL` to choose the device. Some of these tests sample animated
+  frames, so they need animations on: an emulator may boot with the animation
+  scales at 0, which fails tests that pass with them on. Set
+  `window_animation_scale`, `transition_animation_scale` and
+  `animator_duration_scale` to 1.0 (`adb shell settings put global <name> 1.0`)
+  and read them back before running them.
 
 - **What CI checks.** Every pull request that changes more than docs runs the
   format check, `check-core-edges.sh`, Clippy, `cargo test`, the Gradle command in

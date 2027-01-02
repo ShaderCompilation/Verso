@@ -51,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -140,6 +141,8 @@ class NotesActions(
     /** Opens the reader at the entry's passage (or says why it can't). */
     val onJump: (NoteEntry) -> Unit,
     val capNote: (String) -> String,
+    val onEditNote: (String, NoteEntry) -> Unit,
+    val onCloseNote: () -> Unit,
     val onSetNote: (NoteEntry, String?) -> Unit,
     /** A null style or colour is one the user didn't touch. */
     val onSetStyle: (NoteEntry, HighlightStyle?, HighlightColor?) -> Unit,
@@ -189,7 +192,7 @@ fun NotesScreen(
         BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(padding).statusBarsPadding()) {
             val gutter = Layout.gutter(maxWidth)
             Column(modifier = Modifier.fillMaxSize()) {
-                NotesHeader(state.searchOpen, actions, canExport = state.entries.entries.isNotEmpty())
+                NotesHeader(state.searchOpen, actions, canExport = state.canExport)
                 VersoSwap(target = state.searchOpen, modifier = Modifier.fillMaxWidth()) { open ->
                     if (open) {
                         NotesSearchField(
@@ -227,6 +230,7 @@ fun NotesScreen(
                                 onBrowseLibrary = actions.onBrowseLibrary,
                                 gutter = gutter,
                                 actions = actions,
+                                editing = state.editing,
                             )
                         }
                     } else {
@@ -258,6 +262,7 @@ fun ScopedNotesScreen(
     export: NotesExportState,
     imageLoader: ImageLoader,
     actions: NotesActions,
+    editing: NotesEditing? = null,
     savedPosition: (String) -> NotesPosition = { NotesPosition() },
     onPositionChange: (String, NotesPosition) -> Unit = { _, _ -> },
     /** The Mini-Player, which a tapped audio bookmark brings up. */
@@ -308,6 +313,7 @@ fun ScopedNotesScreen(
                     onBrowseLibrary = null,
                     gutter = gutter,
                     actions = actions,
+                    editing = editing,
                 )
             }
         }
@@ -794,6 +800,7 @@ private fun EntriesList(
     onBrowseLibrary: (() -> Unit)?,
     gutter: Dp,
     actions: NotesActions,
+    editing: NotesEditing?,
 ) {
     if (list.loaded && list.entries.isEmpty()) {
         NotesEmpty(
@@ -842,11 +849,11 @@ private fun EntriesList(
     // An edit replaces the record. Keep its sheet on the same row, even when
     // another book or highlight has exactly the same start position.
     var menuKey by remember { mutableStateOf<String?>(null) }
-    var editKey by remember { mutableStateOf<String?>(null) }
     var removeKey by remember { mutableStateOf<String?>(null) }
     fun target(key: String?) = key?.let { list.entries.firstOrNull { it.rowKey == key } }
     val menuEntry = target(menuKey)
-    val editEntry = target(editKey)
+    // The one the editor opened on stays should a reload drop its row, so the draft isn't lost.
+    val editEntry = editing?.takeIf { it.view == viewKey }?.let { target(it.entry.rowKey) ?: it.entry }
     val removeEntry = target(removeKey)
     LazyColumn(
         state = listState,
@@ -885,7 +892,7 @@ private fun EntriesList(
             onDismiss = { menuKey = null },
             onEditNote = {
                 menuKey = null
-                editKey = menuEntry.rowKey
+                actions.onEditNote(viewKey, menuEntry)
             },
             onRemove = {
                 menuKey = null
@@ -901,11 +908,9 @@ private fun EntriesList(
         NoteEditorSheet(
             note = editEntry.note,
             capNote = actions.capNote,
-            onDismiss = { editKey = null },
-            onSave = { note ->
-                editKey = null
-                actions.onSetNote(editEntry, note)
-            },
+            onDismiss = actions.onCloseNote,
+            onSave = { note -> actions.onSetNote(editEntry, note) },
+            notice = { editing?.error?.let { Text(tr(it), color = MaterialTheme.colorScheme.error) } },
         )
     }
     if (removeEntry != null) {
@@ -1245,8 +1250,9 @@ internal fun NoteEditorSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // Not by the id: an edit still under way gives the entry a new one, and the draft must stay.
-    var text by remember { mutableStateOf(note.orEmpty()) }
-    var confirmDiscard by remember { mutableStateOf(false) }
+    // Saved across the activity being recreated, as by rotation.
+    var text by rememberSaveable { mutableStateOf(note.orEmpty()) }
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = { if (text.trim() == note.orEmpty().trim()) onDismiss() else confirmDiscard = true },
         sheetState = sheetState,

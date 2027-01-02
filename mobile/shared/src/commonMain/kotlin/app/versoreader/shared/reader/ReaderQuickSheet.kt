@@ -46,6 +46,8 @@ import androidx.compose.ui.unit.max
 import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.TextSettingsLimits
+import app.versoreader.shared.core.fontSizeText
+import app.versoreader.shared.core.toFontSizeHalfPt
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
@@ -153,9 +155,10 @@ private fun TextRows(settings: PhoneSettings, limits: TextSettingsLimits, action
     Row(verticalAlignment = Alignment.CenterVertically) {
         VersoStepper(
             label = tr("reader-settings-size"),
-            value = settings.typography.sizePt.roundToInt(),
+            value = settings.typography.sizePt.toFontSizeHalfPt(),
             range = limits.size.min..limits.size.max,
-            valueText = { tr("reader-settings-size-value", mapOf("size" to it.toString())) },
+            valueText = { tr("reader-settings-size-value", mapOf("size" to it.fontSizeText())) },
+            shownValue = { it.fontSizeText() },
             decreaseLabel = tr("reader-settings-smaller"),
             increaseLabel = tr("reader-settings-larger"),
             onStep = actions.onFontSizeStep,

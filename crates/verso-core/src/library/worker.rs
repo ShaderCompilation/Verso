@@ -506,6 +506,11 @@ impl Worker {
     pub fn take_home(&self) -> Option<(Summary, u64)> {
         self.state().latest_home.take()
     }
+    /// Whether [`Self::refresh_home`] is still to be run.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn home_requested(&self) -> bool {
+        self.state().home_requested
+    }
     /// Leaves `summary` for the UI, as a finished rebuild does.
     #[cfg(any(test, feature = "test-support"))]
     pub fn post_home(&self, summary: Summary, revision: u64) {

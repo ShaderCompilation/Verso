@@ -80,7 +80,7 @@ runs:
     - name: Add Android Rust targets
       if: inputs.with-ndk == 'true'
       shell: bash
-      run: rustup target add aarch64-linux-android x86_64-linux-android
+      run: rustup target add aarch64-linux-android x86_64-linux-android armv7-linux-androideabi
 
     - name: Install cargo-ndk
       if: inputs.with-ndk == 'true'

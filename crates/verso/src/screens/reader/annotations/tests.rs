@@ -23,6 +23,38 @@ fn the_import_summary_counts_by_kind_and_says_what_is_left_out() {
     assert!(!import_summary(&ImportCounts { bookmarks: 1, ..Default::default() }, l10n).contains("left out"));
 }
 #[test]
+fn koreader_import_prefills_the_books_own_sidecar() {
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1072, 1448);
+    let empty_map = PageMap::default();
+    let empty = PageNumbering {
+        stable: GeneratedPages::Screen,
+        map: &empty_map,
+        mode: PageNumbers::Screen,
+        hidden: crate::reader::hidden::Hidden::none(),
+    };
+    let dir = std::env::temp_dir().join(format!("verso-koreader-prefill-{}", std::process::id()));
+    let store = crate::app_store::Store::at(dir.clone());
+    let prefill_for = |name: &str| {
+        let mut book = verso_core::library::selection_tests::book(0);
+        book.path = format!("/books/{name}").into();
+        let mut state = ready(&[]);
+        state.service = Some(verso_core::annotations::worker::Worker::new(
+            store.core().clone(),
+            book,
+            verso_core::device::Waker::new(|| {}),
+            None,
+        ));
+        let view = View::new(&t, screen, &state, empty, None, None, &[], false, L10n::default());
+        let value = view.field.value().to_owned();
+        drop(view);
+        value
+    };
+    assert_eq!(prefill_for("Book.epub"), "/books/Book.sdr/metadata.epub.lua");
+    assert_eq!(prefill_for("Book.fb2"), "/books/Book.sdr/metadata.fb2.lua");
+    let _ = std::fs::remove_dir_all(dir);
+}
+#[test]
 fn notes_targets_follow_their_records_past_a_removal_and_a_removed_one_closes() {
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1072, 1448);
@@ -168,6 +200,13 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
             0,
             "before every entry"
         );
+        // Opened while the entries were still being located.
+        let mut located = with_bookmarks();
+        let resolved = std::mem::take(&mut located.resolved);
+        let mut early = View::new(&t, screen, &located, empty, None, Some(6), &[], false, l10n);
+        located.resolved = resolved;
+        early.refresh_keep(&located, empty);
+        assert_eq!(early.pager.page, early.list.paging().page_of(4), "{w}x{h}: placed once located");
     }
     let t = Theme::for_dpi(300);
     let l10n = L10n::default();

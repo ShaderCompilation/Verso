@@ -109,6 +109,7 @@ impl Reader {
             }
             return;
         }
+        self.read_on |= !self.offer.busy();
         self.sync.go(landing);
         self.back = None;
         self.jump = 0;
@@ -169,6 +170,7 @@ impl Reader {
             return true;
         }
         self.pending_position = None;
+        self.read_on |= !self.offer.busy();
         self.turn_pending = true;
         self.turn_direction = None;
         self.bars.stepping = false;

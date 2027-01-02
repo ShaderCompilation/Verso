@@ -868,7 +868,7 @@ def dictionary_catalog(folder, sizes=None, generated='2026-12-01'):
     folder.mkdir(parents=True, exist_ok=True)
     write_json(folder / 'catalog.json', catalog)
     key, secret = folder / 'catalog.pub', folder / 'catalog.key'
-    subprocess.run(['minisign', '-G', '-W', '-f', '-p', key, '-s', secret], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(['minisign', '-G', '-E', '-W', '-f', '-p', key, '-s', secret], check=True, stdout=subprocess.DEVNULL)
     subprocess.run(['minisign', '-S', '-s', secret, '-m', folder / 'catalog.json', '-t',
                     f'verso-dictionaries {generated}'], check=True, stdout=subprocess.DEVNULL)
     return catalog, key

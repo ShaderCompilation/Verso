@@ -214,8 +214,9 @@ impl Steps {
 }
 
 impl Typography {
-    /// Points: 1 pt steps up to 24, then 2 pt steps for large print.
-    pub const SIZE: Steps = Steps::new(6, 48, 1).coarse(24, 2);
+    /// Half points (12..96 = 6..48 pt): 0.5 pt steps below 24 pt, then 1 pt
+    /// steps for large print. Convert with `size_pt * 2` at the edges.
+    pub const SIZE_HALF_PT: Steps = Steps::new(12, 96, 1).coarse(48, 2);
     pub const WEIGHT: Steps = Steps::new(300, 700, 25);
     /// Gamma 0.8 to 8.0 (crengine's table index 10 to 49). Past +16 a step jumps 6.
     pub const CONTRAST: Steps = Steps::new(-5, 34, 1).coarse(16, 6);
@@ -248,7 +249,7 @@ impl Typography {
         (self.clamped_size() * dpi / 72.0).round() as i32
     }
     fn clamped_size(&self) -> f32 {
-        let (min, max) = (Self::SIZE.min as f32, Self::SIZE.max as f32);
+        let (min, max) = (Self::SIZE_HALF_PT.min as f32 / 2.0, Self::SIZE_HALF_PT.max as f32 / 2.0);
         if self.size_pt.is_finite() { self.size_pt.clamp(min, max) } else { 10.0 }
     }
 }
