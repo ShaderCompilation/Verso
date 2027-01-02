@@ -898,3 +898,26 @@ pub(super) fn two_page_gutter_checks(engine: &CreEngine, layout: &Layout) {
         );
     }
 }
+
+/// Hyphenation on wins over a book's `hyphens: none` in its text, but not in
+/// its headings; off, the book's `none` stands.
+pub(super) fn hyphenation_override_checks(engine: &CreEngine, layout: &Layout) {
+    let path = std::env::temp_dir().join(format!("verso-hyphens-cre-{}.epub", std::process::id()));
+    let (heading, text) = ("a considerable international understanding ".repeat(6), "extraordinary ".repeat(40));
+    write_sections_epub(&path, &[format!(r#"<div style="hyphens: none"><h2>{heading}</h2><p>{text}</p></div>"#)]);
+    let narrow = Layout { width: 400, margins: [20; 4], ..layout.clone() };
+    // Small enough that no word is wider than a line, which would split it anyway.
+    let hyphens = |hyphenate| Typography { size_pt: 8.0, hyphenate, ..Typography::default() };
+    let mut doc = engine.open(&path, &narrow, Some((&hyphens(true), &PageLayout::default()))).unwrap();
+    let split = |d: &mut CreDocument, q: &str| {
+        let (hits, _) = search_all(d, q, std::time::Duration::from_secs(1));
+        assert!(!hits.is_empty(), "missing {q:?}");
+        hits.iter().any(|h| d.select(h.page, &SelectionQuery::Range(h.range.clone())).unwrap().unwrap().rects.len() > 1)
+    };
+    assert!(split(&mut doc, "extraordinary"), "the text is hyphenated");
+    assert!(!split(&mut doc, "international"), "the heading is not");
+    doc.set_typography(&hyphens(false), 150, &PageLayout::default(), None).unwrap();
+    assert!(!split(&mut doc, "extraordinary"), "off, the book's none stands");
+    drop(doc);
+    let _ = std::fs::remove_file(&path);
+}
