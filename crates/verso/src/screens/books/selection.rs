@@ -99,7 +99,13 @@ impl Selection {
         };
         if !self.carrying && cx.text.width(&label, style) > count.w as f32 {
             let stacked = format!("{}\n{}", self.items.len(), cx.l10n.t("library-selection-word"));
-            cx.paragraph(&stacked, style, count.inset_xy(0, cx.theme.mm(2.0)), HAlign::Left);
+            let area = count.inset_xy(0, cx.theme.mm(2.0));
+            let (w, h) = cx.text.measure(&stacked, style, None);
+            if w <= area.w as f32 && h <= area.h as f32 {
+                cx.paragraph(&stacked, style, area, HAlign::Left);
+            } else {
+                cx.line(&self.items.len().to_string(), style, count, HAlign::Left);
+            }
         } else {
             cx.line(&label, style, count, HAlign::Left);
         }

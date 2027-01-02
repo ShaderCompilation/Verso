@@ -588,3 +588,22 @@ fn library_book_tiles_dimensions_outlines_and_progress_bars() -> anyhow::Result<
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn selection_count_drops_a_word_too_wide_to_stack() {
+    let t = Theme::for_dpi(167);
+    let screen = Rect::new(0, 0, 600, 800);
+    let (mut canvas, mut text, mut icons) = renderers(600, 800);
+    let mut sel = Selection::new_for_test(&t, screen, crate::i18n::L10n::english());
+    let left = sel.all.rect().x;
+    let count = Rect::new(t.margin, 0, left - t.margin - t.mm(1.4), t.top_bar);
+    let header = |canvas: &crate::gfx::Canvas| -> Vec<u8> {
+        canvas.gray_data().chunks(600).take(t.top_bar as usize).flat_map(|row| row[..left as usize].to_vec()).collect()
+    };
+    canvas.fill(PAPER);
+    sel.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    let drawn = header(&canvas);
+    canvas.fill(PAPER);
+    DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()).line("1", t.caption, count, HAlign::Left);
+    assert_eq!(drawn, header(&canvas), "the number alone");
+}
