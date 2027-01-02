@@ -487,3 +487,32 @@ pub(super) fn book_style_checks(engine: &CreEngine, layout: &Layout) {
     assert!(verse.x > plain_verse.x + 30, "the book centers verse: {verse:?} vs {plain_verse:?}");
     assert!(quote.x > plain_quote.x + 20, "the book insets the quote: {quote:?} vs {plain_quote:?}");
 }
+
+/// With Book margins off, a block that is its chapter's only block loses its
+/// margins and padding as body does; a block among others keeps its own.
+pub(super) fn book_margin_checks(engine: &CreEngine, layout: &Layout) {
+    let path = std::env::temp_dir().join(format!("verso-margins-cre-{}.epub", std::process::id()));
+    write_sections_epub(
+        &path,
+        &[
+            r#"<div style="margin-left: 30%"><p>wrappeddiv</p></div>"#.into(),
+            r#"<section style="padding-left: 30%"><p>wrappedsection</p></section>"#.into(),
+            r#"<p>plain</p><div style="margin-left: 30%"><p>inset</p></div>"#.into(),
+        ],
+    );
+    let margins = |book_margins| Typography { book_margins, ..Typography::default() };
+    let mut doc = engine.open(&path, layout, Some((&margins(false), &PageLayout::default()))).unwrap();
+    let left = |d: &mut CreDocument, q: &str| {
+        let (hits, _) = search_all(d, q, std::time::Duration::from_secs(1));
+        d.select(hits[0].page, &SelectionQuery::Range(hits[0].range.clone())).unwrap().unwrap().rects[0].x
+    };
+    let plain = left(&mut doc, "plain");
+    let off = ["wrappeddiv", "wrappedsection", "inset"].map(|q| left(&mut doc, q));
+    // A few pixels apart is the first letters' side bearings.
+    assert!(off[..2].iter().all(|x| (x - plain).abs() < 5), "a sole wrapper's margins are dropped: {off:?} vs {plain}");
+    assert!(off[2] > plain + 100, "a block among others keeps its margin: {off:?}");
+    doc.set_typography(&margins(true), 150, &PageLayout::default(), None).unwrap();
+    assert!(left(&mut doc, "wrappeddiv") > plain + 100, "Book margins on keeps the wrapper's margin");
+    drop(doc);
+    let _ = std::fs::remove_file(&path);
+}
