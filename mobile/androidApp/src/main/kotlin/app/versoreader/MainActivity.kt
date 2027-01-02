@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.database.ContentObserver
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -106,6 +107,7 @@ class MainActivity : ComponentActivity() {
                     audioPlayer = app.audioPlayer,
                     sleepTimer = app.sleepTimer,
                     mode = mode,
+                    onMode = ::keepLaunchTheme,
                     reducedMotion = reducedMotion,
                     onReducedMotion = { stillness = it },
                     languagePlatform = app.languagePlatform,
@@ -185,6 +187,22 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         (application as VersoApplication).languagePlatform.refresh()
+    }
+
+    /**
+     * Android draws the launch screen before the app runs, and remembers this theme for it. Before
+     * Android 12 it always follows the phone.
+     */
+    private fun keepLaunchTheme(mode: InterfaceMode) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        splashScreen.setSplashScreenTheme(
+            when (mode) {
+                InterfaceMode.System -> R.style.Theme_Verso
+                InterfaceMode.Light -> R.style.Theme_Verso_Light
+                InterfaceMode.Dark -> R.style.Theme_Verso_Dark
+                InterfaceMode.Black -> R.style.Theme_Verso_Black
+            },
+        )
     }
 
     private fun readAnimatorScale() {

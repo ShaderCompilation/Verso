@@ -172,6 +172,8 @@ fun App(
     audioPlayer: AudioPlayer,
     sleepTimer: SleepTimer,
     mode: InterfaceMode? = null,
+    /** Hears the light or dark setting, or [mode] in its place: at the start and when it changes. */
+    onMode: (InterfaceMode) -> Unit = {},
     /** The phone's own choice; [onReducedMotion] hears what it comes to with the Animations setting. */
     reducedMotion: Boolean = false,
     onReducedMotion: (Boolean) -> Unit = {},
@@ -214,6 +216,7 @@ fun App(
         AppearanceMode.Dark -> InterfaceMode.Dark
         AppearanceMode.Black -> InterfaceMode.Black
     }
+    LaunchedEffect(resolvedMode) { onMode(resolvedMode) }
     val dark = when (resolvedMode) {
         InterfaceMode.System -> isSystemInDarkTheme()
         InterfaceMode.Light -> false

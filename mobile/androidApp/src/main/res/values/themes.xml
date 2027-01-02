@@ -1,6 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Verso" parent="android:Theme.Material.Light.NoActionBar">
+    <!-- The launch screen shows these backgrounds: the default palette's, from VersoTheme.kt.
+         values-night has the dark side of Theme.Verso. MainActivity picks one of the other three
+         for the next launch when the app's own light or dark setting doesn't follow the phone. -->
+    <style name="Theme.Verso" parent="Theme.Verso.Light" />
+
+    <style name="Theme.Verso.Light" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/launch_light</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+
+    <style name="Theme.Verso.Dark" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/launch_dark</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+
+    <style name="Theme.Verso.Black" parent="Theme.Verso.Dark">
+        <item name="android:windowBackground">@android:color/black</item>
     </style>
 </resources>

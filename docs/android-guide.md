@@ -242,7 +242,9 @@ While reading, tap a footer item to change it. Hold it to open **Page layout**.
 ### Themes
 
 **Settings → Appearance** sets **Light or dark** (**Light**, **Dark**,
-**Black** or **Follow system**), the app's **Theme** and **Animations**.
+**Black** or **Follow system**), the app's **Theme** and **Animations**. The
+launch screen uses the same light or dark choice. Before Android 12, it always
+follows the phone.
 
 **Settings → Appearance → Reading theme** sets the page colours. Choose one for
 when the app is light and one for when it is dark: Light, Sepia, Dark, Black,
